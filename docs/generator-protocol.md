@@ -12,10 +12,9 @@ This is the format of what `step` is given, an `Input`, and of what it gives bac
 an `Output`. `crates/generator` writes and reads both, and the tests build an
 encoder and a decoder from the grammar below and hold the crate to them.
 
-**Nothing here is promised yet.** Each message starts with the digest of the format
-it is written to, and a reader refuses any other. So a change to the format is a new
-schema, not a migration. Promising the format to anyone outside this repository
-waits until the tree a generator gives has stopped moving (WoofWare/borzoi#1742).
+**A generator doesn't have to be built again when you upgrade Doggerel.** The protocol has a
+version, which is now 1. A newer Doggerel still runs the generators that were built for an older
+version. "[What stays the same](#what-stays-the-same)" says exactly what a generator can rely on.
 
 ## Where to start
 
@@ -54,7 +53,6 @@ as its parts in order, with nothing between or around them:
 
 | type | bytes |
 | --- | --- |
-| `digest` | 8 bytes, the lowest first |
 | `uint` | an unsigned number of at most 64 bits: seven bits a byte, the lowest first, with the top bit set on every byte but the last (LEB128), in the fewest bytes that hold it |
 | `int` | a signed 64-bit number `n`, as the `uint` `2n` if it is not negative and `-2n - 1` if it is |
 | `bytes` | how many there are, a `uint`, then those bytes |
@@ -70,7 +68,7 @@ The grammar gives a record as `Name = field:type …` and a union as `Name =` an
 line for each variant. What follows `--` is a comment.
 
 ```generator-protocol
-Input = schema:digest parameters:[Entry] answers:[Answered]
+Input = version:uint parameters:[Entry] answers:[Answered]
 
 Entry = key:string value:Value
 
@@ -84,7 +82,7 @@ Value =
 
 Answered = request:Request answer:bytes
 
-Output = schema:digest result:Result
+Output = version:uint result:Result
 
 Result =
   | need requests:[Request 1]
@@ -106,6 +104,8 @@ Language =
   | 11.0
 ```
 
+`version` is the version of the protocol, 1.
+
 No two of an `Input`'s `answers` are of one request.
 
 Each table has only one encoding. Its entries are sorted by key, comparing the keys byte by byte,
@@ -117,7 +117,7 @@ most 64 lists and tables, not counting `parameters` itself.
 These are the bytes of an `Input` with one parameter, `prefix = "My"`, and no answers:
 
 ```hex input
-b2 0c 5d 51 79 05 fc 03     -- schema
+01                          -- version: 1
 01                          -- parameters: one entry
 06 70 72 65 66 69 78        --   its key, "prefix"
 04 74 65 78 74              --   its value's variant, "text"
@@ -128,7 +128,7 @@ b2 0c 5d 51 79 05 fc 03     -- schema
 These are the bytes of an `Output` that asks for the input `source`, read as F# 10.0:
 
 ```hex output
-b2 0c 5d 51 79 05 fc 03                  -- schema
+01                                       -- version: 1
 04 6e 65 65 64                           -- the result's variant, "need"
 01                                       -- requests: one
 0b 73 79 6e 74 61 78 2d 74 72 65 65      --   its variant, "syntax-tree"
@@ -161,11 +161,12 @@ b2 0c 5d 51 79 05 fc 03                  -- schema
 ## A generator as a WebAssembly module
 
 A generator may be a WebAssembly module, a binary one of the core specification. It
-imports nothing, since all that a generator has is in its input, and it exports three
+imports nothing, since all that a generator has is in its input, and it exports four
 things:
 
 | export | type | what it is |
 | --- | --- | --- |
+| `doggerel_protocol_1` | anything, such as a function `() -> ()` | says that the generator uses version 1 of the protocol. The host only looks at the name |
 | `memory` | a memory | where the host puts the input, and finds the output |
 | `allocate` | `(i32) -> (i32)` | given a length in bytes, where in `memory` the host may write that many |
 | `step` | `(i32, i32) -> (i64)` | given where the input is and its length, where the output is, in the high 32 bits, and its length, in the low |
@@ -174,7 +175,8 @@ For each call of `step` the host makes a new instance of the module, calls `allo
 with the input's length, writes the `Input` there, and calls `step` with that place and
 that length. It copies the `Output` out of `memory` and drops the instance. So a module
 frees nothing, and what it keeps in its memory or its globals is gone at the next call.
-Every number is unsigned. Any other export is ignored.
+Every number is unsigned. Any other export is ignored, but for one that names another version of
+the protocol: a module has to name exactly one.
 
 A module that is not like this is refused before it is run. A call is refused if
 
@@ -195,15 +197,45 @@ calls and extended constant expressions.
 Requests and results are what grows. A host that is given a kind of request it does
 not know refuses it, and with a name in the message it can say which: the
 generator's author reads `file-bytes`, and not that there is no request 1. It is also
-what will let a kind be added, once the format is promised, with no change for a
-generator that does not ask for it.
+what lets a new version of the protocol add a kind with no change for a generator that
+does not ask for it.
 
-## The schema's digest
+## Versions
 
-`schema` is the 64-bit FNV-1a hash of the words of the table of values above, its
-header left out, and then of the grammar's, its comments left out; each word is
-followed by a space.
+One number, the version of the protocol, covers everything that a generator and its host say to each
+other: the messages in this document, the syntax trees of [`syntax-wire.md`](syntax-wire.md), and the
+generated files of [`print-wire.md`](print-wire.md). A change to any of the three is a new version.
 
-The words are those of this file as it is written, so the `|` and the backticks of the table
-count. A word ends at any white space. The header is the table's first two rows. The hash is
-not started again for the grammar. It is now `0x03fc0579515d0cb2`.
+A module says which version it uses by the name of an export, so that the host knows before it
+calls the module. Each message starts with the version too. If a module uses an older version than
+the host's, the host translates every message, and the module sees only its own version. If it uses a
+newer one, the host refuses it, and says to upgrade Doggerel.
+
+Version 1 is the only version. The generators for Doggerel 0.1 used an earlier format that had no
+version, and Doggerel no longer runs them.
+
+## What stays the same
+
+Suppose that a generator was built for a released version of Doggerel. With any later release:
+
+- **It still runs**, without being built again, and has the same limits or higher ones: the number
+  of calls, the size of a file, and a call's memory, fuel and stack.
+- **It can ask for the same things**, including the syntax tree of a file in each version of F# that it
+  could ask for before. The answers have the format that they had.
+- **A file that it gives is still accepted.** The [rules for what a file can
+  contain](print-wire.md#what-a-reader-refuses) can become more permissive, but they don't become
+  stricter. There is one exception. If a rule allowed a file that never worked, because Doggerel
+  printed F# that the compiler rejects or reads as something else, then a later release can refuse it.
+
+This is not promised:
+
+- **The exact text of a generated file.** A later release can print the same file differently, such as
+  with fewer parentheses. If you commit your generated files, you may have to generate them again
+  after you upgrade.
+- **The syntax tree of a file that Doggerel read wrongly.** If it gives a different tree from the F#
+  compiler's, a later release can correct that.
+- **What a file for `Preview` can contain.** That follows the preview version of F#.
+- **The words of an error.**
+
+A generator that is built for a newer version isn't promised to run on an older Doggerel. Nor is
+any of this promised for a version of Doggerel that hasn't been released.

@@ -5,8 +5,8 @@ A project says which files are generated, and how, in a manifest beside it. That
 needs no evaluation of the project. `docs/source-generation-manifest-plan.md` is the design,
 and says why it is so. What a project sees of source generation is called Doggerel.
 
-**The format is not promised yet**, as the formats that generators speak are not
-(`docs/generator-protocol.md`).
+**This format is not promised yet.** Generators are different: a generator that was built for one
+release of Doggerel [also works with later ones](generator-protocol.md#what-stays-the-same).
 
 ```toml
 version = 1

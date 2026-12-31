@@ -46,8 +46,8 @@ item of the project names.
 
 - **One generator exists**, `RemoveOptions` (`crates/generator/remove-options`). It has one
   input, which it calls `source`, and no parameters.
-- **The message formats are not promised yet.** A module and a host that disagree about
-  a format refuse each other.
+- **The message formats have a version**, and a newer host runs the modules of an older version
+  (`docs/generator-protocol.md`).
 - **borzoi's language server evaluates a project without running its targets.** So it does
   not see a `Compile` item that a target adds during the build.
 

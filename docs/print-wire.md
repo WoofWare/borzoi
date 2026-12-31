@@ -9,11 +9,10 @@ that the grammar's names do not give away. `crates/print-wire` reads and writes
 the bytes, and the tests build an encoder and a decoder from the grammar below
 and hold the crate to them.
 
-**Nothing here is promised yet.** A wire starts with the schema it is written
-to, which is a digest of the format below, and a reader refuses any other. So
-a change to the format is a new schema, not a migration. Promising the format
-to anyone outside this repository waits until the tree's forms have stopped
-moving (WoofWare/borzoi#1742, #1744).
+This format is part of [the protocol that generators speak](generator-protocol.md), and has the
+protocol's version. The bytes here don't say which version that is, since the message that carries
+them does. [`generator-protocol.md`](generator-protocol.md#what-stays-the-same) says what stays the
+same from one version to the next.
 
 ## Values
 
@@ -22,7 +21,6 @@ in order, with nothing between or around them:
 
 | type | bytes |
 | --- | --- |
-| `digest` | 8 bytes, the lowest first |
 | `uint` | an unsigned number of at most 64 bits: seven bits a byte, the lowest first, with the top bit set on every byte but the last (LEB128), in the fewest bytes that hold it |
 | `u8`, `u16`, `u32` | a `uint` in the range of the type |
 | `sint` | a signed number `n` of 64 bits, as the `uint` `2n` if it is not negative and `-2n - 1` if it is |
@@ -47,7 +45,7 @@ A `*` after a type's name marks it as a level, and is no part of the name.
 ## The grammar
 
 ```print-wire
-File = schema:digest language:Language file:ImplFile
+File = language:Language file:ImplFile
 
 Language =
   | 0 V4_6
@@ -342,7 +340,6 @@ PrefixOperator = text:string                    -- as written before its operand
 These are the bytes of a file with one declaration:
 
 ```hex file
-0a 97 b8 b9 42 d6 9a 2a     -- schema
 07                          -- language: V10_0
 01                          -- NamedModule
 00                          --   doc: none
@@ -449,16 +446,6 @@ Where two forms look alike, or a name does not say enough:
   call the parameters of `T`.
 - A `ParamLabel` is the `[<A>] ?x` of a slot's parameter `[<A>] ?x: t`; one that
   is optional has for its `ty` the type of the value given, `t` and not an option.
-
-## The schema's digest
-
-`schema` is the 64-bit FNV-1a hash of the words of the table of values above,
-its header left out, and then of the grammar's, its comments left out; each word
-is followed by a space.
-
-The words are those of this file as it is written, so the `|` and the backticks of the table
-count. A word ends at any white space. The header is the table's first two rows. The hash is
-not started again for the grammar. It is now `0x2a9ad642b9b8970a`.
 
 ## Why this format
 

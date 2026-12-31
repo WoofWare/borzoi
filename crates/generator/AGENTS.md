@@ -17,9 +17,12 @@ generator that is a WebAssembly module.
   has one.
 - **The answers have no order.** `Input` holds them by request, so a generator cannot
   see how its host listed them.
-- **The document is the authority, and it is not promised.** `SCHEMA` is a digest of its
-  table of values and its grammar, so every change to either is another schema and no
-  older one is read.
+- **The document is the authority**, and the tests hold the crate to its table of values and its
+  grammar.
+- **Upgrading Doggerel never means that someone has to rebuild a generator.** The user asked for this,
+  and "What stays the same" in the document is the promise. `VERSION` is one number for all of what a
+  generator and its host say: this protocol, the print wire and the syntax wire. "Changing a format"
+  below says what to do before you change any of them.
 
 ## What a run guarantees
 
@@ -49,6 +52,11 @@ It needs the print wire's `STACK_BYTES` of stack from its caller.
 `Module` (`src/module.rs`) is a generator compiled to WebAssembly, in the interpreter
 wasmi. `Module::step` is a function that `run` takes.
 
+- **Its version is known before anything is written.** A module names it in an export
+  (`VERSION_EXPORT`). One that names none, several, or one that is newer than `VERSION` is refused.
+- **An older version is translated.** `Module::step` takes and gives messages of the newest version.
+  For an older module, `src/migrate.rs` takes each message through a `Step` for each version between.
+  So `run` and everything after it knows only the newest version.
 - **Nothing outside.** A module that imports anything is refused when it is loaded, by the
   import's name. So a generator has no file, clock, network or randomness.
 - **Bounds.** A call has `MAX_MEMORY` and `MAX_FUEL`, and is refused past either
@@ -141,11 +149,57 @@ crates keep its name, which no project sees.
   libunwind and compiler-rt, whose licences the toolchain doesn't include, so we keep copies of
   them in `package/LICENSE-*`. "Updating Rust" below says how to update those.
 
-## Changing the format
+## Changing a format
 
-A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
-places in `src/wire.rs`, an answer in `src/host.rs`, a place in the tests'
-`request_of`, and `SCHEMA` set to what the failing test names.
+This is about all three formats: the messages here (`docs/generator-protocol.md`), the print wire
+(`docs/print-wire.md`) and the syntax wire (`docs/syntax-wire.md`, and each `schemas/*.txt`).
+
+**First, find out whether version `VERSION` has been released.** Version 1 is released once there is a
+tag `WoofWare.Doggerel.0.2.N`, for any `N`, or a later one. (0.1 had no versions.)
+
+**If it hasn't been released**, you can change it. Change the document and the code together, then run
+the tests in `version_1.rs` with `BORZOI_UPDATE_UNRELEASED_PROTOCOL=1`, and commit the files that this
+writes. A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two places in
+`src/wire.rs`, an answer in `src/host.rs`, a place in the tests' `request_of`, and one in the messages
+of `version_1.rs`.
+
+**If it has been released, it can't change, and you have to add a version.** The tests in `version_1.rs`
+then fail for any change to version 1, and updating their files would hide that generators which
+people have already built no longer work. (There is one exception. If you only reword a document's
+table of values, and no bytes change, then update that digest in `formats.txt`.) To add version 2:
+
+1. Change the documents and the code to version 2, as above. In "Versions" of
+   `docs/generator-protocol.md`, say what version 2 changed, and link to the documents of version 1 at
+   the tag of the last release that had it.
+2. Set `VERSION` to 2. Now `borzoi-generator` doesn't compile until `STEPS` in `src/migrate.rs` has a step
+   between versions 1 and 2, and `borzoi-generator-author` doesn't until `export!` exports
+   `doggerel_protocol_2`.
+3. Write that `Step`. `input` rewrites an `Input` of version 2 as one of version 1, and `output` rewrites
+   an `Output` of version 1 as one of version 2. Both take and give bytes.
+   - If version 1 has no way to say something, return an error that says what. Never leave it out or
+     replace it.
+   - For a new kind of request, `output` only has to change the version at the start. So does `input`,
+     unless a new kind of value is in the parameters.
+   - For a new variant at the end of a union of the print tree, the same is true: a file of version 1
+     is also one of version 2.
+   - If a node of the syntax wire gains a field, `input` has to take it out of each tree in the
+     answers, and put the digest of the older schema at the start. Keep a copy of the older schema.
+   - A step must keep working when there is a version 3. So it can't use the types of this crate, which
+     are always the newest version's. Copy what it needs.
+4. Add `version_2.rs`, with files of its own. Move the test of `formats.txt` there, since the documents
+   are now version 2's. Keep the other tests and all the files of version 1, and take their messages
+   through the step.
+
+`versions.rs` has steps between versions that are made up, which you can use as examples.
+
+**These also break generators, and no digest shows them:**
+
+- a constructor in `crates/print` that starts to refuse a tree that it took before. "What stays the
+  same" has the only exception;
+- a lower limit (`MAX_ROUNDS`, `MAX_SOURCE_BYTES`, `MAX_MEMORY`, `MAX_FUEL` and the like), or an update of
+  wasmi that counts more fuel for the same work;
+- a version of F# that is no longer in `Language`;
+- a new meaning for the same bytes.
 
 ## Updating Rust
 
@@ -183,6 +237,9 @@ that changed something in `pathFilters`: what the package is made from. A test i
 that the list is complete. Away from `main`, versions end with the commit, as in `0.2.1-g1a2b3c4d5e`,
 and can't be released.
 
+**The first release with a version of the protocol freezes that version** ("Changing a format"). So
+check that it is what you want to keep before you release it.
+
 Each version can only be released once:
 
 - If a job after `Tag` fails, use "Re-run failed jobs". If only the last job fails, the package is
@@ -211,6 +268,10 @@ whose answer it computes with no loop. `fixture/` is that language, one generato
 does what its parameters say, and `module.rs` builds it as a module and holds that to the
 native one, call by call. The devshell's toolchain has the target. `author.rs` is what a
 function written with `author/` does as a generator.
+
+`version_1.rs` holds version 1 to the files in `version_1/`: a generator that was built as a module, with
+what it generates; messages with every kind of request, result and value; and a print tree of every
+form. `versions.rs` runs generators of older versions, which it makes up, through their steps.
 
 `remove_options.rs` holds that generator to the file that the plugin wrote for
 WoofWare.Myriad's own test, at the pinned commit; to a reference that writes the plugin's

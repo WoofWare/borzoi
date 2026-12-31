@@ -38,7 +38,7 @@ use proptest::test_runner::TestRunner;
 use schema::{DOCUMENT, Draw, SCHEMA, Shape, Ty, Value, decode_file};
 
 /// The wire of the tree `file` holds, at whichever version.
-fn rewritten(file: &File) -> Result<Vec<u8>, TooDeep> {
+pub fn rewritten(file: &File) -> Result<Vec<u8>, TooDeep> {
     match file {
         File::V4_6(f) => write(f),
         File::V4_7(f) => write(f),
@@ -273,10 +273,14 @@ fn draw_until(mut enough: impl FnMut(&File, &Value) -> bool) {
     }
 }
 
-/// The files drawn from the grammar are not refused before they are read: every
-/// variant of every type of the grammar is in one the reader takes.
-#[test]
-fn the_files_drawn_reach_every_variant_of_the_grammar() {
+/// The digest of the format: of the document's table of values and its grammar.
+pub fn digest() -> u64 {
+    SCHEMA.digest
+}
+
+/// Files that between them have every variant of every type of the grammar, each of which
+/// is one that the reader takes.
+pub fn files_of_every_form() -> Vec<Vec<u8>> {
     let mut wanted: BTreeSet<String> = BTreeSet::new();
     for (name, def) in &SCHEMA.defs {
         if let Shape::Union(variants) = &def.shape {
@@ -289,10 +293,15 @@ fn the_files_drawn_reach_every_variant_of_the_grammar() {
         wanted.len()
     );
     let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
     let mut taken = 0;
-    draw_until(|_, value| {
+    draw_until(|file, value| {
         taken += 1;
+        let before = seen.len();
         variants_in(value, &Ty::Name("File".to_owned()), &mut seen);
+        if seen.len() > before {
+            files.push(rewritten(file).expect("a file that was read"));
+        }
         seen.len() == wanted.len()
     });
     let missed: Vec<_> = wanted.difference(&seen).collect();
@@ -300,6 +309,14 @@ fn the_files_drawn_reach_every_variant_of_the_grammar() {
         missed.is_empty(),
         "{taken} files taken, none with {missed:?}"
     );
+    files
+}
+
+/// The files drawn from the grammar are not refused before they are read: every
+/// variant of every type of the grammar is in one the reader takes.
+#[test]
+fn the_files_drawn_reach_every_variant_of_the_grammar() {
+    assert!(!files_of_every_form().is_empty());
 }
 
 /// Were the writer and the reader to exchange two fields of one type, or the tags
@@ -328,22 +345,12 @@ fn an_exchange_of_two_fields_or_two_tags_is_another_meaning() {
     assert_eq!(seen, wanted);
 }
 
-/// The crate is written to the document it is held to, and a changed grammar is
-/// a changed schema.
 #[test]
-fn the_crate_names_the_documents_schema_and_depth() {
-    assert_eq!(
-        borzoi_print_wire::SCHEMA,
-        SCHEMA.digest,
-        "the format in docs/print-wire.md has changed: set `SCHEMA` in \
-         crates/print-wire/src/lib.rs to {:#018x}",
-        SCHEMA.digest
-    );
+fn the_crate_has_the_documents_depth() {
     assert!(DOCUMENT.contains(&format!("at most {MAX_DEPTH} of them")));
 }
 
-/// The document's example is a file, which prints as the document says, and the
-/// document gives the digest.
+/// The document's example is a file, which prints as the document says.
 #[test]
 fn the_documents_example_is_as_it_says() {
     let bytes = crate::generator::example(DOCUMENT, "file");
@@ -354,12 +361,11 @@ fn the_documents_example_is_as_it_says() {
         .expect("the example's text");
     let (printed, _) = printed.split_once("```\n").expect("the end of it");
     assert_eq!(file.print(), printed);
-    assert!(DOCUMENT.contains(&format!("It is now `{:#018x}`", SCHEMA.digest)));
 }
 
 /// A file of the grammar with `file` for its `ImplFile`, at `language`.
 fn file_bytes(language: &str, file: &str) -> Vec<u8> {
-    let mut out = SCHEMA.digest.to_le_bytes().to_vec();
+    let mut out = Vec::new();
     schema::value("Language", language).encode(&mut out);
     schema::value("ImplFile", file).encode(&mut out);
     out
@@ -371,21 +377,19 @@ fn file_bytes(language: &str, file: &str) -> Vec<u8> {
 fn each_malformed_wire_is_refused_for_its_own_reason() {
     let good = file_bytes("Preview", "(AnonModule [(Expr (Const (Byte 7)))])");
     assert!(read(&good).is_ok());
-    // The header is nine bytes; `AnonModule`, one declaration, `Expr`, `Const`
-    // and `Byte` are a byte each.
-    let value = 14;
+    // The language, `AnonModule`, one declaration, `Expr`, `Const` and `Byte` are a
+    // byte each.
+    let value = 6;
     assert_eq!(good[value..], [7]);
     let with = |tail: &[u8]| [&good[..value], tail].concat();
     let from = |start: usize, tail: &[u8]| [&good[..start], tail].concat();
-    let other_schema = [&(!SCHEMA.digest).to_le_bytes(), &good[8..]].concat();
     // A list's length, in place of the one declaration's.
-    let claims = |length: &[u8]| from(10, length);
+    let claims = |length: &[u8]| from(2, length);
     let most = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
     let table = [
         (Vec::new(), Malformed::Truncated),
-        (other_schema, Malformed::Schema(!SCHEMA.digest)),
-        (from(8, &[10]), Malformed::UnknownTag(10)),
-        (from(9, &[3]), Malformed::UnknownTag(3)),
+        (from(0, &[10]), Malformed::UnknownTag(10)),
+        (from(1, &[3]), Malformed::UnknownTag(3)),
         (with(&[]), Malformed::Truncated),
         (with(&[7, 0]), Malformed::Trailing),
         // Seven in two bytes; sixty-five bits; and more bytes than sixty-four
@@ -401,12 +405,12 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         (claims(&[5, 1, 1, 1, 1]), Malformed::Truncated),
         // `Expr (Name [])`, `Expr (Tuple [Null])`, and `Expr (Const (String …))`
         // of a byte no UTF-8 text holds.
-        (from(11, &[1, 2, 0]), Malformed::TooFew),
-        (from(11, &[1, 8, 1, 1]), Malformed::TooFew),
-        (from(11, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
+        (from(3, &[1, 2, 0]), Malformed::TooFew),
+        (from(3, &[1, 8, 1, 1]), Malformed::TooFew),
+        (from(3, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
         // `Expr (Tuple [OpValue "\x1a"])`: too short a list, before what the
         // tree refuses in it.
-        (from(11, &[1, 8, 1, 3, 1, 0x1a]), Malformed::TooFew),
+        (from(3, &[1, 8, 1, 3, 1, 0x1a]), Malformed::TooFew),
     ];
     for (bytes, why) in table {
         let answer = check_bytes(&bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
@@ -446,10 +450,5 @@ fn an_error_names_the_value() {
         message(&bytes).contains("file.AnonModule.decls[1].Types.defs[0].repr.Slots.slots"),
         "{}",
         message(&bytes)
-    );
-    let other = message(&[0; 8]);
-    assert!(
-        other.contains("0x0000000000000000") && other.contains(&format!("{:#018x}", SCHEMA.digest)),
-        "{other}"
     );
 }

@@ -242,8 +242,8 @@ pub fn check(file: &Value, debug: &str) -> Result<(), String> {
     let Value::Record(values) = file else {
         unreachable!("`File` is a record")
     };
-    let [_digest, language, file] = values.as_slice() else {
-        unreachable!("a `File` is a digest, a language version and a tree")
+    let [language, file] = values.as_slice() else {
+        unreachable!("a `File` is a language version and a tree")
     };
     // `V8_0(tree)`.
     let node = Node::parse(debug);
