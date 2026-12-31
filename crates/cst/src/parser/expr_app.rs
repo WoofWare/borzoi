@@ -2,6 +2,7 @@
 //! argument parsing, and the adjacency rules that decide where one
 //! application continues versus a new declaration begins.
 
+use super::expr_op::Finished;
 use super::*;
 
 impl<'src> Parser<'src> {
@@ -16,13 +17,41 @@ impl<'src> Parser<'src> {
     /// entirely in the atomic tail ([`Parser::parse_postfix_tail`]); this loop
     /// only steps across *whitespace*-separated arguments. Reusing one
     /// `Checkpoint` keeps it left-associative: `f x y` is `App(App(f, x), y)`.
-    pub(super) fn parse_app_expr(&mut self) {
+    ///
+    /// Returns whether F# finishes reading the application: only if it
+    /// finishes the head and every argument ([`Finished`]). It doesn't finish
+    /// `f !`.
+    pub(super) fn parse_app_expr(&mut self) -> Finished {
         let cp = self.builder.checkpoint();
-        self.parse_atomic_expr();
+        let mut finished = self.parse_atomic_expr_finished().1;
         while self.at_app_continuation() {
             self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
-            self.parse_arg_expr();
+            finished = finished.and(self.parse_arg_expr());
             self.builder.finish_node();
+        }
+        // In `(f !)`, F# reads the `!` as the start of an argument
+        // (`argExpr: PREFIX_OP atomicExpr`), finds no operand before the `)`,
+        // and so never finishes the application. We leave the `!` out of the
+        // application for the parenthesis's recovery
+        // ([`Self::at_app_continuation`]), so we treat the application as
+        // unfinished here. Our parenthesis in `(f !)` also stops before the
+        // `!`, so an application whose head is that parenthesis (`++(f !)`)
+        // reaches this too, and its prefix operator reports no FS1208 where
+        // F# reports one over `(f !)`.
+        if self.at_prefix_op_before_swallowed_closer() {
+            finished = Finished::No;
+        }
+        finished
+    }
+
+    /// Whether the next token is a `PREFIX_OP` spelling (`!`, `~~`) that has
+    /// only a `)` or `}` after it, one the lex filter took out of the stream.
+    fn at_prefix_op_before_swallowed_closer(&self) -> bool {
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) if is_prefix_op_text(text) => {
+                self.op_rhs_is_swallowed_closer(span.end)
+            }
+            _ => false,
         }
     }
 
@@ -110,15 +139,18 @@ impl<'src> Parser<'src> {
     /// which FCS's `argExpr` reports without changing the tree: at the
     /// argument's range, or at the operator of the `ADJACENT_PREFIX_OP` form
     /// (`g -f(x)`).
-    pub(super) fn parse_arg_expr(&mut self) {
+    ///
+    /// Returns whether F# finishes reading the argument ([`Finished`]).
+    pub(super) fn parse_arg_expr(&mut self) -> Finished {
         let start = self.peek().map(|(_, span)| span.clone());
         if !self.op_is_adjacent_prefix() {
-            if self.parse_atomic_expr_flagged() == EndsInAdjacentApp::Yes {
+            let (ends, finished) = self.parse_atomic_expr_finished();
+            if ends == EndsInAdjacentApp::Yes {
                 let start = start.expect("an argument starts at a peeked token").start;
                 let end = self.prev_significant_raw_end().unwrap_or(start);
                 self.push_successive_args_error(start..end);
             }
-            return;
+            return finished;
         }
         let op_span = start.expect("op_is_adjacent_prefix true implies a peeked filtered token");
         let (res, _) = self
@@ -128,21 +160,21 @@ impl<'src> Parser<'src> {
             Ok(FilteredToken::Raw(t)) => t,
             _ => unreachable!("op_is_adjacent_prefix only succeeds on a Raw token"),
         };
-        let ends = match tok {
+        let (ends, finished) = match tok {
             Token::Amp => self.parse_address_of_atomic(SyntaxKind::AMP_TOK),
             Token::AmpAmp => self.parse_address_of_atomic(SyntaxKind::AMP_AMP_TOK),
             Token::Op(_) => {
                 let cp = self.builder.checkpoint();
                 self.emit_prefix_op_as_long_ident();
-                let ends = if self.peek_starts_atomic_expr() {
-                    self.parse_atomic_expr_flagged()
+                let parsed = if self.peek_starts_atomic_expr() {
+                    self.parse_atomic_expr_finished()
                 } else {
                     self.push_missing_operand_error();
-                    EndsInAdjacentApp::No
+                    (EndsInAdjacentApp::No, Finished::No)
                 };
                 self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
                 self.builder.finish_node();
-                ends
+                parsed
             }
             _ => {
                 unreachable!("op_is_adjacent_prefix limits its caller to Amp/AmpAmp/Op tokens")
@@ -151,6 +183,7 @@ impl<'src> Parser<'src> {
         if ends == EndsInAdjacentApp::Yes {
             self.push_successive_args_error(op_span);
         }
+        finished
     }
 
     /// FS0597 at `span` (see [`Self::parse_arg_expr`]).
@@ -162,7 +195,7 @@ impl<'src> Parser<'src> {
     }
 
     /// The end of the last significant raw token the parser has consumed.
-    fn prev_significant_raw_end(&self) -> Option<usize> {
+    pub(super) fn prev_significant_raw_end(&self) -> Option<usize> {
         self.raw_tokens
             .items(..self.raw_pos)
             .rev()
@@ -181,18 +214,22 @@ impl<'src> Parser<'src> {
     /// arg-level callers stop at the atom (the next minus-level prefix
     /// belongs to a sibling app step, not this AddressOf).
     ///
-    /// Returns the operand's [`EndsInAdjacentApp`] flag.
-    pub(super) fn parse_address_of_atomic(&mut self, op_kind: SyntaxKind) -> EndsInAdjacentApp {
+    /// Returns the operand's [`EndsInAdjacentApp`] flag, and whether F#
+    /// finishes reading the expression ([`Finished`]).
+    pub(super) fn parse_address_of_atomic(
+        &mut self,
+        op_kind: SyntaxKind,
+    ) -> (EndsInAdjacentApp, Finished) {
         self.builder.start_node(SyntaxKind::ADDRESS_OF_EXPR);
         self.bump_into(op_kind);
-        let ends = if self.peek_starts_atomic_expr() {
-            self.parse_atomic_expr_flagged()
+        let parsed = if self.peek_starts_atomic_expr() {
+            self.parse_atomic_expr_finished()
         } else {
             self.push_missing_operand_error();
-            EndsInAdjacentApp::No
+            (EndsInAdjacentApp::No, Finished::No)
         };
         self.builder.finish_node();
-        ends
+        parsed
     }
 
     /// `true` if the next token continues the *current* application.

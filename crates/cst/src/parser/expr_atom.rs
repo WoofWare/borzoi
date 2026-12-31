@@ -4,6 +4,7 @@
 
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
+use super::expr_op::{Finished, INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE};
 use super::*;
 
 /// Which `braceExprBody` form a non-`new`-headed `{ … }` is, decided by
@@ -68,19 +69,26 @@ impl<'src> Parser<'src> {
     /// an adjacent application (FCS's `atomicExpr` flag, which `argExpr`
     /// reads; see [`EndsInAdjacentApp`]).
     pub(super) fn parse_atomic_expr_flagged(&mut self) -> EndsInAdjacentApp {
+        self.parse_atomic_expr_finished().0
+    }
+
+    /// [`Self::parse_atomic_expr_flagged`], also returning whether F#
+    /// finishes reading the expression ([`Finished`]).
+    pub(super) fn parse_atomic_expr_finished(&mut self) -> (EndsInAdjacentApp, Finished) {
         // Depth-guarded: with `parse_minus_expr`, one of the two universal
         // expression chokepoints. Every nesting level of the main cycle passes
         // through here (paren / brace / CE / app-argument atoms), and the
         // atomic-level prefix `!`/`~` chains (`! ! … x`) re-enter here per
         // operator — a path that bypasses `parse_minus_expr`. Guarding the body
         // bounds them all; the recursion re-enters this public wrapper. A parse
-        // cut off by the limit has no flag to report.
-        let mut ends = EndsInAdjacentApp::No;
-        self.with_depth(|p| ends = p.parse_atomic_expr_inner());
-        ends
+        // cut off by the limit has no flag to report, and we treat it as
+        // unfinished.
+        let mut parsed = (EndsInAdjacentApp::No, Finished::No);
+        self.with_depth(|p| parsed = p.parse_atomic_expr_inner());
+        parsed
     }
 
-    fn parse_atomic_expr_inner(&mut self) -> EndsInAdjacentApp {
+    fn parse_atomic_expr_inner(&mut self) -> (EndsInAdjacentApp, Finished) {
         // Checkpoint the head so the postfix tail can splice it under an
         // `APP_EXPR` / `DOT_GET_EXPR` / `DOT_INDEXED_GET_EXPR` wrapper. With no
         // postfix following, the checkpoint goes unused and the tree is
@@ -100,26 +108,29 @@ impl<'src> Parser<'src> {
         // arguments: there the `.Bar` of `f(+).Bar` must bind to the whole
         // application (`DotGet(App(f, (+)), [Bar])`), so the `(+)` argument stays
         // head-only (`fold = false`).
-        let head = if self.at_paren_op_value(self.filtered.pos()) {
+        let (head, finished) = if self.at_paren_op_value(self.filtered.pos()) {
             self.parse_paren_op_value_expr(true);
-            EndsInAdjacentApp::No
+            (EndsInAdjacentApp::No, Finished::Yes)
         } else if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::LParenStarRParen)), _))
         ) {
             self.parse_star_op_value_expr(true);
-            EndsInAdjacentApp::No
+            (EndsInAdjacentApp::No, Finished::Yes)
         } else if self.at_active_pat_name() {
             // A bare active-pattern-name value `(|Foo|_|)` — FCS's `identExpr:
             // opName`, the same single-segment `SynExpr.LongIdent` an
             // operator-value produces (`fold = true` so `(|Foo|_|).Bar` folds
             // its trailing `.member` onto the name, as `(+).Bar` does).
             self.parse_active_pat_name_expr(true);
-            EndsInAdjacentApp::No
+            (EndsInAdjacentApp::No, Finished::Yes)
         } else {
             self.parse_atomic_expr_head()
         };
-        self.parse_postfix_tail(cp, head_start, head)
+        // A postfix continuation (`.x`, `(y)`, `[i]`) doesn't change whether F#
+        // finishes the expression; only a prefix operator's head can leave it
+        // unfinished.
+        (self.parse_postfix_tail(cp, head_start, head), finished)
     }
 
     /// The atomic-expression head dispatch, before the postfix dot/index
@@ -137,10 +148,13 @@ impl<'src> Parser<'src> {
     /// application via that loop, not onto the argument (`f(x).Bar` =
     /// `DotGet(App(f, (x)), …)`).
     ///
-    /// Returns the head's [`EndsInAdjacentApp`] flag. Only a prefix-operator
-    /// head (`!f(x)`, FCS's `PREFIX_OP atomicExpr`) can set it, by passing on
-    /// its operand's; every other head is a self-contained atom.
-    pub(super) fn parse_atomic_expr_head(&mut self) -> EndsInAdjacentApp {
+    /// Returns the head's [`EndsInAdjacentApp`] flag, and whether F# finishes
+    /// reading it ([`Finished`]). Only a prefix-operator head (`!f(x)`, FCS's
+    /// `PREFIX_OP atomicExpr`) can set the flag, by passing on its operand's.
+    /// Only a prefix-operator head or an interpolated string can be
+    /// unfinished: every other head is a single atom, and a bracket recovers
+    /// from an error inside it.
+    pub(super) fn parse_atomic_expr_head(&mut self) -> (EndsInAdjacentApp, Finished) {
         match self.peek().cloned() {
             Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if is_prefix_op_text(text) => {
                 return self.parse_prefix_op_app();
@@ -164,7 +178,20 @@ impl<'src> Parser<'src> {
                 self.parse_global_expr();
             }
             Some((Ok(FilteredToken::Raw(Token::InterpString(_))), _)) => {
+                let errors_before = self.errors.len();
+                let in_place_before = self.in_place_recoveries;
                 self.parse_interp_string_expr();
+                // F#'s grammar has no error recovery inside an interpolated
+                // string, so an error in a fill means F# never finishes the
+                // string. We don't track whether a bracket inside the fill
+                // recovered from that error (`$"{(a, !)}"`), so we treat any
+                // error in the string, other than one F# reports in place, as
+                // leaving it unfinished. A prefix operator before it then
+                // reports no FS1208, which F# would report in that bracket
+                // case.
+                if self.errors.len() - errors_before != self.in_place_recoveries - in_place_before {
+                    return (EndsInAdjacentApp::No, Finished::No);
+                }
             }
             Some((Ok(FilteredToken::Raw(Token::LQuote | Token::LQuoteRaw)), _)) => {
                 self.parse_quote_expr();
@@ -307,7 +334,7 @@ impl<'src> Parser<'src> {
             }
             _ => self.parse_const_expr(),
         }
-        EndsInAdjacentApp::No
+        (EndsInAdjacentApp::No, Finished::Yes)
     }
 
     /// `true` when the cursor's `?` opens an optional-named-argument expression
@@ -2729,7 +2756,7 @@ impl<'src> Parser<'src> {
         };
         if app_head {
             let expr_cp = self.builder.checkpoint();
-            self.parse_app_expr();
+            let _ = self.parse_app_expr();
             if self.copy_with_follows() {
                 self.errors.push(ParseError {
                     message: SPREAD_BEFORE_WITH.to_string(),
@@ -2803,7 +2830,7 @@ impl<'src> Parser<'src> {
         // A full `parse_expr` here would over-accept `{ a + b with … }` (an infix
         // source) as a copy-update, which FCS rejects; `parse_app_expr` stops at
         // the appExpr boundary, so its successor token is the discriminator.
-        self.parse_app_expr();
+        let _ = self.parse_app_expr();
         // A copy-update record iff a `with` directly follows the `appExpr` *in
         // this brace*. Discriminated on **both** streams like the `new`-headed
         // handler: the **raw** stream is the nesting guard (a genuine marker for
@@ -3902,6 +3929,21 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Record that the atomic expression starting at `head_start` is being
+    /// qualified, if it is the `?name` operand that
+    /// [`Self::parse_prefix_operand`] is watching. F#'s ranges for
+    /// `atomicExpr DOT atomicExprQualification` and `atomicExpr QMARK
+    /// dynamicArg` cover every token of the expression, including the `?`.
+    /// An application's range starts where its function's does, at the
+    /// name.
+    fn note_qualified(&mut self, head_start: Option<usize>) {
+        if let Some((start, qualified)) = &mut self.qmark_operand
+            && head_start == Some(*start)
+        {
+            *qualified = true;
+        }
+    }
+
     /// The postfix tail of FCS's left-recursive `atomicExpr`, applied after
     /// every atomic head ([`Self::parse_atomic_expr`]). One interleaved loop
     /// over the three postfix continuations, each wrapping the already-emitted
@@ -3957,6 +3999,7 @@ impl<'src> Parser<'src> {
             // only by crossing a LexFilter-swallowed `)` belongs to an
             // enclosing construct (see [`Self::at_raw_adjacent_dot`]).
             if self.at_raw_adjacent_dot() {
+                self.note_qualified(head_start);
                 if self.at_cons_field_get(self.filtered.pos()) {
                     // `.( :: ).<int>` — FSharp.Core's library-only cons-cell field
                     // read (`SynExpr.LibraryOnlyUnionCaseFieldGet`). Checked first:
@@ -4022,6 +4065,7 @@ impl<'src> Parser<'src> {
                 // is otherwise unambiguous after an atomic head (the
                 // optional-argument `?ident` form only arises with *no* preceding
                 // atomic expr).
+                self.note_qualified(head_start);
                 self.parse_dynamic_tail(cp);
             } else if self.peek_high_precedence_paren_app() {
                 // `f(x)` — adjacent (no-whitespace) paren application. LexFilter
@@ -4574,6 +4618,19 @@ impl<'src> Parser<'src> {
                 }
             }
         } else {
+            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+                && is_prefix_op_text(text)
+                && !is_valid_prefix_operator_definition_name(text)
+            {
+                // `pars.fsy:7051 operatorName: PREFIX_OP`, the one production
+                // every position that names an operator goes through: FS1208
+                // at the name, in the semantic action.
+                let span = span.clone();
+                self.push_in_place_recovery_error(ParseError {
+                    message: INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE.to_string(),
+                    span,
+                });
+            }
             self.bump_into(SyntaxKind::IDENT_TOK);
         }
         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);
@@ -5227,7 +5284,7 @@ impl<'src> Parser<'src> {
             if self.at_swallowed_inline_il_close() || !self.peek_starts_app_arg() {
                 break;
             }
-            self.parse_arg_expr();
+            let _ = self.parse_arg_expr();
         }
 
         // Optional return type (`optInlineAssemblyReturnTypes`): `: typ`, or the

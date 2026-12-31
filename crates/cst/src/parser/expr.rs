@@ -1129,7 +1129,9 @@ impl<'src> Parser<'src> {
             // [`Parser::at_decl_expr_construct_head`]). Like the `*` wildcard it is
             // **not** a `minusExpr`, so it cannot be a `<-` assignment LHS.
             let lhs_is_decl_construct = p.at_decl_expr_construct_head();
-            p.parse_minus_expr();
+            // Only a prefix operator needs to know whether F# finishes its
+            // operand ([`Finished`]), so we ignore that here.
+            let _ = p.parse_minus_expr();
             p.continue_pratt_expr(cp, min_bp, lhs_is_wildcard, lhs_is_decl_construct);
         });
     }
@@ -1370,8 +1372,8 @@ impl<'src> Parser<'src> {
     /// — used at every "top of an expression" context (file top, module
     /// decl body, infix RHS via [`Parser::is_expr_start_at`], paren-expr
     /// body, tuple element start). Defers to [`raw_starts_minus_expr`]:
-    /// atomic starters plus minus-level prefixes (`-`, `+`, `&`, `&&`,
-    /// `%`, `%%`, `+.`, `-.`).
+    /// atomic starters plus the minus-level prefixes (`AMP`, `AMP_AMP`,
+    /// `MINUS`, `PLUS_MINUS_OP`, `PERCENT_OP`).
     ///
     /// Arg-position uses a *narrower* check ([`Parser::peek_starts_app_arg`]):
     /// only atomic + ADJACENT_PREFIX_OP, since `f - x` is infix
@@ -1445,10 +1447,11 @@ impl<'src> Parser<'src> {
             // INFIX_AT_HAT_OP minusExpr`, `SynExpr.IndexFromEnd`). A
             // `minusExpr`-level prefix valid wherever a `declExpr` is (`let i =
             // ^1`, `[ ^1 ]`, `arr.[^1]`), dispatched by [`Parser::parse_minus_expr`].
-            // Only a *leading* `^` is from-end; a mid-expression `a ^ b` is the
+            // Every `INFIX_AT_HAT_OP` spelling takes it (`@p` with FS1208). Only
+            // a *leading* operator is from-end; a mid-expression `a ^ b` is the
             // infix `^` the Pratt loop owns, never reaching this head gate. Kept
             // out of `peek_starts_app_arg`, so `f ^1` stays infix.
-            Some((Ok(FilteredToken::Raw(Token::Op("^"))), _)) => true,
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if op_text_is_at_hat(text) => true,
             // A lambda head: `fun`/`function` in either spelling — LexFilter's
             // `OFUN`/`OFUNCTION` relabel, or the raw keyword where it pushed no
             // context (see [`DualKeyword`]). Classified by the same
