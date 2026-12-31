@@ -32,6 +32,7 @@ mod flat_tree_scans;
 mod fsyacc_engine;
 mod fsyacc_oracle_terminals;
 mod fsyacc_tables;
+mod fsyacc_units;
 mod generator;
 mod hash_in_interpolated_string_grid;
 mod kind_name_totality;

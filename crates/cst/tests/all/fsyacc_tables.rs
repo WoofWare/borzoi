@@ -298,9 +298,11 @@ fn checked_in_tables_are_fcs_s() {
 /// One production of pars.fsy's rules: its left-hand side and the names of
 /// its right-hand side's symbols.
 #[derive(Debug)]
-struct Production {
-    lhs: String,
-    rhs: Vec<String>,
+pub(crate) struct Production {
+    pub(crate) lhs: String,
+    pub(crate) rhs: Vec<String>,
+    /// The action's text, braces included.
+    pub(crate) action: String,
 }
 
 /// pars.fsy's productions after FsYacc's start productions, in file order,
@@ -309,7 +311,7 @@ struct Production {
 /// (the first `|` optional), with `/* */` and `//` comments between them. An
 /// action is F# code: its braces are counted outside string, character and
 /// comment literals.
-fn pars_fsy_productions(text: &str) -> (Vec<String>, Vec<Production>) {
+pub(crate) fn pars_fsy_productions(text: &str) -> (Vec<String>, Vec<Production>) {
     let start_line = text
         .lines()
         .find(|l| l.starts_with("%start "))
@@ -347,10 +349,12 @@ fn pars_fsy_productions(text: &str) -> (Vec<String>, Vec<Production>) {
             i += 1;
         } else if c == b'{' {
             assert!(lhs.is_some(), "an action outside a rule at byte {i}");
+            let open = i;
             i = skip_action(rules, i);
             productions.push(Production {
                 lhs: lhs.clone().unwrap(),
                 rhs: std::mem::take(&mut rhs),
+                action: rules[open..i].to_string(),
             });
             in_alternative = false;
             after_colon = false;
@@ -478,6 +482,7 @@ fn assert_productions_are_pars_fsy_s(t: &Tables) {
         .map(|s| Production {
             lhs: format!("_start{s}"),
             rhs: vec![s.clone()],
+            action: String::new(),
         })
         .chain(productions)
         .collect();
