@@ -513,6 +513,10 @@ pub struct ProjectItems {
     /// Syntactic rather than export-derived for the same reason as
     /// [`Self::project_type_simple_names`], and over-approximate by design.
     pub(super) project_module_simple_names: HashSet<String>,
+    /// Whether an earlier file declares a module or namespace called
+    /// `FSharp` anywhere but at the root
+    /// ([`FileContributions::declares_fsharp_off_root`](super::contributors::FileContributions)).
+    pub(super) declares_fsharp_off_root: bool,
     /// Qualified paths of earlier-file **real** nested `module X = …` definitions
     /// — the module-only subset of [`Self::nested_module_paths`], which conflates
     /// every project-introduced name (types, exceptions, module abbreviations,
@@ -1949,6 +1953,7 @@ impl ProjectItems {
         self.extension_statics
             .extend(contributions.extension_statics.iter().cloned());
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
+        self.declares_fsharp_off_root |= contributions.declares_fsharp_off_root;
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions
                 .entry(path.clone())

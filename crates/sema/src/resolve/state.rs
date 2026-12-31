@@ -1086,6 +1086,10 @@ pub struct ActivePatternShape {
 ///   file;
 /// - the [`Output`], which the walk publishes in one piece when it finishes.
 pub(super) struct Resolver<'a> {
+    /// The `open` being walked, and what it reads through FSharp.Core's own
+    /// `Microsoft` ([`Resolver::fsharp_core_open_reading`]), looked up once
+    /// for every question the `open` asks.
+    pub(super) open_fsharp_core: Option<(Vec<String>, crate::assembly_env::FSharpCoreReading)>,
     /// Whether the walk descends into expressions. [`Walk::Surface`] skips
     /// them all, so it publishes the file's surface and nothing a body
     /// decides.

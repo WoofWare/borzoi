@@ -1944,6 +1944,8 @@ fn signature_slot(
         surface.exports,
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
+    rf.surface.contributions.declares_fsharp_off_root =
+        contributors::declares_fsharp_off_root(sig.syntax());
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the
@@ -2300,6 +2302,7 @@ impl<'a> Resolver<'a> {
         walk: Walk,
     ) -> Self {
         Resolver {
+            open_fsharp_core: None,
             walk,
             preceding,
             assemblies,

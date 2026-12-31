@@ -118,6 +118,28 @@ pub(super) struct FileContributions {
     /// ([`crate::assembly_env::SLOT_ATTRIBUTE_NAMES`]), after which any
     /// attribute may be one ([`Resolver::type_slot_class`]).
     pub(super) declares_slot_attribute_alias: bool,
+    /// Whether the file declares a module or namespace called `FSharp`
+    /// anywhere but at the root ([`declares_fsharp_off_root`]).
+    pub(super) declares_fsharp_off_root: bool,
+}
+
+/// Whether `file` declares a namespace with a part called `FSharp` after
+/// its first, or a module called `FSharp` other than a root `module`
+/// header's: what a reading of `open FSharp.X` may reach and F# doesn't
+/// (#2212).
+pub(super) fn declares_fsharp_off_root(file: &SyntaxNode) -> bool {
+    file.descendants().any(|node| {
+        if let Some(m) = NestedModuleDecl::cast(node.clone()) {
+            m.long_id()
+                .and_then(|li| li.idents().last())
+                .is_some_and(|n| &*id_text(&n) == "FSharp")
+        } else if let Some(m) = ModuleOrNamespace::cast(node) {
+            m.long_id()
+                .is_some_and(|li| li.idents().skip(1).any(|n| &*id_text(&n) == "FSharp"))
+        } else {
+            false
+        }
+    })
 }
 
 /// The part of [`FileContributions`] the walk records as it passes each

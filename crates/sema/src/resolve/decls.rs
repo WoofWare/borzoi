@@ -1229,6 +1229,10 @@ impl<'a> Resolver<'a> {
                     // higher-priority one wins via latest-wins `lookup` /
                     // `case_reference` / shortening — precedence is the path's
                     // relativeness, never the module-vs-reading category.
+                    // What the open reads through FSharp.Core's own
+                    // `Microsoft`, looked up once for all it asks.
+                    self.open_fsharp_core = (!path.is_empty())
+                        .then(|| (path.clone(), self.look_up_fsharp_core_open_reading(&path)));
                     let interps = if path.is_empty() {
                         Vec::new()
                     } else {
@@ -1284,6 +1288,20 @@ impl<'a> Resolver<'a> {
                     let names_unlent_module =
                         !rooted && self.may_name_unlent_module(&path, &interps);
                     if names_unlent_module {
+                        self.scope.opacity.raise_value();
+                        self.scope.open_generation += 1;
+                        self.scope.opacity.raise_unmodelled();
+                    }
+                    // `open FSharp.X` also opens FSharp.Core's
+                    // `Microsoft.FSharp.X`, and only FSharp.Core's part of
+                    // it. Where another reference or the project declares
+                    // something there too, a reading of the path would bring
+                    // that in as well, so what this open brings could
+                    // replace anything in scope.
+                    let fsharp_core_contested = !path.is_empty()
+                        && self.fsharp_core_open_reading(&path)
+                            == crate::assembly_env::FSharpCoreReading::Contested;
+                    if fsharp_core_contested {
                         self.scope.opacity.raise_value();
                         self.scope.open_generation += 1;
                         self.scope.opacity.raise_unmodelled();
@@ -1502,6 +1520,7 @@ impl<'a> Resolver<'a> {
                             walk_uncertain: vetoed_by_incomplete_prefix
                                 || names_uncovered_dropped_path
                                 || names_unlent_module
+                                || fsharp_core_contested
                                 || unmodelled,
                             rooted,
                             head_is_alias: self.lexical_alias_target(&path[0]).is_some(),

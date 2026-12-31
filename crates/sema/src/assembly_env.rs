@@ -731,6 +731,186 @@ fn type_name_is_value_slot_contestant(kind: EntityKind, is_struct: bool) -> bool
     }
 }
 
+/// Whether FSharp.Core's own `Microsoft` open was contested
+/// ([`AssemblyEnv::fsharp_core_reading`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ContestedFSharpCoreRoot {
+    /// It wasn't, or there is no FSharp.Core.
+    #[default]
+    None,
+    /// The FSharp.Core whose `Microsoft` open was contested.
+    One(AssemblyId),
+    /// More than one FSharp.Core was referenced.
+    Several,
+}
+
+/// FSharp.Core's namespaces under `Microsoft.FSharp`, which `open FSharp.X`
+/// reads ([`AssemblyEnv::fsharp_core_reading`]), built once with the env.
+#[derive(Debug, Default, Clone)]
+struct FSharpCoreNamespaces {
+    /// Each namespace FSharp.Core declares a public type in, under
+    /// `Microsoft.FSharp`, with the names of those types: compiled, F#, and
+    /// without a generic arity or a module's `Module` suffix.
+    namespaces: HashMap<Vec<String>, HashSet<String>>,
+    /// Whether another reference declares something called `FSharp`
+    /// anywhere but at the root, or couldn't be read. A path through it may
+    /// reach what F# doesn't, so every reading is contested.
+    contested: bool,
+    /// What other references declare, not public, at or under the root
+    /// `FSharp` ([`fsharp_root_internals`]): a reading of a path at, under
+    /// or above one of them is contested.
+    root_internals: Vec<Vec<String>>,
+}
+
+impl FSharpCoreNamespaces {
+    /// What `full` (`Microsoft.FSharp.X…`) reads: an entry when it is one of
+    /// the namespaces, an ancestor of one, or names a type FSharp.Core
+    /// declares directly in one.
+    fn reading(&self, written: &[String], full: Vec<String>) -> FSharpCoreReading {
+        let entry = self.namespaces.iter().any(|(ns, names)| {
+            ns.starts_with(&full)
+                || (full.len() > ns.len()
+                    && full.starts_with(ns)
+                    && names.contains(full[ns.len()].as_str()))
+        });
+        let written: Vec<String> = written.iter().map(|s| bare_name(s).to_string()).collect();
+        let internal = self
+            .root_internals
+            .iter()
+            .any(|p| p.starts_with(&written) || written.starts_with(p));
+        match (entry, self.contested || internal) {
+            (false, _) => FSharpCoreReading::None,
+            (true, true) => FSharpCoreReading::Contested,
+            (true, false) => FSharpCoreReading::Only(full),
+        }
+    }
+}
+
+/// Whether a referenced assembly declares something called `FSharp`
+/// anywhere but at the root: a namespace part, a type or a module, at any
+/// accessibility, read from its existence index and its projected entities.
+fn declares_fsharp_off_root(
+    index: Option<&borzoi_assembly::ExistenceIndex>,
+    roots: &[Entity],
+) -> bool {
+    // A module may be compiled as `FSharpModule`.
+    fn named(name: &str) -> bool {
+        bare_name(name) == "FSharp"
+    }
+    // A root module called `FSharp` is at the root: with no namespace, the
+    // first enclosing module is the root's.
+    fn off_root(namespace: &[String], enclosing: &[String], name: &str) -> bool {
+        let enclosing_off_root = enclosing.iter().skip(usize::from(namespace.is_empty()));
+        namespace.iter().skip(1).any(|s| s == "FSharp")
+            || enclosing_off_root.clone().any(|s| named(s))
+            || ((!namespace.is_empty() || !enclosing.is_empty()) && named(name))
+    }
+    fn entity_off_root(e: &Entity, nested: bool) -> bool {
+        ((nested || !e.namespace.is_empty())
+            && (named(&e.name) || e.source_name.as_deref().is_some_and(named)))
+            || (!nested && e.namespace.iter().skip(1).any(|s| s == "FSharp"))
+            || e.nested_types.iter().any(|n| entity_off_root(n, true))
+    }
+    let from_index = index.is_some_and(|index| {
+        index
+            .il
+            .iter()
+            .any(|r| off_root(&r.namespace, &r.enclosing, &r.name))
+            || match &index.pickle {
+                borzoi_assembly::PickleLayer::Read { rows, .. } => rows
+                    .iter()
+                    .any(|r| off_root(&r.namespace, &r.enclosing, &r.logical_name)),
+                // An F# signature we couldn't read may declare anything.
+                borzoi_assembly::PickleLayer::Unreadable(_) => true,
+                borzoi_assembly::PickleLayer::NotFSharp => false,
+            }
+    });
+    from_index || roots.iter().any(|r| entity_off_root(r, false))
+}
+
+/// `name` without a generic arity or a module's `Module` suffix, as F# looks
+/// it up.
+fn bare_name(name: &str) -> &str {
+    let bare = name.split('`').next().unwrap_or(name);
+    match bare.strip_suffix("Module") {
+        Some(stem) if !stem.is_empty() => stem,
+        _ => bare,
+    }
+}
+
+/// The full paths of what a referenced assembly declares, not public, at or
+/// under the root `FSharp`, each name as [`bare_name`] gives it: a friend
+/// assembly sees them, and an `open FSharp.X` may reach them.
+fn fsharp_root_internals(
+    index: Option<&borzoi_assembly::ExistenceIndex>,
+    roots: &[Entity],
+) -> Vec<Vec<String>> {
+    fn full(namespace: &[String], enclosing: &[String], name: &str) -> Vec<String> {
+        namespace
+            .iter()
+            .chain(enclosing)
+            .map(String::as_str)
+            .chain(std::iter::once(name))
+            .map(|s| bare_name(s).to_string())
+            .collect()
+    }
+    let under_root = |p: &Vec<String>| p.first().is_some_and(|s| s == "FSharp");
+    let mut out: Vec<Vec<String>> = Vec::new();
+    if let Some(index) = index {
+        for r in &index.il {
+            if !matches!(
+                r.visibility,
+                borzoi_assembly::IlVisibility::Public | borzoi_assembly::IlVisibility::NestedPublic
+            ) {
+                out.push(full(&r.namespace, &r.enclosing, &r.name));
+            }
+        }
+        if let borzoi_assembly::PickleLayer::Read { rows, .. } = &index.pickle {
+            for r in rows.iter().filter(|r| !r.public) {
+                out.push(full(&r.namespace, &r.enclosing, &r.logical_name));
+            }
+        }
+    }
+    fn entities(e: &Entity, enclosing: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+        if e.access != Access::Public {
+            out.push(
+                e.namespace
+                    .iter()
+                    .chain(enclosing.iter())
+                    .chain(std::iter::once(&e.name))
+                    .map(|s| bare_name(s).to_string())
+                    .collect(),
+            );
+        }
+        enclosing.push(e.name.clone());
+        for n in &e.nested_types {
+            entities(n, enclosing, out);
+        }
+        enclosing.pop();
+    }
+    for r in roots {
+        entities(r, &mut Vec::new(), &mut out);
+    }
+    out.retain(under_root);
+    out
+}
+
+/// What `open FSharp.X` reads through FSharp.Core's own `Microsoft`
+/// ([`AssemblyEnv::fsharp_core_reading`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FSharpCoreReading {
+    /// Nothing: the path doesn't start with `FSharp`, FSharp.Core has
+    /// nothing at `Microsoft.FSharp.X`, or the env opens `Microsoft` as a
+    /// whole.
+    None,
+    /// `Microsoft.FSharp.X`, which only FSharp.Core declares anything at.
+    Only(Vec<String>),
+    /// FSharp.Core declares something at `Microsoft.FSharp.X`, but another
+    /// reference may declare something a reading of the path would reach and
+    /// F# doesn't.
+    Contested,
+}
+
 /// The **channel** a name is reached through. One of the two dimensions of the
 /// extension-visibility rule (the other is [`ExtensionKind`]); together they decide
 /// [`Presence`], and [`presence`] is the *only* place that decision is written down.
@@ -1056,6 +1236,20 @@ pub struct AssemblyEnv {
     /// auto-open, and a wholesale defer here defers every overloaded call in the
     /// codebase.
     contested_auto_opens: Vec<(AssemblyId, Vec<String>)>,
+    /// FSharp.Core's own `Microsoft` open when it is one of the contested
+    /// opens above, as it is in every real project
+    /// ([`Self::fsharp_core_reading`]).
+    contested_fsharp_core_root: ContestedFSharpCoreRoot,
+    /// Per [`AssemblyId`], whether the assembly declares something called
+    /// `FSharp` anywhere but at the root, or couldn't be read.
+    fsharp_off_root: Vec<bool>,
+    /// Per [`AssemblyId`], [`fsharp_root_internals`].
+    fsharp_root_internals: Vec<Vec<Vec<String>>>,
+    /// The table [`Self::fsharp_core_reading`] reads.
+    fsharp_core_namespaces: FSharpCoreNamespaces,
+    /// How many times [`Self::fsharp_core_reading`] was asked, which a test
+    /// holds to one per `open`.
+    fsharp_core_lookups: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Whether the referenced-assembly **extension surface is not fully known** —
     /// a *global* projection failure that could hide an extension in any namespace:
     /// an assembly-level `[<AutoOpen>]` list that could not be read (its implicit
@@ -1646,6 +1840,17 @@ impl AssemblyEnv {
             // *unnameable* such assembly (rootless, no supplied identity) makes the
             // identity set incomplete — it could be any name — so uniqueness must
             // decline (see [`Self::assembly_identities_incomplete`]).
+            env.fsharp_off_root.push(match &existence {
+                ExistenceInput::Read(index) => declares_fsharp_off_root(Some(index), &roots),
+                ExistenceInput::Unread => true,
+                ExistenceInput::Synthetic => declares_fsharp_off_root(None, &roots),
+            });
+            env.fsharp_root_internals.push(match &existence {
+                ExistenceInput::Read(index) => fsharp_root_internals(Some(index), &roots),
+                ExistenceInput::Unread | ExistenceInput::Synthetic => {
+                    fsharp_root_internals(None, &roots)
+                }
+            });
             env.existence.add(&existence, &roots);
             let identity = manifest_identity.or_else(|| roots.first().map(|r| r.assembly.clone()));
             if identity.is_none() {
@@ -1677,6 +1882,7 @@ impl AssemblyEnv {
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
         env.record_assembly_auto_opens(auto_opens);
+        env.build_fsharp_core_namespaces();
         env
     }
 
@@ -1925,8 +2131,19 @@ impl AssemblyEnv {
         for view in views {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
             match view.existence_index() {
-                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
+                Ok(index) => {
+                    env.fsharp_off_root
+                        .push(declares_fsharp_off_root(Some(&index), &roots));
+                    env.fsharp_root_internals
+                        .push(fsharp_root_internals(Some(&index), &roots));
+                    env.existence.add(&ExistenceInput::Read(index), &[]);
+                }
+                Err(_) => {
+                    env.fsharp_off_root.push(true);
+                    env.fsharp_root_internals
+                        .push(fsharp_root_internals(None, &roots));
+                    env.existence.mark_unknowable();
+                }
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
@@ -1984,6 +2201,7 @@ impl AssemblyEnv {
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
         env.record_assembly_auto_opens(auto_opens);
+        env.build_fsharp_core_namespaces();
         for namespace in dropped_namespaces {
             env.mark_namespace_dropped_type(namespace);
         }
@@ -2048,7 +2266,9 @@ impl AssemblyEnv {
             } else {
                 None
             };
-            for path in fslib_prepend.into_iter().chain(raw) {
+            let fslib_prepended = fslib_prepend.is_some();
+            for (i, path) in fslib_prepend.into_iter().chain(raw).enumerate() {
+                let is_fslib_root = fslib_prepended && i == 0;
                 // FCS `splitNamespace`: the attribute argument is a plain
                 // dotted path (no quoted-identifier escaping at this level).
                 let segments: Vec<String> = path.split('.').map(str::to_string).collect();
@@ -2093,6 +2313,15 @@ impl AssemblyEnv {
                         // enters.
                         self.contested_auto_opens
                             .push((contributor, segments.clone()));
+                        if is_fslib_root {
+                            self.contested_fsharp_core_root = match self.contested_fsharp_core_root
+                            {
+                                ContestedFSharpCoreRoot::None => {
+                                    ContestedFSharpCoreRoot::One(contributor)
+                                }
+                                _ => ContestedFSharpCoreRoot::Several,
+                            };
+                        }
                     } else {
                         // The contributor declares **no visible content** at the target,
                         // yet the attribute names it. Either it is a stale/nonexistent
@@ -2598,6 +2827,96 @@ impl AssemblyEnv {
             self.nodes[child.index()].owning_namespace = namespace.to_vec();
             self.propagate_owning_namespace(child, namespace);
         }
+    }
+
+    /// What `open <written>` reads through FSharp.Core's own `Microsoft`.
+    ///
+    /// F# opens FSharp.Core's part of `Microsoft` in every file, and its
+    /// children enter at the root (`AddCcuToTcEnv`, `("Microsoft", true)`),
+    /// so `open FSharp.Collections` and `open global.FSharp.Collections`
+    /// open `Microsoft.FSharp.Collections`. Only FSharp.Core's part counts:
+    /// `open Win32` is an error, and another library's
+    /// `Microsoft.FSharp.Collections` isn't reached this way. FSharp.Core is
+    /// imported before every other reference, so a root `FSharp.X` that the
+    /// open also reads outranks this reading (fsc, with the references in
+    /// either order).
+    ///
+    /// We answer only when FSharp.Core's `Microsoft` is a contested open
+    /// ([`Self::contested_auto_opens`]), as it is in every real project: an
+    /// uncontested one is an implicit open of its own. Our readings are of
+    /// paths, not of one reference's part of them, so the reading is
+    /// [`FSharpCoreReading::Only`] when no other reference declares a public
+    /// type below the path, or one the path may run through.
+    pub(crate) fn fsharp_core_reading(&self, written: &[String]) -> FSharpCoreReading {
+        self.fsharp_core_lookups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if written.first().map(String::as_str) != Some("FSharp") {
+            return FSharpCoreReading::None;
+        }
+        match self.contested_fsharp_core_root {
+            ContestedFSharpCoreRoot::None => return FSharpCoreReading::None,
+            ContestedFSharpCoreRoot::Several => return FSharpCoreReading::Contested,
+            ContestedFSharpCoreRoot::One(_) => {}
+        }
+        let mut full = Vec::with_capacity(written.len() + 1);
+        full.push("Microsoft".to_string());
+        full.extend(written.iter().cloned());
+        self.fsharp_core_namespaces.reading(written, full)
+    }
+
+    /// How many times an `open FSharp.X` has been looked up in FSharp.Core's
+    /// table of namespaces.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fsharp_core_lookups(&self) -> usize {
+        self.fsharp_core_lookups
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Build [`Self::fsharp_core_namespaces`], once every reference is in.
+    fn build_fsharp_core_namespaces(&mut self) {
+        let ContestedFSharpCoreRoot::One(core) = self.contested_fsharp_core_root else {
+            return;
+        };
+        let mut namespaces: HashMap<Vec<String>, HashSet<String>> = HashMap::default();
+        for &h in &self.top_level_types {
+            if !self.is_public(h) || self.assembly_provenance(h) != Some(core) {
+                continue;
+            }
+            let e = self.entity(h);
+            if !e
+                .namespace
+                .starts_with(&["Microsoft".to_string(), "FSharp".to_string()])
+            {
+                continue;
+            }
+            let names = namespaces.entry(e.namespace.clone()).or_default();
+            for name in std::iter::once(e.name.as_str()).chain(e.source_name.as_deref()) {
+                let bare = name.split('`').next().unwrap_or(name);
+                names.insert(bare.to_string());
+                if let Some(stem) = bare.strip_suffix("Module")
+                    && !stem.is_empty()
+                {
+                    names.insert(stem.to_string());
+                }
+            }
+        }
+        let contested = self
+            .fsharp_off_root
+            .iter()
+            .enumerate()
+            .any(|(i, &off)| off && usize::try_from(core.0).is_ok_and(|c| c != i));
+        let root_internals = self
+            .fsharp_root_internals
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| usize::try_from(core.0).is_ok_and(|c| c != i))
+            .flat_map(|(_, paths)| paths.iter().cloned())
+            .collect();
+        self.fsharp_core_namespaces = FSharpCoreNamespaces {
+            namespaces,
+            contested,
+            root_internals,
+        };
     }
 
     /// The per-DLL provenance of the entity `handle` — which loaded assembly it
@@ -9241,6 +9560,202 @@ pub(crate) mod from_views_tests {
             None,
             "a target that is not cross-assembly public must decline",
         );
+    }
+
+    /// `open FSharp.X` reads FSharp.Core's `Microsoft.FSharp.X` when
+    /// FSharp.Core's `Microsoft` open is contested, as .NET's
+    /// `Microsoft.Win32` makes it in every real project, and FSharp.Core
+    /// declares something there; and gives way to a decline wherever
+    /// another reference declares something called `FSharp` off the root
+    /// (#2212).
+    #[test]
+    fn open_fsharp_reads_fsharp_cores_part_alone() {
+        let path = |p: &str| -> Vec<String> { p.split('.').map(str::to_string).collect() };
+        // Hand-built assemblies whose declarations are complete, so only what
+        // a test adds contests anything.
+        let env = |assemblies: Vec<(&str, Vec<Entity>)>| {
+            AssemblyEnv::from_synthetic_assemblies(
+                assemblies
+                    .into_iter()
+                    .map(|(name, roots)| {
+                        (
+                            super::PathBuf::from(format!("{name}.dll")),
+                            roots,
+                            super::AbbreviationVisibility::Modelled,
+                            Vec::new(),
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let core = || {
+            (
+                "FSharp.Core",
+                vec![
+                    module_entity(
+                        "FSharp.Core",
+                        &["Microsoft", "FSharp", "Collections"],
+                        "ListModule",
+                    ),
+                    module_entity(
+                        "FSharp.Core",
+                        &["Microsoft", "FSharp", "Linq"],
+                        "QueryRunExtensions",
+                    ),
+                    module_entity("FSharp.Core", &["Microsoft", "FSharp", "Core"], "Operators"),
+                    module_entity(
+                        "FSharp.Core",
+                        &["Microsoft", "FSharp", "Reflection"],
+                        "FSharpType",
+                    ),
+                ],
+            )
+        };
+        let win32 = || module_entity("Other", &["Microsoft", "Win32"], "Registry");
+        let plain = env(vec![core(), ("Other", vec![win32()])]);
+        assert_eq!(
+            plain.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::Only(path("Microsoft.FSharp.Collections"))
+        );
+        assert_eq!(
+            plain.fsharp_core_reading(&path("FSharp.Core.Operators")),
+            super::FSharpCoreReading::Only(path("Microsoft.FSharp.Core.Operators")),
+            "a module FSharp.Core declares in one of its namespaces"
+        );
+        assert_eq!(
+            plain.fsharp_core_reading(&path("FSharp.Data")),
+            super::FSharpCoreReading::None,
+            "FSharp.Core has nothing there"
+        );
+        assert_eq!(
+            plain.fsharp_core_reading(&path("FSharp.Core.Nothing")),
+            super::FSharpCoreReading::None,
+            "nor there"
+        );
+        assert_eq!(
+            plain.fsharp_core_reading(&path("Win32")),
+            super::FSharpCoreReading::None,
+            "only paths that start with `FSharp`"
+        );
+        for (contesting, why) in [
+            (
+                module_entity("Other", &["Microsoft", "FSharp", "Linq", "Deeper"], "Extra"),
+                "a namespace under `Microsoft.FSharp`",
+            ),
+            (
+                module_entity(
+                    "Other",
+                    &["Foo", "Top", "FSharp", "Reflection"],
+                    "FSharpType",
+                ),
+                "a namespace part `FSharp` that an assembly-level `AutoOpen` may reach",
+            ),
+            (
+                module_entity("Other", &["Foo"], "FSharp"),
+                "a module called `FSharp` in a namespace",
+            ),
+        ] {
+            let contested = env(vec![core(), ("Other", vec![win32(), contesting])]);
+            assert_eq!(
+                contested.fsharp_core_reading(&path("FSharp.Collections")),
+                super::FSharpCoreReading::Contested,
+                "{why}"
+            );
+            assert_eq!(
+                contested.fsharp_core_reading(&path("FSharp.Data")),
+                super::FSharpCoreReading::None,
+                "where FSharp.Core has nothing, the `open` is as it was: {why}"
+            );
+        }
+        let mut root_module = module_entity("Other", &[], "FSharp");
+        root_module.nested_types = vec![module_entity("Other", &[], "Tools")];
+        let rooted = env(vec![
+            core(),
+            (
+                "Other",
+                vec![
+                    win32(),
+                    module_entity("Other", &["FSharp", "Tools"], "Widget"),
+                    root_module,
+                ],
+            ),
+        ]);
+        assert_eq!(
+            rooted.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::Only(path("Microsoft.FSharp.Collections")),
+            "a root `FSharp`, a namespace or a module, contests nothing"
+        );
+        let mut internal = module_entity("Other", &["FSharp", "Reflection"], "FSharpType");
+        internal.access = Access::Internal;
+        let friend = env(vec![core(), ("Other", vec![win32(), internal])]);
+        assert_eq!(
+            friend.fsharp_core_reading(&path("FSharp.Reflection")),
+            super::FSharpCoreReading::Contested,
+            "an internal type at the root path, which a friend assembly sees"
+        );
+        assert_eq!(
+            friend.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::Only(path("Microsoft.FSharp.Collections")),
+            "only the paths at, under or above it"
+        );
+        // The test views' index says their F# signature couldn't be read.
+        let unreadable = AssemblyEnv::from_views(&[
+            ConfigView::new("FSharp.Core", core().1, &[]),
+            ConfigView::new("Other", vec![win32()], &[]),
+        ])
+        .expect("build env");
+        assert_eq!(
+            unreadable.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::Contested,
+            "an F# signature we couldn't read may declare anything"
+        );
+        let alone = AssemblyEnv::from_views(&[ConfigView::new(
+            "FSharp.Core",
+            vec![module_entity(
+                "FSharp.Core",
+                &["Microsoft", "FSharp", "Collections"],
+                "ListModule",
+            )],
+            &[],
+        )])
+        .expect("build env");
+        assert_eq!(
+            alone.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::None,
+            "an uncontested `Microsoft` is an implicit open of its own"
+        );
+    }
+
+    /// The index's rows: a type in a root `module FSharp` is at the root, one
+    /// in a module `FSharp` inside a namespace is not.
+    #[test]
+    fn a_root_module_called_fsharp_is_at_the_root() {
+        let row = |namespace: &[&str], enclosing: &[&str], name: &str| borzoi_assembly::IlTypeRow {
+            namespace: namespace.iter().map(|s| (*s).to_string()).collect(),
+            enclosing: enclosing.iter().map(|s| (*s).to_string()).collect(),
+            name: name.to_string(),
+            visibility: borzoi_assembly::IlVisibility::NestedPublic,
+            auto_open: false,
+            extension: false,
+            unreadable_attribute: false,
+        };
+        let index = |rows| borzoi_assembly::ExistenceIndex {
+            il: rows,
+            pickle: borzoi_assembly::PickleLayer::NotFSharp,
+            extensions: Vec::new(),
+        };
+        assert!(!super::declares_fsharp_off_root(
+            Some(&index(vec![row(&[], &["FSharp"], "Tools")])),
+            &[]
+        ));
+        assert!(super::declares_fsharp_off_root(
+            Some(&index(vec![row(&["Foo"], &["FSharp"], "Tools")])),
+            &[]
+        ));
+        assert!(super::declares_fsharp_off_root(
+            Some(&index(vec![row(&[], &["Outer", "FSharp"], "Tools")])),
+            &[]
+        ));
     }
 
     #[test]
