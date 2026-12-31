@@ -147,8 +147,16 @@ type with or without TRACE. So no answer over sets depends on it.
 
 ## Checks
 
-- Formatting passed. Clippy and strict rustdoc are running with the tests (`cargo check --all-targets` is clean).
-- Since the last change (the message), I reran these and they pass: `symbol_sets_answers`, `symbol_sets_counts`, `the_message_says_what_the_symbol_sets_came_to`, and the `file_folds` unit tests. `symbol_sets_fcs` passed on the commit before the message, which changed nothing it reads.
-- Still running when I pushed this: the whole of `cargo test -p borzoi`, `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and `tools/ci/corpus-sweeps.sh lsp`. An earlier run of the whole of `cargo test -p borzoi` found unit tests in `file_folds.rs` that still called `LocatedFile::locate` the old way. Clippy caught it too. That's fixed in this commit. If the run finds anything else, I'll push the fix and say so here.
+- Passed on 2db02a94:
+  - `cargo fmt --check`;
+  - `cargo clippy --workspace --all-targets --all-features -D warnings`;
+  - strict rustdoc for `borzoi`;
+  - `cargo test -p borzoi` (1271 unit, 827 integration);
+  - `cargo test -p borzoi-corpus-diff` (with `symbol_sets_fcs`);
+  - `cargo test -p borzoi-oracle-harness` (its `hostile::` table check among them);
+  - `tools/ci/corpus-sweeps.sh lsp`, where no manifest moved.
+- An earlier run of the whole of `cargo test -p borzoi` found unit tests in
+  `file_folds.rs` that still called `LocatedFile::locate` the old way. Clippy
+  caught it too. It's fixed in 2db02a94.
 - The two new generators have rows in `boundaries.tsv`.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
