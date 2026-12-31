@@ -13,8 +13,8 @@ use super::ids::{AssemblyRefId, MethodId, TypeDefId, TypeRefId};
 use super::members;
 use super::metadata::MetadataFile;
 use super::model::{
-    Accessibility, HeldBlobs, MemberRef, RawAttribute, RefScope, TypeDef, TypeName, TypeRef,
-    UnsupportedScope,
+    Accessibility, HeldBlobs, MemberHandle, MemberRef, RawAttribute, RefScope, TypeDef, TypeName,
+    TypeRef, UnsupportedScope,
 };
 use super::signature::{ImageTables, ModifiedType, SigError, TypeSig, decode_type, resolve_token};
 use super::tables::{Coded, Tables, table};
@@ -35,6 +35,8 @@ pub(crate) struct Types {
     /// `AutoOpen("ns")`) that consumers scan. Empty for a module with no
     /// `Assembly` row.
     pub(crate) assembly_attributes: Vec<RawAttribute>,
+    /// The constructors of the custom attributes on the `Module` row.
+    pub(crate) module_attribute_ctors: Vec<MemberHandle>,
 }
 
 /// TypeAttributes visibility mask (§II.23.1.15).
@@ -141,6 +143,11 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     // are the assembly-scoped markers. Empty for a module with no `Assembly` row
     // (no `CustomAttribute` parents that RID, so the index has nothing to give).
     let assembly_attributes = attrs.take(table::ASSEMBLY, 1);
+    let module_attribute_ctors = attrs
+        .take(table::MODULE, 1)
+        .into_iter()
+        .map(|attribute| attribute.ctor)
+        .collect();
     // The image is built: fill the buffer its attributes' blobs share, from
     // the attributes it holds and no others. `finish` consumes the index, so
     // nothing can take after it.
@@ -155,6 +162,7 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
         type_refs,
         member_refs,
         assembly_attributes,
+        module_attribute_ctors,
     })
 }
 

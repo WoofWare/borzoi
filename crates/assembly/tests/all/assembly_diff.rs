@@ -1435,6 +1435,7 @@ fn fixture_my_lib() -> Vec<Entity> {
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
         members: vec![
             Member::Field(Field {
+                source_name: None,
                 name: "count".into(),
                 access: Access::Private,
                 ty: int32(),
@@ -1449,6 +1450,7 @@ fn fixture_my_lib() -> Vec<Entity> {
                 custom_attrs: vec![],
             }),
             Member::Field(Field {
+                source_name: None,
                 name: "Tag".into(),
                 access: Access::Public,
                 ty: string(),

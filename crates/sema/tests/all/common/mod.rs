@@ -32,6 +32,7 @@ pub mod referenced;
 pub mod scope_gen;
 pub mod static_overload_corpus;
 pub mod tier_corpus;
+pub mod type_writer;
 pub mod use_grade;
 
 use std::collections::{BTreeSet, HashMap};
@@ -241,6 +242,53 @@ pub fn invoke_fcs_dump_extension_members(anchor: &Path, dll: &Path) -> Vec<FcsEx
     serde_json::from_str::<Reply>(&line)
         .expect("fcs-dump extension-members JSON shape")
         .members
+}
+
+/// A value, function or member that a referenced library declares, as F# sees
+/// it (`fcs-dump`'s `library-members` kind).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct FcsLibraryMember {
+    /// The compiled names of the namespaces, modules and types around it,
+    /// without the suffix that counts type parameters.
+    pub path: Vec<String>,
+    /// `value` (a module's value or function), `literal`, `method`,
+    /// `property`, `accessor` or `event`.
+    pub kind: String,
+    /// The name that F# code uses.
+    pub name: String,
+    pub compiled_name: String,
+    pub is_instance: bool,
+    pub is_extension: bool,
+    pub is_public: bool,
+    /// Where it is declared, as `file:line:column`.
+    pub declared: String,
+    /// Its F# type, with every abbreviation expanded.
+    #[serde(rename = "Type")]
+    pub ty: String,
+    /// How many arguments the type of a module's value or function takes, one
+    /// after another. `None` for a member.
+    pub takes: Option<usize>,
+}
+
+/// Every value, function and member that `dll` declares, as F# reads them
+/// where `anchor` (any source file) references it beside `others`. An error is
+/// F#'s message for a library that it can't read.
+pub fn try_fcs_library_members(
+    anchor: &Path,
+    dll: &Path,
+    others: &[&Path],
+) -> Result<Vec<FcsLibraryMember>, String> {
+    let refs: Vec<&Path> = std::iter::once(dll).chain(others.iter().copied()).collect();
+    let line = try_invoke_fcs_dump_with_refs("library-members", anchor, &refs)?;
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        #[serde(rename = "Members")]
+        members: Vec<FcsLibraryMember>,
+    }
+    Ok(serde_json::from_str::<Reply>(&line)
+        .expect("fcs-dump library-members JSON shape")
+        .members)
 }
 
 /// [`invoke_fcs_dump_types_project`], with `refs` (extra `.dll`s) referenced
@@ -3159,6 +3207,26 @@ pub fn module_value_fixture_env() -> &'static borzoi_sema::AssemblyEnv {
         ];
         borzoi_sema::AssemblyEnv::from_views(&views).expect("build AssemblyEnv")
     })
+}
+
+/// Build the library of renamed properties and literals
+/// (`tests/fixtures/renamed_members_env`, `RenamedMembers.dll`) once per test
+/// binary and return the path of its `.dll`.
+pub fn ensure_renamed_members_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/renamed_members_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build the library of renamed members");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("RenamedMembers.dll")
+        })
+        .as_path()
 }
 
 /// Build the **constraint** fixture (`tests/fixtures/constrained_env`,
