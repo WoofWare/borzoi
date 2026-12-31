@@ -1,0 +1,310 @@
+diff --git a/crates/sema/src/resolve/assembly.rs b/crates/sema/src/resolve/assembly.rs
+index e9418e0e7..843775842 100644
+--- a/crates/sema/src/resolve/assembly.rs
++++ b/crates/sema/src/resolve/assembly.rs
+@@ -1154,7 +1154,7 @@ impl<'a> Resolver<'a> {
+     /// fallback reading is held it already outranks anything at or below the
+     /// current tier — shadow risk included — so the verdict is not consulted
+     /// again.
+-    pub(super) fn resolve_assembly_path_tiered<R>(
++    pub(super) fn resolve_assembly_path_tiered<R: PartialEq>(
+         &self,
+         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
+         as_written_vetoes_opens: bool,
+@@ -1178,7 +1178,7 @@ impl<'a> Resolver<'a> {
+     /// `prefixes` must keep the full priority sequence's order (it may skip
+     /// contributors, as the manifest veto's skips the implicit opens), or the
+     /// tier ordering the verdicts assume does not hold.
+-    pub(super) fn resolve_assembly_path_over<'p, R>(
++    pub(super) fn resolve_assembly_path_over<'p, R: PartialEq>(
+         &self,
+         prefixes: impl Iterator<Item = (ContributorKind, PrefixRef<'p>)>,
+         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
+@@ -1208,7 +1208,33 @@ impl<'a> Resolver<'a> {
+         // consulted once a fallback has been seen.
+         let mut fallback: Option<(R, ContributorKind)> = None;
+ 
++        // What a withheld open would answer: the walk's own answer stands
++        // only if it is the same.
++        let mut held: Option<Option<R>> = None;
++        let mut partial_held = false;
++        let withheld_site = DeclineSite {
++            cause: DeclineCause::UnmodelledOpenRoot,
++            tier: ContributorKind::ExplicitOpen,
++        };
+         for (tier, prefix) in prefixes {
++            if prefix.withheld {
++                match records(prefix.key()) {
++                    AssemblyPath::NoMatch => {}
++                    AssemblyPath::Resolved {
++                        payload,
++                        owns_path: true,
++                    } => {
++                        held.get_or_insert(Some(payload));
++                    }
++                    // As for any other open, a reading that names the whole
++                    // path wins over one that names only its start.
++                    AssemblyPath::Resolved { .. } => partial_held = true,
++                    _ => {
++                        held.get_or_insert(None);
++                    }
++                }
++                continue;
++            }
+             let veto = if fallback.is_none() {
+                 shadow_at(prefix)
+             } else {
+@@ -1233,6 +1259,9 @@ impl<'a> Resolver<'a> {
+             match reading {
+                 AssemblyPath::Resolved { payload, owns_path } => {
+                     if owns_path {
++                        if held.is_some_and(|h| h.as_ref() != Some(&payload)) {
++                            return TieredResolution::ShadowDeferred(withheld_site);
++                        }
+                         return TieredResolution::Resolved { payload, tier };
+                     }
+                     fallback.get_or_insert((payload, tier));
+@@ -1257,9 +1286,16 @@ impl<'a> Resolver<'a> {
+                 AssemblyPath::NoMatch => {}
+             }
+         }
+-        match fallback {
+-            Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
+-            None => TieredResolution::NoMatch,
++        if partial_held {
++            return TieredResolution::ShadowDeferred(withheld_site);
++        }
++        match (fallback, held) {
++            (Some((payload, _)), Some(h)) if h.as_ref() != Some(&payload) => {
++                TieredResolution::ShadowDeferred(withheld_site)
++            }
++            (None, Some(_)) => TieredResolution::ShadowDeferred(withheld_site),
++            (Some((payload, tier)), _) => TieredResolution::Resolved { payload, tier },
++            (None, None) => TieredResolution::NoMatch,
+         }
+     }
+ 
+@@ -1725,6 +1761,9 @@ impl<'a> Resolver<'a> {
+             {
+                 let mut full = prefix.path.to_vec();
+                 full.extend_from_slice(path);
++                if prefix.withheld && self.opened_assembly_type(&full).is_some() {
++                    return None;
++                }
+                 if self.open_type_target_shadowed(&full) {
+                     return None; // an open routes it into project territory
+                 }
+diff --git a/crates/sema/src/resolve/decls.rs b/crates/sema/src/resolve/decls.rs
+index f00059a04..965cdc950 100644
+--- a/crates/sema/src/resolve/decls.rs
++++ b/crates/sema/src/resolve/decls.rs
+@@ -1234,6 +1234,12 @@ impl<'a> Resolver<'a> {
+                     } else {
+                         self.open_interpretations(&path, rooted)
+                     };
++                    self.withhold_fsharp_core_open(
++                        &path,
++                        rooted,
++                        &interps,
++                        li.syntax().text_range().start().into(),
++                    );
+                     // **Veto through an incomplete prefix** (review round 9). An earlier
+                     // `open Parent` whose surface is not provably complete may have
+                     // brought in a nested module `Parent.Sub` that projection *dropped* —
+diff --git a/crates/sema/src/resolve/lookup.rs b/crates/sema/src/resolve/lookup.rs
+index a393904b3..ec9ef99f0 100644
+--- a/crates/sema/src/resolve/lookup.rs
++++ b/crates/sema/src/resolve/lookup.rs
+@@ -22,10 +22,11 @@ use super::model::{
+     DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
+     Resolution, SlotClass, TypeSlot,
+ };
+-use super::open_scope::{OpacityLevels, PrefixRef};
++use super::name_order::Entered;
++use super::open_scope::{InternedPrefix, OpacityLevels, PrefixRef};
+ use super::rooting::{Rooting, split_root};
+ use super::state::{
+-    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
++    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenGroup, OpenInterpretation, OpenedApShape,
+     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
+     TieredResolution,
+ };
+@@ -739,6 +740,85 @@ impl<'a> Resolver<'a> {
+         })
+     }
+ 
++    /// `open FSharp.X` also opens FSharp.Core's `Microsoft.FSharp.X`. Read
++    /// nothing from it, but decline what it would change.
++    pub(super) fn withhold_fsharp_core_open(
++        &mut self,
++        path: &[String],
++        rooted: bool,
++        interps: &[OpenInterpretation],
++        pos: u32,
++    ) {
++        if path.is_empty() {
++            return;
++        }
++        let mut bases: Vec<Vec<String>> = Vec::new();
++        if path[0] == "FSharp" {
++            bases.push(vec!["Microsoft".to_string()]);
++        }
++        if !rooted {
++            for g in &self.scope.imports {
++                for r in g.readings.iter().filter(|r| r.withheld) {
++                    bases.push(r.path.clone());
++                }
++            }
++        }
++        for mut full in bases {
++            full.extend_from_slice(path);
++            let named = interps.iter().any(|i| match i {
++                OpenInterpretation::Module(p)
++                | OpenInterpretation::AssemblyModule(p)
++                | OpenInterpretation::Reading(p) => *p == full,
++            });
++            let modules = self.opened_assembly_modules(&full);
++            let is_namespace = self.assemblies.has_namespace(&full);
++            if named || (modules.is_empty() && !is_namespace) {
++                continue;
++            }
++            let mut surfaces: Vec<OpenFoldSurface> = modules
++                .iter()
++                .map(|&h| self.assemblies.open_fold_surface(h))
++                .collect();
++            if is_namespace {
++                surfaces.extend(self.assemblies.open_namespace_fold_surfaces(&full).iter().cloned());
++            }
++            let mut declined = Vec::new();
++            for e in surfaces.iter().flat_map(|s| &s.entries) {
++                let Some(now) = self.lookup_entry(&e.name) else {
++                    continue;
++                };
++                let same = match e.target {
++                    OpenFoldTarget::Member { parent, idx } => {
++                        now.resolution == Resolution::Member { parent, idx }
++                    }
++                    OpenFoldTarget::Entity(h) => now.resolution == Resolution::Entity(h),
++                    OpenFoldTarget::UnionCase { union, case } => {
++                        now.resolution == Resolution::UnionCase { union, case }
++                    }
++                    OpenFoldTarget::Opaque(_) => false,
++                };
++                if !same {
++                    let mut entry = ScopeEntry::opened_declined(
++                        self.assemblies.names(),
++                        &e.name,
++                        DeclineCause::OpenFoldResidue,
++                        self.scope.open_generation,
++                        pos,
++                    );
++                    entry.pattern_only = e.space == OpenFoldSpace::Pattern;
++                    declined.push(entry);
++                }
++            }
++            self.lexical.module_frame().extend(declined);
++            let mut reading = InternedPrefix::new(self.assemblies.names(), full);
++            reading.withheld = true;
++            self.scope.imports.push(OpenGroup {
++                entered: Entered::Open { pos },
++                readings: vec![reading],
++            });
++        }
++    }
++
+     /// Apply one [`AssemblyFoldGroup`]: the Stage-1 signature screen, then the
+     /// fold itself at `open_pos`.
+     ///
+@@ -1424,6 +1504,7 @@ impl<'a> Resolver<'a> {
+         PrefixRef {
+             id: self.lexical.container_path.prefix_id(depth),
+             path: &self.lexical.container_path[..depth],
++            withheld: false,
+         }
+     }
+ 
+@@ -6428,6 +6509,7 @@ impl<'a> Resolver<'a> {
+                         .map(|k| PrefixRef {
+                             id: self.lexical.container_path.prefix_id(k),
+                             path: &self.lexical.container_path[..k],
++                            withheld: false,
+                         })
+                         .any(may_name_it)
+             };
+diff --git a/crates/sema/src/resolve/name_order.rs b/crates/sema/src/resolve/name_order.rs
+index 2ce0d4d5f..d50d2c156 100644
+--- a/crates/sema/src/resolve/name_order.rs
++++ b/crates/sema/src/resolve/name_order.rs
+@@ -160,6 +160,7 @@ impl Resolver<'_> {
+             PrefixRef {
+                 id: self.assemblies.names().root(),
+                 path: &[],
++ withheld: false,
+             },
+         )
+     }
+@@ -247,7 +248,7 @@ mod tests {
+                 });
+             }
+             let enclosing_prefix = InternedPrefix::new(&names, enclosing.clone());
+-            let root = PrefixRef { id: names.root(), path: &[] };
++            let root = PrefixRef { id: names.root(), path: &[], withheld: false };
+             let got: Vec<(ContributorKind, Vec<String>)> =
+                 in_order(&imports, enclosing_prefix.as_ref(), root)
+                     .map(|c| (c.kind(), c.prefix.path.to_vec()))
+@@ -284,6 +285,7 @@ mod tests {
+         let root = PrefixRef {
+             id: names.root(),
+             path: &[],
++ withheld: false,
+         };
+         let got: Vec<String> = in_order(&imports, enclosing.as_ref(), root)
+             .map(|c| c.prefix.path.join("."))
+diff --git a/crates/sema/src/resolve/open_scope.rs b/crates/sema/src/resolve/open_scope.rs
+index 701e093ec..1be3b9f18 100644
+--- a/crates/sema/src/resolve/open_scope.rs
++++ b/crates/sema/src/resolve/open_scope.rs
+@@ -257,6 +257,7 @@ impl OpenedPrefix {
+ pub(super) struct InternedPrefix {
+     pub(super) id: PathId,
+     pub(super) path: Vec<String>,
++    pub(super) withheld: bool,
+ }
+ 
+ impl InternedPrefix {
+@@ -265,6 +266,7 @@ impl InternedPrefix {
+         InternedPrefix {
+             id: names.intern_path(&path),
+             path,
++            withheld: false,
+         }
+     }
+ 
+@@ -272,6 +274,7 @@ impl InternedPrefix {
+         PrefixRef {
+             id: self.id,
+             path: &self.path,
++            withheld: self.withheld,
+         }
+     }
+ }
+@@ -282,6 +285,7 @@ impl InternedPrefix {
+ pub(super) struct PrefixRef<'a> {
+     pub(super) id: PathId,
+     pub(super) path: &'a [String],
++    pub(super) withheld: bool,
+ }
+ 
+ impl<'a> PrefixRef<'a> {
+diff --git a/crates/sema/src/resolve/state.rs b/crates/sema/src/resolve/state.rs
+index 231d5aa68..10f6ddf95 100644
+--- a/crates/sema/src/resolve/state.rs
++++ b/crates/sema/src/resolve/state.rs
+@@ -643,6 +643,7 @@ impl<T> AssemblyPath<T> {
+ /// entry back to its source token's range and applies it; the attribute
+ /// resolution (EX-3 §2(d)) reads `leaf` — the type the whole path names — to
+ /// key its verdict.
++#[derive(PartialEq)]
+ pub(super) struct TypePathReading {
+     /// `(segment index, resolution)` — records keyed by index into the source
+     /// segment names (a namespace-qualifier or unresolvable-tail segment is

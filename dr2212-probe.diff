@@ -1,0 +1,193 @@
+diff --git a/crates/sema/tests/all/dr_probe.rs b/crates/sema/tests/all/dr_probe.rs
+new file mode 100644
+index 000000000..52ccac046
+--- /dev/null
++++ b/crates/sema/tests/all/dr_probe.rs
+@@ -0,0 +1,100 @@
++use crate::common::*;
++use crate::global_root_grid::{grade, render_all};
++use crate::resolve_signatures::project;
++use borzoi_assembly::Ecma335Assembly;
++use borzoi_cst::syntax::TextRange;
++use borzoi_sema::{AssemblyEnv, Resolution, resolve_project_files};
++use std::path::{Path, PathBuf};
++
++fn build(n: &str) -> PathBuf {
++    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/dr_{n}"));
++    let mut b = lock_fixture_builds();
++    b.dotnet_build(&p, "dr probe fixture");
++    p.join(format!("bin/Release/net10.0/DrFix_{n}.dll"))
++}
++
++#[test]
++fn table() {
++    let (a, c) = (build("a"), build("c"));
++    let env = |libs: &[&Path]| {
++        let sr = ensure_system_runtime_dll();
++        let r = sr.parent().unwrap().to_path_buf();
++        let mut d = vec![
++            ensure_fsharp_core_dll(),
++            sr,
++            r.join("netstandard.dll"),
++            r.join("System.Collections.dll"),
++        ];
++        d.extend(libs.iter().map(|p| p.to_path_buf()));
++        let v: Vec<_> = d
++            .iter()
++            .map(|p| Ecma335Assembly::parse(&std::fs::read(p).unwrap()).unwrap())
++            .collect();
++        AssemblyEnv::from_views(&v).unwrap()
++    };
++    let refs: [(&str, Vec<&Path>); 3] =
++        [("none", vec![]), ("asyncseq", vec![&a]), ("friend", vec![&c])];
++    let envs: Vec<_> = refs.iter().map(|(_, r)| env(r)).collect();
++    // (label, library, before, opened, body)
++    let cases: &[(&str, usize, &str, &str, &str)] = &[
++        ("coll", 0, "", "Collections", "let a = List.map id [1]\nlet b = Map.empty<int, int>\nlet c (x : List<int>) = x\nlet d (x : Map<int, int>) = Seq.length x\nlet e (x : seq<int>) = Set.ofSeq x\n"),
++        ("coll-after-generic", 0, "open System.Collections.Generic\n", "Collections", "let a = List.map id [1]\nlet b = Map.empty<int, int>\nlet c (x : List<int>) = x\nlet d = Dictionary<int, int>()\nlet e (x : HashSet<int>) = Seq.length x\n"),
++        ("coll-before-generic", 0, "", "Collections\nopen System.Collections.Generic", "let a = List.map id [1]\nlet c (x : List<int>) = x\nlet d = Dictionary<int, int>()\n"),
++        ("coll-after-earlier", 1, "open Earlier\n", "Collections", "let a = List.map id [1]\n"),
++        ("control", 0, "", "Control", "let a (x : Async<int>) = Async.RunSynchronously x\nlet b (x : MailboxProcessor<int>) = x.CurrentQueueLength\nlet c = async { return 1 }\nlet d = List.map id [1]\nlet e = Event<int>()\n"),
++        ("control-asyncseq", 1, "", "Control", "let a (x : AsyncSeq<int>) = AsyncSeq.map id x\nlet b (x : Async<int>) = Async.RunSynchronously x\nlet c = List.map id [1]\n"),
++        ("refl", 0, "", "Reflection", "let a (t : System.Type) = FSharpType.IsUnion t\nlet b (t : System.Type) = FSharpType.GetUnionCases t\nlet c (x : UnionCaseInfo) = x.Name\nlet d = List.map id [1]\nlet e (t : System.Type) = FSharpValue.GetRecordFields (box 1)\n"),
++        ("refl-ext", 0, "", "Reflection", "let a (t : System.Type) = FSharpType.IsUnion(t, true)\nlet b (t : System.Type) = FSharpType.GetUnionCases(t, true)\nlet c (t : System.Type) = FSharpValue.GetUnionFields(box 1, t, true)\nlet d = FSharpValue.GetRecordFields(box 1, true)\n"),
++        ("refl-ext-named", 0, "", "Reflection", "let b (t : System.Type) = FSharpType.GetUnionCases(t, allowAccessToPrivateRepresentation = true)\n"),
++        ("refl-after-earlier", 1, "open Earlier\n", "Reflection", "let a = FSharpType.IsUnion 1\n"),
++        ("langprim", 0, "", "Core.LanguagePrimitives", "let a = GenericEquality 1 2\nlet b : int = GenericZero\nlet c = List.map id [1]\nlet d = HashCompare.GenericEqualityIntrinsic 1 2\n"),
++        ("langprim-friend", 2, "", "Core.LanguagePrimitives", "let a = GenericEquality 1 2\n"),
++        ("core", 0, "", "Core", "let a (x : Option<int>) = Option.isSome x\nlet b (x : int option) = Some 1\nlet c = List.map id [1]\nlet d = LanguagePrimitives.GenericZero<int>\nlet e = printfn \"x\"\nlet f (x : Result<int, int>) = Ok 1\n"),
++        ("core-after-system", 0, "open System\n", "Core", "let a = String.length \"\"\nlet b = String.concat \"\" []\nlet c = String.Join(\",\", [||])\nlet d (x : Lazy<int>) = x\nlet e (x : String) = x\n"),
++        ("langprim-after-earlier", 1, "open Earlier.Values\n", "Core.LanguagePrimitives", "let a = GenericEquality 1 2\nlet b = Other 1\n"),
++        ("quotpat-after-earlier", 1, "open Earlier.Values\n", "Quotations.Patterns", "let a x = match x with Lambda y -> y | Mine z -> z\nlet b = Lambda 1\n"),
++        ("quot-short-after-earlier", 1, "open Earlier.Values\n", "Quotations\nopen Patterns", "let a x = match x with Lambda y -> 1 | _ -> 2\n"),
++        ("printf-after-earlier", 1, "open Earlier.Values\n", "Core.Printf", "let a (x : StringFormat<int>) = x\nlet b = sprintf \"x\"\nlet c (x : System.Type) = x.Name\nlet d = List.map id [1]\n"),
++        ("project-type", 1, "", "Control", "type Async = { A : int }\nlet a (x : Async) = x.A\n"),
++        ("quot", 0, "", "Quotations", "let a (x : Expr<int>) = x\nlet b (x : Var) = x.Name\n"),
++        ("native", 0, "", "NativeInterop", "let a (x : nativeptr<int>) = NativePtr.read x\n"),
++    ];
++    for (label, lib, before, opened, body) in cases {
++        for prefix in ["", "FSharp", "Microsoft.FSharp"] {
++            let open = if prefix.is_empty() {
++                match opened.split_once('\n') {
++                    Some((_, rest)) => format!("{rest}\n"),
++                    None => String::new(),
++                }
++            } else {
++                format!("open {prefix}.{opened}\n")
++            };
++            let src = format!("module Probe\n\n{before}{open}\n{body}");
++            let from = src.len() - body.len();
++            let (_, w) = fixture_tree("dr_probe", &[("Probe.fs", &src)]);
++            let ps: Vec<&Path> = w.iter().map(|(p, _)| p.as_path()).collect();
++            let fcs = parse_fcs_uses_project(
++                &invoke_fcs_dump_project_with_refs(&ps, &refs[*lib].1),
++                &w,
++            );
++            let proj = resolve_project_files(&project(&[("Probe.fs", src.as_str())]), &envs[*lib]);
++            println!("\n### {label} [{}] errors={:?}", if prefix.is_empty() { "-" } else { prefix }, fcs[0].errors);
++            let mut ranges: Vec<(usize, usize)> = fcs[0].uses.iter()
++                .filter(|u| !u.is_from_definition && u.start >= from)
++                .map(|u| (u.start, u.end)).collect();
++            ranges.sort();
++            ranges.dedup();
++            let (bad, _) = grade(label, &envs[*lib], &proj, &w, &fcs, |_, _| false);
++            for (s, e) in ranges {
++                let ans: Vec<_> = proj.file(0).resolutions().iter()
++                    .filter(|(r, x)| usize::from(r.end()) == e && usize::from(r.start()) >= s && !matches!(x, Resolution::Deferred(_)))
++                    .collect();
++                let span = TextRange::new(u32::try_from(s).unwrap().into(), u32::try_from(e).unwrap().into());
++                let wrong = ans.iter().any(|(r, _)| bad.iter().any(|b| b.contains(&format!("{r:?}"))));
++                let st = if ans.is_empty() { "decline" } else if wrong { "WRONG" } else { "ok" };
++                println!("{st:8} {:40} fcs {}", &src[s..e].replace('\n', " "), render_all(&fcs[0], span));
++            }
++            for b in bad { println!("BAD {}", b.lines().take(3).collect::<Vec<_>>().join(" ")); }
++        }
++    }
++}
+diff --git a/crates/sema/tests/fixtures/dr_a/Dr_a.fsproj b/crates/sema/tests/fixtures/dr_a/Dr_a.fsproj
+new file mode 100644
+index 000000000..cc4ac45fd
+--- /dev/null
++++ b/crates/sema/tests/fixtures/dr_a/Dr_a.fsproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <AssemblyName>DrFix_a</AssemblyName>
++    <Deterministic>true</Deterministic>
++    <GenerateDocumentationFile>false</GenerateDocumentationFile>
++    <DebugType>none</DebugType>
++    <DebugSymbols>false</DebugSymbols>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <Compile Include="Fixture.fs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/crates/sema/tests/fixtures/dr_a/Fixture.fs b/crates/sema/tests/fixtures/dr_a/Fixture.fs
+new file mode 100644
+index 000000000..2febb0c09
+--- /dev/null
++++ b/crates/sema/tests/fixtures/dr_a/Fixture.fs
+@@ -0,0 +1,22 @@
++namespace FSharp.Control
++
++type AsyncSeq<'T> = { Items : 'T list }
++
++[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
++module AsyncSeq =
++    let map (f : 'a -> 'b) (s : AsyncSeq<'a>) : AsyncSeq<'b> = { Items = List.map f s.Items }
++    let empty<'T> : AsyncSeq<'T> = { Items = [] }
++
++namespace Earlier
++
++module FSharpType =
++    let IsUnion a = 42
++
++module List =
++    let map a = 42
++
++module Values =
++    type Node = Lambda of int | Mine of int
++    type StringFormat<'T> = { Fmt : 'T }
++    let GenericEquality a b = 42
++    let Other a = a
+diff --git a/crates/sema/tests/fixtures/dr_c/Dr_c.fsproj b/crates/sema/tests/fixtures/dr_c/Dr_c.fsproj
+new file mode 100644
+index 000000000..ddb4ab41a
+--- /dev/null
++++ b/crates/sema/tests/fixtures/dr_c/Dr_c.fsproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <AssemblyName>DrFix_c</AssemblyName>
++    <Deterministic>true</Deterministic>
++    <GenerateDocumentationFile>false</GenerateDocumentationFile>
++    <DebugType>none</DebugType>
++    <DebugSymbols>false</DebugSymbols>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <Compile Include="Fixture.fs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/crates/sema/tests/fixtures/dr_c/Fixture.fs b/crates/sema/tests/fixtures/dr_c/Fixture.fs
+new file mode 100644
+index 000000000..e46352f7f
+--- /dev/null
++++ b/crates/sema/tests/fixtures/dr_c/Fixture.fs
+@@ -0,0 +1,7 @@
++module FSharp.Core.LanguagePrimitives
++
++[<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Probe")>]
++do ()
++
++let internal GenericEquality a b = 42
++let Public = 1
