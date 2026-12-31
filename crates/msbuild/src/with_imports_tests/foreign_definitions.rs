@@ -327,6 +327,142 @@ fn a_user_import_named_like_a_workload_manifest_is_foreign() {
     assert!(result.workload_definitions.targets.is_empty());
 }
 
+/// The three things that decide if the web SDK's default for references is
+/// harmless, written from every place and in every spelling. The SDK here holds
+/// that default, and the real one's only write of the property that MSBuild
+/// puts behind it. Those two alone leave the references certain.
+#[test]
+fn whoever_else_touches_the_web_sdks_reference_default_leaves_doubt() {
+    const SUFFIX: &str = "_GlobalPropertiesToRemoveFromProjectReferences";
+    let lower = SUFFIX.to_ascii_lowercase();
+    let write = |name: &str| format!("<PropertyGroup><{name}>x</{name}></PropertyGroup>");
+    let in_target = |body: &str| format!("<Target Name=\"T\">{body}</Target>");
+    let output = |name: &str| {
+        in_target(&format!(
+            "<X><Output TaskParameter=\"Y\" PropertyName=\"{name}\" /></X>"
+        ))
+    };
+    let default =
+        |body: &str| format!("<ItemDefinitionGroup><ProjectReference {body}</ItemDefinitionGroup>");
+    let doubted = [
+        write(SUFFIX),
+        write(&lower),
+        format!("<PropertyGroup Condition=\"'a' == 'b'\"><{SUFFIX}>x</{SUFFIX}></PropertyGroup>"),
+        in_target(&write(&lower)),
+        output(SUFFIX),
+        output(&lower),
+        output(&SUFFIX.replacen('_', "%5F", 1)),
+        output(&format!(" {SUFFIX} ")),
+        write("webpublishprofilefile"),
+        default("GlobalPropertiesToRemove=\"A\" />"),
+        default("globalpropertiestoremove=\"A\" />"),
+        default("><globalPropertiesToRemove>A</globalPropertiesToRemove></ProjectReference>"),
+    ];
+    let certain = [
+        String::new(),
+        default("globalpropertiestoremove=\"webPublishProfileFile\" />"),
+        // A property that a target sets is no global.
+        in_target(&write("WebPublishProfileFile")),
+        write("GlobalPropertiesToRemove"),
+        // The evaluator's documentation says that this isn't covered.
+        output("$(Name)"),
+    ];
+    for place in ["the project", "an import", "a workload's manifest"] {
+        for (text, doubt) in doubted
+            .iter()
+            .map(|text| (text, true))
+            .chain(certain.iter().map(|text| (text, false)))
+        {
+            let tmp = TempDir::new().unwrap();
+            let at = |this: &str| if this == place { text.as_str() } else { "" };
+            let targets = format!(
+                "<Project>{}{}<Import Project=\"WorkloadManifest.targets\" Sdk=\"Manifests\" /></Project>",
+                default(
+                    "><GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove></ProjectReference>"
+                ),
+                in_target(&format!(
+                    "<PropertyGroup><{SUFFIX}>$({SUFFIX});OutputPath</{SUFFIX}></PropertyGroup>"
+                )),
+            );
+            let resolver = canonical_sdk(tmp.path(), "<Project/>", &targets, &[]);
+            // The SDK reaches a workload's manifests through a resolver of its
+            // own.
+            let manifests = tmp.path().join("dotnet/sdk-manifests/m");
+            let manifest = write_at(
+                &manifests,
+                "WorkloadManifest.targets",
+                &format!(
+                    "<Project>{}{}</Project>",
+                    write("FromTheManifest"),
+                    at("a workload's manifest")
+                ),
+            );
+            let resolver = move |name: &str| {
+                if name == "Manifests" {
+                    Ok(SdkResolution::from(SdkPaths {
+                        root: manifests.clone(),
+                        props: manifest.clone(),
+                        targets: manifest.clone(),
+                    }))
+                } else {
+                    resolver(name)
+                }
+            };
+            write_at(
+                tmp.path(),
+                "mine.props",
+                &format!("<Project>{}</Project>", at("an import")),
+            );
+            let project = write_at(
+                tmp.path(),
+                "Demo.fsproj",
+                &format!(
+                    "<Project Sdk=\"MySdk\"><Import Project=\"mine.props\" />{}<ItemGroup>\
+                     <ProjectReference Include=\"B.fsproj\" /></ItemGroup></Project>",
+                    at("the project")
+                ),
+            );
+            let result =
+                parse_file_with_sdk_env(&project, resolver, HashMap::new(), HashMap::new());
+            assert!(
+                names(&result.workload_definitions.properties).contains(&"fromthemanifest"),
+                "the manifest is taken for one"
+            );
+            assert_eq!(
+                result.project_references_uncertain, doubt,
+                "{text} in {place}"
+            );
+        }
+    }
+    // Not in any file: a global, or a variable of the environment.
+    for name in [SUFFIX, "WebPublishProfileFile"] {
+        for global in [true, false] {
+            let tmp = TempDir::new().unwrap();
+            let targets = format!(
+                "<Project>{}</Project>",
+                default("GlobalPropertiesToRemove=\"WebPublishProfileFile\" />")
+            );
+            let resolver = canonical_sdk(tmp.path(), "<Project/>", &targets, &[]);
+            let project = write_at(
+                tmp.path(),
+                "Demo.fsproj",
+                "<Project Sdk=\"MySdk\"><ItemGroup><ProjectReference Include=\"B.fsproj\" /></ItemGroup></Project>",
+            );
+            let set = HashMap::from([(name.to_owned(), "x".to_owned())]);
+            let (globals, environment) = if global {
+                (set, HashMap::new())
+            } else {
+                (HashMap::new(), set)
+            };
+            let result = parse_file_with_sdk_env(&project, resolver, globals, environment);
+            assert!(
+                result.project_references_uncertain,
+                "{name}, as a global: {global}"
+            );
+        }
+    }
+}
+
 /// A file of the SDK that a project imports itself is recorded; the SDK's
 /// own `Sdk.props`/`Sdk.targets`, reached through the `Sdk` attribute, and the
 /// files the SDK imports are not.

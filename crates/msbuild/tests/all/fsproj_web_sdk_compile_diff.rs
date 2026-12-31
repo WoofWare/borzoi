@@ -21,8 +21,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use borzoi_msbuild::document::{attribute, element_name, every_descendant, parse};
+use borzoi_msbuild::document::{
+    attribute, element_name, every_child, every_descendant, parse, text,
+};
 use borzoi_msbuild::observed::{Observer, host_fs};
+use borzoi_msbuild::test_support::unescape;
 use borzoi_msbuild::{
     ItemKind, ProjectFile, RollForward, SdkResolver, SdkVersion, VersionSpec, glob_resolver,
     resolve_sdk, workloads,
@@ -299,15 +302,11 @@ fn web_projects_compile_what_msbuild_compiles() {
     );
 }
 
-/// Outside their targets, the SDKs take Compile items away in these two ways
-/// alone. What a target does happens during the build, and the documentation
-/// of `ParsedProject::items_uncertain` says what we make of that.
+/// Show `look` every element of every `.props` and `.targets` file in each SDK.
 ///
 /// A file that we can't read or parse fails the test, and so does a change in
-/// how many files we look at: a file that's left out might hold a third way.
-#[test]
-fn the_sdks_remove_no_other_compile_items() {
-    let mut found = BTreeSet::new();
+/// how many files there are: one that's left out might hold what we look for.
+fn for_every_element_in_the_sdks(mut look: impl FnMut(roxmltree::Node<'_, '_>)) {
     let mut counts = Vec::new();
     for (version, root) in sdks() {
         let mut names = Vec::new();
@@ -334,18 +333,9 @@ fn the_sdks_remove_no_other_compile_items() {
                 let document = parse(text.trim_start_matches('\u{feff}'))
                     .unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
                 names.push(path.file_name().unwrap().to_string_lossy().into_owned());
-                for item in every_descendant(document.root_element()).filter(|n| n.is_element()) {
-                    let in_target = item
-                        .ancestors()
-                        .any(|a| a.is_element() && element_name(a) == "Target");
-                    let name = element_name(item).to_ascii_lowercase();
-                    if name.starts_with("compile")
-                        && !in_target
-                        && let Some(remove) = attribute(item, "Remove")
-                    {
-                        found.insert(format!("{} {remove}", element_name(item)));
-                    }
-                }
+                every_descendant(document.root_element())
+                    .filter(|n| n.is_element())
+                    .for_each(&mut look);
             }
         }
         for file in [
@@ -363,6 +353,29 @@ fn the_sdks_remove_no_other_compile_items() {
     }
     let counts: Vec<(&str, usize)> = counts.iter().map(|(v, n)| (v.as_str(), *n)).collect();
     assert_eq!(counts, FILES_IN_EACH_SDK);
+}
+
+fn in_target(element: roxmltree::Node<'_, '_>) -> bool {
+    element
+        .ancestors()
+        .any(|a| a.is_element() && element_name(a) == "Target")
+}
+
+/// Outside their targets, the SDKs take Compile items away in these two ways
+/// alone. What a target does happens during the build, and the documentation
+/// of `ParsedProject::items_uncertain` says what we make of that.
+#[test]
+fn the_sdks_remove_no_other_compile_items() {
+    let mut found = BTreeSet::new();
+    for_every_element_in_the_sdks(|item| {
+        let name = element_name(item).to_ascii_lowercase();
+        if name.starts_with("compile")
+            && !in_target(item)
+            && let Some(remove) = attribute(item, "Remove")
+        {
+            found.insert(format!("{} {remove}", element_name(item)));
+        }
+    });
     let found: Vec<&str> = found.iter().map(String::as_str).collect();
     assert_eq!(
         found,
@@ -380,3 +393,54 @@ const FILES_IN_EACH_SDK: &[(&str, usize)] = &[
     ("8.0.131", 232),
     ("8.0.425", 244),
 ];
+
+/// What the SDKs say about the global properties that a reference is built
+/// without: the default that the evaluator takes for harmless, and the
+/// property that MSBuild puts straight behind it. That one is written in a
+/// target, and starts with a separator.
+#[test]
+fn the_sdks_take_no_other_global_property_from_references() {
+    let mut found = BTreeSet::new();
+    for_every_element_in_the_sdks(|element| {
+        // MSBuild ignores case in all of these names, and decodes escapes in
+        // those of an output.
+        let output = |of: &str| unescape(&attribute(element, of).unwrap_or_default());
+        let mut names = [
+            element_name(element).to_owned(),
+            output("PropertyName"),
+            output("ItemName"),
+        ]
+        .into_iter()
+        .chain(element.attributes().map(|a| a.name().to_owned()));
+        let ours = |name: String| {
+            [
+                "GlobalPropertiesToRemove",
+                "_GlobalPropertiesToRemoveFromProjectReferences",
+            ]
+            .iter()
+            .any(|known| name.trim().eq_ignore_ascii_case(known))
+        };
+        if names.any(ours) {
+            found.insert(format!(
+                "{} {} = {}",
+                if in_target(element) {
+                    "a target:"
+                } else {
+                    "the evaluation:"
+                },
+                element_name(element),
+                every_child(element).filter_map(text).collect::<String>()
+            ));
+        }
+    });
+    let found: Vec<&str> = found.iter().map(String::as_str).collect();
+    assert_eq!(
+        found,
+        [
+            "a target: _GlobalPropertiesToRemoveFromProjectReferences = \
+             $(_GlobalPropertiesToRemoveFromProjectReferences);OutputPath",
+            "the evaluation: GlobalPropertiesToRemove = \
+             %(GlobalPropertiesToRemove);WebPublishProfileFile",
+        ]
+    );
+}

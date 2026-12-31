@@ -1231,6 +1231,14 @@ struct State<'r> {
     /// MSBuild (an unmodelled `Update`/`Remove` mutation). Accumulates into
     /// [`ParsedProject::project_references_uncertain`].
     project_references_uncertain: bool,
+    /// Whether an `<ItemDefinitionGroup>` gives `<ProjectReference>` items a
+    /// default that may change what they contribute. That matters only if
+    /// there are any ([`Self::reference_defaults_matter`]).
+    project_reference_default_seen: bool,
+    /// Whether the web SDK's default for references may be trusted in this
+    /// project, once the item pass has asked
+    /// (`item_pass::nothing_else_removes_global_properties`).
+    web_reference_default_is_alone: std::cell::OnceCell<bool>,
     /// Whether a `<ProjectReference>` `Include` that may run in the real build
     /// went uncaptured — skipped on an untrusted gate, or one we could not
     /// evaluate. Every captured item is still one MSBuild has (that is
@@ -1484,6 +1492,13 @@ impl Expansion {
     fn had_issue(&self) -> bool {
         self.had_undefined || self.had_unsupported
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read the records of what files outside the SDK
+    /// define ([`State::property_is_written_outside_the_sdk`]).
+    pub(crate) static RECORD_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'r> State<'r> {
@@ -1824,6 +1839,8 @@ impl<'r> State<'r> {
             compile_item_uncertainties: Vec::new(),
             package_context: false,
             project_references_uncertain: false,
+            project_reference_default_seen: false,
+            web_reference_default_is_alone: std::cell::OnceCell::new(),
             project_reference_includes_hidden: false,
             package_references_uncertain: false,
             package_reference_uncertainties: Vec::new(),
@@ -2341,6 +2358,8 @@ impl<'r> State<'r> {
             compile_item_uncertainties,
             package_context: _,
             project_references_uncertain,
+            project_reference_default_seen,
+            web_reference_default_is_alone: _,
             project_reference_includes_hidden,
             package_references_uncertain,
             package_reference_uncertainties,
@@ -2430,7 +2449,8 @@ impl<'r> State<'r> {
         let mut compile_item_uncertainties = compile_item_uncertainties;
         let mut define_constants_uncertain = define_constants_uncertain;
         let mut define_constants_uncertainties = define_constants_uncertainties;
-        let mut project_references_uncertain = project_references_uncertain;
+        let mut project_references_uncertain = project_references_uncertain
+            || project_reference_default_seen && !project_references.is_empty();
         let mut hidden_content = hidden_content;
         // `_DisableDiagnosticTracing` rewrites the list before the compile where
         // this is on, through an item include and a `Remove` of `TRACE` in any
@@ -2949,6 +2969,31 @@ impl<'r> State<'r> {
         let span = self.effective_span(span);
         self.package_reference_uncertainties
             .push(PackageReferenceUncertaintyCause { kind, span, origin });
+    }
+
+    /// Does a file outside the SDK's version directory name the property `name`
+    /// to write it, in a target or out of one, whatever the conditions on it?
+    /// That's a file of the user's or of a package, or a workload's manifest.
+    /// Those are in two records, and this asks both. It ignores case and
+    /// decodes escapes, as MSBuild does. It says nothing of a name that is only
+    /// worked out during the build.
+    ///
+    /// The records are complete once the property pass is over. This reads
+    /// them whole, so keep the answer rather than ask for each item.
+    fn property_is_written_outside_the_sdk(&self, name: &str) -> bool {
+        #[cfg(test)]
+        RECORD_SCANS.with(|scans| scans.set(scans.get() + 1));
+        [&self.foreign_definitions, &self.workload_definitions]
+            .iter()
+            .any(|files| {
+                crate::build_added_symbols::first_to_write(&files.properties, name).is_some()
+            })
+    }
+
+    /// Whether some `<ProjectReference>` item that we have takes a default
+    /// that we don't apply.
+    fn reference_defaults_matter(&self) -> bool {
+        self.project_reference_default_seen && !self.project_references.is_empty()
     }
 
     fn taint_item_list(&mut self, item_type: &str) {
