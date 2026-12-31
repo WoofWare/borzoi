@@ -29,6 +29,7 @@ pub mod document_symbol;
 pub mod hover;
 pub mod references;
 pub mod semantic_tokens;
+mod symbol_sets;
 pub mod workspace_diagnostic;
 pub mod workspace_symbol;
 

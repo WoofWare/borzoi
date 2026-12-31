@@ -698,6 +698,79 @@ fn the_message_says_what_else_may_define_a_symbol() {
     }
 }
 
+/// Whether the project is read under every symbol set is said in words a
+/// user can act on: that definition and hover still answer, and what still
+/// doesn't; or which names there are too many of, or in too many files.
+#[test]
+fn the_message_says_whether_the_symbol_sets_are_tried() {
+    let message = |sets| {
+        let refusal = FoldRefusal::UndecidedSymbols {
+            file: PathBuf::from("/w/A.fs"),
+            names: vec!["NET8_0".to_string()],
+            added: None,
+            sets: Some(Box::new(sets)),
+        };
+        let parsed = certain_project();
+        let ds = deferrals(
+            evaluated_as(&parsed, Served::default()),
+            FoldOutcome::Refused(&refusal),
+        );
+        deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+    };
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let tried = message(SymbolSetsVerdict::Tried {
+        names: names(&["NET8_0", "TRACE"]),
+        version_doubted: false,
+    });
+    for part in [
+        "go-to-definition and hover still answer where all 4 ways the build may define NET8_0, TRACE agree, and the whole project can be read under each",
+        "find-references, completion, document and workspace symbols",
+    ] {
+        assert!(tried.contains(part), "{part}: {tried}");
+    }
+    assert!(
+        !tried.contains("go-to-definition, find-references and hover won't see"),
+        "{tried}"
+    );
+    assert!(!tried.contains("language version"), "{tried}");
+    let doubted = message(SymbolSetsVerdict::Tried {
+        names: names(&["NET8_0"]),
+        version_doubted: true,
+    });
+    assert!(
+        doubted.contains("which a file that reads differently at another language version"),
+        "{doubted}"
+    );
+    for (sets, parts) in [
+        (
+            SymbolSetsVerdict::TooDear {
+                names: names(&["NET8_0", "TRACE"]),
+                files: 300,
+            },
+            vec![
+                "NET8_0, TRACE in 4 ways",
+                "the project's 300 files",
+                "at most 1024 files",
+            ],
+        ),
+        (
+            SymbolSetsVerdict::TooMany {
+                names: names(&["A", "B", "C", "D", "E", "F"]),
+            },
+            vec!["6 such names (A, B, C, D, E, F)", "more than the 5"],
+        ),
+    ] {
+        let message = message(sets);
+        for part in parts {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert!(
+            message.contains("go-to-definition, find-references and hover won't see"),
+            "{message}"
+        );
+    }
+}
+
 /// Uncertain `#if` symbols decline nothing until a file reads one, and then
 /// the message names the file, the symbol and why it is not known.
 #[test]

@@ -68,6 +68,7 @@ mod project_id_tests;
 mod stale_build_tests;
 mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
+pub(crate) use symbol_sets::{MOST_FILES_READ, MOST_UNDECIDED_NAMES, RequestEnv};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ReferencedAssemblyProjection {
@@ -1787,27 +1788,31 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
         self.resolved_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
             watch,
+            None,
         )
     }
 
     /// [`Self::resolved_prefix_and_env_watched`], with the project's files
     /// parsed under `symbols`.
+    ///
+    /// A fold over several symbol sets is handed the env the request's first
+    /// set was given, or the place to put it ([`RequestEnv`]).
     fn resolved_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        shared: Option<&mut RequestEnv>,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
+        let symbols = &key.symbols;
         let project = key.as_path();
         let lookup_span = tracing::info_span!(
             "semantic.project_lookup",
@@ -1900,19 +1905,26 @@ impl SemanticState {
         let restore_env = self.restore_env(workspace);
         // The env the fast path built in finding the cached fold's env moved
         // is the one this generation resolves to: reuse it.
-        let (served, retryable) = match replaced {
-            Some(replaced) => replaced,
-            None => self.cached_assembly_env(
-                project,
-                dotnet_root,
-                root_reads,
-                &target_framework,
-                workspace,
-                restore_env,
-                watch,
-            )?,
+        let pinned = shared.as_deref().cloned().flatten();
+        let (env, shortfall, retryable) = match (replaced, pinned) {
+            (_, Some(pinned)) => pinned,
+            (Some((served, retryable)), None) => (served.env, served.shortfall, retryable),
+            (None, None) => {
+                let (served, retryable) = self.cached_assembly_env(
+                    project,
+                    dotnet_root,
+                    root_reads,
+                    &target_framework,
+                    workspace,
+                    restore_env,
+                    watch,
+                )?;
+                (served.env, served.shortfall, retryable)
+            }
         };
-        let CachedAssemblyEnv { env, shortfall, .. } = served;
+        if let Some(shared) = shared {
+            shared.get_or_insert_with(|| (Arc::clone(&env), shortfall, retryable));
+        }
         watch.check()?;
         // The fold horizon: `.file(up_to_index)` and everything it can
         // reference (files `0..up_to_index`), nothing after. The *whole*
@@ -1936,10 +1948,26 @@ impl SemanticState {
             // they must have been resolved against this exact env (a rebuilt env,
             // whose inputs moved or a transient-sidecar recovery, is a fresh
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
+            //
+            // With none of its own, a fold under one symbol set starts from
+            // another set's fold of the project against the same env: the
+            // two read the same files but those whose parse reads a name the
+            // sets give different values, and the incremental fold re-resolves
+            // every file whose tree, or whose view of the files before it,
+            // differs.
             let reusable_prev = self
                 .prev_resolved
                 .get(&key)
-                .filter(|prev| Arc::ptr_eq(&prev.env, &env));
+                .filter(|prev| Arc::ptr_eq(&prev.env, &env))
+                .or_else(|| {
+                    self.prev_resolved
+                        .iter()
+                        .filter(|(other, prev)| {
+                            other.project == key.project && Arc::ptr_eq(&prev.env, &env)
+                        })
+                        .min_by_key(|(other, _)| &other.symbols)
+                        .map(|(_, prev)| prev)
+                });
             took_incremental = reusable_prev.is_some();
             let resolve_span = tracing::info_span!(
                 "resolve_project",
@@ -2147,32 +2175,32 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
         self.inferred_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
             watch,
+            None,
         )
     }
 
     /// [`Self::inferred_prefix_watched`], with the project's files parsed
-    /// under `symbols`.
+    /// under `symbols` ([`Self::resolved_prefix_in`]).
     fn inferred_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        shared: Option<&mut RequestEnv>,
     ) -> Result<Option<InferredPrefix>, Superseded> {
         let Some(prefix) =
-            self.resolved_prefix_in(project, symbols, up_to_index, workspace, docs, watch)?
+            self.resolved_prefix_in(key, up_to_index, workspace, docs, watch, shared)?
         else {
             return Ok(None);
         };
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
         let ResolvedPrefix {
             resolved,
             env,
@@ -2180,10 +2208,23 @@ impl SemanticState {
             ..
         } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
+        // As for the resolution, an inference under another symbol set
+        // against the same env stands in where this set has none: a file's
+        // inference is reused only where its resolution, and every file's
+        // before it, is the same allocation.
         let cached = self
             .inferred_projects
             .get(&key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
+            .or_else(|| {
+                self.inferred_projects
+                    .iter()
+                    .filter(|(other, cached)| {
+                        other.project == key.project && Arc::ptr_eq(&cached.env, env)
+                    })
+                    .min_by_key(|(other, _)| &other.symbols)
+                    .map(|(_, cached)| cached)
+            })
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
             && cached.shared_prefix(resolved) >= want
@@ -2743,17 +2784,24 @@ impl ParseInputs {
 fn undecided_symbols(
     file: &Path,
     parse: Option<&borzoi_cst::parser::Parse>,
-    decided: &DecidedSymbols,
-    project_files: &[PathBuf],
+    inputs: &ParseInputs,
     docs: &Vfs,
     scanned: &mut symbol_sets::ScannedNames,
     watch: &Watch,
 ) -> Result<Option<FoldRefusal>, Superseded> {
+    let decided = &inputs.symbols.decided;
     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
     if decided.decides(queried) {
         return Ok(None);
     }
-    let sets = symbol_sets::symbol_sets(project_files, decided, docs, scanned, watch)?;
+    let sets = symbol_sets::symbol_sets(
+        &inputs.items,
+        decided,
+        docs,
+        scanned,
+        watch,
+        inputs.guessed_from().is_some(),
+    )?;
     Ok(Some(FoldRefusal::UndecidedSymbols {
         file: file.to_path_buf(),
         names: queried
@@ -2805,7 +2853,7 @@ fn build_parses(
     let _span = tracing::info_span!("build_parses", project = %project.display()).entered();
     let ParseInputs {
         items: includes,
-        symbols: FileSymbols { symbols, decided },
+        symbols: FileSymbols { symbols, .. },
         lang,
         lang_version_untrust,
         compiler_floor,
@@ -2883,15 +2931,9 @@ fn build_parses(
         }) {
             let (source_file, recovery, source) = hit;
             // The variant may be another project's, whose verdict decides more.
-            if let Some(refusal) = undecided_symbols(
-                &include,
-                source.parse(),
-                decided,
-                includes,
-                docs,
-                scanned,
-                watch,
-            )? {
+            if let Some(refusal) =
+                undecided_symbols(&include, source.parse(), inputs, docs, scanned, watch)?
+            {
                 return Ok(Err(refusal));
             }
             files.push(source_file);
@@ -2917,15 +2959,9 @@ fn build_parses(
         // gate below refuses the file unless it has the same tree at every
         // version the build may check at, and a tree holds the directives that
         // ask.
-        if let Some(refusal) = undecided_symbols(
-            &include,
-            Some(parse),
-            decided,
-            includes,
-            docs,
-            scanned,
-            watch,
-        )? {
+        if let Some(refusal) =
+            undecided_symbols(&include, Some(parse), inputs, docs, scanned, watch)?
+        {
             tracing::info!(
                 project = %project.display(),
                 file = %include.display(),
@@ -6722,12 +6758,12 @@ mod tests {
         };
         let mut exports = |symbols: &SymbolSet| {
             let prefix = never_superseded(sema.resolved_prefix_in(
-                &proj,
-                symbols,
+                &FoldKey::new(&proj, symbols),
                 usize::MAX,
                 &mut ws,
                 &docs,
                 &watch,
+                None,
             ))?;
             Some(
                 prefix.resolved.files()[0]
