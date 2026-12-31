@@ -1,131 +1,135 @@
-# #2473: give no answer where a project module that opens itself may hold the path
+# #2473, Codex round 1: decline only where the lent module may hold the next name
 
-Branch `claude/own-modules-that-open-themselves-2473`: one commit, `5ab47a4`, on
-`origin/main` `ce1e07c` (with #1996).
+Branch `claude/own-modules-that-open-themselves-2473`: one commit, `88db1b8`, on
+`origin/main` `ba7d25d`.
 
-## What it claims
+## What changed for round 1
 
-- A dotted path whose written head names a project module nested directly in
-  a module that may open itself gets no library answer. This holds in
-  expressions, in types and attributes (one walk), and in `open type`.
-- "May open itself" means one of:
-  - an attribute spelled `AutoOpen`;
-  - any attribute, where attribute spellings can't be trusted;
-  - `[<AutoOpen>]` in the module's signature file.
-- The names come from each file's syntax, read whole before the walk
-  (`LentModules`, carried to later files in `FileContributions`). So these
-  count too:
-  - a `private` lender read from another file of its namespace;
-  - a file with no `module` line;
-  - a lender after the use in a `module rec`.
-- Patterns are untouched. F# reads `Result.Ok` as FSharp.Core's even where
-  the project's lent `Result` declares a union case `Ok` (probed in the grid).
-  So declining there would only have lost answers; an earlier version did,
-  and I removed it.
+- **Names, not just modules.** Each file's syntax, signature or implementation,
+  now records each lent module by name. A lent module is one declared directly
+  in a module that may open itself. For each, it records the names declared
+  directly in it, in every file that declares it:
+  - `let`s and `val`s, with an active pattern's cases;
+  - types and their union cases;
+  - exceptions, modules, module abbreviations and `extern`s.
+
+  A lent module that holds something with an attribute that may open itself,
+  or that didn't parse, may hold any name. `A.b…` declines only if a lent `A`
+  may hold `b`. So a project's own `module List = let foo …` costs only
+  `List.foo`, not `List.map`.
+- **Finding 1 (side-by-side modules).** The scan goes top-down: each module
+  that may lend is asked about its own attributes once, and lists its direct
+  child modules. `walk_cost_scaling` gains `lent_modules` (modules side by
+  side in an `[<AutoOpen>]` module) and `dotted_names_through_lent_modules`.
+  That test counts instructions on macOS only. Here I timed both: 2,048 →
+  16,384 repeats took 0.89 s → 7.3 s and 1.5 s → 12.0 s (debug build), so
+  linear.
+- **Finding 2 (each dotted name went through every module).** The fallback that
+  did this is gone. The lookup is two map reads: this file's pre-scan and
+  the earlier files' fold.
+- **Finding 3 (`[<AutoOpen>] module private N.Shims` in a signature).**
+  Signatures are now read the same way (`signature_slot`), private modules
+  included. A new grid lender covers it.
 
 ## What it doesn't claim
 
-- **Scope and position are ignored.** A lent `List` costs every library answer
-  headed `List` in every file, including where the lender isn't open.
-- **The easy certain case isn't done.** That's where the project's module holds
-  the next name and is newest in reach. F# would pick it, so we could answer
-  instead of declining. It needs the lent module's members and the scope
-  order, which is more than a few lines.
-- **Single-segment names are untouched.** A module can't be a bare type or
-  value.
+- **Scope and order of opens are ignored.** A lent module still declines where
+  its lender isn't open. It also declines where an explicitly opened module
+  that's newer holds the same name (4 right answers lost in
+  `dotted_head_order_grid`, below).
+- **Only the next name is checked.** `A.b.c` declines if `A` may hold `b`,
+  whatever `b` holds.
+- **The easy certain case isn't done** (answering the project's own module where
+  it's newest), as in round 0.
+- **Patterns are untouched**; FCS reads `Result.Ok` as FSharp.Core's regardless.
 
 ## How I know
 
-- **`self_opening_module_grid`**: 70 cells, each graded against FCS.
-  - Lenders (9): top-level `[<AutoOpen>] module N.Shims`; one opened from
-    another namespace; same file; out of scope; no attribute; private;
-    headerless file; after the use in `module rec`; `[<AutoOpen>]` only in the
-    `.fsi`.
-  - Probes (8): `Result.map`, `Array.map`, `Array.twice`, `Array.length`,
-    pattern `Result.Ok`, `Text.StringBuilder`, `[<Diagnostics.DebuggerDisplay>]`
-    and `open type IO.Path`.
-  - On main, 23 of the 62 cells without the signature lender name the wrong
-    thing. With the change every cell agrees with FCS.
-  - Where nothing opens itself, every probe must answer, except the attribute
-    and the `open type`, which main already declines.
-- **Undoing each part** (each run fails the grid):
-  - the syntax sets: 17 failures (private, headerless and `rec` lenders);
-  - the signature fallback: 1 failure (`Signature/OpenType`; the others decline
-    through existing signature machinery). Rechecked on the final commit.
-  - the expression check: 30 failures;
-  - the type check: 2 failures;
-  - the `open type` check: 4 failures.
+- **`self_opening_module_grid`**: 86 cells (11 lenders × 8 probes, less
+  `Array.twice` where the lent module isn't in scope), all agreeing with FCS.
+  - The new lenders:
+    - `[<AutoOpen>] module private N.Shims` with the attribute only in its
+      `.fsi`;
+    - a lent `Array` holding an `[<AutoOpen>] module More` that declares
+      `length`.
+  - Where the lent `Array` can't hold `length`, `Array.length` must now be
+    answered. It is, in 9 lenders.
+  - Two exceptions:
+    - The public signature lender declines through the existing signature
+      screen, as main does.
+    - Behind `More`, F# still reads FSharp.Core's `Array.length`. So "any
+      name" over-declines there, which is safe.
+- **Undoing each part:**
+  - ignoring the names: 8 must-answer failures (`Array.length`);
+  - not reading signatures: 6 wrong answers (`PrivateSignature/*`,
+    `Signature/OpenType`);
+  - not treating a nested attributed module as "any name": a manifest line
+    moves.
+  - The round-0 parts (expressions, types, `open type`) are unchanged. I
+    didn't rerun their undo checks.
 
-## The subagent
+## Moved manifests (against main)
 
-A fresh subagent got the issue and the diff of the first version. It found
-four kinds of program where that version still answered wrongly, each probed
-with fsc:
+- **`dotted_head_order_grid`**: every moved line now declines.
+  - 28 were wrong (`#1778`).
+  - 4 were right. These are `HEOm1Aq1`/`HTOm1Aq1`: an explicitly opened module
+    newer than the lender holds the leaf, and F# takes it.
+  - 168 already declined, and now name this check.
 
-1. a `private` self-opening module, read from another file of its namespace;
-2. a file with no `module` line;
-3. a use in `module rec` / `namespace rec` before the lender;
-4. `open type IO.Path` through a lent `IO`.
-
-All four are now cells of the grid, and are fixed. 1–3 by reading names from
-the syntax rather than the walk's bookkeeping, and 4 by the `open type` check.
-It also listed costs (no scope check; commonly-extended names like `List`,
-`Option` and `String` lose every answer). Those are the trade above.
-
-The first full sema run of this change failed 5 tests. The signature fallback
-had read the project's name-shadow sets, which hold types and module
-abbreviations too. So a self-opening module holding a *type* named like the
-head (which F# reads past) declined: the tier grid's `V…R` cells and two
-`resolve_fsharp_abbrev` tests. The fallback now reads real modules only, and
-all five pass.
-
-## Moved manifests (all lines explained)
-
-- **`dotted_head_order_grid`** (272 lines; one per cell and reference order).
-  Every moved line now declines:
-  - 28 were wrong answers (`wrong=#1778`);
-  - 36 were right answers whose lent module lacked the leaf;
-  - 208 already gave no answer and now name this check.
-- **`tier_order_diff`** (12 lines). The `VExQ`/`VNsQ` known divergences (wrong
-  answers) now decline, and their table entries moved to `KNOWN_DEFERRALS`.
-  The other `Q` lines record the decline at the first tier.
-- **`infer_corpus_dump`**: 3 FSharp.Editor files. No commit is lost; only the
-  reasons for items that already weren't inferred changed (checked by diffing
-  the dumps, and by the unchanged counts on the final commit).
+  The 36 lost right answers of round 0 are down to those 4.
+- **`tier_order_diff`**: unchanged from round 0. `VExQ`/`VNsQ` (wrong answers)
+  decline, and the other `Q` lines name this check.
+- **`infer_corpus_dump`**: no longer moves. The three FSharp.Editor files that
+  moved in round 0 are back to main's digests.
 
 ## Cost on the corpora
 
 None measured:
 
-- the compiler-repository resolution sweep matches 22,895 uses either way;
-- inference commits stay at 25,426 / 20,283;
-- the pinned project corpus answers 26,733 (18,489 project, 8,244 assembly)
-  either way, with no manifest movement. On the final base (with #1996) it
-  answers 26,729 (18,485 project), again with no movement.
+- the compiler-repository resolution sweep matches 22,895 uses, as on main;
+- inference commits are 25,404 / 20,275, as on main, and its manifest is
+  main's;
+- the pinned project corpus answers 26,729 (18,485 project, 8,244 assembly),
+  with no manifest movement.
+
+FsToolkit.ErrorHandling and the other-authors projects: left to that session,
+as the coordinator arranged.
 
 ## Checks
 
-All on `5ab47a4`, passed:
+On the round's commit before the last rebase (on `d722e38`), passed:
 
 - `cargo fmt --check`;
-- workspace `cargo clippy --all-targets --all-features -D warnings`;
+- workspace clippy;
 - featureless `cargo clippy -p borzoi-sema --lib`;
 - strict rustdoc for sema, with and without features;
 - `hostile::`;
-- `cargo test -p borzoi-sema` (2,315 tests);
-- sweeps `resolve-corpus`, `infer-corpus-dump`, `attr-resolution` and
-  `auto-open-member`;
+- `cargo test -p borzoi-sema` (2,316 tests);
+- sweeps `resolve-corpus`, `attr-resolution` and `auto-open-member`;
 - `project-corpus-gate.sh resolution`.
 
-Left to CI: `cargo test -p borzoi` (lsp), the other sweeps (including the
-lsp ones), and the rest of `project-corpus-gate.sh`.
+`infer-corpus-dump` failed, because round 0's manifest lines had moved back to
+main's digests. I regenerated it, and the result is main's file.
+
+After rebasing onto `ba7d25d` (#2505, a sema fold change), I reran:
+
+- `cargo fmt --check` and workspace clippy;
+- the groups this change moves: `self_opening_module_grid`,
+  `dotted_head_order_grid`, `tier_order_diff`, `tier_order_replay`,
+  `resolve_fsharp_abbrev` and `walk_cost_scaling` (78 passed);
+- `resolve-corpus` and `infer-corpus-dump`.
+
+All passed.
+
+Left to CI: the full `cargo test -p borzoi-sema` on the rebased commit,
+`cargo test -p borzoi`, the other sweeps and the rest of
+`project-corpus-gate.sh`.
 
 ## Follow-ups
 
-- **An unexplained wrong answer, outside this change.** In an active pattern
-  definition `let (|Ok|_|) (x: int) = if x > 0 then Some x else None`, nested
-  in a module of the probe file, we answer `>` as an `Operators` member that
-  FCS's record doesn't match. I sidestepped it in the grid and haven't
-  investigated.
-- **Scope.** Honouring where the lender is open would win back the out-of-scope
-  cost. The comment in `tier_order_diff` about ranking risks per file applies.
+- **An unexplained mismatch, outside this change.** In
+  `let (|Ok|_|) (x: int) = if x > 0 then Some x else None`, nested in a module
+  of the probe file, our answer for `>` doesn't match FCS's record. Seen in
+  round 0; not investigated.
+- **Scope.** Honouring where the lender is open, and the order of opens, would
+  win back the remaining cost.
