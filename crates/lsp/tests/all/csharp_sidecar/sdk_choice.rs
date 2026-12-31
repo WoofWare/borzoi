@@ -299,7 +299,6 @@ fn bracketed(line: &str, prefix: &str) -> Option<PathBuf> {
 /// Restore the producer with `R/dotnet`, ask the sidecar for its metadata
 /// through `launch`, and read what each side used.
 fn observe(fixture: &Fixture, versions: &[String], launch: &Launch) -> Observed {
-    use std::os::unix::fs::PermissionsExt;
     let r_dotnet = host_root().join("dotnet");
     let producer = fixture.producer();
     run_dotnet(
@@ -331,7 +330,7 @@ fn observe(fixture: &Fixture, versions: &[String], launch: &Launch) -> Observed 
         .join("..")
         .join(format!("dotnet-wrapper-{label}.sh"));
     let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
-    std::fs::write(
+    borzoi_oracle_harness::executable::write(
         &wrapper,
         format!(
             "#!/bin/sh\ncd {cwd} || exit 1\nPATH={path}\nexport PATH\n\
@@ -344,7 +343,6 @@ fn observe(fixture: &Fixture, versions: &[String], launch: &Launch) -> Observed 
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     // No observation reads another's metadata from the sidecar's cache.
     let cache = fixture.entry().join("obj");

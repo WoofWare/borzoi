@@ -19,14 +19,12 @@ use borzoi_oracle_harness::restore_globals::{
 /// so the oracle declines without running anything.
 #[cfg(unix)]
 fn recording_dotnet(dir: &Path, record: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("dotnet");
     let script = format!(
         "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nexit 1\n",
         record.display()
     );
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    borzoi_oracle_harness::executable::write(&exe, script).unwrap();
     exe
 }
 
