@@ -341,6 +341,37 @@ fn through_a_signature(message: &str) -> Option<&'static str> {
     (message.starts_with(before) && message.ends_with(after)).then_some("through a signature")
 }
 
+/// The name a manifest line gives [`UsesUnknown::UnresolvedSpelling`], whose
+/// message names a place, and whether `message` is one.
+fn unresolved_spelling(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::UnresolvedSpelling {
+        document: "F".to_string(),
+        line: 98765,
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("F:98765")
+        .expect("the message names the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("unresolved spelling")
+}
+
+/// The name a manifest line gives [`UsesUnknown::Abbreviated`], whose
+/// message names a type, an abbreviation and a place, and whether `message`
+/// is one.
+fn abbreviated(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::Abbreviated {
+        type_name: "T".to_string(),
+        abbreviation: "N".to_string(),
+        document: "F".to_string(),
+        line: 98765,
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("`T` is used in the abbreviation `N` in F:98765")
+        .expect("the message names the type, the abbreviation and the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("abbreviated")
+}
+
 /// The handler's own reasons, beside hover's, by the name a manifest line
 /// gives them.
 fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
@@ -350,6 +381,7 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("undecided defines", UsesUnknown::UndecidedDefines),
         ("not analysed", UsesUnknown::NotAnalysed),
         ("possible label", UsesUnknown::PossibleLabel),
+        ("unusual type name", UsesUnknown::UnusualTypeName),
     ]
 }
 
@@ -386,6 +418,8 @@ impl ReferencesClass {
                             .find(|(_, why)| why.refusal() == message)
                             .map(|(name, _)| name)
                             .or_else(|| through_a_signature(&message))
+                            .or_else(|| unresolved_spelling(&message))
+                            .or_else(|| abbreviated(&message))
                             .map_or(ReferencesClass::RefusedOtherwise, ReferencesClass::Refused)
                     }
                 }

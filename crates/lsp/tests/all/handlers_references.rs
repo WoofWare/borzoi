@@ -834,9 +834,9 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
 
-/// What the handler answers at `line`, `character` of `file`, in a project
-/// that compiles `files` in order.
-fn answer_in_project_of(
+/// What the handler answers at `line`, `character` of `file`, in a project of
+/// `files` that compiles them in order.
+fn answer_in(
     files: &[(&str, &str)],
     file: usize,
     line: u32,
@@ -882,20 +882,19 @@ fn a_value_a_signature_declares_gives_no_list() {
     let files = [("Q.fsi", sig), ("Q.fs", imp), ("U.fs", user)];
     // The analyzer doesn't track a signature's names, so it refuses there
     // for that.
-    let in_signature = answer_in_project_of(&files, 0, 1, 5, false);
+    let in_signature = answer_in(&files, 0, 1, 5, false);
     assert!(in_signature.is_err(), "{in_signature:?}");
     for (file, line, character) in [(1, 1, 5), (2, 1, 11)] {
-        match answer_in_project_of(&files, file, line, character, false) {
+        match answer_in(&files, file, line, character, false) {
             Err(references::UsesUnknown::ThroughSignature { signature }) => {
                 assert!(signature.ends_with("Q.fsi"), "{signature:?}");
             }
             other => panic!("at file {file}: {other:?}"),
         }
     }
-    let local = answer_in_project_of(&files, 1, 2, 8, true).expect("a local's list");
+    let local = answer_in(&files, 1, 2, 8, true).expect("a local's list");
     assert_eq!(local.len(), 2, "{local:?}");
-    let alone =
-        answer_in_project_of(&[("Q.fs", imp), ("U.fs", user)], 0, 1, 5, false).expect("a list");
+    let alone = answer_in(&[("Q.fs", imp), ("U.fs", user)], 0, 1, 5, false).expect("a list");
     let starts: Vec<(bool, u32, u32)> = alone
         .iter()
         .map(|l| {
@@ -907,4 +906,297 @@ fn a_value_a_signature_declares_gives_no_list() {
         })
         .collect();
     assert_eq!(starts, vec![(true, 1, 8)]);
+}
+
+/// F# counts a call of a type's constructor (`T 3`) as a use of the type
+/// (#2483), and the analyzer doesn't resolve one, so a type whose name is
+/// written there gets no list: a struct and a class with only an explicit
+/// `new`, one with two, one with a primary constructor, a generic one, and a
+/// call from a later file. The refusal names the place. One in a file with
+/// a signature gets no list either, as it may be named through the
+/// signature.
+#[test]
+fn a_type_whose_constructor_is_called_gives_no_list() {
+    let refused = |files: &[(&str, &str)], at_file: &str, line: usize| {
+        // Asked at the declaration in the implementation file.
+        let file = files
+            .iter()
+            .position(|(name, _)| *name == "Lib.fs")
+            .unwrap();
+        let decl_line = files[file]
+            .1
+            .lines()
+            .position(|l| l.contains("type T"))
+            .unwrap() as u32;
+        let character = files[file]
+            .1
+            .lines()
+            .nth(decl_line as usize)
+            .unwrap()
+            .find('T')
+            .unwrap() as u32;
+        for include_declaration in [false, true] {
+            let answer = answer_in(files, file, decl_line, character, include_declaration);
+            match answer {
+                Err(references::UsesUnknown::UnresolvedSpelling { document, line: l }) => {
+                    assert!(
+                        document.ends_with(at_file) && l == line,
+                        "{files:?}: {document}:{l}"
+                    );
+                }
+                other => panic!("{files:?}: {other:?}"),
+            }
+        }
+    };
+    refused(
+        &[(
+            "Lib.fs",
+            "module Q\n[<Struct>]\ntype T =\n    val Next : int\n    new (next) = { Next = next }\nlet e = T 3\n",
+        )],
+        "Lib.fs",
+        6,
+    );
+    refused(
+        &[(
+            "Lib.fs",
+            "module Q\ntype T =\n    val Next : int\n    new (next) = { Next = next }\n    new () = { Next = 0 }\nlet e = T ()\n",
+        )],
+        "Lib.fs",
+        6,
+    );
+    refused(
+        &[(
+            "Lib.fs",
+            "module Q\ntype T(n: int) =\n    member _.N = n\nlet e = T 3\n",
+        )],
+        "Lib.fs",
+        4,
+    );
+    refused(
+        &[(
+            "Lib.fs",
+            "module Q\ntype T<'a>(x: 'a) =\n    member _.X = x\nlet e = T<int> 3\n",
+        )],
+        "Lib.fs",
+        4,
+    );
+    refused(
+        &[
+            ("Lib.fs", "module Q\ntype T(n: int) =\n    member _.N = n\n"),
+            ("Use.fs", "module U\nlet e = Q.T 3\n"),
+        ],
+        "Use.fs",
+        2,
+    );
+    // In a file with a signature the type may be named through it too, and
+    // that refusal comes first.
+    let with_signature = [
+        (
+            "Lib.fsi",
+            "module Q\n[<Struct>]\ntype T =\n    val Next : int\n    new : int -> T\n",
+        ),
+        (
+            "Lib.fs",
+            "module Q\n[<Struct>]\ntype T =\n    val Next : int\n    new (next) = { Next = next }\nlet e = T 3\n",
+        ),
+    ];
+    for include_declaration in [false, true] {
+        match answer_in(&with_signature, 1, 2, 5, include_declaration) {
+            Err(references::UsesUnknown::ThroughSignature { signature }) => {
+                assert!(signature.ends_with("Lib.fsi"), "{signature:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A type whose name the analyzer resolves everywhere still gets its list:
+/// used in an annotation and through `new`, beside a parameter of the same
+/// name, which is a declaration, not an unresolved name. (Spelled in lower
+/// case: an upper-case name in a pattern may be a constructor, and the
+/// resolver leaves its uses deferred.)
+#[test]
+fn a_type_resolved_everywhere_keeps_its_list() {
+    let text = "module Q\ntype t(n: int) =\n    member _.N = n\nlet e : t = new t(3)\nlet f (t: int) = t + 1\n";
+    let answer = answer_in(&[("Lib.fs", text)], 0, 1, 5, false).expect("a list");
+    let starts: Vec<(u32, u32)> = answer
+        .iter()
+        .map(|l| (l.range.start.line, l.range.start.character))
+        .collect();
+    assert_eq!(starts, vec![(3, 8), (3, 16)]);
+}
+
+/// A buffer with no file, analysed alone, is named in the refusal by its
+/// URI, with the line.
+#[test]
+fn a_buffer_with_no_file_is_named_by_its_uri() {
+    let text = "module Q\ntype T(n: int) =\n    member _.N = n\nlet e = T 3\n";
+    let uri: Uri = "untitled:Untitled-1".parse().unwrap();
+    let mut state = crate::common::state();
+    state.docs.insert(uri.clone(), text.to_string());
+    assert_eq!(
+        references::handle(&mut state, params(&uri, 1, 5, false)),
+        Err(references::UsesUnknown::UnresolvedSpelling {
+            document: "untitled:Untitled-1".to_string(),
+            line: 4
+        })
+    );
+}
+
+/// The `^` of an index from the end (`xs.[^T(1).N]`) is no type parameter's,
+/// so the constructor call after it stops the list.
+#[test]
+fn a_constructor_call_in_an_index_from_the_end_gives_no_list() {
+    let text = "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(3)\nlet f (xs: int[]) = xs.[^T(1).N]\n";
+    match answer_in(&[("Lib.fs", text)], 0, 1, 5, false) {
+        Err(references::UsesUnknown::UnresolvedSpelling { document, line }) => {
+            assert!(document.ends_with("Lib.fs"), "{document}");
+            assert_eq!(line, 5);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every identifier with the type's name counts, whatever it names: a type
+/// parameter, a member, a module or a value's member where the analyzer
+/// records nothing refuses the list, though none of them is a use of the
+/// type. That is accepted (#2483): telling them apart by position is a list
+/// of rules whose gaps hide uses. Each refusal names the place.
+#[test]
+fn a_name_like_the_types_that_is_left_unresolved_refuses_the_list() {
+    let lib = "namespace Q\ntype T(n: int) =\n    member _.N = n\nmodule Uses =\n    let e : T = new T(3)\n";
+    // What a case shows, its files, and the file and line the refusal names.
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize);
+    let cases: &[Case] = &[
+        (
+            "a type parameter",
+            &[
+                ("Lib.fs", lib),
+                ("Use.fs", "module Q.Use\nlet h<'T> (x: 'T) : 'T = x\n"),
+            ],
+            "Use.fs",
+            2,
+        ),
+        (
+            "a statically resolved type parameter",
+            &[
+                ("Lib.fs", lib),
+                (
+                    "Use.fs",
+                    "module Q.Use\nlet inline z< ^T when ^T: (static member Zero: ^T)> () = (^T: (static member Zero: ^T) ())\n",
+                ),
+            ],
+            "Use.fs",
+            2,
+        ),
+        (
+            "a member's name",
+            &[
+                ("Lib.fs", lib),
+                ("Use.fs", "module Q.Use\ntype U() =\n    member _.T = 1\n"),
+            ],
+            "Use.fs",
+            3,
+        ),
+        (
+            "a module's header",
+            &[
+                ("Lib.fs", lib),
+                (
+                    "Use.fs",
+                    "namespace Q\n[<RequireQualifiedAccess>]\nmodule T =\n    let invariant (x: int) = x\n",
+                ),
+            ],
+            "Use.fs",
+            3,
+        ),
+    ];
+    for (what, files, at_file, line) in cases {
+        match answer_in(files, 0, 1, 5, false) {
+            Err(references::UsesUnknown::UnresolvedSpelling { document, line: l }) => {
+                assert!(
+                    document.ends_with(at_file) && l == *line,
+                    "{what}: {document}:{l}"
+                );
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+}
+
+/// F# counts a call through an abbreviation (`type Alias = T`, then
+/// `Alias 1`) as a use of the type's constructor, and an abbreviation's uses
+/// aren't followed, so a type written on the right side of an abbreviation
+/// gets no list, whether or not the abbreviation is used and whether or not
+/// it's another name for the type (`type Pair = T * T` isn't); the refusal
+/// names the type, the abbreviation and its place. A measure abbreviation
+/// counts the same.
+#[test]
+fn a_type_an_abbreviation_names_gives_no_list() {
+    for (what, text, abbreviation, line) in [
+        (
+            "an unused abbreviation",
+            "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(3)\ntype Alias = T\n",
+            "Alias",
+            5,
+        ),
+        (
+            "an abbreviation that isn't another name",
+            "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(3)\ntype Pair = T * T\n",
+            "Pair",
+            5,
+        ),
+        (
+            "a measure abbreviation",
+            "module Q\n[<Measure>]\ntype T\ntype Length = int<T>\nlet l : int<T> = 1<T>\n",
+            "Length",
+            4,
+        ),
+    ] {
+        let decl = text.lines().position(|l| l.starts_with("type T")).unwrap() as u32;
+        match answer_in(&[("Lib.fs", text)], 0, decl, 5, false) {
+            Err(references::UsesUnknown::Abbreviated {
+                type_name,
+                abbreviation: a,
+                document,
+                line: l,
+            }) => {
+                assert!(
+                    type_name == "T"
+                        && a == abbreviation
+                        && document.ends_with("Lib.fs")
+                        && l == line,
+                    "{what}: {type_name} {a} {document}:{l}"
+                );
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+}
+
+/// Where the parser gives up on the rest of a file (here, 1,100 additions
+/// in a row reach its depth limit), that rest is one `ERROR` token, whose
+/// names the resolver never saw: one holding the type's name as a word is
+/// a place left unresolved, and the refusal names its line.
+#[test]
+fn a_types_name_in_text_the_parser_gave_up_on_gives_no_list() {
+    let lib = "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(3)\n";
+    let sum = vec!["1"; 1100].join(" + ");
+    let broken = format!("module U\nlet x = {sum}\nlet y = Q.T 3\n");
+    // On the stack the server's dispatch loop runs on, as such a file needs.
+    let answer = std::thread::Builder::new()
+        .stack_size(borzoi::server::SERVER_STACK_BYTES)
+        .spawn(move || answer_in(&[("Lib.fs", lib), ("Use.fs", &broken)], 0, 1, 5, false))
+        .expect("spawn")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    match answer {
+        Err(references::UsesUnknown::UnresolvedSpelling { document, line }) => {
+            assert!(
+                document.ends_with("Use.fs") && line == 3,
+                "{document}:{line}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

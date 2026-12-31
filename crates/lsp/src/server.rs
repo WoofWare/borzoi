@@ -2820,6 +2820,12 @@ mod tests {
                  applied more coarsely than hover and go-to-definition do, so they may know more \
                  here. This doesn't mean the name has no uses.",
             ),
+            (
+                UsesUnknown::UnusualTypeName,
+                "Find-references doesn't list the uses of a type whose name is declared in \
+                 backticks or starts with `op_`: F# can write such a name in other ways, which \
+                 find-references doesn't look for. This doesn't mean the type has no uses.",
+            ),
         ] {
             let error = references_response(RequestId::from(1), &Err(why.clone()))
                 .response_result

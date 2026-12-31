@@ -19,7 +19,8 @@ use std::sync::Arc;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject, signature_partners,
+    Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject,
+    signature_partners,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 use std::path::PathBuf;
@@ -33,7 +34,7 @@ use crate::handlers::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
-use crate::position::position_to_offset;
+use crate::position::{offset_to_position, position_to_offset};
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
@@ -67,6 +68,27 @@ pub enum UsesUnknown {
     /// names it through the signature, and the search doesn't follow those
     /// uses.
     ThroughSignature { signature: PathBuf },
+    /// The symbol is a type, and its name is written in `document` (a file's
+    /// path, or the URI of a buffer with no file), on the line
+    /// numbered `line` from one, where the analyzer resolved nothing. F#
+    /// counts a call of the type's constructor (`T 3`) as a use of the type,
+    /// and the analyzer doesn't resolve those, so it can't list every use.
+    UnresolvedSpelling { document: String, line: usize },
+    /// The symbol is a type, `type_name`, written on the right side of the
+    /// type abbreviation `abbreviation`, in `document` on the line numbered
+    /// `line` from one. F# counts a call through an abbreviation of the type
+    /// (`Alias 3` after `type Alias = T`) as a use of its constructor, and
+    /// the search doesn't follow an abbreviation's uses.
+    Abbreviated {
+        type_name: String,
+        abbreviation: String,
+        document: String,
+        line: usize,
+    },
+    /// The symbol is a type whose name is declared in backticks or starts
+    /// with `op_`, which F# can also write in other ways (an operator for
+    /// `op_`) that find-references doesn't look for.
+    UnusualTypeName,
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -106,6 +128,27 @@ impl UsesUnknown {
                  no uses.",
                 signature.display()
             ),
+            UsesUnknown::UnresolvedSpelling { document, line } => format!(
+                "Find-references can't list every use of this type. Its name is written at \
+                 {document}:{line}, where the analyzer couldn't tell what it means, and it may \
+                 call the type's constructor there (F# counts `T 3` as a use of `T`)."
+            ),
+            UsesUnknown::Abbreviated {
+                type_name,
+                abbreviation,
+                document,
+                line,
+            } => format!(
+                "Find-references can't list every use of this type. `{type_name}` is used in \
+                 the abbreviation `{abbreviation}` in {document}:{line}, and uses through an \
+                 abbreviation aren't followed."
+            ),
+            UsesUnknown::UnusualTypeName => "Find-references doesn't list the uses of a type \
+                                             whose name is declared in backticks or starts \
+                                             with `op_`: F# can write such a name in other \
+                                             ways, which find-references doesn't look for. \
+                                             This doesn't mean the type has no uses."
+                .to_string(),
         }
     }
 }
@@ -133,6 +176,7 @@ pub fn handle_watched(
         label_head_steps = tracing::field::Empty,
         label_export_entries = tracing::field::Empty,
         result_count = tracing::field::Empty,
+        spelling_tokens_visited = tracing::field::Empty,
     );
     let _guard = span.enter();
     let pos = params.text_document_position.position;
@@ -190,12 +234,41 @@ pub fn handle_watched(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
+    span.record(
+        "spelling_tokens_visited",
+        scan.map_or(0, |s| s.spelling_tokens_visited) as i64,
+    );
     // Every path comes here: a target another file may name through a
-    // signature file gets no list, as the search doesn't follow those uses.
-    Ok(answer.scan.and_then(|scan| match answer.signature {
-        Some(signature) => Err(UsesUnknown::ThroughSignature { signature }),
-        None => Ok(scan.locations),
-    }))
+    // signature file gets no list, as the search doesn't follow those uses;
+    // and a list that may be missing uses is refused, saying where.
+    let signature = answer.signature;
+    Ok(answer
+        .scan
+        .and_then(|scan| match (signature, scan.incomplete) {
+            (Some(signature), _) => Err(UsesUnknown::ThroughSignature { signature }),
+            (
+                None,
+                Some(UnresolvedPlace {
+                    document,
+                    line,
+                    another_name: None,
+                }),
+            ) => Err(UsesUnknown::UnresolvedSpelling { document, line }),
+            (
+                None,
+                Some(UnresolvedPlace {
+                    document,
+                    line,
+                    another_name: Some((abbreviation, type_name)),
+                }),
+            ) => Err(UsesUnknown::Abbreviated {
+                type_name,
+                abbreviation,
+                document,
+                line,
+            }),
+            (None, None) => Ok(scan.locations),
+        }))
 }
 
 struct ReferencesAnswer {
@@ -231,6 +304,23 @@ struct ReferenceScan {
     locations: Vec<Location>,
     files_scanned: usize,
     resolutions_scanned: usize,
+    /// Where the list may be missing uses, if it may: a place written as the
+    /// target type's name that the analyzer left unresolved
+    /// ([`unresolved_spelling`]). The answer is then a refusal made from it.
+    incomplete: Option<UnresolvedPlace>,
+    /// How many identifiers [`unresolved_spelling`] looked at.
+    spelling_tokens_visited: usize,
+}
+
+/// A place written as a type's name that the analyzer left unresolved, or
+/// on an abbreviation's right side (`another_name`: the abbreviation's name,
+/// then the type's): the document (a file's path,
+/// or the URI of a buffer with no file) and its line, counted from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnresolvedPlace {
+    document: String,
+    line: usize,
+    another_name: Option<(String, String)>,
 }
 
 fn resolution_kind(resolution: Resolution) -> &'static str {
@@ -437,6 +527,8 @@ fn project_references(
                 locations: Vec::new(),
                 files_scanned: 0,
                 resolutions_scanned: 0,
+                incomplete: None,
+                spelling_tokens_visited: 0,
             }),
             label_cost: labels.cost,
         }));
@@ -450,12 +542,58 @@ fn project_references(
         docs,
         watch,
     )?;
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved, in its own file or a later one ([`unresolved_spelling`]).
+    // The claim covers types declared in the project's implementation files.
+    // A referenced library's type has no declaration here
+    // ([`type_declared_at`]), a signature file isn't searched (#2208), and an
+    // exception is an `ExceptionCase`, not a `Type`; none of these is checked.
+    let mut scan = scan;
+    let declared = type_declared_at(&fold.resolved, target_res, idx).map(|(decl_file, def)| {
+        let keys = type_keys(
+            fold.parses.texts()[decl_file]
+                .get(usize::from(def.range.start())..usize::from(def.range.end()))
+                .unwrap_or_default(),
+        );
+        (decl_file, keys)
+    });
+    if let Some((_, None)) = declared {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            signature: None,
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(UsesUnknown::UnusualTypeName),
+            label_cost: labels.cost,
+        }));
+    }
+    if let Some((decl_file, Some(keys))) = declared {
+        for file_idx in decl_file..fold.resolved.len() {
+            watch.check()?;
+            let Some(impl_file) = fold.parses.files()[file_idx].file.as_impl() else {
+                continue;
+            };
+            let found =
+                unresolved_spelling(impl_file.syntax(), fold.resolved.file(file_idx), &keys);
+            scan.spelling_tokens_visited += found.tokens_visited;
+            if let Some((at, another_name)) = found.first {
+                let text = &fold.parses.texts()[file_idx];
+                scan.incomplete = Some(UnresolvedPlace {
+                    document: fold.parses.paths()[file_idx].display().to_string(),
+                    line: offset_to_position(text, at).line as usize + 1,
+                    another_name: another_name.map(|abbreviation| (abbreviation, keys[0].clone())),
+                });
+                break;
+            }
+        }
+    }
+    let scan = Ok(scan);
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         signature: None,
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
+        scan,
         label_cost: labels.cost,
     }))
 }
@@ -516,6 +654,184 @@ fn spelled_in(signature: &str, declared: &str) -> bool {
                 .next()
                 .is_some_and(continues)
     })
+}
+
+/// The declaration of `target_res` (the target at a cursor in file `cursor`),
+/// and the file it's in, if it's a type declared in the project.
+fn type_declared_at(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    let (file, def) = match target_res {
+        Resolution::Local(id) => (cursor, resolved.file(cursor).def(id)),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+            resolved.item_def(target_res)?
+        }
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return None,
+    };
+    (def.kind == DefKind::Type).then_some((file, def))
+}
+
+/// The keys F# looks a type declared as `declared` up by
+/// (`LookupTypeNameNoArity`): its name without backticks and without a final
+/// `` `digits ``, and without `Attribute` too where it ends so, as an
+/// attribute is written. `None` for a name declared in backticks or starting
+/// `op_`: F# can write those in other ways (an operator for `op_`), and we
+/// don't look for them.
+fn type_keys(declared: &str) -> Option<Vec<String>> {
+    if declared.starts_with("``") || declared.starts_with("op_") {
+        return None;
+    }
+    let key = lookup_key(declared);
+    let mut keys = vec![key.to_string()];
+    if let Some(short) = key
+        .strip_suffix("Attribute")
+        .filter(|short| !short.is_empty())
+    {
+        keys.push(short.to_string());
+    }
+    Some(keys)
+}
+
+/// The key F# looks the type name `text` up by: without double backticks,
+/// and then without a final `` `digits `` (``T`1`` and ``T`0`` both find
+/// `T`).
+fn lookup_key(text: &str) -> &str {
+    let name = text
+        .strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(text);
+    match name.rsplit_once('`') {
+        Some((stem, digits))
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            stem
+        }
+        _ => name,
+    }
+}
+
+/// What [`unresolved_spelling`] found, and how many identifiers it looked
+/// at.
+struct SpellingScan {
+    /// The first such identifier's offset, and the name of the abbreviation
+    /// whose right side holds it, if one does.
+    first: Option<(usize, Option<String>)>,
+    tokens_visited: usize,
+}
+
+/// Go through the identifiers of the tree `root` (whose resolutions are
+/// `file`'s) in order, once, and find the first whose key ([`lookup_key`])
+/// is one of `keys` and where the resolver recorded nothing definite: no
+/// definition and no resolution, or a deferred one. Comments, strings and
+/// inactive code aren't identifiers, so they don't count.
+///
+/// Every identifier with the name counts, whatever it names, so this refuses
+/// more lists than it must: a type parameter, a member, a module or a field
+/// written as the type's name refuses the list when the resolver records
+/// nothing there. That is accepted. Telling those places apart from
+/// position would be a second list of rules, and a gap in it would hide a
+/// use (#2483); when references sends the uses it found with the refusal
+/// (#175), the cost is small.
+///
+/// F# counts a call through an abbreviation of the type (`type Alias = T`,
+/// then `Alias 1`) as a use of its constructor. So an identifier with the
+/// type's key on the right side of any type abbreviation (`TYPE_ABBREV`,
+/// measures and inline IL included) is found too, whatever the resolver
+/// recorded there, with the abbreviation's name; the abbreviation's own
+/// uses aren't followed.
+fn unresolved_spelling(root: &SyntaxNode, file: &ResolvedFile, keys: &[String]) -> SpellingScan {
+    let declarations: HashSet<TextRange> = file.defs().map(|def| def.range).collect();
+    let mut tokens_visited = 0;
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| matches!(token.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::ERROR))
+        // The parser leaves zero-width ERROR tokens as markers even in a
+        // clean tree; they hold no text, so no name.
+        .filter(|token| !token.text().is_empty())
+    {
+        tokens_visited += 1;
+        // Text the parser recovered past is one token whose names the
+        // resolver never saw: one holding a key as a word is unresolved.
+        if token.kind() == SyntaxKind::ERROR {
+            if let Some(at) = keys.iter().find_map(|k| word_in(token.text(), k)) {
+                return SpellingScan {
+                    first: Some((usize::from(token.fcs_range().start()) + at, None)),
+                    tokens_visited,
+                };
+            }
+            continue;
+        }
+        let key = lookup_key(token.text());
+        if !keys.iter().any(|k| k == key) {
+            continue;
+        }
+        if let Some(abbreviation) = token
+            .parent_ancestors()
+            .find(|node| node.kind() == SyntaxKind::TYPE_ABBREV)
+        {
+            return SpellingScan {
+                first: Some((
+                    usize::from(token.fcs_range().start()),
+                    Some(abbreviation_name(&abbreviation).unwrap_or_else(|| "?".to_string())),
+                )),
+                tokens_visited,
+            };
+        }
+        let range = token.fcs_range();
+        let recorded = file
+            .resolutions()
+            .get(&range)
+            .or_else(|| file.attribute_resolutions().get(&range));
+        let unresolved = match recorded {
+            None => !declarations.contains(&range),
+            Some(res) => matches!(res, Resolution::Deferred(_) | Resolution::Unresolved),
+        };
+        if unresolved {
+            return SpellingScan {
+                first: Some((usize::from(range.start()), None)),
+                tokens_visited,
+            };
+        }
+    }
+    SpellingScan {
+        first: None,
+        tokens_visited,
+    }
+}
+
+/// Where `word` first stands in `text` as a whole word (not inside a longer
+/// identifier).
+fn word_in(text: &str, word: &str) -> Option<usize> {
+    let continues = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    text.match_indices(word).map(|(at, _)| at).find(|&at| {
+        !text[..at].chars().next_back().is_some_and(continues)
+            && !text[at + word.len()..]
+                .chars()
+                .next()
+                .is_some_and(continues)
+    })
+}
+
+/// The name the type abbreviation `abbreviation` (a `TYPE_ABBREV`) declares:
+/// the last identifier of its definition's name.
+fn abbreviation_name(abbreviation: &SyntaxNode) -> Option<String> {
+    abbreviation
+        .parent()
+        .filter(|defn| defn.kind() == SyntaxKind::TYPE_DEFN)?
+        .children()
+        .find(|child| child.kind() == SyntaxKind::LONG_IDENT)?
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+        .last()
+        .map(|t| t.text().to_string())
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -661,6 +977,8 @@ fn collect_locations(
         locations: out,
         files_scanned,
         resolutions_scanned,
+        incomplete: None,
+        spelling_tokens_visited: 0,
     })
 }
 
@@ -836,16 +1154,53 @@ fn single_file_references(
         });
     }
     scan_span.record("result_count", out.len() as i64);
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved ([`unresolved_spelling`]).
+    let keys = resolved
+        .resolved_def(target_res)
+        .filter(|def| def.kind == DefKind::Type)
+        .map(|def| {
+            type_keys(
+                text.get(usize::from(def.range.start())..usize::from(def.range.end()))
+                    .unwrap_or_default(),
+            )
+        });
+    let type_name = keys
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(|keys| keys[0].clone());
+    let found = keys
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(|keys| unresolved_spelling(file.syntax(), &resolved, keys));
+    // A buffer with no file is named by its URI.
+    let document = uri.to_file_path().map_or_else(
+        |()| uri.as_str().to_string(),
+        |path| path.display().to_string(),
+    );
+    let scan = if matches!(keys, Some(None)) {
+        Err(UsesUnknown::UnusualTypeName)
+    } else {
+        Ok(ReferenceScan {
+            locations: out,
+            files_scanned,
+            resolutions_scanned,
+            incomplete: found.as_ref().and_then(|found| found.first.clone()).map(
+                |(at, another_name)| UnresolvedPlace {
+                    document,
+                    line: offset_to_position(text, at).line as usize + 1,
+                    another_name: another_name.zip(type_name),
+                },
+            ),
+            spelling_tokens_visited: found.map_or(0, |found| found.tokens_visited),
+        })
+    };
     ReferencesAnswer {
         signature: None,
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        scan,
         label_cost: LabelCost::default(),
     }
 }
@@ -1148,6 +1503,7 @@ fn ambiguous_argument_label(element: &Expr) -> Option<(TextRange, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::test_trace::capture;
     use lsp_types::{
         PartialResultParams, Position, ReferenceContext, TextDocumentIdentifier,
@@ -1543,4 +1899,35 @@ mod tests {
         assert_eq!(lookup.i64_field("cached_files"), Some(2));
         assert!(trace.spans_named("resolve_project").is_empty());
     }
+
+    /// A type's check goes through each file's identifiers once, in order:
+    /// the identifiers it visits for a file of 800 and of 1,600 declarations
+    /// are pinned, and every declaration adds exactly one.
+    #[test]
+    fn a_types_check_visits_each_identifier_once() {
+        let visited = |n: usize| {
+            let declarations: String = (0..n).map(|i| format!("let v{i} = {i}\n")).collect();
+            let text = format!(
+                "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(0)\n{declarations}"
+            );
+            let (_tmp, mut state, uris) = project_state(&[("Lib.fs".to_string(), text)]);
+            let mut params = params(uris[0].clone(), true);
+            params.text_document_position.position = Position {
+                line: 1,
+                character: 5,
+            };
+            let (locations, trace) = capture(|| handle(&mut state, params));
+            assert!(locations.is_ok_and(|l| l.len() == 3), "the list");
+            trace
+                .only_span("find_references")
+                .i64_field("spelling_tokens_visited")
+                .expect("a count")
+        };
+        let (small, large) = (visited(800), visited(1600));
+        assert_eq!((small, large), (VISITED_800, VISITED_800 + 800));
+    }
+
+    /// The identifiers [`a_types_check_visits_each_identifier_once`] visits
+    /// for 800 declarations.
+    const VISITED_800: i64 = 810;
 }
