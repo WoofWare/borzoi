@@ -24,6 +24,7 @@ pub mod head_corpus;
 pub mod measure_corpus;
 pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;
+pub mod module_head_corpus;
 pub mod module_value_corpus;
 pub mod overload_corpus;
 pub mod project_grade;
@@ -3523,6 +3524,29 @@ pub fn ensure_head_corpus_built() -> (&'static Path, &'static Path) {
         )
     });
     (contributor.as_path(), decoy.as_path())
+}
+
+/// Write the module-head corpus's fixture source and build it once
+/// (thread-safe), returning the DLL.
+pub fn ensure_module_head_corpus_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let cells = module_head_corpus::cells();
+        let project =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/module_head_env");
+        let mut builds = lock_fixture_builds();
+        std::fs::write(
+            project.join("Generated.fs"),
+            module_head_corpus::fixture_source(&cells),
+        )
+        .expect("write the module-head fixture's Generated.fs");
+        builds.dotnet_build(&project, "dotnet build module-head fixture");
+        project
+            .join("bin")
+            .join("Release")
+            .join("net10.0")
+            .join(format!("{}.dll", module_head_corpus::ASM))
+    })
 }
 
 /// Build `tools/fcs-dump` once (thread-safe) and return the path to the

@@ -1122,6 +1122,9 @@ pub(super) struct Resolver<'a> {
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,
+    /// The answers that [`Resolver::assembly_module_may_own_head`](super::Resolver)
+    /// has had in this file, keyed by pair of names.
+    pub(super) module_head_memo: std::cell::RefCell<crate::assembly_env::existence::ModuleHeadMemo>,
 }
 
 /// What the binders interned so far in **one** pattern walk resolved to, so an

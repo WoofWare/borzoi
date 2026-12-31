@@ -1926,7 +1926,7 @@ impl AssemblyEnv {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
             match view.existence_index() {
                 Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
+                Err(_) => env.existence.add(&ExistenceInput::Unread, &[]),
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
@@ -4988,6 +4988,27 @@ impl AssemblyEnv {
         &self.existence
     }
 
+    /// Whether `self` and `other` hold the same existence set: what every
+    /// referenced assembly declares at every accessibility, the names its
+    /// signature data mentions, and which assemblies we couldn't read. For a
+    /// test that two builds of one env, such as a cold one and one served
+    /// from the LSP's on-disk cache, agree on more than their entities.
+    #[cfg(feature = "test-support")]
+    pub fn same_existence_set(&self, other: &AssemblyEnv) -> bool {
+        self.existence == other.existence
+    }
+
+    /// Whether a module of a referenced assembly may take `path` in an
+    /// expression: for some segment but the last, an assembly declares a
+    /// module of that name and its string table holds the next segment, or
+    /// some assembly went unread. The existence set's own test, with a memo
+    /// of its own.
+    #[cfg(feature = "test-support")]
+    pub fn a_module_may_take_the_path(&self, path: &[&str]) -> bool {
+        self.existence
+            .a_module_may_take_the_path(path, &mut Default::default())
+    }
+
     /// Whether a referenced assembly carries, in `namespace`, an attribute
     /// whose owner its reader cannot name.
     fn namespace_has_unreadable_attribute(&self, namespace: &[String]) -> bool {
@@ -5011,8 +5032,9 @@ impl AssemblyEnv {
     /// declaration appears unique.
     pub fn mark_referenced_assemblies_incomplete(&mut self) {
         self.assembly_identities_incomplete = true;
-        // An assembly the env cannot name may declare anything.
-        self.existence.mark_unknowable();
+        // An assembly the env cannot name may declare anything, modules
+        // included.
+        self.existence.mark_assembly_unread();
         // Chase results depend on this flag (a `CcuRef` hop declines on an
         // incomplete identity set), so memoised entries computed before the
         // mark are stale for THIS env — replace the whole cache handle. A
@@ -8041,10 +8063,17 @@ pub(crate) mod from_views_tests {
     struct FakeView {
         identity: AssemblyIdentity,
         dropped_fqn: String,
+        /// Whether reading its existence index fails.
+        index_fails: bool,
     }
 
     impl EcmaView for FakeView {
         fn existence_index(&self) -> Result<borzoi_assembly::ExistenceIndex, ImportError> {
+            if self.index_fails {
+                return Err(ImportError::UnsupportedEcmaLayout {
+                    detail: "a synthetic view's unreadable index".to_string(),
+                });
+            }
             Ok(borzoi_assembly::ExistenceIndex {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
@@ -8085,6 +8114,90 @@ pub(crate) mod from_views_tests {
         fn fsharp_resources(&self) -> Result<Vec<FSharpResource>, ImportError> {
             Ok(vec![])
         }
+    }
+
+    /// We find a module whose name already ends in `Module` by the name that
+    /// source writes (#1996). F# records `[<ModuleSuffix>] module DemoModule`
+    /// as `DemoModuleModule`, so we keep each name with and without one
+    /// suffix, and look up the written segment as it is.
+    #[test]
+    fn a_module_named_with_its_suffix_is_found_as_written() {
+        let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
+        module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        assert!(
+            env.existence()
+                .a_module_may_take_the_path(&["DemoModule", "Leaf"], &mut Default::default())
+        );
+        assert!(
+            env.existence()
+                .a_module_may_take_the_path(&["DemoModuleModule", "Leaf"], &mut Default::default())
+        );
+        assert!(
+            !env.existence()
+                .a_module_may_take_the_path(&["Demo", "Leaf"], &mut Default::default())
+        );
+    }
+
+    /// We scan an assembly's string table once per pair of names in a file,
+    /// however often the file writes the pair (#1996). 600 uses of a file's
+    /// own `T.Leaf`, beside an assembly with a module `T`, scan it once, and
+    /// we give no answer for any of them.
+    #[test]
+    fn the_module_question_scans_once_per_pair_of_names() {
+        use borzoi_cst::syntax::AstNode as _;
+        let mut module = module_entity("A", &["Ns"], "T");
+        module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        let mut src = String::from("module Probe\n\ntype T =\n    | Leaf\n    | Other\n\n");
+        for i in 0..600 {
+            src.push_str(&format!("let x{i} = T.Leaf\n"));
+        }
+        let parsed = borzoi_cst::parser::parse(&src);
+        let recovery = crate::recovery::SyntaxRecovery::of(&parsed);
+        let file = borzoi_cst::syntax::ImplFile::cast(parsed.root).expect("an impl file");
+        let before = env.existence().scans();
+        let resolved = crate::resolve_file(&file, &Default::default(), &env, &recovery);
+        assert_eq!(
+            env.existence().scans() - before,
+            1,
+            "one scan for the one pair"
+        );
+        let committed = resolved
+            .resolutions()
+            .iter()
+            .filter(|(range, res)| {
+                usize::from(range.len()) == "T.Leaf".len()
+                    && !matches!(res, crate::resolve::Resolution::Deferred(_))
+            })
+            .count();
+        assert_eq!(committed, 0, "every `T.Leaf` declines");
+    }
+
+    /// If we can't read an assembly's existence index, it may declare a
+    /// module of any name (#1996). `from_views` records the index as unread,
+    /// which the module check counts. (A stale `AutoOpen` also marks the set
+    /// as unknowable, but in a way the module check doesn't count.)
+    #[test]
+    fn a_failed_existence_index_may_hold_any_module() {
+        let failed = AssemblyEnv::from_views(&[FakeView {
+            identity: ident("A"),
+            dropped_fqn: "Ns.Dropped".to_string(),
+            index_fails: true,
+        }])
+        .expect("an env");
+        assert!(
+            failed
+                .existence()
+                .a_module_may_take_the_path(&["Anything", "Leaf"], &mut Default::default())
+        );
+        // With no assemblies at all, there is no module.
+        let none = AssemblyEnv::from_views::<FakeView>(&[]).expect("an env");
+        assert!(
+            !none
+                .existence()
+                .a_module_may_take_the_path(&["Anything", "Leaf"], &mut Default::default())
+        );
     }
 
     /// A configurable [`EcmaView`] used to reproduce the two ways an
@@ -10932,6 +11045,7 @@ pub(crate) mod from_views_tests {
         // constructor now does too). A `Demo.Ext` drop marks `Demo`; an unrelated
         // namespace is untouched.
         let view = FakeView {
+            index_fails: false,
             identity: AssemblyIdentity {
                 name: "Test".to_string(),
                 version: Version {

@@ -463,7 +463,7 @@ fn dangling_val_references_decode_as_unlinked_slots() {
 
     let existence = view.existence_index().expect("existence_index");
     assert!(
-        matches!(existence.pickle, PickleLayer::Read(_)),
+        matches!(existence.pickle, PickleLayer::Read { .. }),
         "the existence index reads the pickle layer: {:?}",
         existence.pickle
     );
