@@ -24,8 +24,8 @@ use crate::common::ensure_fsharp_core_dll;
 
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
     AssemblyEnv, DeferredReason, ProjectItems, Resolution, ResolvedFile, SemanticClass,
     SyntaxRecovery, resolve_file, resolve_project,
@@ -217,40 +217,49 @@ fn real_fsharp_core_auto_open_module_shadow_is_name_keyed() {
     );
 }
 
-// ===== Assembly active-pattern shape against real FSharp.Core (Stage 3b) =====
-//
-// `(|KeyValue|)` and `(|Failure|_|)` are recognizers in the auto-open
-// `Microsoft.FSharp.Core.Operators` module. Stage 3b attaches a demangled shape
-// to assembly recognizers folded in through an **explicit** `open <module>` /
-// `open <namespace>`. FSharp.Core's Operators is reached instead through the
-// *implicit* `[<assembly: AutoOpen>]` path (`open_type_statics`), which Stage 3b
-// deliberately does NOT touch — that path lacks the fold's residue / collision /
-// constant-pattern-shadow demotions, so trusting a shape there could be a wrong
-// commit (codex round 4). It keeps today's sound behaviour: the recognizer's
-// cases are not folded into pattern scope, so a bare pattern use declines. Making
-// the implicit path fold recognizers soundly is a documented follow-up
-// (`docs/export-decl-model-plan.md` Stage 3b).
+// ===== Active patterns that FSharp.Core opens itself =====
 
+/// `(|KeyValue|)` and `(|Failure|_|)` are in `Microsoft.FSharp.Core.Operators`,
+/// a module that every file sees with no `open`. A use of one is a reference to
+/// the library's pattern, and since neither takes a parameter, its argument is
+/// a new name. `library_active_patterns_diff` compares such uses with F#.
 #[test]
-fn real_fsharp_core_active_pattern_cases_decline_through_the_implicit_auto_open() {
+fn real_fsharp_core_active_patterns_are_in_scope_with_no_open() {
     let env = fsharp_core_env();
-    for (src, head) in [
+    for (src, head, bound) in [
         (
             "let f m = match m with KeyValue (key, value) -> key\n",
             "KeyValue",
+            "key",
         ),
         (
-            "let f e = match e with Failure msg -> msg | _ -> \"\"\n",
+            "let msg = 1\nlet f e = match e with Failure msg -> msg | _ -> \"\"\n",
             "Failure",
+            "msg -> ",
         ),
     ] {
         let rf = resolve(src, &env);
         assert_eq!(
             rf.resolution_at(nth(src, head, 0)),
-            None,
-            "`{head}` (implicit-auto-open recognizer) declines in pattern position — the \
-             implicit path is a Stage-3b follow-up"
+            Some(Resolution::Deferred(DeferredReason::UnboundName)),
+            "`{head}` refers to the library's pattern"
         );
+        let name = bound.split(' ').next().expect("a name");
+        let at_binder = src.find(bound).expect("the name in the pattern");
+        let binder = TextRange::at(
+            u32::try_from(at_binder).expect("a short program").into(),
+            TextSize::of(name),
+        );
+        let at_use = at_binder + src[at_binder..].find("-> ").expect("an arrow") + 3;
+        let used = TextRange::at(
+            u32::try_from(at_use).expect("a short program").into(),
+            TextSize::of(name),
+        );
+        let def = rf
+            .resolution_at(used)
+            .and_then(|res| rf.resolved_def(res))
+            .unwrap_or_else(|| panic!("`{name}` has a definition"));
+        assert_eq!(def.range, binder, "`{name}` is the one in the pattern");
     }
 }
 

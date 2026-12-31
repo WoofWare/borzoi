@@ -9,7 +9,8 @@ use borzoi_assembly::{EntityKind, UnionCases};
 use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
-    EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    EntityHandle, ImplicitActivePattern, ImplicitUnionCase, OpenFoldName, OpenFoldSpace,
+    OpenFoldSurface, OpenFoldTarget,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -3503,6 +3504,22 @@ impl<'a> Resolver<'a> {
         // legal one, and committing it stays exact.
         self.case_reference_entry(name, false)
             .map(|entry| (entry.resolution, entry.opened_ap_shape))
+    }
+
+    /// Whether `name` is in scope as the case of a library's active pattern
+    /// that takes parameters, or may. For a head whose scan was stopped by an
+    /// `open` that may hide the pattern: F# may still find it.
+    pub(super) fn hidden_active_pattern_may_take_parameters(&self, name: &str) -> bool {
+        let key = NameKey::of(self.assemblies.names(), name);
+        self.lexical
+            .scopes
+            .iter()
+            .flat_map(|frame| frame.named_rev(key))
+            .any(|entry| match entry.opened_ap_shape {
+                OpenedApShape::NotATag => false,
+                OpenedApShape::Withheld => true,
+                OpenedApShape::Known(shape) => shape.single_case && shape.arity != Some(0),
+            })
     }
 
     /// The scope entry [`case_reference`](Self::case_reference) resolves a
@@ -7952,6 +7969,32 @@ pub(super) fn implicit_union_case_entries(
             };
             entry.opened_case = true;
             Some(entry)
+        },
+    )
+}
+
+/// The active patterns that F# opens by itself
+/// ([`AssemblyEnv::implicit_active_patterns`]) as frame entries at position 0,
+/// each stamped with `generation`. The implicit seed pushes them after every
+/// union case, so that one whose name an implicit case has too is what a
+/// pattern head finds, and declines.
+pub(super) fn implicit_active_pattern_entries(
+    assemblies: &AssemblyEnv,
+    generation: usize,
+) -> impl Iterator<Item = ScopeEntry> + '_ {
+    assemblies.implicit_active_patterns().iter().map(
+        move |ImplicitActivePattern { case, shape }| {
+            let mut entry = ScopeEntry::opened_declined(
+                assemblies.names(),
+                case,
+                DeclineCause::AssemblyCaseUntargeted,
+                generation,
+                0,
+            );
+            entry.pattern_only = true;
+            entry.opened_case = true;
+            entry.opened_ap_shape = shape.map_or(OpenedApShape::Withheld, OpenedApShape::Known);
+            entry
         },
     )
 }

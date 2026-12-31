@@ -568,6 +568,23 @@ pub(crate) struct ImplicitUnionCase {
     pub(crate) value_unordered: bool,
 }
 
+/// One case of [`AssemblyEnv::implicit_active_patterns`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImplicitActivePattern {
+    pub(crate) case: String,
+    /// The pattern's shape, or `None` where the name may be something else's.
+    pub(crate) shape: Option<ActivePatternShape>,
+}
+
+/// Every surface that F# opens without an `open`
+/// ([`AssemblyEnv::implicit_fold_surfaces`]).
+struct ImplicitSurfaces {
+    /// Each with whether it is an implicitly opened namespace's.
+    surfaces: Vec<(OpenFoldSurface, bool)>,
+    /// Whether some name of theirs may be missing.
+    incomplete: bool,
+}
+
 /// What an imported name refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenFoldTarget {
@@ -618,18 +635,12 @@ pub enum OpenFoldSpace {
 /// name FCS itself demangles, so `total` / `single_case` / the case list are
 /// exactly what FCS computes.
 ///
-/// [`ActivePatternShape::arity`] is always `None`. The metadata parameter count
-/// over-counts F#'s type-derived `paramCount` under argument tupling (the
-/// flattened IL signature of an F# assembly cannot distinguish a curried group
-/// from a tupled one — its `arg_group_count` is `None` for the same reason), and
-/// an *over*-estimated arity is a wrong commit (a use at `k = paramCount + 1`
-/// would treat the result binder as a parameter). So arity stays unknown, and
-/// only a **total single-case** recognizer — whose split is `frontAndBack`, arity
-/// -free — changes behaviour; a partial one keeps today's fabricate-a-binder.
+/// The name doesn't say how many parameters the pattern takes, so
+/// [`ActivePatternShape::arity`] is `None`, and the caller adds the count
+/// ([`MethodLike::arguments_taken`](borzoi_assembly::MethodLike::arguments_taken)).
 ///
-/// Used only by the fold ([`AssemblyEnv::fold_container_into`], for `open
-/// <module>` / `open <namespace>`); the caller has already established the
-/// container is an authoritative F# module.
+/// The fold ([`AssemblyEnv::fold_container_into`], for `open <module>` / `open
+/// <namespace>`) asks only of an authoritative F# module.
 fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> {
     let inner = name.strip_prefix('|')?.strip_suffix('|')?;
     let parts: Vec<&str> = inner.split('|').collect();
@@ -1082,6 +1093,8 @@ pub struct AssemblyEnv {
     /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
     /// like [`Self::bare_value_index`], and invalidated with it.
     implicit_union_cases: std::sync::OnceLock<Vec<ImplicitUnionCase>>,
+    /// Lazily-built [`Self::implicit_active_patterns`], invalidated with it.
+    implicit_active_patterns: std::sync::OnceLock<Vec<ImplicitActivePattern>>,
     /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
@@ -3473,19 +3486,57 @@ impl AssemblyEnv {
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
-    /// Build [`Self::implicit_union_cases`].
-    fn build_implicit_union_cases(&self) -> Vec<ImplicitUnionCase> {
-        // Every surface visible without an `open`, each with whether its own
-        // cases are among those returned, and its namespace's uncertainty.
-        let mut surfaces: Vec<(OpenFoldSurface, bool, bool)> = Vec::new();
+    /// The active patterns F# puts in scope with **no source `open`**: those of
+    /// the modules that a library opens itself, with
+    /// `[<assembly: AutoOpen("Library.Patterns")>]` or an `[<AutoOpen>]` module
+    /// in a namespace it opens (FSharp.Core's `KeyValue` and `Failure`).
+    ///
+    /// Each has its shape only if nothing else that F# opens by itself may
+    /// have the name in a pattern, since F# goes by the order of the
+    /// references there, which sema doesn't model. Where something may, a case
+    /// that takes no parameters is left out: its argument is a new name in
+    /// either reading, as it is under a head that the walk doesn't find.
+    pub(crate) fn implicit_active_patterns(&self) -> &[ImplicitActivePattern] {
+        self.implicit_active_patterns.get_or_init(|| {
+            let ImplicitSurfaces {
+                surfaces,
+                incomplete,
+            } = self.implicit_fold_surfaces();
+            let in_patterns: Vec<&OpenFoldName> = surfaces
+                .iter()
+                .flat_map(|(surface, _)| &surface.entries)
+                .filter(|e| e.is_case || e.constant_pattern)
+                .collect();
+            in_patterns
+                .iter()
+                .filter_map(|e| {
+                    let shape = e.ap_shape?;
+                    let contested =
+                        incomplete || in_patterns.iter().filter(|f| f.name == e.name).count() > 1;
+                    if contested && (!shape.single_case || shape.arity == Some(0)) {
+                        return None;
+                    }
+                    Some(ImplicitActivePattern {
+                        case: e.name.clone(),
+                        shape: (!contested).then_some(shape),
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Every surface visible without an `open`: the implicitly opened
+    /// namespaces, the contested auto-opens, the root namespace and the
+    /// retained module-shaped auto-opens.
+    fn implicit_fold_surfaces(&self) -> ImplicitSurfaces {
+        let mut surfaces: Vec<(OpenFoldSurface, bool)> = Vec::new();
         // An uncertain namespace hides names whether or not any of its types
         // survived to give it a surface.
-        let mut uncertain_namespace = false;
+        let mut incomplete = self.extension_surface_unknowable;
         for ns in self.effective_implicit_open_namespace_paths() {
-            let uncertain = self.namespace_uncertain(&ns);
-            uncertain_namespace |= uncertain;
+            incomplete |= self.namespace_uncertain(&ns);
             for s in self.open_namespace_fold_surfaces(&ns) {
-                surfaces.push((s.clone(), true, uncertain));
+                surfaces.push((s.clone(), true));
             }
         }
         let others = self
@@ -3494,22 +3545,34 @@ impl AssemblyEnv {
             .map(|(_, ns)| ns.clone())
             .chain(std::iter::once(Vec::new()));
         for ns in others {
-            let uncertain = self.namespace_uncertain(&ns);
-            uncertain_namespace |= uncertain;
+            incomplete |= self.namespace_uncertain(&ns);
             for s in self.open_namespace_fold_surfaces(&ns) {
-                surfaces.push((s.clone(), false, uncertain));
+                surfaces.push((s.clone(), false));
             }
         }
         for &(h, effectively_public) in &self.auto_open_module_handles {
             if effectively_public {
-                let uncertain = self.namespace_uncertain(&self.nodes[h.index()].owning_namespace);
-                surfaces.push((self.open_fold_surface(h), false, uncertain));
+                incomplete |= self.namespace_uncertain(&self.nodes[h.index()].owning_namespace);
+                surfaces.push((self.open_fold_surface(h), false));
             }
         }
-        let hides =
-            |s: &OpenFoldSurface, uncertain: bool| s.residue || s.residue_below_vals || uncertain;
+        incomplete |= surfaces
+            .iter()
+            .any(|(s, _)| s.residue || s.residue_below_vals);
+        ImplicitSurfaces {
+            surfaces,
+            incomplete,
+        }
+    }
+
+    /// Build [`Self::implicit_union_cases`].
+    fn build_implicit_union_cases(&self) -> Vec<ImplicitUnionCase> {
+        let ImplicitSurfaces {
+            surfaces,
+            incomplete: hidden,
+        } = self.implicit_fold_surfaces();
         let mut out = Vec::new();
-        for (i, (surface, returned, uncertain)) in surfaces.iter().enumerate() {
+        for (i, (surface, returned)) in surfaces.iter().enumerate() {
             if !returned {
                 continue;
             }
@@ -3517,18 +3580,12 @@ impl AssemblyEnv {
                 if !e.is_union_case(self) {
                     continue;
                 }
-                let hidden = self.extension_surface_unknowable
-                    || uncertain_namespace
-                    || hides(surface, *uncertain)
-                    || surfaces
-                        .iter()
-                        .any(|(other, _, other_uncertain)| hides(other, *other_uncertain));
                 // Another surface's constructible *type* of the name is not a
                 // collision here: it contests only expression position, where
                 // the use site asks the slot question itself
                 // (`Resolver::assembly_case_slot_contested`), and never the
                 // pattern namespace.
-                let collides = surfaces.iter().enumerate().any(|(j, (other, _, _))| {
+                let collides = surfaces.iter().enumerate().any(|(j, (other, _))| {
                     j != i && other.entries.iter().any(|f| f.name == e.name)
                 });
                 let mut case = e.clone();
@@ -3541,7 +3598,7 @@ impl AssemblyEnv {
                 let value_unordered = if matches!(case.target, OpenFoldTarget::Opaque(_)) {
                     surfaces
                         .iter()
-                        .any(|(other, _, _)| other.entries.iter().any(is_value_of_name))
+                        .any(|(other, _)| other.entries.iter().any(is_value_of_name))
                 } else {
                     // Nothing outside the surface has the name, so only a
                     // value the fold adds first is beaten by the case.
@@ -4714,22 +4771,16 @@ impl AssemblyEnv {
             if authoritative_module && name.starts_with('|') {
                 match active_pattern_banana(&name) {
                     Some((tags, shape)) => {
-                        // The banana name carries totality and the case list; the
-                        // *arity* comes from the val's argument-group count, which
-                        // the F# signature pickle supplies (`MethodLike::arg_group_count`
-                        // — FCS's own `ValReprInfo`, not the flattened IL parameter
-                        // list, which cannot tell `f a b` from `f (a, b)`). The last
-                        // group is the value being matched, so the recognizer's
-                        // parameter count is one fewer. Absent — a val the merge did
-                        // not claim, or a non-F# projection — the arity stays
-                        // unknown and only the arity-free total single-case split
-                        // applies, as before.
+                        // The name gives the cases and whether the pattern is
+                        // total. How many parameters it takes goes by its type:
+                        // the last argument is the value being matched, and the
+                        // parameters are the ones before it.
                         let arity = idx
                             .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
+                                Member::Method(m) => m.arguments_taken(),
                                 _ => None,
                             })
-                            .and_then(|groups| groups.checked_sub(1));
+                            .and_then(|taken| taken.checked_sub(1));
                         let shape = ActivePatternShape { arity, ..shape };
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the
@@ -5080,6 +5131,7 @@ impl AssemblyEnv {
     fn invalidate_bare_value_index(&mut self) {
         self.bare_value_index = std::sync::OnceLock::new();
         self.implicit_union_cases = std::sync::OnceLock::new();
+        self.implicit_active_patterns = std::sync::OnceLock::new();
         self.contested_child_namespace_heads = std::sync::OnceLock::new();
         self.contested_surface_members = std::sync::OnceLock::new();
     }

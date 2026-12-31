@@ -495,6 +495,7 @@ crates/sema/tests/all/infer_project_type_annotation_diff.rs	pending	3
 crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
 crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
+crates/sema/tests/all/library_active_patterns_diff.rs	not-applicable	a closed grid of active-pattern definitions (how many arguments each writes and how many more its type takes, over the result types, spellings and signature files of the fixture) crossed with the routes to one and the argument counts F# allows, each use graded by FCS; every name is the grid's own and every program is one F# accepts, so no hostile name, path, value or source text reaches it
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
 crates/sema/tests/all/module_open_matrix.rs	pending	3
 crates/sema/tests/all/name_env_grid.rs	not-applicable	a closed table of five programs (a plain module, a namespace a reference also declares, a namespace holding project modules named List, Map, Option and Result, open System, and the tier fixtures' enclosing namespace under an explicit open), each probed with every name FCS's completion lists at its end, written bare as an expression and as a type and held to FCS's uses; the names are FCS's own list, and a name that is not a plain identifier is left out rather than written, so no value is drawn from a hostile alphabet

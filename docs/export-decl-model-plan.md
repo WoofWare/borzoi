@@ -424,6 +424,10 @@ value-namespace queries provably exclude AP cases) + multi-file
 
 #### Stage 3b: assembly-side active-pattern shape (as shipped)
 
+This section is about the shape that the name gives. How many parameters a
+pattern takes, and the patterns that a library opens itself, were added since:
+see Stage 3b of `docs/parameterized-active-pattern-args-plan.md`.
+
 **Dependencies**: 3a. Derive the assembly AP shape from the mangled `|A|B|` val
 name — cases + totality + single-case — and attach it to the **fold's**
 `opened_case` entries (an *explicit* `open <module>` / `open <namespace>`), so a

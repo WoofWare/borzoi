@@ -1165,7 +1165,7 @@ impl AliasTargets {
 /// else: the implicitly opened union cases with a definite target, the
 /// statics of each implicitly opened namespace's `[<AutoOpen>]` modules, then
 /// the opaque cases ([`implicit_union_case_entries`](super::lookup::implicit_union_case_entries)
-/// says why that order). They read only the env, so the env builds them once
+/// says why that order), then the active patterns. They read only the env, so the env builds them once
 /// ([`AssemblyEnv::implicit_seed`]) and each block copies them in, stamped
 /// with its own open generation ([`Self::at`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1211,6 +1211,9 @@ pub(super) fn implicit_seed_entries(
     }
     entries.extend(super::lookup::implicit_union_case_entries(
         assemblies, false, generation,
+    ));
+    entries.extend(super::lookup::implicit_active_pattern_entries(
+        assemblies, generation,
     ));
     entries.extend(super::lookup::implicit_value_marks(assemblies, generation));
     entries

@@ -4035,6 +4035,16 @@ impl<'a> Resolver<'a> {
                     {
                         self.record_decline(single.fcs_range(), DeclineSite::pre_walk(cause));
                     }
+                    // An `open` that may hide a library's active pattern stopped
+                    // the walk from taking a bare applied head for it. If F#
+                    // does, some of the arguments are its parameters.
+                    if applied
+                        && let [single] = segs.as_slice()
+                        && !self.out.resolutions.contains_key(&single.fcs_range())
+                        && self.hidden_active_pattern_may_take_parameters(&id_text(single))
+                    {
+                        undecided = true;
+                    }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
                     // rejects, abandoning the pattern under the head.
@@ -4120,8 +4130,9 @@ impl<'a> Resolver<'a> {
     /// attribute ([`CaseAttributes`]), which FCS checks before the arguments,
     /// abandoning them; or the head is an active pattern whose parameters the
     /// walk cannot tell from its result ([`ApArgs::Unknown`], or an opened
-    /// tag whose shape is [withheld](OpenedApShape::Withheld) or shadowed by a
-    /// same-named value), so FCS may read any name argument as a use of an
+    /// tag whose shape is [withheld](OpenedApShape::Withheld), shadowed by a
+    /// same-named value or
+    /// [hidden](Self::hidden_active_pattern_may_take_parameters)), so FCS may read any name argument as a use of an
     /// outer value.
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the

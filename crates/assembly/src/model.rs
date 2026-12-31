@@ -97,6 +97,27 @@ pub enum TypeRef {
     },
 }
 
+impl TypeRef {
+    /// For the type that an F# function type compiles to, what the function
+    /// returns.
+    fn function_result(&self) -> Option<&TypeRef> {
+        match self {
+            TypeRef::Named {
+                namespace,
+                name,
+                type_args,
+                ..
+            } if name == "FSharpFunc" && namespace.iter().eq(["Microsoft", "FSharp", "Core"]) => {
+                match type_args.as_slice() {
+                    [_, result] => Some(&result.ty),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A type argument or array element together with its nullability.
 ///
 /// For example, in the C# parameter `string?[] names`, the element has
@@ -1205,6 +1226,31 @@ pub struct MethodLike {
     /// The method's `[<CustomOperation>]` attribute, if present.
     #[cfg_attr(feature = "serde", serde(default))]
     pub custom_operation: Option<CustomOperation>,
+}
+
+impl MethodLike {
+    /// How many arguments a value or function of an F# module takes, one after
+    /// another, by its type.
+    ///
+    /// The type can take more than the definition writes
+    /// ([`Self::arg_group_count`]). For example, `let above (p: int) = (<) p`
+    /// writes one argument and takes two. The compiled method returns the
+    /// function that takes the rest, with every type abbreviation expanded.
+    ///
+    /// `None` for a method that isn't a module's value or function, or where
+    /// the reader couldn't tell how many arguments the definition writes.
+    pub fn arguments_taken(&self) -> Option<usize> {
+        if self.arg_groups == ArgGroups::NotFSharp || self.augmentation != Augmentation::No {
+            return None;
+        }
+        let mut taken = self.arg_group_count?;
+        let mut ty = &self.signature.return_type;
+        while let Some(returned) = ty.function_result() {
+            taken += 1;
+            ty = returned;
+        }
+        Some(taken)
+    }
 }
 
 /// An operation available inside an F# computation expression, as declared by
