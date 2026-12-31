@@ -1060,8 +1060,8 @@ fn walk_item_child_unattributed(node: Node<'_, '_>, state: &mut State<'_>) {
     // so an unrelated diagnostic in the same group (a `<ProjectReference>`
     // problem, or `Link="$(Missing)"` display metadata) does not spuriously
     // mark the Compile set uncertain. Single restore on return.
-    let compile_affecting =
-        compile_child_can_change_source_set(node) && sdk_compile_operation_may_run(node, state);
+    let compile_affecting = compile_child_can_change_source_set(node, state)
+        && sdk_compile_operation_may_run(node, state);
     let prev = state.compile_context;
     state.compile_context = compile_affecting;
     let diagnostics_before = state.diagnostics.len();
@@ -1144,6 +1144,9 @@ fn walk_item_child_inner(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'
         state.mark_untracked_item_list(item_type);
     }
     if kind == ItemKind::ProjectReference && apply_project_reference_remove(node, state) {
+        return 0;
+    }
+    if is_compile_item_kind(kind) && apply_compile_remove(node, kind, state) {
         return 0;
     }
     if diagnose_item_op(node, "Update", state) || diagnose_item_op(node, "Remove", state) {
@@ -1328,6 +1331,65 @@ fn metadatum_gate_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool {
 /// Unsupported modelled package metadata is tracked separately, because the
 /// consuming dependency item may override or ignore it.
 fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
+    let bounds = item_list_bounds(node, state);
+    walk_generic_item_child_inner(node, state);
+    // Whatever kept us from reading this element exactly, it added nothing
+    // outside these paths.
+    let key = item_key(element_name(node));
+    if let Some(bounds) = bounds
+        && state.tainted_item_lists.contains(&key)
+    {
+        state.wildcard_item_lists.insert(key, bounds);
+    }
+}
+
+/// Paths that every item of `node`'s type is at or under once `node` has run,
+/// as [`item_spec::comparison_key`]s, or `None` if we can't say. Conditions,
+/// an `Exclude`, and an element that removes or updates items don't matter: they
+/// can only make the list shorter, or change its metadata.
+fn item_list_bounds(node: Node<'_, '_>, state: &State<'_>) -> Option<Vec<String>> {
+    let key = item_key(element_name(node));
+    let dir = &state.entry_project_dir;
+    let mut bounds = match state.wildcard_item_lists.get(&key) {
+        Some(bounds) => bounds.clone(),
+        None if state.tainted_item_lists.contains(&key)
+            || state.untracked_item_lists.contains(&key) =>
+        {
+            return None;
+        }
+        None => state
+            .evaluated_items
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|item| item_spec::comparison_key(&item.identity, dir))
+            .collect::<Option<_>>()?,
+    };
+    let Some(include) = attribute(node, "Include") else {
+        return Some(bounds);
+    };
+    let expansion = expand_silent(&include, state);
+    if expansion.had_issue()
+        || expansion.unpinned_root.is_some()
+        || state.raw_uses_sdk_package_taint(&include)
+    {
+        return None;
+    }
+    for fragment in spec_fragments(expansion.value.ignoring_trust()).ok()? {
+        if contains_item_reference(fragment) || contains_metadata_reference(fragment) {
+            return None;
+        }
+        let path = fragment_identity(fragment);
+        bounds.push(if contains_glob(fragment) {
+            item_spec::wildcard_directory(&path, dir)?
+        } else {
+            item_spec::comparison_key(&path, dir)?
+        });
+    }
+    Some(bounds)
+}
+
+fn walk_generic_item_child_inner(node: Node<'_, '_>, state: &mut State<'_>) {
     let item_type = element_name(node);
     let has_update = node.has_attribute("Update");
     let remove = attribute(node, "Remove");
@@ -1804,6 +1866,121 @@ fn apply_project_reference_remove(node: Node<'_, '_>, state: &mut State<'_>) -> 
         .project_references
         .retain(|_| !removed.next().expect("one verdict per item"));
     true
+}
+
+/// Apply `<Compile Remove="…">` (or the same on `CompileBefore` or
+/// `CompileAfter`) to the items captured so far, if we know exactly which it
+/// takes away. Otherwise change nothing and return `false`.
+fn apply_compile_remove(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'_>) -> bool {
+    let Some(removed) = removed_compile_items(node, kind, state) else {
+        return false;
+    };
+    let mut removed = removed.into_iter();
+    for bucket in compile_buckets_mut(state) {
+        bucket.retain(|ordered| {
+            ordered.item.kind != kind || !removed.next().expect("one verdict per item")
+        });
+    }
+    true
+}
+
+/// For each item of `kind` in [`compile_buckets`], in order, whether the
+/// `Remove` at `node` takes it away. `None` if we can't tell for any of them,
+/// or `node` isn't a plain `Remove`.
+///
+/// If there are no items yet, the `Remove` does nothing, whatever it names.
+/// That's how it goes in an ordinary web project: the SDK's props remove
+/// `wwwroot\**` before the project has listed any files.
+fn removed_compile_items(
+    node: Node<'_, '_>,
+    kind: ItemKind,
+    state: &State<'_>,
+) -> Option<Vec<bool>> {
+    let remove = attribute(node, "Remove")?;
+    if !remove_stands_alone(node) {
+        return None;
+    }
+    let items: Vec<String> = compile_buckets(state)
+        .flatten()
+        .filter(|ordered| ordered.item.kind == kind)
+        .map(|ordered| match &ordered.identity {
+            Some(identity) => identity.clone(),
+            None => ordered.item.include.to_string_lossy().into_owned(),
+        })
+        .collect();
+    if items.is_empty() {
+        return Some(Vec::new());
+    }
+    if remove_clears_its_own_list(modelled_item_type(kind), &remove, state) {
+        return Some(vec![true; items.len()]);
+    }
+    let dir = &state.entry_project_dir;
+    let keys: Vec<String> = items
+        .iter()
+        .map(|identity| item_spec::comparison_key(identity, dir))
+        .collect::<Option<_>>()?;
+    let expansion = expand_silent(&remove, state);
+    if expansion.had_issue()
+        || expansion.unpinned_root.is_some()
+        || state.raw_uses_sdk_package_taint(&remove)
+    {
+        return None;
+    }
+    let mut removed = vec![false; items.len()];
+    let none_within = |bound: &str| !keys.iter().any(|key| item_spec::is_within(key, bound));
+    for fragment in spec_fragments(expansion.value.ignoring_trust()).ok()? {
+        let path = fragment_identity(fragment);
+        if let Some(expression) = parse_item_expression(fragment) {
+            if let Some(named) = evaluate_item_expression(expression, state) {
+                for item in named {
+                    let named = item_spec::comparison_key(&item.identity, dir)?;
+                    mark(&mut removed, keys.iter().map(|key| *key == named));
+                }
+            } else {
+                let bounds = state
+                    .wildcard_item_lists
+                    .get(&item_key(expression.item_type))?;
+                if !bounds.iter().all(|bound| none_within(bound)) {
+                    return None;
+                }
+            }
+        } else if contains_item_reference(fragment) || contains_metadata_reference(fragment) {
+            return None;
+        } else if !contains_glob(fragment) {
+            let named = item_spec::comparison_key(&path, dir)?;
+            mark(&mut removed, keys.iter().map(|key| *key == named));
+        } else if none_within(&item_spec::wildcard_directory(&path, dir)?) {
+            // It names nothing that we have.
+        } else {
+            let directory = path
+                .strip_suffix("/**")
+                .or_else(|| path.strip_suffix("\\**"))
+                .filter(|directory| !contains_glob(directory))?;
+            let under = items
+                .iter()
+                .map(|identity| item_spec::is_under(identity, directory, dir))
+                .collect::<Option<Vec<bool>>>()?;
+            mark(&mut removed, under.into_iter());
+        }
+    }
+    Some(removed)
+}
+
+/// Add to `removed` the items for which `also` says so.
+fn mark(removed: &mut [bool], also: impl Iterator<Item = bool>) {
+    for (removed, also) in removed.iter_mut().zip(also) {
+        *removed |= also;
+    }
+}
+
+/// Whether `node` is a `Remove` of an item type that we have no items of, so
+/// that it does nothing, and nor does the condition on it.
+fn removes_from_an_empty_list(node: Node<'_, '_>, kind: ItemKind, state: &State<'_>) -> bool {
+    remove_stands_alone(node)
+        && node.has_attribute("Remove")
+        && !compile_buckets(state)
+            .flatten()
+            .any(|ordered| ordered.item.kind == kind)
 }
 
 fn compile_order_effect(
@@ -4550,7 +4727,8 @@ fn evaluate_item_condition(node: Node<'_, '_>, state: &mut State<'_>) -> CondGat
 /// inclusion, so it is Compile-affecting exactly when one of them is.
 fn item_group_has_compile_child_that_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool {
     every_child(node).filter(Node::is_element).any(|child| {
-        compile_child_can_change_source_set(child) && sdk_compile_operation_may_run(child, state)
+        compile_child_can_change_source_set(child, state)
+            && sdk_compile_operation_may_run(child, state)
     })
 }
 
@@ -4582,11 +4760,12 @@ pub(super) fn item_definition_group_sets_compile_order(node: Node<'_, '_>) -> bo
         .any(compile_item_sets_compile_order)
 }
 
-fn compile_child_can_change_source_set(node: Node<'_, '_>) -> bool {
+fn compile_child_can_change_source_set(node: Node<'_, '_>, state: &State<'_>) -> bool {
     let Some(kind) = modelled_item_kind_for_element(node) else {
         return false;
     };
     is_compile_item_kind(kind)
+        && !removes_from_an_empty_list(node, kind, state)
         && (!is_metadata_only_item_update(node)
             || (kind == ItemKind::Compile && compile_item_sets_compile_order(node)))
 }

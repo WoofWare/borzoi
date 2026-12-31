@@ -1005,6 +1005,11 @@ struct State<'r> {
     /// Consumers that reference one of these lists should keep whatever clean
     /// entries were captured, but mark their own result uncertain.
     tainted_item_lists: HashSet<String>,
+    /// For a list in [`Self::tainted_item_lists`] that is there only because
+    /// an `Include` of it has a wildcard: paths that every item in it is at or
+    /// under, as `item_spec::comparison_key`s. So we know which items it can't
+    /// hold, though not which it does.
+    wildcard_item_lists: HashMap<String, Vec<String>>,
     /// Item types whose live MSBuild item table can contain entries we did not
     /// copy into `evaluated_items`. A later exact `@(Type)` reference must not
     /// treat a missing captured list as confidently empty.
@@ -1772,6 +1777,7 @@ impl<'r> State<'r> {
             framework_references: Vec::new(),
             evaluated_items: HashMap::new(),
             tainted_item_lists: HashSet::new(),
+            wildcard_item_lists: HashMap::new(),
             untracked_item_lists: HashSet::new(),
             helper_item_definition_defaults: HashMap::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -2293,6 +2299,7 @@ impl<'r> State<'r> {
             framework_references,
             evaluated_items: _,
             tainted_item_lists: _,
+            wildcard_item_lists: _,
             untracked_item_lists: _,
             helper_item_definition_defaults: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -2952,12 +2959,15 @@ impl<'r> State<'r> {
     }
 
     fn taint_item_list(&mut self, item_type: &str) {
-        self.tainted_item_lists.insert(item_key(item_type));
+        let key = item_key(item_type);
+        self.wildcard_item_lists.remove(&key);
+        self.tainted_item_lists.insert(key);
     }
 
     fn invalidate_item_list(&mut self, item_type: &str) {
         let key = item_key(item_type);
         self.evaluated_items.remove(&key);
+        self.wildcard_item_lists.remove(&key);
         self.tainted_item_lists.insert(key);
     }
 

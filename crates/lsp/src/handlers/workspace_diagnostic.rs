@@ -578,7 +578,7 @@ mod tests {
                <PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>\
                <ItemGroup>\
                  <Compile Include=\"../Shared/Foo.fs\" />\
-                 <Compile Remove=\"Nothing.fs\" Condition=\"$([System.String]::IsNullOrEmpty(''))\" />\
+                 <Compile Remove=\"../Shared/Foo.fs\" Condition=\"$([MSBuild]::Add(1, 1)) == 2\" />\
                </ItemGroup>\
              </Project>",
         )

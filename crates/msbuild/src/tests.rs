@@ -1938,18 +1938,27 @@ fn compile_update_with_include_emits_diagnostic_and_skips_item() {
 }
 
 #[test]
-fn compile_remove_emits_diagnostic_and_skips_item() {
-    let src = r#"<Project>
-  <ItemGroup>
-    <Compile Remove="Skip.fs" />
-  </ItemGroup>
-</Project>"#;
-    let p = parse(src);
-    assert!(p.items.is_empty());
-    assert!(matches!(
-        p.diagnostics[0].kind,
-        DiagnosticKind::UnsupportedItemOperation { .. }
-    ));
+fn a_compile_remove_before_any_item_does_nothing() {
+    // Whatever it names, and whether or not we can tell if it runs: that's how
+    // the web SDK's own `Remove`s go.
+    for remove in [
+        r#"<Compile Remove="Skip.fs" />"#,
+        r#"<Compile Remove="wwwroot\**;**/a?.fs;@(H->'%(X)');$(RoslynTargetsPath)" />"#,
+        r#"<Compile Remove="A.fs" Condition="'$(RoslynTargetsPath)' == ''" />"#,
+        r#"</ItemGroup><ItemGroup Condition="'$(RoslynTargetsPath)' == ''"><Compile Remove="A.fs" />"#,
+        // The one item so far is of another type.
+        r#"<CompileBefore Include="B.fs" /><Compile Remove="**" />"#,
+    ] {
+        let p = parse(&format!(
+            r#"<Project><ItemGroup>{remove}</ItemGroup><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#
+        ));
+        assert!(!p.items_uncertain, "{remove}: {:?}", p.diagnostics);
+        assert_eq!(
+            paths(&p.items).last(),
+            Some(&Path::new("/repo/proj/A.fs")),
+            "{remove}"
+        );
+    }
 }
 
 #[test]
@@ -6485,20 +6494,27 @@ fn unsupported_condition_on_compile_is_uncertain_and_recorded() {
 }
 
 #[test]
-fn compile_remove_makes_items_uncertain_without_a_condition_carve_out() {
-    let src = r#"<Project>
-  <ItemGroup>
-    <Compile Include="A.fs" />
-    <Compile Remove="A.fs" />
-  </ItemGroup>
-</Project>"#;
-    let p = parse(src);
-    assert_eq!(paths(&p.items), [Path::new("/repo/proj/A.fs")]);
-    assert!(
-        p.items_uncertain,
-        "an ignored Remove may leave a stale item"
-    );
-    assert!(p.compile_condition_uncertainties.is_empty());
+fn a_compile_remove_we_cannot_apply_makes_items_uncertain() {
+    // `compile_remove_diff` holds many more to MSBuild.
+    let project = |remove: &str| {
+        parse(&format!(
+            r#"<Project><ItemGroup><Compile Include="A.fs" />{remove}</ItemGroup></Project>"#
+        ))
+    };
+    let applied = project(r#"<Compile Remove="a.fs" />"#);
+    assert!(applied.items.is_empty() && !applied.items_uncertain);
+    for remove in [
+        r#"<Compile Remove="?.fs" />"#,
+        r#"<Compile Remove="$(RoslynTargetsPath)" />"#,
+        r#"<Compile Remove="A.fs" MatchOnMetadata="Link" />"#,
+        r#"<Compile Remove="A.fs" Condition="'$(RoslynTargetsPath)' == ''" />"#,
+        r#"</ItemGroup><ItemGroup Condition="'$(RoslynTargetsPath)' == ''"><Compile Remove="B.fs" />"#,
+    ] {
+        assert!(
+            project(remove).items_uncertain,
+            "{remove}: it may take A.fs away"
+        );
+    }
 }
 
 #[test]
