@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::{Answer, Id, Node};
 
-const DOCUMENT: &str = include_str!("../../../../../docs/syntax-wire.md");
+pub const DOCUMENT: &str = include_str!("../../../../../docs/syntax-wire.md");
 
 #[derive(Debug)]
 pub struct Schema {
