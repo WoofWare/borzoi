@@ -1,46 +1,48 @@
 # #2465, first half: the web SDK's `<Compile Remove="wwwroot\**" />`
 
-- **Branch:** `claude/web-sdk-compile-remove-2465`, one commit, `1abeb092b`, on `origin/main` `7ffdad020`.
-- **Status:** pushed, ready for review.
-- The second half (library names) is `claude/item-definition-defaults-2465`, report `web-references`. It sits on top of this branch, because its end-to-end test needs both.
-
-## The brief had the order wrong
-
-The brief says that the web SDK's `Remove` runs on the list of files in the project. **It runs before it.** In all six SDKs it's in the SDK's props, ahead of the project's own items. So a source file under `wwwroot` that the project lists is compiled, by MSBuild and now by us. The `Remove` can only take a file that `Directory.Build.props` or a package's props added.
+- **Branch:** `claude/web-sdk-compile-remove-2465`, one commit, `9d5c3fcde`, on `origin/main` `066dfe007`.
+- **Status:** pushed, ready for Codex's second round.
+- This replaces the version that Codex reviewed. It does only what you asked for after round 1.
+- The second half (library names) is `claude/item-definition-defaults-2465`, report `web-references`. It sits on top of this branch.
 
 ## What we do now
 
-- A `Remove` of `Compile`, `CompileBefore` or `CompileAfter` takes away what MSBuild takes, or we say that we aren't sure.
-- **If there are no such items yet, it does nothing**, whatever it names and whatever condition it's under. That's the ordinary web project.
-- Otherwise we match plain paths, `dir\**`, `@(Compile)`, and lists that we know exactly. The web SDK's other `Remove` names `@(_WebToolingArtifacts)`, a list filled by wildcards. We don't expand it, but we know that everything in it is under `Properties/`, and that's enough unless one of the files is there too.
+**A `Remove` of `Compile`, `CompileBefore` or `CompileAfter` that comes before the first item of all three types does nothing**, whatever it names and whatever its condition. In every other case the list is uncertain, as on `main`.
 
-## How we know
+It's one short function (`removes_from_no_compile_items`) and two calls to it. Everything that worked out *what* a `Remove` takes away is gone, so all six of Codex's findings go with it. The first one shows why that's right: MSBuild lets a later `Remove` change how an earlier wildcard is expanded, so nobody can match it up afterwards.
 
-- **`fsproj_web_sdk_compile_diff`:** 25 projects on each of the six SDKs, evaluated by that SDK's own MSBuild: Web, Razor, Blazor and plain projects, with source files in `wwwroot`, files added early, and `Remove`s of their own. On every SDK 22 are exact, 3 unsure, none wrong. On `main` it was 2 exact and 23 unsure.
+**One thing is stricter than you wrote:** I ask that there be no item of *any* of the three types, not just of the one that's removed. It needs no new state that way.
+
+## How the evaluator knows that the list is empty
+
+It looks at whether it has captured any Compile item so far, in document order through all imports. If it has captured none, there are two possibilities:
+
+1. **There is none.** Then the `Remove` does nothing in MSBuild either.
+2. **It missed one. Then the list is already uncertain, or will be, and stays so.** `items_uncertain` is only ever set, never cleared. It's set by an `Include` or a condition on it that we can't decide, a group's condition, an undecided `<Choose>`, an import that we skip, can't read or can't decide, and an SDK that we can't find. Passing over a `Remove` can't make such a list certain.
+
+An `Update` adds no item, so it doesn't matter here. A `Remove` with anything beside its `Condition`, such as `MatchOnMetadata`, isn't covered.
+
+I had a check for `items_uncertain` in the function first. Point 2 makes it redundant, and no test could tell whether it was there, so I took it out.
+
+## How the tests show it
+
+- **`fsproj_web_sdk_compile_diff`:** the same 25 projects on six SDKs, evaluated by each SDK's own MSBuild. **6 are exact, 19 uncertain, none wrong, the same on every SDK.** Each one's outcome is pinned both ways. (It was 22 and 3 before, and 2 and 23 on `main`.) The 6 are every case with no `Remove` after an item: two web projects, one Razor, one Blazor and two plain ones, most of them listing a file under `wwwroot`. The 19 add a file in `Directory.Build.props`, or have a `Remove` of their own.
 - **The same file checks** that `wwwroot\**` and `@(_WebToolingArtifacts)` are the only `Remove`s of Compile items in any of the SDKs outside a target.
-- **`compile_remove_diff`:** 16 spellings of an item against 34 of a `Remove`, for two item types, on four SDKs (the oracle can't load SDK 11). Per SDK: 620 exact, 150 of them with the item gone, 436 unsure, 32 rejected by MSBuild, none wrong.
-- **Mutations:** nine, each caught. One survived at first (the Turkish `i`), and has a unit test now.
+- **`compile_remove_diff`:** 13 things that can come before a `Remove`, 26 things it can name (Codex's `%2a`, `%2573`, `sub:a.fs` and `a.fs...` among them) and three conditions, 1,053 cases on each of four SDKs. With nothing before it, we give MSBuild's list each time. With an item or a possible item before it, we're unsure, unless we can see that the `Remove` doesn't run.
+- **Unit tests** for what may hide an item: undecided conditions, groups and `<Choose>`, wildcards, lists that we can't read, and missing or undecided imports.
+- Both new files have a row in `boundaries.tsv`, "not applicable": what a `Remove` names can't reach another answer.
+- **Undo checks:** seven, each caught.
 
-## What the subagent found
+## Real projects that this loses
 
-It tried about 390 projects and found one wrong answer, now fixed: an item spelt `sub/` stayed after `Remove="sub/**"`.
+**I know of none by name, but one pattern is plausible:** a repository whose `Directory.Build.props` adds a shared file to every project (`<Compile Include="…/SharedAssemblyInfo.fs" />`). Its web projects stay uncertain, as on `main`. Its console projects are fine, as the plain SDK has no `Remove`. I couldn't measure how common that is: no web project in F# is within this session's reach apart from the templates, and those are plain.
 
-**Needless "unsure" cases it noted,** none in a web project that only lists its files:
-- names or a project folder outside ASCII;
-- `*.cs` and other wildcards on file names, if a listed file is in the folder;
-- `@(Content)`, `@(None)` and transforms.
+Packages don't seem to do it. Of the 73 build files in the devshell's packages, only `Microsoft.NET.Test.Sdk` adds a Compile item, and that's in its targets, after the web SDK's `Remove`.
+
+If it turns up, the cheap next step is a list of literal files only, and `Remove="wwwroot\**"` only.
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy, all unit tests of `borzoi-msbuild` and `borzoi`, and the integration tests that concern Compile items, web projects and references. All passed: 1,685 and 1,263 unit tests, and 26 integration tests, all but one of them in `borzoi-msbuild`.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy, **every test of `borzoi-msbuild`** (1,685 unit, 466 integration, 15 documentation), all 1,263 unit tests of `borzoi`, and the 90 tests of the hostile library, which check `boundaries.tsv`. All passed. No manifest moves.
 
-**On an earlier version, together with the second half** (before the last rebase): every test of `borzoi-msbuild` and `borzoi`. Two failures belonged to this half, and both are fixed here. `items_uncertain_linking_project_does_not_donate_defines` and `symbols_for_linked_ignores_items_uncertain_linking_project` wanted an uncertain list, and got one from a `Remove` that we can now carry out. They use a condition now that we really can't decide.
-
-**A mistake that I corrected:** this branch and the second half shared a build folder, and one run of this branch tested the other's code. I threw that run away. The one above rebuilt both crates from this branch.
-
-**Left to CI:** the corpus sweeps (no manifest moves here), `project-corpus-gate.sh`, strict docs on the rebased commit, and the full integration suites on it. Codex not run.
-
-## Not checked
-
-- A build under a Turkish culture. We decline where it would matter.
-- `EnableDefaultCompileItems=true` is still always unsure (`OutputPath`). That's separate and was so before.
+**Left to CI:** `borzoi`'s integration tests, the ignored corpus sweeps, `project-corpus-gate.sh` and strict docs. `main` has three commits since `066dfe007`, about the parser and name resolution; I haven't rebased onto them.
