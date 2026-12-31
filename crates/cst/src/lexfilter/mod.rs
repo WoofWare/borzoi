@@ -749,6 +749,7 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
         diagnostics: f.diagnostics,
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
+        adjacent_prefix_ops: f.adjacent_prefix_ops,
     }
 }
 
@@ -786,6 +787,7 @@ fn filter_collect_logged<'src>(
         diagnostics: f.diagnostics,
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
+        adjacent_prefix_ops: f.adjacent_prefix_ops,
     };
     (run, log)
 }
@@ -884,6 +886,12 @@ pub struct FilterRun<'a> {
     /// Compare [`LanguageVersion::SHAPE_REPRESENTATIVES`] if you need
     /// to know for sure.
     pub shape_depends_on_language_version: bool,
+    /// The start of each operator the filter reads as a prefix operator
+    /// (FCS's `ADJACENT_PREFIX_OP`, decided as FCS's lex filter does), in
+    /// source order: the `-` of `f -x`, and the `+` that the filter split off
+    /// `>+` in `f<int>+x`. The parser and its sign fold read this rather than
+    /// decide again.
+    pub adjacent_prefix_ops: Vec<u32>,
 }
 
 /// The kinds of token [`filter_collect_swallowed`] records.
@@ -978,10 +986,12 @@ struct Filter<'a> {
     /// to compute the synthetic start of OBLOCKSEP: FCS uses prevEnd+1.
     last_real_end: u32,
     /// Whether the last real token emitted by [`Self::next_filtered`] was an
-    /// [`is_atomic_expr_end`] token. FCS's `prevWasAtomicEnd`: a glued-left op
+    /// [`kind_is_atomic_expr_end`] token. FCS's `prevWasAtomicEnd`: a glued-left op
     /// after such a token is infix, so the offside `ADJACENT_PREFIX_OP` rule must
     /// not treat it as a term-starter.
     last_real_was_atomic_end: bool,
+    /// [`FilterRun::adjacent_prefix_ops`], so far.
+    adjacent_prefix_ops: Vec<u32>,
     /// FCS's `tokensThatNeedNoProcessingCount` (LexFilter.fs:696). Tokens
     /// pushed via `delay_token_no_processing` increment this; the next N
     /// `pop_next_token_tup` results bypass dispatch and are returned raw.
@@ -1101,7 +1111,9 @@ enum PushStrictness {
 /// adjacent when there is no whitespace, comment, or newline between them.
 /// We work in byte spans; trivia between them would have widened the gap.
 fn is_adjacent(left: &TokenTup, right: &TokenTup) -> bool {
-    left.span.end == right.span.start
+    // FCS's `startPosOfTokenTup` puts the end of the file at column -1, so
+    // no token touches it.
+    !matches!(right.token, TokenContent::Eof) && left.span.end == right.span.start
 }
 
 /// Whether `tok` is an infix operator in FCS's sense (`infixTokenLength`'s
@@ -1115,18 +1127,15 @@ pub(crate) fn is_infix(tok: &Token<'_>) -> bool {
     kind_is_infix(tok.kind(), || text)
 }
 
-/// Port of FCS's `isAtomicExprEndToken` (`LexFilter.fs:394`): the token kinds
+/// Port of FCS's `isAtomicExprEndToken` (`LexFilter.fs:407`): the token kinds
 /// after which a glued `-`/`+`/`&` is *infix* (subtraction/addition/AND) rather
-/// than a term-starting prefix sign. Used both by the offside `ADJACENT_PREFIX_OP`
-/// rule here (a glued-left atomic end keeps the op infix) and by the parser's
-/// sign-fold pass (which folds `-1`/`+1` only when *not* glued to such an end).
-/// `KEYWORD_STRING` and `INT32_DOT_DOT` are deliberately absent — FCS omits them.
-pub(crate) fn is_atomic_expr_end(tok: &Token<'_>) -> bool {
-    kind_is_atomic_expr_end(tok.kind())
-}
-
-/// [`is_atomic_expr_end`] of a token of kind `kind`. A promoted `>` is not a
-/// lexed kind, so it is not an atomic end, like every `>`.
+/// than a term-starting prefix sign ([`Filter::is_adjacent_prefix_op`]).
+/// `KEYWORD_STRING` and `INT32_DOT_DOT` are deliberately absent — FCS omits
+/// them. A promoted `>` is not a lexed kind, so it is not an atomic end, like
+/// every `>`. An interpolated string with a byte suffix (`$"a"B`, or the
+/// `}a"B` that ends one with holes) is an error that FCS's lexer repairs into
+/// a `BYTEARRAY`, which is an atomic end, though the other ends of
+/// interpolated strings are not.
 fn kind_is_atomic_expr_end(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -1147,6 +1156,10 @@ fn kind_is_atomic_expr_end(kind: TokenKind) -> bool {
             | TokenKind::VerbatimString
             | TokenKind::TripleString
             | TokenKind::Char
+            | TokenKind::InterpBeginEndBytes
+            | TokenKind::InterpEndBytes
+            | TokenKind::InterpTripleBeginEndBytes
+            | TokenKind::InterpVerbatimBeginEndBytes
             | TokenKind::RParen
             | TokenKind::RBrack
             | TokenKind::RBrace
@@ -1186,6 +1199,7 @@ impl<'a> Filter<'a> {
             paren_depth: 0,
             last_real_end: 0,
             last_real_was_atomic_end: false,
+            adjacent_prefix_ops: Vec::new(),
             tokens_that_need_no_processing: 0,
             strict_indentation_is_error: lang.supports(LanguageFeature::StrictIndentation),
             relax_whitespace: lang.supports(LanguageFeature::RelaxWhitespace),
@@ -1315,7 +1329,10 @@ impl<'a> Filter<'a> {
     /// Drop `tt`, a `)`, `}`, `type` or `module`, from the stream, recording
     /// it in [`Self::swallowed`] when that is kept.
     fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
+        // FCS hands its parser these tokens, so the next token follows them.
         self.last_real_end = tt.span.end;
+        self.last_real_was_atomic_end =
+            matches!(kind, SwallowedKind::RParen | SwallowedKind::RBrace);
         let raw = self.raw;
         let Some(log) = &mut self.swallowed else {
             return;
@@ -3151,13 +3168,25 @@ impl Filter<'_> {
             }
             TokenContent::TyparLess => FilteredKind::TyparLess,
             TokenContent::TyparGreater => FilteredKind::TyparGreater,
-            TokenContent::Virtual(v) => return Some((FilteredKind::Virtual(v), span)),
-            TokenContent::Err(e) => return Some((FilteredKind::of_error(e), span)),
+            // FCS's `returnToken` asks `isAtomicExprEndToken` of every token it
+            // hands over, so a virtual one (the `DeclEnd` that stands for an
+            // `in`, say) or an error is no atomic end either.
+            TokenContent::Virtual(v) => {
+                self.last_real_was_atomic_end = false;
+                return Some((FilteredKind::Virtual(v), span));
+            }
+            TokenContent::Err(e) => {
+                self.last_real_was_atomic_end = false;
+                return Some((FilteredKind::of_error(e), span));
+            }
             TokenContent::Eof => return None,
             // hw_token_fetch's ODUMMY arm consumes dummies in-loop; one
             // reaching here means a rule above this loop bypassed it.
             TokenContent::Dummy { .. } => unreachable!("ODUMMY escaped hw_token_fetch"),
         };
+        if self.is_adjacent_prefix_op(&tt) {
+            self.adjacent_prefix_ops.push(tt.span.start);
+        }
         self.last_real_end = tt.span.end;
         self.last_real_was_atomic_end = match tt.token {
             TokenContent::Real(kind) => kind_is_atomic_expr_end(kind),
