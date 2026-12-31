@@ -66,6 +66,7 @@ mod package_swap_tests;
 mod project_id_tests;
 #[cfg(all(test, unix))]
 mod stale_build_tests;
+mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
