@@ -11,7 +11,8 @@ use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
     AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TextSize, TypeDefn, TypeDefnRepr,
+    UnionCase,
 };
 
 use super::contributors;
@@ -77,6 +78,8 @@ pub(super) struct Prescan {
     /// remaining direction (a module in an unrelated container counts too) —
     /// sound, since a spurious match only defers.
     pub(super) own_module_simple_names: HashSet<String>,
+    /// Where the last nested module of each name starts.
+    pub(super) last_module_starts: HashMap<String, TextSize>,
     /// Every **value binder** simple name introduced anywhere in the file —
     /// pre-scanned file-globally (like [`Self::own_type_simple_names`]) from the
     /// resolution-independent [`binders`](crate::binders) walk over every pattern,
@@ -160,6 +163,7 @@ impl Prescan {
             dropped_decls: dropped_in_namespace(file),
             own_type_simple_names: HashSet::default(),
             own_module_simple_names: HashSet::default(),
+            last_module_starts: HashMap::default(),
             own_binder_simple_names: HashSet::default(),
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),
@@ -290,7 +294,10 @@ impl Prescan {
             // malformed one, where the last segment is still the module the body
             // hangs off.
             if let Some(name) = nm.long_id().and_then(|li| li.idents().last()) {
-                p.own_module_simple_names.insert(id_text(&name).to_string());
+                let name = id_text(&name).to_string();
+                p.last_module_starts
+                    .insert(name.clone(), nm.syntax().text_range().start());
+                p.own_module_simple_names.insert(name);
             }
             // An in-file attribute hit on a type or exception declared
             // directly inside an [<AutoOpen>] module must defer (AO-2).

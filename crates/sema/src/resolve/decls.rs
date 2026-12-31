@@ -1283,7 +1283,14 @@ impl<'a> Resolver<'a> {
                     // this open brings could replace anything in scope.
                     let names_unlent_module =
                         !rooted && self.may_name_unlent_module(&path, &interps);
-                    if names_unlent_module {
+                    // In a `rec` block F# can open a module that comes later in the
+                    // file. The walk hasn't read one yet, so the same holds.
+                    let names_later_module = self.scope.recursive_module_active
+                        && path.last().is_some_and(|name| {
+                            let last = self.prescan.last_module_starts.get(name);
+                            last.is_some_and(|start| *start > open.syntax().text_range().start())
+                        });
+                    if names_unlent_module || names_later_module {
                         self.scope.opacity.raise_value();
                         self.scope.open_generation += 1;
                         self.scope.opacity.raise_unmodelled();
