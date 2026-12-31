@@ -1,8 +1,10 @@
 # How right is borzoi on F# code by other people? (fifth version)
 
+**Withdrawn: wrong answer 7 (#2472). It was my mistake, and SDK 11 projects are not affected.** With the real FSharp.Core 11.0.101 from nuget.org, borzoi gets both programs right (13 library names right, none wrong). My package folder held a copy of 11.0.101 with no DLL in it: one of my first scripts restored into it from the devshell's offline source. So borzoi had no FSharp.Core at all in B2R2, and F#'s compiler used its own. I should have looked at the package before I blamed its version. I've checked the other projects' packages: only B2R2 was affected, and its figures are being measured again. What is left of #2472 is much smaller: see 7 below.
+
 **Correction for #2465:** web applications have two obstacles, not one. The second version said that applying the SDK's `Remove` would bring them back. It wouldn't: see point 1.
 
-This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 23 projects have figures, over 522,000 names. Nothing in the product changes.
+This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 22 projects have figures, over 512,000 names. Nothing in the product changes.
 
 ## What matters most
 
@@ -10,8 +12,8 @@ This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 23 projects have 
    - The SDK says `<Compile Remove="wwwroot\**" />` (`Sdk.StaticWebAssets.StaticAssets.ProjectSystem.props`, line 48). We don't apply that, and give up on the project.
    - Without that line (`EnableDefaultContentItems=false`), the project is read, but **still no library name is answered**. `Microsoft.NET.Sdk.Publish.targets`, line 195, gives every `ProjectReference` a default: `<GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove>`. We then distrust the whole reference list, say "no specific cause was recorded", and answer nothing from any library. Adding just that `ItemDefinitionGroup` to a plain project takes it from 5 library names answered of 6 to none, though it has no project reference. The Worker SDK imports the same file, so it loses its library names too.
 2. **A framework symbol in one file refuses the project (#1254).** Library names go from answered to none; names of the same project fall by about a third, because each file is read alone.
-3. **When we do read a project, 1 answer in 3,800 is wrong, but we answer only half the names:** 49%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 145,000 of the 268,000: #1981, #2466, #2467, and members whose type is written down (#2471).
-   - **Two of the wrong answers are in ordinary code, and new in this version:** with FSharp.Core 11.0.101, `List.toArray` after `open System.Collections.Generic` names .NET's `List` (7 below); and `Result.map` goes to FSharp.Core's function where the project's own auto-opened module defines it (4 below).
+3. **When we do read a project, 1 answer in 7,300 is wrong, but we answer only half the names:** 49%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 145,000 of the 268,000: #1981, #2466, #2467, and members whose type is written down (#2471).
+   - **The most serious wrong answer is in ordinary code:** `Result.map` goes to FSharp.Core's function where the project's own auto-opened module defines it (4 below).
 4. **The parser is in very good shape.** Of 12,541 files, 12,471 give F#'s tree, none gives a different tree, and 31 are rejected that F# accepts, for about 12 reasons.
 5. **No crash or hang.** The slowest request took 4.9 s, on a busy machine; memory stayed at 310 MB over 1,600 requests on Suave.
 
@@ -63,7 +65,7 @@ Reasons that don't refuse the project, but lose its references:
 | Expecto | symbols | 11840 | 7073 | 8 | 4759 | 60% |
 | Hedgehog | as is | 14126 | 8402 | 0 | 5724 | 59% |
 | MathNet.Numerics.FSharp | package | 6321 | 3730 | 0 | 2591 | 59% |
-| B2R2.MiddleEnd.BinGraph | as is, FSharp.Core 11 | 9508 | 5583 | 32 | 3893 | 59% |
+| B2R2.MiddleEnd.BinGraph | being measured again | | | | | |
 | Oxpecker | as is | 7015 | 4069 | 0 | 2946 | 58% |
 | Dapper.FSharp | as is | 19683 | 11258 | 0 | 8425 | 57% |
 | Deedle | odd byte replaced | 50766 | 25858 | 2 | 24906 | 51% |
@@ -77,7 +79,7 @@ Reasons that don't refuse the project, but lose its references:
 | FSharpPlus | symbols | 66895 | 23709 | 0 | 43186 | 35% |
 | Donald | as is | 1507 | 532 | 0 | 975 | 35% |
 | FSharp.Control.TaskSeq | as is | 8147 | 2321 | 0 | 5826 | 28% |
-| **all** | | **521857** | **253988** | **66** | **267803** | **49%** |
+| **all, without B2R2** | | **512349** | **248405** | **34** | **263910** | **48%** |
 
 Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generated sources). Not built: FAKE's process library, FsPickler, Chiron, Legivel, Farkle (each fails under SDK 10).
 
@@ -92,7 +94,7 @@ Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generate
 | 5a | an active pattern whose body is `function` | 2 | FSharpLint, Deedle | #2156 |
 | 5b | an active pattern from an opened or auto-opened module: its argument is taken for a new name | 2 | Deedle, Fantomas | #1989 for a module that opens itself; the forms with a written `open` or a signature file are more |
 | 6 | a hover shows `'a` where the argument's type isn't known | 1 | FSharpLint | #2470 |
-| 7 | `List` and `Array` mean .NET's types, with FSharp.Core 11.0.101 | 28 | B2R2 | none found |
+| 7 | **withdrawn** as I first put it; what is left: `List` and `Array` mean .NET's types when the references hold no FSharp.Core | none in a sound project | | #2472 |
 
 **1. F# moves the type parameter.**
 ```fsharp
@@ -130,12 +132,10 @@ let use1 = all                              // hover says AggregateException -> 
 - Also `Seq.tryLast` of an `IList<T>` property, and `Seq.toList` of an `IEnumerable<string>` property. An array, a string, a `List<int>` parameter or a method's result is fine (shown rightly, or not shown).
 - F# unifies `seq<'T>` with the property's type, so `'T` is solved. We don't know the property's type, leave `'T` open, and then generalise it. A variable that meets an argument of unknown type mustn't be generalised: the type has to be withheld.
 
-**7. FSharp.Core 11.0.101, which SDK 11.0.100 brings, so every project there.** On the same code we're right with 10.0.103 and 11.0.100, and wrong with 11.0.101. I haven't looked for the cause.
+**7. No FSharp.Core among the references.** A project can be compiled so, because fsc then uses its own copy. We don't know that, find no `List` module, and take the name for .NET's `List`, though we should give no answer:
 ```fsharp
 open System.Collections.Generic
-let f (acc: int list) = acc |> List.toArray     // F#: FSharp.Core's List. We say System.Collections.Generic.List.
-open System
-let h (n: int) : int[] = Array.zeroCreate n     // F#: FSharp.Core's Array. We say System.Array.
+let f (acc: int list) = acc |> List.toArray     // we say System.Collections.Generic.List
 ```
 
 The programs for 2, 3 and 5:
@@ -282,6 +282,6 @@ Everything is on `claude/other-authors-study` (not for merging). `study/README.m
 2. #1254, for a tenth of the projects.
 3. #1981: 77,000 names, the most of any cause.
 4. #2466, 36,000, and #2467, up to 22,000.
-5. The wrong answers 7 and 4, before SDK 11 spreads: both name the wrong thing in ordinary code.
+5. Wrong answer 4: it names the wrong function in ordinary code.
 6. #2471: up to 23,000 names, 8,500 of them with the type written down.
 7. Small and cheap: #2468, #2463, #2212, #2469.
