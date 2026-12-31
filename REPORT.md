@@ -1,6 +1,6 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `ba7d25d`: `4fd6592e0657db7e02be46d07d3328214ce77c9c`.
+Branch `claude/shared-compiled-names-2171`, one commit on `ee4d067`: `66a282daac4d6d1d005286d50c39aa1c9aaaac53`.
 
 ## What it claims
 
@@ -107,7 +107,8 @@ of #108 has the last two as well.
 
 ## Checks
 
-All on this commit, but where it says otherwise:
+**These are of `4fd6592`, the same change on an older `main`.** I've since rebased it, without
+conflicts, and all its checks are running again. Please wait for them before a review.
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
