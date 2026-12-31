@@ -2,11 +2,11 @@
 //! skip entirely. If a whole assembly is missing, it could contain a type
 //! or an implicit open that changes how a name resolves elsewhere.
 //!
-//! The test reads each file, parses it and enumerates its types. Every
-//! assembly skipped at one of those steps needs a named exemption. Check
-//! the contents of each file regardless of its path. For example, a DLL
-//! directly under `lib/` can be a valid reference even without a target
-//! framework directory.
+//! The test reads each file, parses it, enumerates its types and lists its
+//! assembly-level `AutoOpen` attributes. Every assembly skipped at one of
+//! those steps needs a named exemption. Check the contents of each file
+//! regardless of its path. For example, a DLL directly under `lib/` can be a
+//! valid reference even without a target framework directory.
 //!
 //! These tests are ignored by default. To run them locally, point
 //! `BORZOI_DLL_SWEEP_ROOT` at a populated package cache.
@@ -164,6 +164,7 @@ enum Stage {
     Read,
     Parse,
     Enumerate,
+    AutoOpens,
 }
 
 /// What the LSP's per-DLL pipeline made of one file.
@@ -174,9 +175,6 @@ enum Outcome {
         /// Types the projector dropped individually. Namespace-scoped
         /// uncertainty, not an assembly loss — reported for contrast, not gated.
         dropped_types: usize,
-        /// Whether the assembly-level `[<AutoOpen>]` list could not be read.
-        /// Global uncertainty, but it does not cost the assembly's types.
-        auto_opens_unreadable: bool,
         /// The file's length, and what its parse copied or decoded out of
         /// the heaps and resources: the census behind the parse's copy
         /// budget (`borzoi_assembly::test_support::parse_copy_budget`).
@@ -257,15 +255,16 @@ fn probe_assembly(path: &Path) -> Outcome {
         Ok(Ok(view)) => view,
     };
     let charged = parse_charged_bytes(&parsed);
-    match catch_unwind_silent(|| parsed.enumerate_type_defs_with_skips()) {
-        Err(_) => skipped(Stage::Enumerate, "reader panicked".to_owned()),
-        Ok(Err(e)) => skipped(Stage::Enumerate, e.to_string()),
-        Ok(Ok((_, skips))) => Outcome::Projected {
+    let skips = match catch_unwind_silent(|| parsed.enumerate_type_defs_with_skips()) {
+        Err(_) => return skipped(Stage::Enumerate, "reader panicked".to_owned()),
+        Ok(Err(e)) => return skipped(Stage::Enumerate, e.to_string()),
+        Ok(Ok((_, skips))) => skips,
+    };
+    match catch_unwind_silent(|| parsed.assembly_auto_opens()) {
+        Err(_) => skipped(Stage::AutoOpens, "reader panicked".to_owned()),
+        Ok(Err(e)) => skipped(Stage::AutoOpens, e.to_string()),
+        Ok(Ok(_)) => Outcome::Projected {
             dropped_types: skips.dropped_types.len(),
-            auto_opens_unreadable: !matches!(
-                catch_unwind_silent(|| parsed.assembly_auto_opens()),
-                Ok(Ok(_))
-            ),
             file_len: bytes.len(),
             charged,
         },
@@ -474,7 +473,7 @@ fn probe_all(files: &[PathBuf]) -> Vec<(PathBuf, Outcome)> {
                 })
             })
             .collect();
-        // A worker that panics outside the reader's own three catches would
+        // A worker that panics outside the reader's own four catches would
         // otherwise take its whole chunk's files with it, silently. Resume the
         // panic instead: the caller's conservation check would catch the
         // shortfall anyway, but the panic says which worker died.
@@ -485,10 +484,9 @@ fn probe_all(files: &[PathBuf]) -> Vec<(PathBuf, Outcome)> {
     })
 }
 
-/// Print the population, the exempted losses by justification, and the *finer*
-/// degradations. Neither a dropped type nor an unreadable `AutoOpen` list costs
-/// an assembly, so neither is gated — but a jump in either is worth seeing next
-/// to the gated zero.
+/// Print the population, the exempted losses by justification, and the dropped
+/// types. A dropped type doesn't cost an assembly, so it isn't gated, but a jump
+/// in their number is worth seeing next to the gated zero.
 fn report(results: &[(PathBuf, Outcome)], projected: usize) {
     let dropped: usize = results
         .iter()
@@ -497,22 +495,7 @@ fn report(results: &[(PathBuf, Outcome)], projected: usize) {
             Outcome::Skipped { .. } => None,
         })
         .sum();
-    let unreadable_auto_opens = results
-        .iter()
-        .filter(|(_, o)| {
-            matches!(
-                o,
-                Outcome::Projected {
-                    auto_opens_unreadable: true,
-                    ..
-                }
-            )
-        })
-        .count();
-    eprintln!(
-        "[skip-sweep] projected: {projected} | dropped types: {dropped} \
-         | unreadable AutoOpen lists: {unreadable_auto_opens}"
-    );
+    eprintln!("[skip-sweep] projected: {projected} | dropped types: {dropped}");
     let mut exempted: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, outcome) in results {
         if let Some(why) = outcome.exemption() {
@@ -944,7 +927,7 @@ fn the_gate_recognises_a_refusal_and_its_exemptions() {
     // step are a different failure.
     let elsewhere = match unpinned.stage {
         Stage::Parse => Stage::Enumerate,
-        Stage::Read | Stage::Enumerate => Stage::Parse,
+        Stage::Read | Stage::Enumerate | Stage::AutoOpens => Stage::Parse,
     };
     assert_eq!(
         Outcome::Skipped {
