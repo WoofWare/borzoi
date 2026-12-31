@@ -20,20 +20,24 @@
 //! `tests/manifests/directive_run_grid.txt`; a cell that agrees has no line.
 //! The manifest says that a facet differs, not how.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write as _;
 
 use borzoi_cst::directives::{
     DirectiveError, DirectiveErrorKind, DirectiveKind, ParseErrorKind, PreprocError,
-    lex_with_symbols,
+    lex_with_symbols, lex_with_symbols_full_trivia,
 };
 use borzoi_cst::lexer::LexError;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
 
 use crate::common::corpus_manifest::manifest_path;
+use crate::common::recovery::{Unit, fcs_units, our_units};
 use crate::common::{
-    NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_parse_had_errors,
-    fcs_tokens_raw_batch, is_trivia, par_map, parse_fcs_dump, rust_kind_name,
+    NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_conditional_directives,
+    fcs_parse_had_errors, fcs_tokens_raw_batch, is_trivia, par_map, parse_fcs_dump, rust_kind_name,
 };
 
 /// Each conditional directive, well formed; with text after it, spaced, glued,
@@ -69,7 +73,8 @@ enum Fault {
     ElifAfterElse,
     /// This directive after other text on its line.
     Misplaced(DirectiveKind),
-    /// Text after a directive (FS1171).
+    /// Something other than a comment or a newline after a directive, such as more
+    /// text or a carriage return without a line feed (FS1171).
     TrailingText,
     /// The source ends with an `#if` open.
     Unclosed,
@@ -79,13 +84,30 @@ enum Fault {
     ConditionIncomplete,
     /// The condition has no `)` for a `(`.
     ConditionUnclosedParen,
+    /// The condition has a token or a character that can't be there.
+    ConditionUnexpected,
+    /// No space follows an `#if` or `#elif`.
+    MissingCondition,
 }
 
 impl Fault {
+    /// Whether FCS's lexer reports this as a failure for a directive that has no place
+    /// where it is.
+    fn stops_the_lexer(self) -> bool {
+        matches!(
+            self,
+            Fault::OrphanElse
+                | Fault::OrphanElif
+                | Fault::OrphanEndif
+                | Fault::ElseAfterElse
+                | Fault::ElifAfterElse
+        )
+    }
+
     fn is_in_a_condition(self) -> bool {
         matches!(
             self,
-            Fault::ConditionIncomplete | Fault::ConditionUnclosedParen
+            Fault::ConditionIncomplete | Fault::ConditionUnclosedParen | Fault::ConditionUnexpected
         )
     }
 }
@@ -130,6 +152,15 @@ const PREPROCESSOR_MESSAGES: &[(&str, Fault)] = &[
         Fault::ConditionIncomplete,
     ),
     ("Missing token ')'", Fault::ConditionUnclosedParen),
+    ("Unexpected token '", Fault::ConditionUnexpected),
+    (
+        "#if directive should be immediately followed by an identifier",
+        Fault::MissingCondition,
+    ),
+    (
+        "#elif directive should be immediately followed by an identifier",
+        Fault::MissingCondition,
+    ),
 ];
 
 /// What one of our errors says is wrong.
@@ -141,6 +172,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
+        PreprocError::LoneCarriageReturn { .. } => Fault::TrailingText,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
             DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
@@ -150,11 +182,10 @@ fn fault(error: &PreprocError) -> Fault {
                 ParseErrorKind::UnexpectedToken
                 | ParseErrorKind::UnexpectedTrailingTokens
                 | ParseErrorKind::InvalidChar(_)
-                | ParseErrorKind::BlockCommentNotAllowed => panic!("no line has one: {error:?}"),
+                | ParseErrorKind::BlockCommentNotAllowed => Fault::ConditionUnexpected,
             },
-            DirectiveErrorKind::MissingExpression | DirectiveErrorKind::MissingSeparator => {
-                panic!("no line has one: {error:?}")
-            }
+            DirectiveErrorKind::MissingExpression => Fault::ConditionIncomplete,
+            DirectiveErrorKind::MissingSeparator => Fault::MissingCondition,
         },
         PreprocError::Lex(LexError::UnterminatedString | LexError::UnterminatedComment)
         | PreprocError::WarnDirectiveNotFirst { .. } => panic!("no line has one: {error:?}"),
@@ -169,6 +200,8 @@ const PARSER_MESSAGES: &[&str] = &[
     "Incomplete value or function definition",
     "Incomplete structured construct at or before this point",
     "The block following this 'let' is unfinished",
+    "Unmatched '['",
+    "Unexpected symbol '('",
 ];
 
 /// How a cell spells the run it holds.
@@ -248,8 +281,23 @@ fn cells() -> Vec<Cell> {
 struct Verdict {
     /// The facets that differ, or none.
     differs: Vec<&'static str>,
+    /// The errors that FCS reports and we don't, or report in another place.
+    missing: Vec<Fault>,
+    /// Whether we report the same extra text after directives as FCS, in the same places.
+    same_extra_text: bool,
+    /// Whether we read the same conditional directives as FCS, nested ones too.
+    same_directives: bool,
+    /// The preprocessor's errors, FCS's and ours, in source order.
+    fcs_errors: Vec<PlacedFault>,
+    our_errors: Vec<PlacedFault>,
+    /// Where FCS's parser first fails, or its lexer finds a misplaced directive or a
+    /// character that it can't read. FCS leaves out later errors of these kinds.
+    fcs_first_failure: usize,
     fcs_rejects: bool,
 }
+
+/// What an error says is wrong, and the start and end of its span.
+type PlacedFault = (Fault, usize, usize);
 
 fn grade(source: &str) -> Verdict {
     let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
@@ -260,7 +308,8 @@ fn grade(source: &str) -> Verdict {
 
     let mut tokens = Vec::new();
     let mut errors = Vec::new();
-    for (tok, span) in lex_with_symbols(source, &HashSet::new()) {
+    let no_symbols = HashSet::new();
+    for (tok, span) in lex_with_symbols(source, &no_symbols) {
         match tok {
             Ok(tok) if is_trivia(&tok) => {}
             Ok(tok) => tokens.push(NormalisedToken {
@@ -285,34 +334,62 @@ fn grade(source: &str) -> Verdict {
         (true, false) => differs.push("we-reject"),
         (true, true) | (false, false) => {}
     }
-    let (mut error_missing, mut condition_error_missing) = (false, false);
+    let mut missing = Vec::new();
+    let mut fcs_errors = Vec::new();
+    let mut fcs_first_failure = usize::MAX;
     for (span, message, severity) in fcs_all_diagnostics(&json, source) {
         let known = PREPROCESSOR_MESSAGES
             .iter()
             .find(|(start, _)| message.starts_with(start));
-        let Some((_, fault)) = known else {
+        let Some((_, mut fault)) = known.copied() else {
             assert!(
                 severity != "Error" || PARSER_MESSAGES.iter().any(|m| message.starts_with(m)),
                 "{source:?}: neither a preprocessor's error nor a parser's: {message}"
             );
+            if severity == "Error" {
+                fcs_first_failure = fcs_first_failure.min(span.start);
+            }
             continue;
         };
-        if !errors.contains(&(*fault, span.start, span.end)) {
-            if fault.is_in_a_condition() {
-                condition_error_missing = true;
-            } else {
-                error_missing = true;
-            }
+        if fault == Fault::Character && message.ends_with("in preprocessor expression") {
+            fault = Fault::ConditionUnexpected;
         }
+        if fault.stops_the_lexer() || fault == Fault::Character {
+            fcs_first_failure = fcs_first_failure.min(span.start);
+        }
+        let error = (fault, span.start, span.end);
+        if !errors.contains(&error) {
+            missing.push(fault);
+        }
+        fcs_errors.push(error);
     }
-    if error_missing {
+    fcs_errors.sort_by_key(|(_, start, end)| (*start, *end));
+    if missing.iter().any(|fault| !fault.is_in_a_condition()) {
         differs.push("errors");
     }
-    if condition_error_missing {
+    if missing.iter().any(|fault| fault.is_in_a_condition()) {
         differs.push("condition-errors");
     }
+    let extra_text = |errors: &[PlacedFault]| -> Vec<PlacedFault> {
+        let is_extra_text = |error: &&PlacedFault| error.0 == Fault::TrailingText;
+        errors.iter().filter(is_extra_text).copied().collect()
+    };
+    let mut driver =
+        lex_with_symbols_full_trivia(source, &no_symbols).with_conditional_directives();
+    driver.by_ref().for_each(drop);
+    let our_directives: Vec<_> = driver
+        .conditional_directives()
+        .iter()
+        .map(|(kind, range)| (format!("{kind:?}"), range.end))
+        .collect();
     Verdict {
         differs,
+        missing,
+        same_extra_text: extra_text(&errors) == extra_text(&fcs_errors),
+        same_directives: our_directives == fcs_conditional_directives(&json, source),
+        fcs_errors,
+        our_errors: errors,
+        fcs_first_failure,
         fcs_rejects,
     }
 }
@@ -343,4 +420,321 @@ fn diff_every_short_run_of_directive_lines() {
              directive_run_grid::"
         ),
     );
+}
+
+/// In an inactive branch, FCS reads some lines that look like directives as text to
+/// skip. For example, `#endif!` is text, but ` #endif!` is a directive with extra text
+/// after it. Check that we read the same lines as directives, for each directive word
+/// with each character that can follow it.
+///
+/// The branch is one or two `#if`s deep. The number of `#endif`s after the line shows
+/// whether the line opened or closed a branch: if we disagree with FCS about that, we
+/// also disagree about whether the file is valid.
+///
+/// Check the places of the errors too, but not for an `#if` that is never closed. FCS
+/// puts that error on the last directive that it read in the inactive branch, and we put
+/// it on the `#if`.
+#[test]
+fn we_find_the_same_directives_as_fcs_in_an_inactive_branch() {
+    let indents = ["", " ", "\t", "\t ", " \t"];
+    let glued = (' '..='~').map(String::from).chain(
+        [
+            "", "\t", "é", "\u{a0}x", "//c", "// c d", "/ /c", "!\tX", "! X",
+        ]
+        .map(String::from),
+    );
+    let spaced = [
+        " X", "\tX", " !", "\t!", " // c", "\t//c d", "\t! // c", " \tX",
+    ]
+    .map(String::from);
+    // An `#if` or `#elif` with a space needs a valid condition after it.
+    let conditions = [" X", "\tX", " !X", " X // c", " \tX", " X&&(Y)"].map(String::from);
+    let glued: Vec<String> = glued.collect();
+    let mut cases = Vec::new();
+    for (word, spaced) in [
+        ("#if", &conditions[..]),
+        ("#elif", &conditions),
+        ("#else", &spaced),
+        ("#endif", &spaced),
+    ] {
+        let takes_condition = word == "#if" || word == "#elif";
+        let after = glued
+            .iter()
+            .filter(|after| !(takes_condition && after.trim().is_empty() && !after.is_empty()))
+            .chain(spaced);
+        for after in after {
+            for indent in indents {
+                for depth in 1..=2 {
+                    for closers in 0..=3 {
+                        let open = "#if U\n".repeat(depth);
+                        let close: String = (0..closers)
+                            .map(|i| format!("#endif\nlet b{i} = 1\n"))
+                            .collect();
+                        cases.push(format!("{open}{indent}{word}{after}\nlet a = 1\n{close}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let graded = par_map(cases.len(), |i| grade(&cases[i]));
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&graded)
+        .filter(|(_, v)| {
+            let only_unclosed = v.missing.iter().all(|fault| *fault == Fault::Unclosed);
+            !v.same_extra_text
+                || !v.same_directives
+                || !only_unclosed
+                || v.differs.iter().any(|facet| *facet != "errors")
+        })
+        .map(|(source, v)| {
+            format!(
+                "{source:?}: {}; missing {:?}; same extra text: {}, directives: {}",
+                v.differs.join(" "),
+                v.missing,
+                v.same_extra_text,
+                v.same_directives
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    let valid = graded.iter().filter(|v| !v.fcs_rejects).count();
+    assert!(
+        valid > cases.len() / 10,
+        "FCS accepts only {valid} of {} sources",
+        cases.len()
+    );
+}
+
+/// Lines for [`we_read_random_runs_of_directives_as_fcs_does`] that FCS accepts, at least
+/// in an inactive branch: conditional directives, text that looks like one, comments and
+/// line mappings. `NEXT` stands for the number of the next line, so that FCS's errors keep
+/// their places.
+const RANDOM_LINES: &[&str] = &[
+    "#if U",
+    "#if !U",
+    " #if U // c",
+    "#if\t!U",
+    "#elif U",
+    "#elif !U",
+    "#elif\tU",
+    "#else",
+    "#else//c",
+    "#endif",
+    "#endif // c",
+    "#endif!",
+    "#else!",
+    "#if(U)",
+    "#elif",
+    "/// #endif",
+    "// #if",
+    "#nowarn \"40\"",
+    "(* c *)",
+    "(* #if U *)",
+    "# NEXT",
+    "#line NEXT \"x\"",
+];
+
+/// Conditional directives with a mistake: extra text, or a condition that doesn't parse.
+///
+/// There are none that we're known to read differently: FCS takes the condition `!` as
+/// true, and it also finds a directive after other text on its line and reads ` #elseX` in
+/// active code as one token (#1335).
+const RANDOM_MISTAKES: &[&str] = &[
+    "#else X",
+    "#endif X",
+    "#endif\tX",
+    " #endif!",
+    "\t#endif!",
+    "#if (",
+    "#elif (",
+    "#elif  ",
+    "#if //c",
+    "#if U U",
+    "#if @",
+];
+
+/// A line that starts with an `#else` or `#endif`, and has something else after it
+/// that may be a directive too. FCS reads that one if the first is misplaced, and otherwise
+/// reports it as extra text.
+fn two_directives() -> impl Strategy<Value = String> {
+    let first = prop::sample::select(vec!["#else", "#endif"]);
+    let between = prop::sample::select(vec![
+        " ",
+        "\t",
+        "(*c*)",
+        " (* c *) ",
+        " a ",
+        " a;; (* #if U *) ",
+        " \"#endif\" ",
+        " # ",
+    ]);
+    let second = prop::sample::select(vec![
+        "#if U",
+        "#if !U // c",
+        "#if (",
+        "#elif U",
+        "#else",
+        "#else (* c *) #if !U",
+        "#endif",
+        "#endif X",
+        "# NEXT",
+        "#line NEXT \"x\"",
+        "a",
+    ]);
+    (first, between, second)
+        .prop_map(|(first, between, second)| format!("{first}{between}{second}"))
+}
+
+/// Read random runs of directives, and check that they are the ones that FCS lists, with
+/// the same tokens, errors and verdict.
+///
+/// A run gets the `#endif`s that it lacks. Without them nearly every run would be invalid
+/// whatever its lines mean, and we'd learn less from the verdict.
+#[test]
+fn we_read_random_runs_of_directives_as_fcs_does() {
+    let good = prop::sample::select(RANDOM_LINES).prop_map(|line| format!("{line}\n"));
+    // A carriage return without a line feed is a mistake after a directive.
+    let bad = prop_oneof![
+        3 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\n")),
+        1 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\r")),
+        1 => prop::sample::select(&RANDOM_LINES[..11]).prop_map(|line| format!("{line}\r")),
+        3 => two_directives().prop_map(|line| format!("{line}\n")),
+    ];
+    let any = prop_oneof![2 => good.clone(), 1 => bad];
+    // Half of the runs have no mistake in a line, and nothing that lacks an `#if`.
+    let run = prop_oneof![
+        (prop::collection::vec(good, 1..=5), Just(true)),
+        (prop::collection::vec(any, 1..=5), Just(false)),
+    ];
+    let mut runner = TestRunner::deterministic();
+    let draws = std::env::var("BORZOI_DIRECTIVE_DRAWS")
+        .map_or(10_000, |n| n.parse::<u32>().expect("a number of draws"));
+    let cases: BTreeSet<String> = (0..draws)
+        .map(|_| {
+            let (lines, is_tidy) = run.new_tree(&mut runner).expect("a run").current();
+            let mut source = String::new();
+            let mut open = 0usize;
+            for (i, line) in lines.iter().enumerate() {
+                match line.trim() {
+                    l if is_tidy && open == 0 && l.starts_with("#e") => continue,
+                    l if l.starts_with("#if ") || l.starts_with("#if\t") => open += 1,
+                    "#endif" | "#endif // c" => open = open.saturating_sub(1),
+                    _ => {}
+                }
+                let next = source.matches('\n').count() + 2;
+                let line = line.replace("NEXT", &next.to_string());
+                source.push_str(&format!("{line}let a{i} = 1\n"));
+            }
+            for i in 0..open {
+                source.push_str(&format!("#endif\nlet b{i} = 1\n"));
+            }
+            source
+        })
+        .collect();
+    let cases: Vec<String> = cases.into_iter().collect();
+    let graded = par_map(cases.len(), |i| grade(&cases[i]));
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&graded)
+        .filter_map(|(source, v)| {
+            let up_to_there = |errors: &[PlacedFault]| -> BTreeSet<String> {
+                errors
+                    .iter()
+                    .filter(|(_, start, _)| *start <= v.fcs_first_failure)
+                    // The carriage return after extra text. FCS allows none in ordinary
+                    // code, and we do.
+                    .filter(|(fault, _, _)| *fault != Fault::Character)
+                    // FCS doesn't say that an `#if` is open once its parser has failed.
+                    .filter(|(fault, _, _)| {
+                        *fault != Fault::Unclosed || v.fcs_first_failure == usize::MAX
+                    })
+                    .map(|&(fault, start, finish)| match fault {
+                        // FCS puts this error on the last directive that it skipped, and
+                        // we put it on the `#if`.
+                        Fault::Unclosed => "unclosed".to_string(),
+                        // FCS can report two errors for one condition.
+                        fault if fault.is_in_a_condition() => {
+                            let line = source[..start].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+                            format!("condition on the line at {line}")
+                        }
+                        fault => format!("{fault:?} at {start}..{finish}"),
+                    })
+                    .collect()
+            };
+            let (fcs, ours) = (up_to_there(&v.fcs_errors), up_to_there(&v.our_errors));
+            let facets: Vec<&str> = v
+                .differs
+                .iter()
+                .copied()
+                .filter(|facet| !facet.ends_with("errors"))
+                .chain((!v.same_directives).then_some("directives"))
+                .chain((fcs != ours).then_some("errors"))
+                .collect();
+            (!facets.is_empty())
+                .then(|| format!("{source:?}: {}; FCS {fcs:?}, we {ours:?}", facets.join(" ")))
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    let valid = graded.iter().filter(|v| !v.fcs_rejects).count();
+    assert!(
+        valid > cases.len() / 5,
+        "FCS accepts only {valid} of {} sources",
+        cases.len()
+    );
+}
+
+/// Each of these files has a mistake in a directive. Check that we find the same
+/// top-level `let`s as FCS after it, no fewer and no more.
+#[test]
+fn we_find_the_same_declarations_as_fcs_after_a_bad_directive() {
+    let starts = |units: Vec<Unit>| -> BTreeSet<usize> {
+        units
+            .into_iter()
+            .filter(|unit| unit.key.kind == "Let")
+            .map(|unit| unit.key.start)
+            .collect()
+    };
+    for source in [
+        // FCS reads the rest of the file as active code after each of these.
+        "#if U\n#if U\n#endif!\n#else X\nlet x = 1\n",
+        "#if U\n#if U\n#endif X\nlet x = 1\n#endif\n",
+        "#if U\n #endifX\nlet x = 1\n",
+        "#if U\r#endif\nlet x = 1\n",
+        "let x =\n#if U\r    1\n#endif\n",
+        // FCS forgets the inner `#if`, so the `#else` belongs to the outer one.
+        "#if U\n#if V\n #elseif W\n#else\nlet ghost = 1\n#endif\nlet real = 2\n",
+        // FCS reads the text after a second `#else` as code, so the quotes are one string.
+        "let l = [\n#if !U\n    1\n#else\n#else \"\"\"\n\"\"\"\n#endif\n    3 ]\nlet z = 1\n",
+        // The `#elif` makes FCS skip again, so `#else!` and `(*` are text.
+        "#if !U\r\r\n#elif U\n#else!\n(*\n#endif\nlet real = 2\n",
+        // FCS also reports the second `#else`, but it still finds the end of the list.
+        "let l = [\n#if U\n    1\n #elseif V\n    2\n#else\n    3 ]\n#endif\nlet z = 1\n",
+    ] {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
+        let fcs = starts(fcs_units(&json, source));
+        let ours = starts(our_units(&borzoi_cst::parser::parse(source)));
+        assert!(!fcs.is_empty(), "FCS keeps nothing of {source:?}");
+        assert_eq!(ours, fcs, "ours and FCS's `let`s in {source:?}");
+        let v = grade(source);
+        assert!(v.same_extra_text, "FS1171 in {source:?}");
+        assert!(v.same_directives, "directives in {source:?}");
+        assert!(!v.differs.contains(&"we-accept"), "we accept {source:?}");
+    }
 }
