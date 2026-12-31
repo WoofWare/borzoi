@@ -266,6 +266,7 @@ crates/lsp/tests/all/stale_reference_real_builds.rs	not-applicable	a closed tabl
 crates/lsp/tests/all/stale_reference_sessions.rs	draws	stale_reference_change=change
 crates/lsp/tests/all/syntactic_diagnostics_diff.rs	pending	3
 crates/lsp/tests/all/walk_stack_bound.rs	pending	3
+crates/lsp/tests/all/web_project_answers.rs	not-applicable	a closed table of projects (one fixed source file in a console, a web and a worker project, restored with each SDK of the devshell, and the F# web templates of dotnet new), whose answers are compared with each other; the project's SDK is the dimension, and no name, path, value or source text is drawn
 crates/lsp/tests/all/workspace_diagnostic_sweep.rs	pending	3
 crates/lsp/tests/all/xml_doc_inheritdoc_cref_diff.rs	pending	3
 crates/lsp/tests/all/xml_doc_inheritdoc_generated_diff/collisions.rs	pending	3

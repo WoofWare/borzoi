@@ -92,6 +92,7 @@ mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
 mod walk_stack_bound;
 mod watched_assembly_refresh_e2e;
+mod web_project_answers;
 mod withdrawn_csharp_option;
 mod workspace_diagnostic_sweep;
 mod xml_doc_inheritdoc_cref_diff;
