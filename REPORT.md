@@ -1,84 +1,69 @@
-# `hint-path`: `<Reference>` items, reworked
+# `hint-path`: a project with a `<Reference>` is one whose references we don't know
 
-**Commit:** `285ff2707` on `claude/reference-items-with-hint-paths`, on top of `066dfe007`. It replaces the version that Codex reviewed.
+**Commit:** `7c536f450` on `claude/reference-items-with-hint-paths`, on top of `ee4d0671a`. It replaces what Codex saw in round 2.
 
-## The bug
+## Why it's much narrower now
 
-We ignored every `<Reference>`, and were certain that the references were complete. In a real project with a hinted `Shadow.dll` that hides some of FSharp.Core's names, we named the wrong thing for `Console`, `List.map`, `id` and `Seq.length`. A plain `net472` project was wrong too: we said that it was complete with one DLL. It's marked incomplete now.
+You set the rule: one more real way to a wrong list, and we stop at "a project with any `<Reference>` is incomplete" and accept only NUnit's. I'd fixed the four findings of round 2 as you asked, and a second fresh reviewer then found one more before Codex could:
+
+- A `<ProjectReference … OutputItemType="Content" />` puts that project's DLL among the files that a build looks through *before* it reads a `HintPath`. If the names match, the compiler gets that DLL and we'd have named the hinted one.
+
+It also found wrong names with a hinted C# DLL. The likeliest: if a library lets the project see its internals and has its own internal `HashCode` or `Index`, as many `netstandard2.0` ones do, F# binds to those. So I dropped the rule for plain items altogether. The commit went from about 3,000 lines to 1,200.
 
 ## What it claims
 
-It answers for one plain shape, and marks the references incomplete for anything else. The shape, as you set it out:
+If we don't mark a project's references incomplete, the DLLs that we read are the ones that a build gives the compiler. We mark them incomplete if:
 
-- an item with a plain name and a `HintPath` to a DLL of that assembly, and no other metadata but `Private`, `Visible`, `Pack` and `SpecificVersion=false`;
-- or a plain name alone, of an assembly that's there anyway;
-- in a project where nothing outside the SDK defines a property that the SDK reads to find references, sets defaults for an item type that it makes them from, or changes such a type in a target.
+- **the project has a `<Reference>` item,** except for two packages' own: `NETStandard.Library`'s, whose DLLs we have already, and NUnit's runner, which adds its adapter's DLL;
+- **something outside the SDK has a say in what a build makes the references from:** one of 36 properties, such as `AssemblySearchPaths`, or one of 18 item types, such as `ReferencePath`. That includes a `Remove` or `Update` of somebody else's `Reference`.
 
-If we don't mark them incomplete, our DLLs are the compiler's, and in its order if one of them is hinted.
+It asks only for the items' names and for which files write them (`ParsedProject::foreign_definitions`), so there's no metadata, no comparing of types and no extra reading of DLLs.
 
-**Each question is who defined something, and not what its value came to.** `ParsedProject::foreign_definitions` answers that, as you thought. I added the item types that a target changes to it, and held that to MSBuild's own parse in `definitions_diff`.
-
-**The two lists come from the SDK.** 18 item types and 36 properties. A test reads both from the installed SDKs' own targets, and fails if a name is missing. The properties are every one in the SDK's call of `ResolveAssemblyReference`, and not only `AssemblySearchPaths`.
-
-## Codex's six findings
+## Round 2's findings
 
 | Finding | Now |
 |---|---|
-| 1. The order | A build sorts by file name, ignoring case. We follow that if a project has a hinted DLL. #2480 does it for the rest |
-| 2. The framework's own DLL by its path, with a hint | No answer |
-| 3. A target that removes or updates the item | No answer |
-| 4. `%3B` in the search paths | No answer if anything outside the SDK defines them |
-| 5. Defaults for `ResolvedCompileFileDefinitions` | No answer, for each of the 18 types |
-| 6. Windows components | No answer |
+| 1. The order | A hinted DLL gets no answer. NUnit's adapter isn't F#, and everything in it is in its own namespace |
+| 2. The closure of the 36 properties | Only matters with NUnit's runner on. It's a known gap, in `AGENTS.md`. The list of 111 is gone |
+| 3. A `NETStandard.Library` DLL removed by its path | Incomplete |
+| 4. References parsed twice | Nothing is parsed for this |
 
-All six are test cases, built by the real SDK.
+## What you asked me to report
 
-Three things differ from what you asked:
+- **104 projects that I can reach. One has a `<Reference>` with a hint that we answer for:** `WoofWare.Expect.Test`, through NUnit's runner. It has all 212 DLLs, as in its build. In the F# compiler's repository, three test and benchmark projects have a `HintPath` of their own, and get no answer.
+- **Nobody loses an answer.** I could restore 50 of the projects. The same 19 are complete as on `main`.
 
-- **`TargetPlatformIdentifier` needn't be empty.** A build sets it to `Windows` for every .NET Standard project. So I ask who defined it, like the rest, and don't answer for a framework that names a platform (`net8.0-windows`).
-- **`NETStandard.Library`'s own items are allowed.** They name its DLLs by path, and every .NET Standard project has them. They count only without a hint.
-- **`GenerateBindingRedirectsOutputType` is allowed.** It only has a build suggest redirects, and xUnit's packages set it.
-
-## What it doesn't claim
+## Known gaps
 
 - `-r:` in `OtherFlags`.
-- A task output that writes a property whose name is worked out during the build. We take it that it isn't one of the 36. `Nerdbank.GitVersioning` does this in every project that uses it, for its own names. The compiler's settings are trusted the same way.
+- With NUnit's runner on: the properties that the 36 are computed from, such as `AssemblySearchPath_UseHintPathFromItem`.
+- A task output that writes a property whose name is worked out during the build. `Nerdbank.GitVersioning` does this for its own names.
 - A project that isn't restored (#1029).
-
-## What you asked for
-
-- **Of the 36 ordinary projects, 32 still get an answer.** The four that don't are the ones whose name is a path. I added four more, and they're all answered: one with projects before and after it by name, and one with the redirects property, for each framework.
-- **`WoofWare.Expect.Test` still does,** with all 212 DLLs that its build has.
-- **Nobody else loses anything.** Of 146 packages with build files that I had, none trips the rule. No restored project in the corpora, Myriad or the F# compiler's repository changed from complete to incomplete.
 
 ## How it's known
 
-| Test | Projects | Answered | Wrong |
-|---|---|---|---|
-| Ordinary shapes; each must be answered | 36 | 36 | 0 |
-| The grid: every pair of values | 168 | 11 | 0 |
-| Every two steps from a plain item (ignored; I ran it) | 557 | 41 | 0 |
-| Odd projects, Codex's six among them | about 35 | not counted | 0 |
+`reference_items_msbuild_diff` takes 15 seconds.
 
-`a_name_that_a_hinted_dll_hides_is_the_dlls` also builds programs that compile only if the compiler binds the `id` that we do, with a hinted DLL before and after a project's.
+- 14 small projects are built as far as the compiler's arguments: with no item, with each kind of item, and with NUnit's package with and without its runner. Where we're sure, the DLLs must be equal. Where we shouldn't be, there must be a doubt.
+- The 36 properties and 18 item types are worked out from the installed SDKs' own targets, and each must be doubted, in every way that a project can write it.
 
-I undid each part of the rework by itself, 23 of them. Six survived at first. For five the test was too weak, and I strengthened it. The sixth was a check that did nothing, and it's gone.
+NUnit's package in that test is a copy that has its real build file, since the real one isn't available offline. The real one is `WoofWare.Expect.Test`, checked by hand.
 
-I didn't ask for a second fresh reviewer. The first one's nine findings are all cases in these tests.
+I undid each of 18 parts by itself, and a test fails for each. Two needed a better test first.
 
 ## Checks
 
-All passed:
+`main` moved while these ran, so they're from four commits. Our own changes are the same, line for line, in all but the oldest, `a94077c7f`.
 
-- `cargo fmt --check`; clippy on the workspace, and featureless for `borzoi-msbuild`; strict rustdoc, both ways;
-- full tests of `borzoi-msbuild`, `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`;
-- the `msbuild` and `lsp` sweeps, and the whole-project gate. No manifest moved.
+| Check | Commit | Result |
+|---|---|---|
+| fmt, clippy, featureless clippy, strict docs (`borzoi` and `borzoi-msbuild`, the latter also featureless) | `8b6fdf808` (one commit of `main` behind) | pass |
+| All tests of `borzoi` | `8b6fdf808` | 1268 + 831 pass, 0 fail |
+| `borzoi-msbuild` integration tests | `0d6fd627e` (three behind) | 467 pass |
+| This change's own test | `7c536f450` | pass |
+| Project gate, all steps | `7c536f450` | pass, no manifest moved |
+| Sweeps `msbuild` and `lsp`; all tests of `borzoi-corpus-diff` and `borzoi-oracle-harness` | `a94077c7f` | pass |
 
-These ran on `7ffdad020`. Two commits landed after that (#2479, #2484). I rebased over them, and reran the format check, clippy, the reference tests and the harness's tests, but not the rest.
+Between `8b6fdf808` and `7c536f450`, `main` changed only `crates/sema`. After `a94077c7f` I changed one thing of my own: a task's output whose name is escaped, as in `AssemblySearch%50aths`, is now recognised. It has a test.
 
-**Not checked:** macOS and Windows, and a real `net472` build.
-
-## Follow-ups
-
-- Filed already: #2480, #2481 and #2482. #2480 is next, on top of this.
-- **New:** auto-opened modules that we lose, on `claude/cloud-report/2480-auto-opens`. Its smallest case is two libraries that share a namespace, so it's worth reading soon.
+**Not checked:** macOS and Windows.
