@@ -158,7 +158,7 @@ fn compile(source: &str) -> Vec<u8> {
     build
         .args(["build", "-c", "Release", "--nologo"])
         .arg(&project);
-    let status = crate::spawn::status_serialised(&mut build).expect("spawn dotnet build for Lib");
+    let status = crate::spawn::status_serialised(build).expect("spawn dotnet build for Lib");
     assert!(status.success(), "dotnet build of Lib failed");
     crate::observed::host_fs::read(project.join(format!("bin/Release/{TFM}/Lib.dll")))
         .expect("read the compiled Lib.dll")

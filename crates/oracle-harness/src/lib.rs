@@ -249,7 +249,7 @@ impl BatchChild {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        let mut child = spawn_serialised(&mut cmd)?;
+        let mut child = spawn_serialised(cmd)?;
         let stdin = child.stdin.take().expect("child stdin piped");
         let stdout = child.stdout.take().expect("child stdout piped");
         let (tx, rx) = mpsc::channel();

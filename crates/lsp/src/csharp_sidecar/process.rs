@@ -217,11 +217,10 @@ pub(crate) fn start_sidecar_with_timeouts(
         // stderr inherits so sidecar panic traces surface to the LSP log.
         .stderr(Stdio::inherit());
 
-    let mut child =
-        crate::spawn::spawn_serialised(&mut command).map_err(|e| SidecarError::Spawn {
-            program: PathBuf::from(dotnet_exe),
-            source: e,
-        })?;
+    let mut child = crate::spawn::spawn_serialised(command).map_err(|e| SidecarError::Spawn {
+        program: PathBuf::from(dotnet_exe),
+        source: e,
+    })?;
     let stdin = child.stdin.take().expect("stdin was piped");
     let responses = read_responses(child.stdout.take().expect("stdout was piped"));
 

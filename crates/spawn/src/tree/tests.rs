@@ -7,6 +7,13 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+/// `program` with `args`, ready to start.
+fn command(program: &str, args: &[&str]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd
+}
+
 /// The state `ps` lists for process `id`, or an empty string.
 fn state(id: u32) -> String {
     let mut cmd = Command::new("ps");
@@ -19,7 +26,7 @@ fn state(id: u32) -> String {
 /// ID; ending it reaps it, and a second end returns the same status.
 #[test]
 fn seeing_an_exit_does_not_reap_the_child() {
-    let mut tree = Tree::spawn(Command::new("sh").args(["-c", "exit 7"])).expect("sh starts");
+    let mut tree = Tree::spawn(command("sh", &["-c", "exit 7"])).expect("sh starts");
     let id = tree.id();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !tree.has_exited().expect("waitid") {
@@ -40,7 +47,7 @@ fn seeing_an_exit_does_not_reap_the_child() {
 /// The child leads a group of its own.
 #[test]
 fn the_child_leads_its_own_group() {
-    let mut tree = Tree::spawn(Command::new("sleep").arg("600")).expect("sleep starts");
+    let mut tree = Tree::spawn(command("sleep", &["600"])).expect("sleep starts");
     let id = tree.id();
     let mut cmd = Command::new("ps");
     cmd.args(["-o", "pgid=", "-p", &id.to_string()]);
@@ -56,7 +63,7 @@ fn the_child_leads_its_own_group() {
 /// ID may be another process's by then.
 #[test]
 fn a_failed_reap_is_never_followed_by_a_signal() {
-    let mut tree = Tree::spawn(&mut Command::new("true")).expect("true starts");
+    let mut tree = Tree::spawn(command("true", &[])).expect("true starts");
     let id = libc::pid_t::try_from(tree.id()).expect("a pid");
     // SAFETY: a null status pointer is allowed.
     assert_eq!(unsafe { libc::waitpid(id, std::ptr::null_mut(), 0) }, id);
@@ -70,7 +77,7 @@ fn a_failed_reap_is_never_followed_by_a_signal() {
 /// A stopped child hasn't exited.
 #[test]
 fn a_stopped_child_has_not_exited() {
-    let mut tree = Tree::spawn(Command::new("sleep").arg("600")).expect("sleep starts");
+    let mut tree = Tree::spawn(command("sleep", &["600"])).expect("sleep starts");
     let id = libc::pid_t::try_from(tree.id()).expect("a pid");
     // SAFETY: `kill` takes plain integers; the child is unreaped.
     assert_eq!(unsafe { libc::kill(id, libc::SIGSTOP) }, 0);
@@ -96,7 +103,7 @@ fn reaping_kills_nothing() {
         ),
     ]);
     job.env(&mut cmd);
-    let mut tree = Tree::spawn(&mut cmd).expect("sh starts");
+    let mut tree = Tree::spawn(cmd).expect("sh starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !tree.has_exited().expect("waitid") {
         assert!(Instant::now() < deadline, "sh didn't exit");
@@ -122,7 +129,7 @@ fn a_stopped_job_reads_as_running() {
         ),
     ]);
     job.env(&mut cmd);
-    let mut tree = Tree::spawn(&mut cmd).expect("sh starts");
+    let mut tree = Tree::spawn(cmd).expect("sh starts");
     job.wait_until_started();
     let id = libc::pid_t::try_from(tree.id()).expect("a pid");
     // SAFETY: `kill` takes plain integers; the child is ours and unreaped.
@@ -139,4 +146,286 @@ fn a_stopped_job_reads_as_running() {
     job.release();
     assert_eq!(job.ending(), crate::test_jobs::Ending::ByItself);
     assert!(tree.reap().expect("reaped").success());
+}
+
+/// A tree is on the list `end_every_tree` kills from its start until we try
+/// to reap it, whichever way we do.
+#[test]
+fn a_tree_is_listed_until_it_is_reaped() {
+    let mut tree = Tree::spawn(command("true", &[])).expect("true starts");
+    assert!(super::is_listed(tree.id()));
+    while !tree.has_exited().expect("waitid") {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(super::is_listed(tree.id()), "exited, but not reaped");
+    tree.reap().expect("reaped");
+    assert!(!super::is_listed(tree.id()));
+
+    let mut tree = Tree::spawn(command("sleep", &["600"])).expect("sleep starts");
+    assert!(super::is_listed(tree.id()));
+    let _ = tree.end();
+    assert!(!super::is_listed(tree.id()));
+}
+
+/// Names the test a copy of this binary runs: quitting is the whole
+/// process's, so a test that quits runs alone in a copy.
+const CASE: &str = "BORZOI_SPAWN_TREE_CASE";
+
+fn is_the_copy_for(name: &str) -> bool {
+    std::env::var_os(CASE).is_some_and(|case| case == name)
+}
+
+/// Runs the test `name` (under `tree::tests::`) in a copy of this binary.
+fn in_a_copy(name: &str) {
+    let mut cmd = Command::new(std::env::current_exe().expect("this binary"));
+    cmd.args([
+        &format!("tree::tests::{name}"),
+        "--exact",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .env(CASE, name);
+    let out = crate::output_bounded(cmd, Duration::from_secs(120)).expect("the copy ran");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("running 1 test"), "{text}");
+    assert!(out.status.success(), "{text}");
+}
+
+/// Stops each thread that reaches `at` until the test lets it go, telling
+/// the test the child's ID when it gets there.
+fn stop_at(at: super::Point) -> (std::sync::mpsc::Receiver<u32>, std::sync::mpsc::Sender<()>) {
+    let (reached, arrived) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    *super::HOOK.lock().unwrap() = Some(std::sync::Arc::new(move |point, id| {
+        if point == at {
+            reached.send(id).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    }));
+    (arrived, go)
+}
+
+/// Waits until `starting` starts are under way and quitting is `quitting`.
+fn wait_for_state(starting: usize, quitting: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while super::try_state() != Some((starting, quitting)) {
+        assert!(
+            Instant::now() < deadline,
+            "never {starting} starts under way with quitting {quitting}: {:?}",
+            super::try_state()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A job's command: a shell that leaves the job running and waits for it.
+fn with_a_job(job: &crate::test_jobs::Job) -> Command {
+    let mut cmd = command(
+        "sh",
+        &["-c", &format!("{} & wait", crate::test_jobs::Job::LOOP)],
+    );
+    job.env(&mut cmd);
+    cmd
+}
+
+/// Quitting while a child has started and isn't on the list yet waits for
+/// that start to end, and the start then kills its child and refuses.
+#[test]
+fn quitting_while_a_child_starts_kills_it() {
+    const NAME: &str = "quitting_while_a_child_starts_kills_it";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let job = crate::test_jobs::Job::new();
+    let cmd = with_a_job(&job);
+    let (arrived, go) = stop_at(super::Point::Started);
+    let starting = std::thread::spawn(move || Tree::spawn(cmd).map(|tree| tree.id()));
+    arrived.recv().unwrap();
+    job.wait_until_started();
+    let quitting = std::thread::spawn(super::end_every_tree);
+    // Quitting has begun, and is waiting for the one start under way.
+    wait_for_state(1, true);
+    assert!(
+        !quitting.is_finished(),
+        "quitting didn't wait for a start under way"
+    );
+    go.send(()).unwrap();
+    assert!(
+        starting.join().unwrap().is_err(),
+        "a start that ended after quitting began was let through"
+    );
+    quitting.join().unwrap();
+    assert_eq!(job.ending(), crate::test_jobs::Ending::Killed);
+    assert!(
+        Tree::spawn(command("true", &[])).is_err(),
+        "a child started after quitting"
+    );
+}
+
+/// A start that hangs doesn't stop the process from quitting: quitting
+/// waits for it for [`super::QUIT_WAIT`], no longer. When the start ends
+/// after all, it kills its child.
+#[test]
+fn a_start_that_hangs_holds_up_quitting_no_longer_than_its_wait() {
+    const NAME: &str = "a_start_that_hangs_holds_up_quitting_no_longer_than_its_wait";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let job = crate::test_jobs::Job::new();
+    let cmd = with_a_job(&job);
+    let (arrived, go) = stop_at(super::Point::Started);
+    let starting = std::thread::spawn(move || Tree::spawn(cmd).map(|tree| tree.id()));
+    arrived.recv().unwrap();
+    let began = Instant::now();
+    super::end_every_tree();
+    let waited = began.elapsed();
+    assert!(
+        waited >= super::QUIT_WAIT,
+        "quitting waited only {waited:?}"
+    );
+    assert!(
+        waited < super::QUIT_WAIT + Duration::from_secs(5),
+        "quitting waited {waited:?}"
+    );
+    assert!(!starting.is_finished(), "the start was meant to hang still");
+    go.send(()).unwrap();
+    assert!(starting.join().unwrap().is_err());
+    assert_eq!(job.ending(), crate::test_jobs::Ending::Killed);
+}
+
+/// A start that takes long holds up no other child's deadline: ending a
+/// child doesn't wait for another to start.
+#[test]
+fn a_slow_start_holds_up_no_deadline() {
+    const NAME: &str = "a_slow_start_holds_up_no_deadline";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let started = tempfile::tempdir().unwrap();
+    let mut quick = command("sh", &["-c", ": > \"$MARK/started\"; exec sleep 600"]);
+    quick.env("MARK", started.path());
+    let deadline = Duration::from_millis(400);
+    let running = std::thread::spawn(move || {
+        let began = Instant::now();
+        let ran = crate::BoundedCommand::new(quick).timeout(deadline).run();
+        (began.elapsed(), ran)
+    });
+    let marked = Instant::now() + Duration::from_secs(30);
+    while !started.path().join("started").exists() {
+        assert!(Instant::now() < marked, "the quick child didn't start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let job = crate::test_jobs::Job::new();
+    let cmd = with_a_job(&job);
+    let (arrived, go) = stop_at(super::Point::Started);
+    let slow = std::thread::spawn(move || Tree::spawn(cmd));
+    arrived.recv().unwrap();
+    let (took, ran) = running.join().unwrap();
+    go.send(()).unwrap();
+    drop(slow.join().unwrap());
+    assert!(
+        matches!(ran, Err(crate::ChildFailure::Wedged { .. })),
+        "{ran:?}"
+    );
+    assert!(
+        took < deadline + Duration::from_secs(2),
+        "a {deadline:?} deadline took {took:?} beside a slow start"
+    );
+}
+
+/// Quitting while a group has been signalled and is still on the list
+/// waits, and never signals that group once its leader is reaped.
+#[test]
+fn quitting_while_a_tree_ends_never_signals_it_after_the_reap() {
+    const NAME: &str = "quitting_while_a_tree_ends_never_signals_it_after_the_reap";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let mut tree = Tree::spawn(command("sleep", &["600"])).expect("sleep starts");
+    let id = tree.id();
+    let (arrived, go) = stop_at(super::Point::Signalled);
+    let ending = std::thread::spawn(move || tree.end());
+    assert_eq!(arrived.recv().unwrap(), id);
+    let quitting = std::thread::spawn(super::end_every_tree);
+    // Quitting has asked for the lock, which the ending holds, so it hasn't
+    // even marked the process as quitting.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !quitting.is_finished(),
+        "quitting went ahead while a signalled group was on the list"
+    );
+    assert!(
+        super::try_state().is_none(),
+        "the ending let go of the lock"
+    );
+    go.send(()).unwrap();
+    let _ = ending.join().unwrap();
+    quitting.join().unwrap();
+    let steps: Vec<super::Step> = super::STEPS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, of)| *of == id)
+        .map(|(step, _)| *step)
+        .collect();
+    assert_eq!(steps, [super::Step::Killed, super::Step::Reaped]);
+}
+
+/// The variable that makes a copy of this binary the mover: a child that
+/// moves itself into its parent's process group, then runs as a job in the
+/// directory it names.
+const MOVER: &str = "BORZOI_SPAWN_TREE_MOVER";
+
+/// The mover's entry: does nothing unless this copy was started as one.
+#[test]
+fn mover() {
+    let Some(dir) = std::env::var_os(MOVER) else {
+        return;
+    };
+    // SAFETY: plain integer calls on this process; joining the parent's
+    // group, which is in our session.
+    unsafe {
+        let parents = libc::getpgid(libc::getppid());
+        assert_eq!(libc::setpgid(0, parents), 0, "setpgid");
+    }
+    crate::test_jobs::Job::run_here(std::path::Path::new(&dir));
+}
+
+/// A child that has moved out of its group: only killing the leader itself
+/// reaches it.
+fn a_mover(job: &crate::test_jobs::Job) -> Command {
+    let mut cmd = Command::new(std::env::current_exe().expect("this binary"));
+    cmd.args(["tree::tests::mover", "--exact", "--test-threads=1"])
+        .env(MOVER, job.dir());
+    cmd
+}
+
+/// Ending a child that moved itself out of its group kills it all the same.
+#[test]
+fn ending_a_child_that_left_its_group_kills_it() {
+    let job = crate::test_jobs::Job::new();
+    let mut tree = Tree::spawn(a_mover(&job)).expect("the mover starts");
+    job.wait_until_started();
+    let _ = tree.end();
+    assert_eq!(job.ending(), crate::test_jobs::Ending::Killed);
+}
+
+/// Quitting kills a child that moved itself out of its group too.
+#[test]
+fn quitting_kills_a_child_that_left_its_group() {
+    const NAME: &str = "quitting_kills_a_child_that_left_its_group";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let job = crate::test_jobs::Job::new();
+    let tree = Tree::spawn(a_mover(&job)).expect("the mover starts");
+    job.wait_until_started();
+    super::end_every_tree();
+    assert_eq!(job.ending(), crate::test_jobs::Ending::Killed);
+    drop(tree);
 }
