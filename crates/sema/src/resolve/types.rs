@@ -4,7 +4,7 @@ use crate::FcsRange as _;
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, Binding, GetSetMember, LongIdentPat, MemberDefn, MemberLeading,
     MemberLetBindings, ObjExpr, Pat, RecordReprItem, SyntaxKind, SyntaxNode, SyntaxToken,
-    TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, ValSig, VarType,
+    TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, ValSig, VarType,
 };
 
 use super::state::Frame;
@@ -14,6 +14,7 @@ use borzoi_verdict::Lookup;
 
 use crate::assembly_env::{EntityHandle, ManifestSurfacePosition};
 use crate::hash::HashSet;
+use std::collections::BTreeSet;
 
 use crate::binders::{BinderRole, pattern_names};
 use crate::def::{Def, DefId, DefKind};
@@ -28,7 +29,7 @@ use super::model::{
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
-    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
+    ActivePatternShape, AssemblyPath, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
     TieredResolution,
 };
 use crate::names::{NameKey, PathKey, Segments};
@@ -47,7 +48,14 @@ pub(super) enum MemberScope {
     /// Like every augmentation, not `T`'s constructor parameters or fields,
     /// which are scoped to `T`'s own definition.
     Intrinsic { own: DefId },
-    /// An augmentation outside the subset whose scope is proven
+    /// An augmentation that isn't proven intrinsic, of a type that certainly
+    /// exists. If its module declares no type of the name then it's certainly
+    /// an extension of a type from elsewhere, and its members see nothing of
+    /// that type. Otherwise it may be intrinsic to its module's own, and
+    /// `may_see` has what the members would see of that: the type's name and
+    /// its cases.
+    Extension { may_see: BTreeSet<String> },
+    /// An augmentation whose members may see something that we can't list
     /// ([`Resolver::member_scope_of`]): its member bodies are not walked, and
     /// every name in them declines.
     Unwalked,
@@ -164,6 +172,102 @@ pub(super) fn typar_occurrence(node: &SyntaxNode) -> Option<(TextRange, String)>
     let (sigil, name) = (sigil?, name?);
     let range = TextRange::new(sigil.fcs_range().start(), name.fcs_range().end());
     Some((range, format!("{}{}", sigil.text(), name.text())))
+}
+
+/// Whether `defn` is an extension of a form that F# certainly looks into, if
+/// its header names a type: it has no attribute, its type parameters are only
+/// names, and each member is spelled `member x.Name`, `member _.Name` or
+/// `static member Name`, with or without accessors. F# stops at the first one
+/// that it doesn't allow, and then has nothing for any of them.
+fn is_plain_extension(defn: &TypeDefn) -> bool {
+    defn.attributes().next().is_none()
+        && defn.typar_decls().is_none_or(|t| are_plain_typars(&t))
+        && defn.members().all(|member| match &member {
+            MemberDefn::Member(method) => {
+                let is_static = match method.leading_keyword() {
+                    MemberLeading::Member => false,
+                    MemberLeading::StaticMember => true,
+                    MemberLeading::New | MemberLeading::Override | MemberLeading::Default => {
+                        return false;
+                    }
+                };
+                match method.binding().and_then(|b| b.pat()) {
+                    Some(Pat::LongIdent(head)) => is_plain_member_head(&head, is_static),
+                    // `static member Name = ...`
+                    Some(Pat::Named(name)) => is_static && name.active_pat_name().is_none(),
+                    _ => false,
+                }
+            }
+            MemberDefn::GetSetMember(property) => {
+                let overrides = property
+                    .syntax()
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .any(|t| {
+                        matches!(t.kind(), SyntaxKind::OVERRIDE_TOK | SyntaxKind::DEFAULT_TOK)
+                    });
+                !overrides
+                    && property
+                        .head_pat()
+                        .is_some_and(|head| is_plain_member_head(&head, property.is_static()))
+            }
+            _ => false,
+        })
+}
+
+/// Whether a header's type parameters are only names, `'a` each, no two the
+/// same. F# checks anything more, as a constraint, and may stop there.
+fn are_plain_typars(typars: &TyparDecls) -> bool {
+    let mut names = HashSet::default();
+    typars.constraint_clause().is_none()
+        && typars.typars().all(|typar| {
+            typar.attributes().next().is_none()
+                && !typar.is_head_type()
+                && typar.intersection_constraints().next().is_none()
+                && typar
+                    .ident()
+                    .is_some_and(|name| names.insert(id_text(&name).to_string()))
+        })
+}
+
+/// Whether a member's head is `Name`, for a static one, or `x.Name` or
+/// `_.Name`. An active pattern's or an operator's name isn't of that form.
+fn is_plain_member_head(head: &LongIdentPat, is_static: bool) -> bool {
+    let Some(path) = head.head() else {
+        return false;
+    };
+    let parts: Vec<SyntaxKind> = path
+        .syntax()
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .map(|t| t.kind())
+        .filter(|kind| !kind.is_trivia())
+        .collect();
+    match parts.as_slice() {
+        [SyntaxKind::IDENT_TOK] => is_static,
+        [
+            SyntaxKind::IDENT_TOK | SyntaxKind::UNDERSCORE_TOK,
+            SyntaxKind::DOT_TOK,
+            SyntaxKind::IDENT_TOK,
+        ] => !is_static,
+        _ => false,
+    }
+}
+
+/// Whether F# takes `entity` for a byref, which it doesn't let a program extend
+/// (`isByrefTyconRef`). A span isn't one.
+fn is_byref_type(entity: &borzoi_assembly::Entity) -> bool {
+    let namespace: Vec<&str> = entity.namespace.iter().map(String::as_str).collect();
+    match namespace.as_slice() {
+        ["System"] => matches!(
+            entity.name.as_str(),
+            "TypedReference" | "ArgIterator" | "RuntimeArgumentHandle"
+        ),
+        ["Microsoft", "FSharp", "Core"] => {
+            matches!(entity.name.as_str(), "byref" | "inref" | "outref")
+        }
+        _ => false,
+    }
 }
 
 impl<'a> Resolver<'a> {
@@ -1051,7 +1155,10 @@ impl<'a> Resolver<'a> {
         let own = match scope {
             MemberScope::Genuine { own } => *own,
             MemberScope::Intrinsic { own } if !own_fields => Some(*own),
-            MemberScope::Intrinsic { .. } | MemberScope::Unwalked => {
+            MemberScope::Extension { .. } if !own_fields => None,
+            MemberScope::Intrinsic { .. }
+            | MemberScope::Extension { .. }
+            | MemberScope::Unwalked => {
                 self.skip_unproven_augmentation(&members);
                 return;
             }
@@ -1097,6 +1204,17 @@ impl<'a> Resolver<'a> {
                     self.scope.open_generation,
                 ));
             }
+        }
+        if let MemberScope::Extension { may_see } = scope {
+            // Each may be a case or a constructor of the type, ahead of an
+            // earlier name.
+            cases.extend(may_see.iter().map(|name| {
+                ScopeEntry::undecided_case(
+                    self.assemblies.names(),
+                    name,
+                    self.scope.open_generation,
+                )
+            }));
         }
         let pushed_cases = !cases.is_empty();
         if pushed_cases {
@@ -1170,8 +1288,171 @@ impl<'a> Resolver<'a> {
         }
         match self.proven_augmentation_target(defn, header) {
             Some(own) => MemberScope::Intrinsic { own },
-            None => MemberScope::Unwalked,
+            None => match self.names_seen_by_extension(defn, header) {
+                Some(may_see) => MemberScope::Extension { may_see },
+                None => MemberScope::Unwalked,
+            },
         }
+    }
+
+    /// The unqualified names of the extended type that an augmentation's
+    /// members may see, or `None` if we can't list them.
+    ///
+    /// F# calls an augmentation intrinsic if the same module or namespace
+    /// block declares the type, and only then do the members see anything of
+    /// it (`ComputeTyconDeclKind`, and `AddLocalTyconRefs` for the type
+    /// alone). That takes a declaration of the name in this file.
+    fn names_seen_by_extension(&self, defn: &TypeDefn, header: usize) -> Option<BTreeSet<String>> {
+        // Where the parser had to guess, a declaration may be missing.
+        if !matches!(&self.recovery, SyntaxRecovery::Reported(spans) if spans.is_empty()) {
+            return None;
+        }
+        // F# checks a group, and a whole `rec` block, together: if it stops at one
+        // definition there, it has nothing for the others.
+        let group = defn.syntax().parent().and_then(TypeDefnsDecl::cast)?;
+        let alone = group.defns().count() == 1 && !self.scope.recursive_module_active;
+        if !alone || !is_plain_extension(defn) {
+            return None;
+        }
+        let path: Vec<SyntaxToken> = defn.long_id()?.idents().collect();
+        if !self.names_one_type(&path, header) {
+            return None;
+        }
+        let name = id_text(path.last()?);
+        let Some(declared) = self
+            .prescan
+            .own_type_member_scopes
+            .get(super::prescan::name_without_arity(&name))
+        else {
+            return Some(BTreeSet::new());
+        };
+        // What another module of the file declares is no more to the members
+        // than another file's.
+        let base = super::prescan::name_without_arity(&name);
+        let in_this_module = self
+            .index
+            .type_defs_by_arity
+            .get(&self.lexical.container_path.id())
+            .is_some_and(|types| {
+                types
+                    .keys()
+                    .any(|(name, _)| super::prescan::name_without_arity(name) == base)
+            });
+        if !in_this_module && !self.prescan.own_exception_simple_names.contains(base) {
+            return Some(BTreeSet::new());
+        }
+        // An intrinsic augmentation's type parameters are the type's own, and
+        // which type it is isn't known.
+        if header != 0 {
+            return None;
+        }
+        // An `[<AutoOpen>]` type brings in its static members too.
+        let attributes = || declared.attributes.iter().map(String::as_str);
+        let may_open_itself = attributes().any(|a| matches!(a, "AutoOpen" | "AutoOpenAttribute"))
+            || !self.attribute_spellings_trusted(attributes());
+        (!may_open_itself).then(|| declared.names.clone())
+    }
+
+    /// Whether an extension's header certainly names a type. If it names none,
+    /// or one that can't be extended, F# reports the header and never looks at
+    /// the members.
+    ///
+    /// Of two types that it could name, which one F# takes isn't worked out: the
+    /// answer is yes only if the project and its references together have one.
+    fn names_one_type(&self, path: &[SyntaxToken], arity: usize) -> bool {
+        let Ok((Rooting::Relative, _)) = split_root(path) else {
+            return false;
+        };
+        let names: Vec<String> = path.iter().map(|t| id_text(t).to_string()).collect();
+        let Some(name) = names.last() else {
+            return false;
+        };
+        // Something that isn't known here could have a type of the name.
+        if self.scope.opacity.qualified_paths_unmodelled()
+            || self.assemblies.identities_incomplete()
+            || self.dropped_type_could_root_this_path(&names)
+        {
+            return false;
+        }
+        let own = self.prescan.own_type_decl_counts.get(name).copied();
+        let earlier = self.preceding.earlier_types.get(name).map(Vec::len);
+        // An earlier file's extension of a type is listed among its types.
+        let extended = self.preceding.only_extended_types.get(name).copied();
+        match own.unwrap_or(0) + earlier.unwrap_or(0) - extended.unwrap_or(0) {
+            0 => self.one_assembly_type(&names, arity) == Some(true),
+            1 => {
+                self.project_type_in_scope(&names, arity)
+                    && self.one_assembly_type(&names, arity).is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the project has declared a type before here that `names` reaches
+    /// at `arity`: one directly in a container in scope, or in the module or
+    /// namespace that `names` leads to from there.
+    fn project_type_in_scope(&self, names: &[String], arity: usize) -> bool {
+        let Some((name, qualifier)) = names.split_last() else {
+            return false;
+        };
+        let here = &self.lexical.container_path;
+        let accessible = |path: &[String], access_root: Option<usize>| {
+            access_root.is_none_or(|n| here.starts_with(&path[..n]))
+        };
+        // A type of this file has to be in what is around the extension. An
+        // `open` of a module by the name of one that is around it is an error,
+        // and so shows nothing about the types in it. Nor is a module's own name
+        // in scope inside it.
+        let own = self.out.placed_types.iter().any(|t| {
+            t.arity == arity
+                && accessible(&t.path, t.access_root)
+                && t.path.strip_suffix(names).is_some_and(|container| {
+                    here.starts_with(container) && self.sees_types_declared_in(container)
+                })
+                && (qualifier.is_empty()
+                    || !here.starts_with(&t.path[..=t.path.len() - names.len()]))
+        });
+        own || self.preceding.earlier_types.get(name).is_some_and(|types| {
+            types.iter().flatten().any(|t| {
+                t.arity == arity
+                    && accessible(&t.path, t.access_root)
+                    && t.path
+                        .strip_suffix(names)
+                        .is_some_and(|container| self.sees_types_declared_in(container))
+            })
+        })
+    }
+
+    /// `None` if no referenced assembly has a type that `names` can reach at
+    /// `arity`, and otherwise whether there is certainly just one, and one that
+    /// F# lets a program extend.
+    fn one_assembly_type(&self, names: &[String], arity: usize) -> Option<bool> {
+        let source = Segments::new(self.assemblies.names(), names.to_vec());
+        let mut found: Option<EntityHandle> = None;
+        let mut occupied = false;
+        for contributor in self.contributors_in_order() {
+            match self.assembly_type_path_core(contributor.prefix.key(), &source, arity) {
+                AssemblyPath::Resolved { payload, .. } => {
+                    let Some(leaf) = payload.leaf.filter(|&leaf| {
+                        self.assemblies.entity_class(leaf) != Some(crate::SemanticClass::Module)
+                            && self.assemblies.entity(leaf).generic_parameters.len() == arity
+                    }) else {
+                        continue;
+                    };
+                    if found.is_some_and(|other| other != leaf) {
+                        return Some(false);
+                    }
+                    found = Some(leaf);
+                }
+                AssemblyPath::AbbreviationOpaque | AssemblyPath::ContestedRooting => {
+                    return Some(false);
+                }
+                // Something of the project's has the path here.
+                AssemblyPath::Occupied(_) | AssemblyPath::SelfModuleShadowed => occupied = true,
+                AssemblyPath::NoMatch => {}
+            }
+        }
+        found.map(|leaf| !occupied && !is_byref_type(self.assemblies.entity(leaf)))
     }
 
     /// The type an augmentation is proven intrinsic to, when its member
@@ -1243,7 +1524,7 @@ impl<'a> Resolver<'a> {
                     .cloned()
                     .unwrap_or_default()
             }),
-            MemberScope::Unwalked => header,
+            MemberScope::Extension { .. } | MemberScope::Unwalked => header,
         };
         match frame {
             Some(f) => {
