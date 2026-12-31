@@ -82,12 +82,10 @@ I couldn't measure how common any of these are, as this session can't fetch othe
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,687 unit tests, `output_folder_register`, `definitions_diff`, and the 25 real cases of `outputs_elsewhere`. All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,687 unit tests, all 1,263 unit tests of `borzoi`, `output_folder_register`, `definitions_diff`, and the 25 real cases of `outputs_elsewhere`. All passed.
 
 **On `df36a1cab`,** which differs by the check that's gone, a test and comments: **all 824 integration tests of `borzoi`**, strict docs of both crates, and the hostile library's tests, which check `boundaries.tsv`. All passed.
 
-**On an earlier version of the rule:** all 1,263 unit tests of `borzoi`. They passed, and I haven't run them on this commit.
-
 **Not checked:** real builds with other SDKs than 10.0.401. The list of properties comes from all six.
 
-**Left to CI:** `borzoi`'s unit tests, `borzoi-msbuild`'s other integration tests, the corpus sweeps and `project-corpus-gate.sh`. `main` has moved since `d722e3827`; I haven't rebased.
+**Left to CI:** `borzoi-msbuild`'s other integration tests, the corpus sweeps and `project-corpus-gate.sh`. `main` has moved since `d722e3827`; I haven't rebased.
