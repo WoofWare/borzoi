@@ -108,6 +108,45 @@ impl SourceParse {
         Some(outline)
     }
 
+    /// Whether parsing `text` under `symbols` would give this parse: the same
+    /// text, grammar and language version, and `symbols` agrees with the set
+    /// this was parsed under on every name that the parse looked up. (The
+    /// preprocessor reads nothing else of the symbols, so the two parses only
+    /// part where it looks up a name on which the sets differ.) A parse that
+    /// panicked recorded no names, so it needs the same set.
+    fn parses_alike(
+        &self,
+        text: &Arc<str>,
+        file_kind: FileKind,
+        symbols: &HashSet<String>,
+        lang: LanguageVersion,
+    ) -> bool {
+        self.file_kind == file_kind
+            && self.lang == lang
+            && (Arc::ptr_eq(&self.text, text) || *self.text == **text)
+            && (self.symbols == *symbols
+                || self.parse.as_ref().is_some_and(|parse| {
+                    parse
+                        .preprocessor
+                        .queried_symbols
+                        .iter()
+                        .all(|name| self.symbols.contains(name) == symbols.contains(name))
+                }))
+    }
+
+    /// This parse, as the parse of the same text under `symbols`, which
+    /// [`Self::parses_alike`] says gives it.
+    fn under(&self, symbols: &HashSet<String>) -> SourceParse {
+        SourceParse {
+            text: Arc::clone(&self.text),
+            file_kind: self.file_kind,
+            symbols: symbols.clone(),
+            lang: self.lang,
+            parse: self.parse.clone(),
+            outlines: Mutex::default(),
+        }
+    }
+
     /// Whether this is the parse of `text` under the other inputs: the text
     /// by pointer, else by bytes.
     fn answers(
@@ -155,9 +194,12 @@ pub struct ParseMemo {
 
 impl ParseMemo {
     /// The parse of `text` under `file_kind`, `symbols` and `lang`: the one
-    /// remembered for `path` under exactly those inputs, else a fresh one,
-    /// which is remembered in place of the one under the same inputs. With no
-    /// `path` (a buffer that names no file) the parse is not remembered.
+    /// remembered for `path` under exactly those inputs; else one remembered
+    /// under other symbols that agree with `symbols` on every name it looked
+    /// up (`SourceParse::parses_alike`), given `symbols`; else a fresh one.
+    /// Either of the last two is remembered in place of the one under the
+    /// same inputs. With no `path` (a buffer that names no file) the parse is
+    /// not remembered.
     pub fn parse(
         &mut self,
         path: Option<&Path>,
@@ -185,12 +227,23 @@ impl ParseMemo {
             self.counts.reused += 1;
             return Arc::clone(hit);
         }
-        self.counts.parsed += 1;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the memo's own parse, which it remembers"
-        )]
-        let fresh = Arc::new(SourceParse::new(Arc::clone(text), file_kind, symbols, lang));
+        let fresh = match parses
+            .iter()
+            .find(|parse| parse.parses_alike(text, file_kind, symbols, lang))
+        {
+            Some(alike) => {
+                self.counts.reused += 1;
+                Arc::new(alike.under(symbols))
+            }
+            None => {
+                self.counts.parsed += 1;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the memo's own parse, which it remembers"
+                )]
+                Arc::new(SourceParse::new(Arc::clone(text), file_kind, symbols, lang))
+            }
+        };
         match parses
             .iter_mut()
             .find(|parse| parse.has_inputs(file_kind, symbols, lang))

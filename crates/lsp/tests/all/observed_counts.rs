@@ -914,16 +914,17 @@ proptest! {
         prop_assert!(recomputed.folds >= 1, "{:?}", recomputed);
     }
 
-    /// A define re-parses every item and folds again, and builds no env:
-    /// the env reads the project's references, its TFM and its restore
-    /// output, and a define is none of them. Its references are resolved
+    /// A define that no item reads parses nothing again, as every parse is
+    /// reused under the new symbols, and builds no env: the env reads the
+    /// project's references, its TFM and its restore output, and a define
+    /// is none of them. Its references are resolved
     /// again once, by the first request that reads the env, to find that.
     #[test]
     fn a_define_change_keeps_the_env(
         (n, edited, other, pull) in cases(),
     ) {
         let recomputed = after_a_save(n, edited, other, pull, Saved::OwnProjectChanged);
-        prop_assert!(recomputed.parsed >= n as u64 - 2, "{:?}", recomputed);
+        prop_assert_eq!(recomputed.parsed, 0, "{:?}", recomputed);
         prop_assert_eq!(recomputed.envs_built, 0, "{:?}", recomputed);
         prop_assert_eq!(recomputed.envs_resolved_again, 1, "{:?}", recomputed);
     }
