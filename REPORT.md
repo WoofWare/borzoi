@@ -4,9 +4,17 @@ Work in progress: more projects are running. This is `main` at `9dddaa8`, on Lin
 
 ## The main points so far
 
-1. **Four of these ten projects get no answers at all as things stand** (Falco, Giraffe, Argu, Expecto, and FsCheck makes five): one file asks about a framework symbol, as in `#if NET8_0_OR_GREATER`, we don't know whether it is defined, and we refuse the whole project. That is by far the biggest loss. FParsec is refused as well, because its `OtherFlags` is `/nooptimizationdata`: we only recognise switches written with a dash.
+1. **Five of these ten projects are refused as things stand** (Falco, Giraffe, Argu, Expecto, FsCheck): one file asks about a framework symbol, as in `#if NET8_0_OR_GREATER`, and we don't know whether it is defined. Each file is then read alone, so no name from another file or from a library is answered. (An earlier version of this report said "no answers at all". That was wrong: names declared in the same file can still be answered.) I'm measuring what is left. FParsec is refused as well, because its `OtherFlags` is `/nooptimizationdata`: we only recognise switches written with a dash (#2463).
 2. Once told those symbols, we answer about 60% of the names that aren't definitions, and 26 of about 62,500 answers are wrong. The 26 have three causes, below; two have issues.
 3. Our parser rejects two files of FSharpPlus that F# accepts, for one reason, below.
+
+## Counts for #1254
+
+`counts.jsonl` holds the output of `count_unknown_names.py` over all 840 projects of the 43 repositories that I cloned (807 evaluate; the other 33 are broken on purpose, as test data, or import a file that isn't there). 71 projects, in 23 of the repositories, read a name that we can't decide. Of those 71, 40 read one such name, 16 read two, 8 three, 5 four and 2 five.
+
+I changed the script in one place, and pushed my copy beside the counts: it took `TRACE` as known because MSBuild lists it, but borzoi leaves `TRACE` undecided unless the project writes it (I asked borzoi, with a small program). It moves one project. For the five projects where I also have borzoi's own list, the two agree.
+
+I moved each repository's `global.json` out of the way first, so everything is evaluated by SDK 10.0.401.
 
 ## Figures
 
