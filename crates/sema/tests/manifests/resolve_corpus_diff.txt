@@ -1429,14 +1429,9 @@ src/Compiler/Utilities/ImmutableArray.fs:99:36 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:99:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs	compared fcs-check-errors b1=1578 assembly=1031 external=20
 src/Compiler/Utilities/illib.fs:1007:3 "Sealed"	assembly-gap
-src/Compiler/Utilities/illib.fs:100:48 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1014:13 "ExecutionToken"	gap x2
 src/Compiler/Utilities/illib.fs:1017:3 "Sealed"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:13 "x"	gap
 src/Compiler/Utilities/illib.fs:101:13 "x.EndsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:24 "value"	gap
-src/Compiler/Utilities/illib.fs:101:31 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:31 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1021:3 "AutoOpen"	assembly-gap
 src/Compiler/Utilities/illib.fs:1033:9 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:1033:9 "Unchecked.defaultof"	assembly-gap
@@ -1446,22 +1441,12 @@ src/Compiler/Utilities/illib.fs:1037:55 "'LockTokenType"	gap
 src/Compiler/Utilities/illib.fs:1037:73 "LockToken"	gap
 src/Compiler/Utilities/illib.fs:1037:89 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:1037:89 "Unchecked.defaultof"	assembly-gap
-src/Compiler/Utilities/illib.fs:103:58 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1040:31 "'LockTokenType"	gap x2
 src/Compiler/Utilities/illib.fs:1040:49 "LockToken"	gap x2
 src/Compiler/Utilities/illib.fs:1041:19 "obj"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:13 "x"	gap
 src/Compiler/Utilities/illib.fs:104:13 "x.EndsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:24 "value"	gap
-src/Compiler/Utilities/illib.fs:104:31 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:31 "StringComparison.OrdinalIgnoreCase"	assembly-gap
 src/Compiler/Utilities/illib.fs:1055:3 "Struct"	assembly-gap
-src/Compiler/Utilities/illib.fs:106:47 "string"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:13 "x"	gap
 src/Compiler/Utilities/illib.fs:107:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:23 "value"	gap
-src/Compiler/Utilities/illib.fs:107:30 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:30 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1083:35 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1083:52 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1084:23 "ConcurrentDictionary"	assembly-gap
@@ -1473,13 +1458,7 @@ src/Compiler/Utilities/illib.fs:1090:9 "encodeTable.GetOrAdd"	assembly-gap
 src/Compiler/Utilities/illib.fs:1090:9 "encodeTable.GetOrAdd(str, computeFunc).Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1092:22 "encodeTable.Keys"	assembly-gap
 src/Compiler/Utilities/illib.fs:1095:35 "'T"	gap x2
-src/Compiler/Utilities/illib.fs:109:47 "string"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:13 "x"	gap
 src/Compiler/Utilities/illib.fs:110:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:23 "value"	gap
-src/Compiler/Utilities/illib.fs:110:30 "startIndex"	gap
-src/Compiler/Utilities/illib.fs:110:42 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:42 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1112:45 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1113:17 "ConcurrentDictionary"	assembly-gap
 src/Compiler/Utilities/illib.fs:1117:21 "table.GetOrAdd"	assembly-gap
@@ -1489,18 +1468,11 @@ src/Compiler/Utilities/illib.fs:1118:9 "entry.Force"	assembly-gap
 src/Compiler/Utilities/illib.fs:1121:15 "table.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1123:33 "v.Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1127:30 "table.TryUpdate"	assembly-gap
-src/Compiler/Utilities/illib.fs:112:47 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:38 "kvp.Key"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:47 "kvp.Value.Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:51 "Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1137:28 "LazyWithContextFailure"	gap
-src/Compiler/Utilities/illib.fs:113:13 "x"	gap
 src/Compiler/Utilities/illib.fs:113:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:113:23 "value"	gap
-src/Compiler/Utilities/illib.fs:113:30 "startIndex"	gap
-src/Compiler/Utilities/illib.fs:113:42 "count"	gap
-src/Compiler/Utilities/illib.fs:113:49 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:113:49 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1145:3 "DefaultAugmentation"	assembly-gap
 src/Compiler/Utilities/illib.fs:1146:15 "NoComparison"	assembly-gap
 src/Compiler/Utilities/illib.fs:1146:3 "NoEquality"	assembly-gap
@@ -1638,7 +1610,6 @@ src/Compiler/Utilities/illib.fs:1376:38 "Map.tryFind"	assembly-gap
 src/Compiler/Utilities/illib.fs:1378:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1378:36 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1378:36 "Map.add"	assembly-gap
-src/Compiler/Utilities/illib.fs:137:62 "Async"	assembly-gap
 src/Compiler/Utilities/illib.fs:137:68 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1380:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1380:37 "Map"	assembly-gap
@@ -1682,7 +1653,6 @@ src/Compiler/Utilities/illib.fs:1417:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1417:35 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1417:35 "Map.empty"	assembly-gap
 src/Compiler/Utilities/illib.fs:1419:36 "'T"	gap
-src/Compiler/Utilities/illib.fs:141:17 "computation"	gap
 src/Compiler/Utilities/illib.fs:1420:59 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1420:59 "List.ofSeq"	assembly-gap
 src/Compiler/Utilities/illib.fs:1420:77 "Map"	assembly-gap
@@ -1693,7 +1663,6 @@ src/Compiler/Utilities/illib.fs:1425:39 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1425:39 "List.ofSeq"	assembly-gap
 src/Compiler/Utilities/illib.fs:1426:12 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1426:12 "Map.ofSeq"	assembly-gap
-src/Compiler/Utilities/illib.fs:142:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:142:17 "tcs.SetResult"	assembly-gap
 src/Compiler/Utilities/illib.fs:1431:32 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1431:32 "List.exists"	assembly-gap
@@ -1703,7 +1672,6 @@ src/Compiler/Utilities/illib.fs:1434:15 "m.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:39 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:39 "Map.add"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:52 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:143:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:143:17 "tcs.SetException"	assembly-gap
 src/Compiler/Utilities/illib.fs:1441:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1441:9 "Map.foldBack"	assembly-gap
@@ -1719,7 +1687,6 @@ src/Compiler/Utilities/illib.fs:1448:48 "'a"	gap
 src/Compiler/Utilities/illib.fs:1448:52 "'b"	gap
 src/Compiler/Utilities/illib.fs:1449:10 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1449:10 "Map.empty"	assembly-gap
-src/Compiler/Utilities/illib.fs:144:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:144:17 "tcs.SetException"	assembly-gap
 src/Compiler/Utilities/illib.fs:1450:13 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1450:13 "List.fold"	assembly-gap
@@ -1733,7 +1700,6 @@ src/Compiler/Utilities/illib.fs:1455:37 "List.rev"	assembly-gap
 src/Compiler/Utilities/illib.fs:1457:35 "'Key"	gap x2
 src/Compiler/Utilities/illib.fs:1459:3 "AutoOpen"	assembly-gap
 src/Compiler/Utilities/illib.fs:145:18 "cancellationToken"	assembly-gap
-src/Compiler/Utilities/illib.fs:145:38 "cancellationToken"	gap
 src/Compiler/Utilities/illib.fs:1461:32 "'Key"	gap
 src/Compiler/Utilities/illib.fs:1463:30 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1463:34 "'Key"	gap x2
@@ -1772,7 +1738,6 @@ src/Compiler/Utilities/illib.fs:1488:22 "Array"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:22 "Array.fold"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:41 "KeyValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:41 "KeyValue(k, v)"	gap
-src/Compiler/Utilities/illib.fs:148:13 "tcs"	gap
 src/Compiler/Utilities/illib.fs:148:13 "tcs.Task.GetAwaiter"	assembly-gap
 src/Compiler/Utilities/illib.fs:148:13 "tcs.Task.GetAwaiter().GetResult"	assembly-gap
 src/Compiler/Utilities/illib.fs:148:17 "Task"	assembly-gap
@@ -2080,7 +2045,6 @@ src/Compiler/Utilities/illib.fs:979:63 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:979:69 "'value"	gap x2
 src/Compiler/Utilities/illib.fs:979:88 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:979:97 "'value"	gap x2
-src/Compiler/Utilities/illib.fs:97:50 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:980:15 "dic.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:981:37 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:981:37 "List.exists"	assembly-gap
@@ -2093,11 +2057,7 @@ src/Compiler/Utilities/illib.fs:988:84 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:988:99 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:989:9 "dic.GetOrAdd"	assembly-gap
 src/Compiler/Utilities/illib.fs:989:9 "dic.GetOrAdd(key, (fun k -> lazy factory k)).Value"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:13 "x"	gap
 src/Compiler/Utilities/illib.fs:98:13 "x.StartsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:26 "value"	gap
-src/Compiler/Utilities/illib.fs:98:33 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:33 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:992:24 "'T"	gap
 src/Compiler/Utilities/illib.fs:992:31 "x.Force"	assembly-gap
 src/FSharp.Build/Fsi.fs	compared fcs-check-errors b1=188 assembly=135 external=18
@@ -2435,11 +2395,6 @@ src/FSharp.Core/tasks.fs:286:28 "LanguagePrimitives"	assembly-gap
 src/FSharp.Core/tasks.fs:286:47 "IntrinsicOperators"	assembly-gap
 src/FSharp.Core/tasks.fs:286:6 "Microsoft"	gap
 src/FSharp.Core/tasks.fs:292:11 "NoEagerConstraintApplication"	assembly-gap
-src/FSharp.Core/tasks.fs:293:43 "^TaskLike"	gap
-src/FSharp.Core/tasks.fs:293:54 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:293:65 "'TResult2"	gap
-src/FSharp.Core/tasks.fs:293:76 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:293:86 "'TOverall"	gap
 src/FSharp.Core/tasks.fs:294:18 "^TaskLike"	gap
 src/FSharp.Core/tasks.fs:294:37 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:294:49 "unit"	assembly-gap
@@ -2455,55 +2410,28 @@ src/FSharp.Core/tasks.fs:297:35 "GetResult"	gap
 src/FSharp.Core/tasks.fs:297:46 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:297:54 "'TResult1"	gap
 src/FSharp.Core/tasks.fs:298:18 "byref"	assembly-gap
-src/FSharp.Core/tasks.fs:298:34 "^TaskLike"	gap x2
-src/FSharp.Core/tasks.fs:298:59 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:298:72 "TaskCode"	gap x2
-src/FSharp.Core/tasks.fs:298:81 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:298:92 "'TResult2"	gap x2
-src/FSharp.Core/tasks.fs:299:15 "bool"	assembly-gap
 src/FSharp.Core/tasks.fs:29:7 "DefaultValue"	assembly-gap
-src/FSharp.Core/tasks.fs:301:36 "^TaskLike"	gap
 src/FSharp.Core/tasks.fs:301:55 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:301:67 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:301:75 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:301:85 "task"	gap
 src/FSharp.Core/tasks.fs:304:17 "TaskResumptionFunc"	gap
 src/FSharp.Core/tasks.fs:304:17 "TaskResumptionFunc<'TOverall>"	gap
-src/FSharp.Core/tasks.fs:304:36 "'TOverall"	gap
-src/FSharp.Core/tasks.fs:305:35 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:305:53 "GetResult"	gap
 src/FSharp.Core/tasks.fs:305:64 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:305:72 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:305:83 "awaiter"	gap
 src/FSharp.Core/tasks.fs:306:21 "(continuation result).Invoke"	assembly-gap
-src/FSharp.Core/tasks.fs:306:22 "continuation"	gap
-src/FSharp.Core/tasks.fs:306:35 "result"	gap
 src/FSharp.Core/tasks.fs:306:50 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:306:51 "sm"	gap
-src/FSharp.Core/tasks.fs:309:17 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:309:35 "get_IsCompleted"	gap
 src/FSharp.Core/tasks.fs:309:52 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:309:60 "bool"	assembly-gap
-src/FSharp.Core/tasks.fs:309:66 "awaiter"	gap
-src/FSharp.Core/tasks.fs:310:17 "cont"	gap
 src/FSharp.Core/tasks.fs:310:17 "cont.Invoke"	assembly-gap
 src/FSharp.Core/tasks.fs:310:29 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:310:30 "sm"	gap
-src/FSharp.Core/tasks.fs:312:17 "sm"	gap
 src/FSharp.Core/tasks.fs:312:17 "sm.ResumptionDynamicInfo.ResumptionData"	assembly-gap
 src/FSharp.Core/tasks.fs:312:20 "ResumptionDynamicInfo"	assembly-gap
-src/FSharp.Core/tasks.fs:312:61 "awaiter"	gap
-src/FSharp.Core/tasks.fs:312:72 "ICriticalNotifyCompletion"	assembly-gap
-src/FSharp.Core/tasks.fs:313:17 "sm"	gap
 src/FSharp.Core/tasks.fs:313:17 "sm.ResumptionDynamicInfo.ResumptionFunc"	assembly-gap
 src/FSharp.Core/tasks.fs:313:20 "ResumptionDynamicInfo"	assembly-gap
-src/FSharp.Core/tasks.fs:313:60 "cont"	gap
 src/FSharp.Core/tasks.fs:316:11 "NoEagerConstraintApplication"	assembly-gap
-src/FSharp.Core/tasks.fs:317:31 "^TaskLike"	gap
-src/FSharp.Core/tasks.fs:317:42 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:317:53 "'TResult2"	gap
-src/FSharp.Core/tasks.fs:317:64 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:317:74 "'TOverall"	gap
 src/FSharp.Core/tasks.fs:318:18 "^TaskLike"	gap
 src/FSharp.Core/tasks.fs:318:37 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:318:49 "unit"	assembly-gap
@@ -2518,69 +2446,31 @@ src/FSharp.Core/tasks.fs:321:17 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:321:35 "GetResult"	gap
 src/FSharp.Core/tasks.fs:321:46 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:321:54 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:322:20 "^TaskLike"	gap x2
-src/FSharp.Core/tasks.fs:322:45 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:322:58 "TaskCode"	gap x2
-src/FSharp.Core/tasks.fs:322:67 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:322:78 "'TResult2"	gap x2
 src/FSharp.Core/tasks.fs:323:15 "TaskCode"	gap x2
-src/FSharp.Core/tasks.fs:323:24 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:323:35 "'TResult2"	gap x2
 src/FSharp.Core/tasks.fs:325:13 "TaskCode"	gap
 src/FSharp.Core/tasks.fs:325:13 "TaskCode<'TOverall, _>"	gap
-src/FSharp.Core/tasks.fs:325:22 "'TOverall"	gap
-src/FSharp.Core/tasks.fs:326:20 "__useResumableCode"	assembly-gap
-src/FSharp.Core/tasks.fs:329:44 "^TaskLike"	gap
 src/FSharp.Core/tasks.fs:329:63 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:329:75 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:329:83 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:329:93 "task"	gap
 src/FSharp.Core/tasks.fs:32:7 "DefaultValue"	assembly-gap
-src/FSharp.Core/tasks.fs:333:24 "not"	assembly-gap
-src/FSharp.Core/tasks.fs:333:29 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:333:47 "get_IsCompleted"	gap
 src/FSharp.Core/tasks.fs:333:64 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:333:72 "bool"	assembly-gap
-src/FSharp.Core/tasks.fs:333:78 "awaiter"	gap
-src/FSharp.Core/tasks.fs:336:49 "ResumableCode"	assembly-gap
-src/FSharp.Core/tasks.fs:336:49 "ResumableCode.Yield"	assembly-gap
 src/FSharp.Core/tasks.fs:336:49 "ResumableCode.Yield().Invoke"	assembly-gap
 src/FSharp.Core/tasks.fs:336:78 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:336:79 "sm"	gap
-src/FSharp.Core/tasks.fs:337:25 "__stack_fin"	gap
-src/FSharp.Core/tasks.fs:337:40 "__stack_yield_fin"	gap
-src/FSharp.Core/tasks.fs:339:24 "__stack_fin"	gap
-src/FSharp.Core/tasks.fs:340:39 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:340:57 "GetResult"	gap
 src/FSharp.Core/tasks.fs:340:68 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:340:76 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:340:87 "awaiter"	gap
 src/FSharp.Core/tasks.fs:341:25 "(continuation result).Invoke"	assembly-gap
-src/FSharp.Core/tasks.fs:341:26 "continuation"	gap
-src/FSharp.Core/tasks.fs:341:39 "result"	gap
 src/FSharp.Core/tasks.fs:341:54 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:341:55 "sm"	gap
-src/FSharp.Core/tasks.fs:343:25 "sm"	gap
 src/FSharp.Core/tasks.fs:343:25 "sm.Data.MethodBuilder.AwaitUnsafeOnCompleted"	assembly-gap
 src/FSharp.Core/tasks.fs:343:28 "Data"	assembly-gap
 src/FSharp.Core/tasks.fs:343:70 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:343:71 "awaiter"	gap
 src/FSharp.Core/tasks.fs:343:80 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:343:81 "sm"	gap
 src/FSharp.Core/tasks.fs:346:21 "TaskBuilderBase"	gap
-src/FSharp.Core/tasks.fs:346:50 "^TaskLike"	gap
-src/FSharp.Core/tasks.fs:346:61 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:346:72 "'TResult2"	gap
-src/FSharp.Core/tasks.fs:346:83 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:346:93 "'TOverall"	gap
 src/FSharp.Core/tasks.fs:347:25 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:347:26 "sm"	gap
-src/FSharp.Core/tasks.fs:348:25 "task"	gap
-src/FSharp.Core/tasks.fs:349:25 "continuation"	gap
 src/FSharp.Core/tasks.fs:354:11 "NoEagerConstraintApplication"	assembly-gap
-src/FSharp.Core/tasks.fs:355:40 "^TaskLike"	gap
-src/FSharp.Core/tasks.fs:355:51 "^Awaiter"	gap
-src/FSharp.Core/tasks.fs:355:61 "'T"	gap
 src/FSharp.Core/tasks.fs:356:18 "^TaskLike"	gap
 src/FSharp.Core/tasks.fs:356:37 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:356:49 "unit"	assembly-gap
@@ -2595,33 +2485,10 @@ src/FSharp.Core/tasks.fs:359:17 "^Awaiter"	gap
 src/FSharp.Core/tasks.fs:359:35 "GetResult"	gap
 src/FSharp.Core/tasks.fs:359:46 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:359:54 "'T"	gap
-src/FSharp.Core/tasks.fs:360:20 "^TaskLike"	gap x2
 src/FSharp.Core/tasks.fs:361:15 "TaskCode"	gap x2
-src/FSharp.Core/tasks.fs:361:24 "'T"	gap x2
-src/FSharp.Core/tasks.fs:361:28 "'T"	gap x2
-src/FSharp.Core/tasks.fs:363:13 "this"	gap
-src/FSharp.Core/tasks.fs:363:23 "task"	gap
-src/FSharp.Core/tasks.fs:363:29 "this"	gap
-src/FSharp.Core/tasks.fs:365:31 "'Resource"	gap
-src/FSharp.Core/tasks.fs:365:42 "'TOverall"	gap
-src/FSharp.Core/tasks.fs:365:53 "'T"	gap
 src/FSharp.Core/tasks.fs:365:61 "'Resource"	gap
 src/FSharp.Core/tasks.fs:365:74 "IDisposable"	assembly-gap
-src/FSharp.Core/tasks.fs:366:24 "'Resource"	gap x2
-src/FSharp.Core/tasks.fs:366:41 "'Resource"	gap x2
 src/FSharp.Core/tasks.fs:366:54 "TaskCode"	gap x2
-src/FSharp.Core/tasks.fs:366:63 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:366:74 "'T"	gap x2
-src/FSharp.Core/tasks.fs:368:13 "ResumableCode"	assembly-gap
-src/FSharp.Core/tasks.fs:368:13 "ResumableCode.Using"	assembly-gap
-src/FSharp.Core/tasks.fs:368:33 "resource"	gap
-src/FSharp.Core/tasks.fs:368:43 "body"	gap
-src/FSharp.Core/tasks.fs:371:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:371:54 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:371:66 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:371:77 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:371:88 "^Awaiter1"	gap
-src/FSharp.Core/tasks.fs:371:99 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:372:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:372:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:372:50 "unit"	assembly-gap
@@ -2650,27 +2517,6 @@ src/FSharp.Core/tasks.fs:379:17 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:379:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:379:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:379:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:380:21 "^TaskLike1"	gap x2
-src/FSharp.Core/tasks.fs:380:40 "^TaskLike2"	gap x2
-src/FSharp.Core/tasks.fs:381:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:381:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:381:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:382:13 "this"	gap
-src/FSharp.Core/tasks.fs:383:17 "this"	gap
-src/FSharp.Core/tasks.fs:384:21 "task1"	gap
-src/FSharp.Core/tasks.fs:385:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:386:25 "this"	gap
-src/FSharp.Core/tasks.fs:386:35 "task2"	gap
-src/FSharp.Core/tasks.fs:386:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:386:70 "this"	gap
-src/FSharp.Core/tasks.fs:386:90 "result1"	gap
-src/FSharp.Core/tasks.fs:386:99 "result2"	gap
-src/FSharp.Core/tasks.fs:391:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:391:54 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:391:66 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:391:77 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:391:88 "^Awaiter1"	gap
-src/FSharp.Core/tasks.fs:391:99 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:392:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:392:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:392:50 "unit"	assembly-gap
@@ -2699,61 +2545,30 @@ src/FSharp.Core/tasks.fs:399:17 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:399:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:399:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:399:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:400:21 "^TaskLike1"	gap x2
-src/FSharp.Core/tasks.fs:400:40 "^TaskLike2"	gap x2
-src/FSharp.Core/tasks.fs:401:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:401:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:401:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:402:13 "this"	gap
-src/FSharp.Core/tasks.fs:403:17 "this"	gap
-src/FSharp.Core/tasks.fs:404:21 "task1"	gap
-src/FSharp.Core/tasks.fs:405:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:406:25 "this"	gap
-src/FSharp.Core/tasks.fs:406:35 "task2"	gap
-src/FSharp.Core/tasks.fs:406:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:406:70 "this"	gap
-src/FSharp.Core/tasks.fs:406:90 "result1"	gap
-src/FSharp.Core/tasks.fs:406:99 "result2"	gap
 src/FSharp.Core/tasks.fs:416:18 "byref"	assembly-gap
-src/FSharp.Core/tasks.fs:416:34 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:416:39 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:416:65 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:416:78 "TaskCode"	gap x2
 src/FSharp.Core/tasks.fs:416:87 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:416:98 "'TResult2"	gap x2
-src/FSharp.Core/tasks.fs:417:15 "bool"	assembly-gap
-src/FSharp.Core/tasks.fs:418:35 "task"	gap
 src/FSharp.Core/tasks.fs:418:35 "task.GetAwaiter"	assembly-gap
 src/FSharp.Core/tasks.fs:421:17 "TaskResumptionFunc"	gap
 src/FSharp.Core/tasks.fs:421:17 "TaskResumptionFunc<'TOverall>"	gap
 src/FSharp.Core/tasks.fs:421:36 "'TOverall"	gap
-src/FSharp.Core/tasks.fs:422:34 "awaiter"	gap
 src/FSharp.Core/tasks.fs:422:34 "awaiter.GetResult"	assembly-gap
 src/FSharp.Core/tasks.fs:423:21 "(continuation result).Invoke"	assembly-gap
-src/FSharp.Core/tasks.fs:423:22 "continuation"	gap
-src/FSharp.Core/tasks.fs:423:35 "result"	gap
 src/FSharp.Core/tasks.fs:423:50 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:423:51 "sm"	gap
-src/FSharp.Core/tasks.fs:426:16 "awaiter"	gap
 src/FSharp.Core/tasks.fs:426:16 "awaiter.IsCompleted"	assembly-gap
-src/FSharp.Core/tasks.fs:427:17 "cont"	gap
 src/FSharp.Core/tasks.fs:427:17 "cont.Invoke"	assembly-gap
 src/FSharp.Core/tasks.fs:427:29 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:427:30 "sm"	gap
-src/FSharp.Core/tasks.fs:429:17 "sm"	gap
 src/FSharp.Core/tasks.fs:429:17 "sm.ResumptionDynamicInfo.ResumptionData"	assembly-gap
 src/FSharp.Core/tasks.fs:429:20 "ResumptionDynamicInfo"	assembly-gap
-src/FSharp.Core/tasks.fs:429:61 "awaiter"	gap
-src/FSharp.Core/tasks.fs:429:72 "ICriticalNotifyCompletion"	assembly-gap
 src/FSharp.Core/tasks.fs:42:55 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:42:66 "'T"	gap x2
 src/FSharp.Core/tasks.fs:42:82 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:42:93 "'T"	gap x2
-src/FSharp.Core/tasks.fs:430:17 "sm"	gap
 src/FSharp.Core/tasks.fs:430:17 "sm.ResumptionDynamicInfo.ResumptionFunc"	assembly-gap
 src/FSharp.Core/tasks.fs:430:20 "ResumptionDynamicInfo"	assembly-gap
-src/FSharp.Core/tasks.fs:430:60 "cont"	gap
-src/FSharp.Core/tasks.fs:434:20 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:434:25 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:434:51 "'TResult1"	gap x2
 src/FSharp.Core/tasks.fs:434:64 "TaskCode"	gap x2
@@ -2765,89 +2580,43 @@ src/FSharp.Core/tasks.fs:435:35 "'TResult2"	gap x2
 src/FSharp.Core/tasks.fs:437:13 "TaskCode"	gap
 src/FSharp.Core/tasks.fs:437:13 "TaskCode<'TOverall, _>"	gap
 src/FSharp.Core/tasks.fs:437:22 "'TOverall"	gap
-src/FSharp.Core/tasks.fs:438:20 "__useResumableCode"	assembly-gap
 src/FSharp.Core/tasks.fs:43:18 "'TOverall"	gap
 src/FSharp.Core/tasks.fs:43:29 "'T"	gap
 src/FSharp.Core/tasks.fs:43:43 "(generator ()).Invoke"	assembly-gap
 src/FSharp.Core/tasks.fs:43:65 "&"	assembly-gap
 src/FSharp.Core/tasks.fs:43:9 "TaskCode"	gap
 src/FSharp.Core/tasks.fs:43:9 "TaskCode<'TOverall, 'T>"	gap
-src/FSharp.Core/tasks.fs:441:43 "task"	gap
 src/FSharp.Core/tasks.fs:441:43 "task.GetAwaiter"	assembly-gap
-src/FSharp.Core/tasks.fs:445:24 "not"	assembly-gap
-src/FSharp.Core/tasks.fs:445:28 "awaiter"	gap
 src/FSharp.Core/tasks.fs:445:28 "awaiter.IsCompleted"	assembly-gap
-src/FSharp.Core/tasks.fs:448:49 "ResumableCode"	assembly-gap
-src/FSharp.Core/tasks.fs:448:49 "ResumableCode.Yield"	assembly-gap
 src/FSharp.Core/tasks.fs:448:49 "ResumableCode.Yield().Invoke"	assembly-gap
 src/FSharp.Core/tasks.fs:448:78 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:448:79 "sm"	gap
-src/FSharp.Core/tasks.fs:449:25 "__stack_fin"	gap
-src/FSharp.Core/tasks.fs:449:40 "__stack_yield_fin"	gap
-src/FSharp.Core/tasks.fs:451:24 "__stack_fin"	gap
-src/FSharp.Core/tasks.fs:452:38 "awaiter"	gap
 src/FSharp.Core/tasks.fs:452:38 "awaiter.GetResult"	assembly-gap
 src/FSharp.Core/tasks.fs:453:25 "(continuation result).Invoke"	assembly-gap
-src/FSharp.Core/tasks.fs:453:26 "continuation"	gap
-src/FSharp.Core/tasks.fs:453:39 "result"	gap
 src/FSharp.Core/tasks.fs:453:54 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:453:55 "sm"	gap
-src/FSharp.Core/tasks.fs:455:25 "sm"	gap
 src/FSharp.Core/tasks.fs:455:25 "sm.Data.MethodBuilder.AwaitUnsafeOnCompleted"	assembly-gap
 src/FSharp.Core/tasks.fs:455:28 "Data"	assembly-gap
 src/FSharp.Core/tasks.fs:455:70 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:455:71 "awaiter"	gap
 src/FSharp.Core/tasks.fs:455:80 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:455:81 "sm"	gap
 src/FSharp.Core/tasks.fs:458:21 "TaskBuilderBase"	gap
 src/FSharp.Core/tasks.fs:458:49 "&"	assembly-gap
-src/FSharp.Core/tasks.fs:458:50 "sm"	gap
-src/FSharp.Core/tasks.fs:458:54 "task"	gap
-src/FSharp.Core/tasks.fs:458:60 "continuation"	gap
-src/FSharp.Core/tasks.fs:462:45 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:462:50 "'T"	gap x2
 src/FSharp.Core/tasks.fs:462:57 "TaskCode"	gap x2
 src/FSharp.Core/tasks.fs:462:66 "'T"	gap x2
 src/FSharp.Core/tasks.fs:462:70 "'T"	gap x2
-src/FSharp.Core/tasks.fs:463:13 "this"	gap
-src/FSharp.Core/tasks.fs:463:23 "task"	gap
-src/FSharp.Core/tasks.fs:463:29 "this"	gap
-src/FSharp.Core/tasks.fs:469:21 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:469:27 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:469:47 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:469:53 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:46:7 "DefaultValue"	assembly-gap
-src/FSharp.Core/tasks.fs:470:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:470:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:470:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:471:13 "this"	gap
-src/FSharp.Core/tasks.fs:472:17 "this"	gap
-src/FSharp.Core/tasks.fs:473:21 "task1"	gap
 src/FSharp.Core/tasks.fs:474:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:475:25 "this"	gap
-src/FSharp.Core/tasks.fs:475:35 "task2"	gap
 src/FSharp.Core/tasks.fs:475:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:475:70 "this"	gap
-src/FSharp.Core/tasks.fs:475:90 "result1"	gap
-src/FSharp.Core/tasks.fs:475:99 "result2"	gap
 src/FSharp.Core/tasks.fs:47:39 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:483:21 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:483:27 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:483:47 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:483:53 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:484:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:484:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:484:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:485:13 "this"	gap
-src/FSharp.Core/tasks.fs:486:17 "this"	gap
-src/FSharp.Core/tasks.fs:487:21 "task1"	gap
 src/FSharp.Core/tasks.fs:488:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:489:25 "this"	gap
-src/FSharp.Core/tasks.fs:489:35 "task2"	gap
 src/FSharp.Core/tasks.fs:489:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:489:70 "this"	gap
-src/FSharp.Core/tasks.fs:489:90 "result1"	gap
-src/FSharp.Core/tasks.fs:489:99 "result2"	gap
 src/FSharp.Core/tasks.fs:494:10 "LowPriority"	gap
 src/FSharp.Core/tasks.fs:495:10 "HighPriority"	gap
 src/FSharp.Core/tasks.fs:501:27 "Async"	assembly-gap
@@ -2859,27 +2628,18 @@ src/FSharp.Core/tasks.fs:501:92 "'TResult2"	gap x2
 src/FSharp.Core/tasks.fs:502:15 "TaskCode"	gap x2
 src/FSharp.Core/tasks.fs:502:24 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:502:35 "'TResult2"	gap x2
-src/FSharp.Core/tasks.fs:503:13 "this"	gap
 src/FSharp.Core/tasks.fs:503:23 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:503:23 "Async.StartImmediateAsTask"	assembly-gap
-src/FSharp.Core/tasks.fs:503:50 "computation"	gap
-src/FSharp.Core/tasks.fs:503:63 "continuation"	gap
 src/FSharp.Core/tasks.fs:505:52 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:505:58 "'T"	gap x2
 src/FSharp.Core/tasks.fs:505:65 "TaskCode"	gap x2
 src/FSharp.Core/tasks.fs:505:74 "'T"	gap x2
 src/FSharp.Core/tasks.fs:505:78 "'T"	gap x2
-src/FSharp.Core/tasks.fs:506:13 "this"	gap
 src/FSharp.Core/tasks.fs:506:29 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:506:29 "Async.StartImmediateAsTask"	assembly-gap
-src/FSharp.Core/tasks.fs:506:56 "computation"	gap
 src/FSharp.Core/tasks.fs:50:35 "'T"	gap x2
 src/FSharp.Core/tasks.fs:50:50 "'T"	gap x2
 src/FSharp.Core/tasks.fs:50:54 "'T"	gap x2
-src/FSharp.Core/tasks.fs:511:42 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:511:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:511:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:511:76 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:512:18 "^TaskLike2"	gap
 src/FSharp.Core/tasks.fs:512:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:512:50 "unit"	assembly-gap
@@ -2895,28 +2655,10 @@ src/FSharp.Core/tasks.fs:515:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:515:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:515:55 "'TResult2"	gap
 src/FSharp.Core/tasks.fs:516:21 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:516:27 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:516:47 "^TaskLike2"	gap x2
 src/FSharp.Core/tasks.fs:517:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:517:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:517:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:518:13 "this"	gap
-src/FSharp.Core/tasks.fs:519:17 "this"	gap
 src/FSharp.Core/tasks.fs:51:18 "'T"	gap
 src/FSharp.Core/tasks.fs:51:9 "TaskCode"	gap
 src/FSharp.Core/tasks.fs:51:9 "TaskCode<'T, _>"	gap
-src/FSharp.Core/tasks.fs:520:21 "task1"	gap
-src/FSharp.Core/tasks.fs:521:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:522:25 "this"	gap
-src/FSharp.Core/tasks.fs:522:35 "task2"	gap
-src/FSharp.Core/tasks.fs:522:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:522:70 "this"	gap
-src/FSharp.Core/tasks.fs:522:90 "result1"	gap
-src/FSharp.Core/tasks.fs:522:99 "result2"	gap
-src/FSharp.Core/tasks.fs:527:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:527:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:527:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:527:76 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:528:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:528:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:528:50 "unit"	assembly-gap
@@ -2932,22 +2674,8 @@ src/FSharp.Core/tasks.fs:531:17 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:531:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:531:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:531:55 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:532:21 "^TaskLike1"	gap x2
 src/FSharp.Core/tasks.fs:532:40 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:532:46 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:533:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:533:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:533:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:534:13 "this"	gap
-src/FSharp.Core/tasks.fs:535:17 "this"	gap
-src/FSharp.Core/tasks.fs:536:21 "task1"	gap
-src/FSharp.Core/tasks.fs:537:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:538:25 "this"	gap
-src/FSharp.Core/tasks.fs:538:35 "task2"	gap
-src/FSharp.Core/tasks.fs:538:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:538:70 "this"	gap
-src/FSharp.Core/tasks.fs:538:90 "result1"	gap
-src/FSharp.Core/tasks.fs:538:99 "result2"	gap
 src/FSharp.Core/tasks.fs:544:28 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:544:35 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:544:62 "Async"	assembly-gap
@@ -2955,16 +2683,8 @@ src/FSharp.Core/tasks.fs:544:69 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:545:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:545:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:545:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:546:13 "this"	gap
-src/FSharp.Core/tasks.fs:547:17 "this"	gap
-src/FSharp.Core/tasks.fs:548:21 "computation1"	gap
 src/FSharp.Core/tasks.fs:549:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:550:106 "result2"	gap
-src/FSharp.Core/tasks.fs:550:25 "this"	gap
-src/FSharp.Core/tasks.fs:550:35 "computation2"	gap
 src/FSharp.Core/tasks.fs:550:63 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:550:77 "this"	gap
-src/FSharp.Core/tasks.fs:550:97 "result1"	gap
 src/FSharp.Core/tasks.fs:556:20 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:556:26 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:556:52 "Async"	assembly-gap
@@ -2972,16 +2692,8 @@ src/FSharp.Core/tasks.fs:556:59 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:557:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:557:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:557:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:558:13 "this"	gap
-src/FSharp.Core/tasks.fs:559:17 "this"	gap
-src/FSharp.Core/tasks.fs:560:21 "task"	gap
 src/FSharp.Core/tasks.fs:561:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:562:105 "result2"	gap
-src/FSharp.Core/tasks.fs:562:25 "this"	gap
-src/FSharp.Core/tasks.fs:562:35 "computation"	gap
 src/FSharp.Core/tasks.fs:562:62 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:562:76 "this"	gap
-src/FSharp.Core/tasks.fs:562:96 "result1"	gap
 src/FSharp.Core/tasks.fs:568:27 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:568:34 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:568:53 "Task"	assembly-gap
@@ -2989,20 +2701,8 @@ src/FSharp.Core/tasks.fs:568:59 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:569:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:569:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:569:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:570:13 "this"	gap
-src/FSharp.Core/tasks.fs:571:17 "this"	gap
-src/FSharp.Core/tasks.fs:572:21 "computation"	gap
 src/FSharp.Core/tasks.fs:573:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:574:25 "this"	gap
-src/FSharp.Core/tasks.fs:574:35 "task"	gap
 src/FSharp.Core/tasks.fs:574:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:574:69 "this"	gap
-src/FSharp.Core/tasks.fs:574:89 "result1"	gap
-src/FSharp.Core/tasks.fs:574:98 "result2"	gap
-src/FSharp.Core/tasks.fs:581:42 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:581:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:581:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:581:76 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:582:18 "^TaskLike2"	gap
 src/FSharp.Core/tasks.fs:582:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:582:50 "unit"	assembly-gap
@@ -3018,25 +2718,7 @@ src/FSharp.Core/tasks.fs:585:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:585:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:585:55 "'TResult2"	gap
 src/FSharp.Core/tasks.fs:586:21 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:586:27 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:586:47 "^TaskLike2"	gap x2
 src/FSharp.Core/tasks.fs:587:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:587:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:587:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:588:13 "this"	gap
-src/FSharp.Core/tasks.fs:589:17 "this"	gap
-src/FSharp.Core/tasks.fs:590:21 "task1"	gap
-src/FSharp.Core/tasks.fs:591:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:592:25 "this"	gap
-src/FSharp.Core/tasks.fs:592:35 "task2"	gap
-src/FSharp.Core/tasks.fs:592:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:592:70 "this"	gap
-src/FSharp.Core/tasks.fs:592:90 "result1"	gap
-src/FSharp.Core/tasks.fs:592:99 "result2"	gap
-src/FSharp.Core/tasks.fs:597:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:597:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:597:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:597:76 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:598:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:598:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:598:50 "unit"	assembly-gap
@@ -3054,22 +2736,8 @@ src/FSharp.Core/tasks.fs:601:17 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:601:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:601:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:601:55 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:602:21 "^TaskLike1"	gap x2
 src/FSharp.Core/tasks.fs:602:40 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:602:46 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:603:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:603:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:603:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:604:13 "this"	gap
-src/FSharp.Core/tasks.fs:605:17 "this"	gap
-src/FSharp.Core/tasks.fs:606:21 "task1"	gap
-src/FSharp.Core/tasks.fs:607:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:608:25 "this"	gap
-src/FSharp.Core/tasks.fs:608:35 "task2"	gap
-src/FSharp.Core/tasks.fs:608:56 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:608:70 "this"	gap
-src/FSharp.Core/tasks.fs:608:90 "result1"	gap
-src/FSharp.Core/tasks.fs:608:99 "result2"	gap
 src/FSharp.Core/tasks.fs:60:20 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:60:31 "'T"	gap x2
 src/FSharp.Core/tasks.fs:614:28 "Async"	assembly-gap
@@ -3079,16 +2747,8 @@ src/FSharp.Core/tasks.fs:614:69 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:615:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:615:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:615:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:616:13 "this"	gap
-src/FSharp.Core/tasks.fs:617:17 "this"	gap
-src/FSharp.Core/tasks.fs:618:21 "computation1"	gap
 src/FSharp.Core/tasks.fs:619:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:620:106 "result2"	gap
-src/FSharp.Core/tasks.fs:620:25 "this"	gap
-src/FSharp.Core/tasks.fs:620:35 "computation2"	gap
 src/FSharp.Core/tasks.fs:620:63 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:620:77 "this"	gap
-src/FSharp.Core/tasks.fs:620:97 "result1"	gap
 src/FSharp.Core/tasks.fs:626:20 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:626:26 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:626:52 "Async"	assembly-gap
@@ -3096,16 +2756,8 @@ src/FSharp.Core/tasks.fs:626:59 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:627:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:627:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:627:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:628:13 "this"	gap
-src/FSharp.Core/tasks.fs:629:17 "this"	gap
-src/FSharp.Core/tasks.fs:630:21 "task"	gap
 src/FSharp.Core/tasks.fs:631:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:632:105 "result2"	gap
-src/FSharp.Core/tasks.fs:632:25 "this"	gap
-src/FSharp.Core/tasks.fs:632:35 "computation"	gap
 src/FSharp.Core/tasks.fs:632:62 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:632:76 "this"	gap
-src/FSharp.Core/tasks.fs:632:96 "result1"	gap
 src/FSharp.Core/tasks.fs:638:27 "Async"	assembly-gap
 src/FSharp.Core/tasks.fs:638:34 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:638:53 "Task"	assembly-gap
@@ -3113,22 +2765,10 @@ src/FSharp.Core/tasks.fs:638:59 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:639:15 "Task"	assembly-gap
 src/FSharp.Core/tasks.fs:639:28 "^TResult1"	gap x2
 src/FSharp.Core/tasks.fs:639:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:640:13 "this"	gap
-src/FSharp.Core/tasks.fs:641:17 "this"	gap
-src/FSharp.Core/tasks.fs:642:21 "computation"	gap
 src/FSharp.Core/tasks.fs:643:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:644:25 "this"	gap
-src/FSharp.Core/tasks.fs:644:35 "task"	gap
 src/FSharp.Core/tasks.fs:644:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:644:69 "this"	gap
-src/FSharp.Core/tasks.fs:644:89 "result1"	gap
-src/FSharp.Core/tasks.fs:644:98 "result2"	gap
 src/FSharp.Core/tasks.fs:649:10 "LowPriority"	gap
 src/FSharp.Core/tasks.fs:650:10 "MediumPriority"	gap
-src/FSharp.Core/tasks.fs:654:42 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:654:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:654:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:654:76 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:655:18 "^TaskLike2"	gap
 src/FSharp.Core/tasks.fs:655:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:655:50 "unit"	assembly-gap
@@ -3144,28 +2784,10 @@ src/FSharp.Core/tasks.fs:658:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:658:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:658:55 "'TResult2"	gap
 src/FSharp.Core/tasks.fs:659:27 "Async"	assembly-gap
-src/FSharp.Core/tasks.fs:659:34 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:659:53 "^TaskLike2"	gap x2
 src/FSharp.Core/tasks.fs:65:12 "InlineIfLambda"	assembly-gap
 src/FSharp.Core/tasks.fs:65:69 "'TOverall"	gap x2
 src/FSharp.Core/tasks.fs:660:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:660:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:660:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:661:13 "this"	gap
-src/FSharp.Core/tasks.fs:662:17 "this"	gap
-src/FSharp.Core/tasks.fs:663:21 "computation"	gap
-src/FSharp.Core/tasks.fs:664:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:665:25 "this"	gap
-src/FSharp.Core/tasks.fs:665:35 "task"	gap
-src/FSharp.Core/tasks.fs:665:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:665:69 "this"	gap
-src/FSharp.Core/tasks.fs:665:89 "result1"	gap
-src/FSharp.Core/tasks.fs:665:98 "result2"	gap
 src/FSharp.Core/tasks.fs:66:20 "'TOverall"	gap x2
-src/FSharp.Core/tasks.fs:670:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:670:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:670:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:670:76 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:671:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:671:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:671:50 "unit"	assembly-gap
@@ -3180,26 +2802,8 @@ src/FSharp.Core/tasks.fs:674:17 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:674:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:674:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:674:55 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:675:20 "^TaskLike1"	gap x2
 src/FSharp.Core/tasks.fs:675:45 "Async"	assembly-gap
-src/FSharp.Core/tasks.fs:675:52 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:676:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:676:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:676:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:677:13 "this"	gap
-src/FSharp.Core/tasks.fs:678:17 "this"	gap
-src/FSharp.Core/tasks.fs:679:21 "task"	gap
-src/FSharp.Core/tasks.fs:680:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:681:105 "result2"	gap
-src/FSharp.Core/tasks.fs:681:25 "this"	gap
-src/FSharp.Core/tasks.fs:681:35 "computation"	gap
-src/FSharp.Core/tasks.fs:681:62 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:681:76 "this"	gap
-src/FSharp.Core/tasks.fs:681:96 "result1"	gap
-src/FSharp.Core/tasks.fs:687:42 "^TaskLike2"	gap
-src/FSharp.Core/tasks.fs:687:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:687:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:687:76 "^Awaiter2"	gap
 src/FSharp.Core/tasks.fs:688:18 "^TaskLike2"	gap
 src/FSharp.Core/tasks.fs:688:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:688:50 "unit"	assembly-gap
@@ -3215,25 +2819,7 @@ src/FSharp.Core/tasks.fs:691:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:691:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:691:55 "'TResult2"	gap
 src/FSharp.Core/tasks.fs:692:27 "Async"	assembly-gap
-src/FSharp.Core/tasks.fs:692:34 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:692:53 "^TaskLike2"	gap x2
 src/FSharp.Core/tasks.fs:693:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:693:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:693:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:694:13 "this"	gap
-src/FSharp.Core/tasks.fs:695:17 "this"	gap
-src/FSharp.Core/tasks.fs:696:21 "computation"	gap
-src/FSharp.Core/tasks.fs:697:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:698:25 "this"	gap
-src/FSharp.Core/tasks.fs:698:35 "task"	gap
-src/FSharp.Core/tasks.fs:698:55 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:698:69 "this"	gap
-src/FSharp.Core/tasks.fs:698:89 "result1"	gap
-src/FSharp.Core/tasks.fs:698:98 "result2"	gap
-src/FSharp.Core/tasks.fs:703:42 "^TaskLike1"	gap
-src/FSharp.Core/tasks.fs:703:54 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:703:65 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:703:76 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:704:18 "^TaskLike1"	gap
 src/FSharp.Core/tasks.fs:704:38 "GetAwaiter"	gap
 src/FSharp.Core/tasks.fs:704:50 "unit"	assembly-gap
@@ -3248,22 +2834,8 @@ src/FSharp.Core/tasks.fs:707:17 "^Awaiter1"	gap
 src/FSharp.Core/tasks.fs:707:36 "GetResult"	gap
 src/FSharp.Core/tasks.fs:707:47 "unit"	assembly-gap
 src/FSharp.Core/tasks.fs:707:55 "'TResult1"	gap
-src/FSharp.Core/tasks.fs:708:20 "^TaskLike1"	gap x2
 src/FSharp.Core/tasks.fs:708:45 "Async"	assembly-gap
-src/FSharp.Core/tasks.fs:708:52 "^TResult2"	gap x2
 src/FSharp.Core/tasks.fs:709:15 "Task"	assembly-gap
-src/FSharp.Core/tasks.fs:709:28 "^TResult1"	gap x2
-src/FSharp.Core/tasks.fs:709:40 "^TResult2"	gap x2
-src/FSharp.Core/tasks.fs:710:13 "this"	gap
-src/FSharp.Core/tasks.fs:711:17 "this"	gap
-src/FSharp.Core/tasks.fs:712:21 "task"	gap
-src/FSharp.Core/tasks.fs:713:35 "^TResult1"	gap
-src/FSharp.Core/tasks.fs:714:105 "result2"	gap
-src/FSharp.Core/tasks.fs:714:25 "this"	gap
-src/FSharp.Core/tasks.fs:714:35 "computation"	gap
-src/FSharp.Core/tasks.fs:714:62 "^TResult2"	gap
-src/FSharp.Core/tasks.fs:714:76 "this"	gap
-src/FSharp.Core/tasks.fs:714:96 "result1"	gap
 src/FSharp.Core/tasks.fs:718:11 "Microsoft"	gap
 src/FSharp.Core/tasks.fs:718:21 "FSharp"	gap
 src/FSharp.Core/tasks.fs:718:28 "Control"	gap
@@ -4312,11 +3884,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingS
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs:23:20 "radius"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs:23:28 "radius"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs	compared fcs-check-errors b1=58 assembly=30 external=5
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:34 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:42 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:49 "a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:51 "*"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:53 "b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:15:6 "ExtA"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:16:6 "ExtB"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:18:24 "^T"	gap
@@ -4341,13 +3908,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:57 "String"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:71 "Array"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:71 "Array.replicate"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:87 "n"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:89 "s"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:32 "string"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:48 "string"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:58 "prefix"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:65 "+"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:67 "s"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:29 "^T"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:37 "int"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:45 "^T"	gap
@@ -4362,11 +3924,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:79 "^T"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:84 "string"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:94 "^T"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:34 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:42 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:49 "a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:51 "+"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:53 "b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs	compared fcs-check-errors b1=10 assembly=16 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:11:11 "Ops"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:14:14 "int"	assembly-gap
@@ -4620,11 +4177,6 @@ tests/FSharp.Compiler.ComponentTests/Scripting/TypeCheckOnlyTests.fs:73:126 "dom
 tests/FSharp.Compiler.ComponentTests/Scripting/TypeCheckOnlyTests.fs:88:107 "domainPath.Replace"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs	compared fcs-clean b1=8 assembly=2 external=0
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs	compared fcs-check-errors b1=24 assembly=55 external=10
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:15:23 "string"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:20 "v"	gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:26 "System.StringSplitOptions.RemoveEmptyEntries"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:33 "StringSplitOptions"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:9 "x"	gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:9 "x.Split"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:27:20 "parts.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:39:17 "parts.Length"	assembly-gap
@@ -5157,16 +4709,10 @@ tests/fsharp/typecheck/sigs/neg07.fs:92:7 "CompilationRepresentation"	assembly-g
 tests/fsharp/typecheck/sigs/neg11.fs	compared fcs-clean b1=2 assembly=1 external=0
 tests/fsharp/typecheck/sigs/neg11.fs:6:26 "'a"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs	compared fcs-check-errors b1=50 assembly=22 external=5
-tests/fsharp/typecheck/sigs/neg122.fs:10:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:10:77 "float"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:10:86 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:10:92 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:10:97 "fn"	gap
-tests/fsharp/typecheck/sigs/neg122.fs:11:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:11:77 "bool"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:11:85 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:11:91 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:11:96 "fn"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:38 "^a"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:44 "^b"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:51 "^b"	gap
@@ -5193,16 +4739,10 @@ tests/fsharp/typecheck/sigs/neg122.fs:17:83 "^a"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:17:97 "^T"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:19:65 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:19:65 "Unchecked.defaultof"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:8:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:8:77 "string"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:8:87 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:8:93 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:8:98 "fn"	gap
-tests/fsharp/typecheck/sigs/neg122.fs:9:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:9:77 "int"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:9:86 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:9:92 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:9:97 "fn"	gap
 tests/fsharp/typecheck/sigs/neg134.fs	compared fcs-check-errors b1=0 assembly=6 external=3
 tests/fsharp/typecheck/sigs/neg134.fs:5:12 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/neg134.fs:5:12 "Task.FromResult"	assembly-gap
@@ -5376,24 +4916,14 @@ tests/fsharp/typecheck/sigs/pos12.fs:30:104 "_arg1"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:113 "a.Return"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:123 "v.EndsWith"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:53 "a.Delay"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:104 "binder"	gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:31 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:36 "'T"	gap x2
 tests/fsharp/typecheck/sigs/pos12.fs:7:48 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:7:54 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:60 "'R"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:7:68 "x"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:68 "x.Bind"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:75 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:75 "Async.AwaitTask"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:91 "computation"	gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:37 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:42 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:8:49 "x"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:49 "x.ReturnFrom"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:62 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:62 "Async.AwaitTask"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:78 "computation"	gap
 tests/fsharp/typecheck/sigs/pos24.fs	our-parse-errors
 tests/fsharp/typecheck/sigs/pos35.fs	compared fcs-clean b1=356 assembly=360 external=9
 tests/fsharp/typecheck/sigs/pos35.fs:100:78 "Complex"	assembly-gap
@@ -5458,20 +4988,6 @@ tests/fsharp/typecheck/sigs/pos35.fs:253:51 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:253:51 "Unchecked.defaultof"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:253:71 "'output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:290:7 "AutoOpen"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:36 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:40 "Async"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:46 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:295:54 "Async"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:60 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:64 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:295:71 "failwith"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:37 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:41 "option"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:48 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:299:56 "option"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:63 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:67 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:299:74 "failwith"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:30 "^a"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:36 "^Output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:47 "^a"	gap

@@ -149,6 +149,12 @@ impl Output {
             super::model::own_type_simple_names(&placed_types, &unplaced_types),
             "a file's own type names are its placed and unplaced types' names"
         );
+        let only_extended_types = prescan
+            .own_type_simple_names
+            .iter()
+            .filter(|name| !prescan.own_type_decl_counts.contains_key(*name))
+            .cloned()
+            .collect();
         let OpenContributions {
             root,
             module_opens,
@@ -175,6 +181,7 @@ impl Output {
                 contributions: FileContributions {
                     root,
                     extension_statics: prescan.extension_statics,
+                    only_extended_types,
                     module_opens,
                     namespace_opens,
                     custom_operations: prescan.custom_operations,

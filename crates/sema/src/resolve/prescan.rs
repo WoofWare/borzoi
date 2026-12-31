@@ -26,6 +26,27 @@ use crate::assembly_env::AssemblyEnv;
 use crate::assembly_env::CustomOperationNames;
 use crate::binders::every_let_pattern_binder_name;
 
+/// What the members of a type that this file declares see of it: the types and
+/// exceptions of one name together.
+#[derive(Debug, Default)]
+pub(super) struct TypeMemberScope {
+    /// Its name and its cases.
+    pub(super) names: BTreeSet<String>,
+    /// The names of the attributes it carries, as written.
+    pub(super) attributes: BTreeSet<String>,
+}
+
+/// `name` without the arity that a compiled name ends with: `T` for ``` T`1 ```,
+/// which a type's name in double backticks can spell.
+pub(super) fn name_without_arity(name: &str) -> &str {
+    match name.rsplit_once('`') {
+        Some((base, arity)) if !arity.is_empty() && arity.bytes().all(|b| b.is_ascii_digit()) => {
+            base
+        }
+        _ => name,
+    }
+}
+
 /// The file's prescan facts; see the [module docs](self).
 #[derive(Debug)]
 pub(super) struct Prescan {
@@ -103,6 +124,9 @@ pub(super) struct Prescan {
     /// yet is already in scope, so more here than
     /// [`Indexes::type_decl_counts`](crate::resolve::indexes::Indexes::type_decl_counts) can see is a possible forward shadow.
     pub(super) own_type_decl_counts: HashMap<String, usize>,
+    /// What the members of each type or exception that this file declares see
+    /// of it, by its name [without an arity](name_without_arity).
+    pub(super) own_type_member_scopes: HashMap<String, TypeMemberScope>,
     /// The simple names and arities of this file's genuine type definitions
     /// (any container, any position), each with whether some definition is
     /// generic or could declare union cases (a union, or an abbreviation whose
@@ -144,6 +168,28 @@ pub(super) struct Prescan {
     pub(super) extension_statics: BTreeSet<String>,
 }
 
+/// The names of the cases that `defn` may declare: a union's, and the target
+/// of `type T = A`, which can be a union with the case `A`.
+fn type_cases(defn: &TypeDefn) -> Vec<String> {
+    match defn.repr() {
+        Some(TypeDefnRepr::Union(union)) => union
+            .cases()
+            .filter_map(|case| match case.operator_name() {
+                Some((name, _)) => Some(name.to_string()),
+                None => case.ident().map(|ident| id_text(&ident).to_string()),
+            })
+            .collect(),
+        Some(TypeDefnRepr::Abbrev(abbreviation)) => abbreviation
+            .ty()
+            .as_ref()
+            .and_then(abbrev_target_single_ident)
+            .map(|ident| id_text(&ident).to_string())
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl Prescan {
     /// The prescan of `file`, resolved after `preceding` against
     /// `assemblies`.
@@ -163,6 +209,7 @@ impl Prescan {
             own_binder_simple_names: HashSet::default(),
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),
+            own_type_member_scopes: HashMap::default(),
             own_type_scoped: HashMap::default(),
             own_exception_simple_names: HashSet::default(),
             own_abbrev_type_simple_names: HashSet::default(),
@@ -219,6 +266,17 @@ impl Prescan {
                     *p.own_type_decl_counts
                         .entry(id_text(&name).to_string())
                         .or_default() += 1;
+                    let name = id_text(&name);
+                    let scope = p
+                        .own_type_member_scopes
+                        .entry(name_without_arity(&name).to_string())
+                        .or_default();
+                    scope.names.insert(name.to_string());
+                    scope.names.insert(name_without_arity(&name).to_string());
+                    scope.names.extend(type_cases(&defn));
+                    scope
+                        .attributes
+                        .extend(contributors::attribute_spellings(defn.attributes()));
                 }
                 // An in-file ABBREVIATION could alias `ExtensionAttribute` (the
                 // resolver records the local without chasing its target), so the
@@ -243,6 +301,14 @@ impl Prescan {
                 p.own_type_simple_names.insert(id_text(&name).to_string());
                 p.own_exception_simple_names
                     .insert(id_text(&name).to_string());
+                let scope = p
+                    .own_type_member_scopes
+                    .entry(name_without_arity(&id_text(&name)).to_string())
+                    .or_default();
+                scope.names.insert(id_text(&name).to_string());
+                scope
+                    .attributes
+                    .extend(contributors::attribute_spellings(exn.attributes()));
                 *p.own_type_decl_counts
                     .entry(id_text(&name).to_string())
                     .or_default() += 1;
