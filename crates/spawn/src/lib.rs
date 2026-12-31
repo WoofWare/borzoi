@@ -15,6 +15,21 @@
 //! then wait indefinitely for output from a child that has already exited.
 //! We start children one at a time. Once started, they can run concurrently.
 //!
+//! # What is left running
+//!
+//! On Unix, [`BoundedCommand`] and [`ResidentChild`] start the child as the
+//! leader of a process group of its own, and kill that group when they give
+//! up on the child: when time runs out, and when a resident child fails or
+//! is dropped. So nothing the child started outlives a failed run, unless it
+//! left the group (with `setsid`, say). A run that finishes kills nothing:
+//! what the child left running (an MSBuild node, a compiler server) may be
+//! serving another build.
+//!
+//! Being in a group of its own, the child doesn't get the signals a
+//! terminal sends its foreground group: Ctrl-C in the parent's terminal
+//! doesn't reach it, and it can't read from the terminal. If the parent is
+//! killed outright, the child runs on until it finishes.
+//!
 //! # Requirements for the parent process
 //!
 //! On Unix, don't ignore `SIGCHLD`. Let the owner of each child collect its
@@ -25,10 +40,12 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
+use tree::Tree;
 
 use budget::{Collection, Run, RunEvent, RunStep};
 
@@ -36,6 +53,11 @@ mod budget;
 pub mod frame;
 mod resident;
 mod timeout;
+mod tree;
+
+#[cfg(test)]
+#[path = "../tests/jobs/mod.rs"]
+mod test_jobs;
 
 pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
 pub use timeout::default_timeout;
@@ -270,9 +292,11 @@ impl BoundedCommand {
                 Stderr::Capture => Stdio::piped(),
                 Stderr::Inherit => Stdio::inherit(),
             });
-        // Killing by process ID relies on the parent leaving this child's
-        // exit status for us to collect (#1462).
-        let mut child = spawn_serialised(&mut self.cmd).map_err(ChildFailure::Spawn)?;
+        // Killing by process ID, and the child's process group, relies on
+        // the parent leaving this child's exit status for us to collect
+        // (#1462). When time runs out, the group is killed, so nothing the
+        // child started outlives a failed run, unless it left the group.
+        let mut tree = Tree::spawn(&mut self.cmd).map_err(ChildFailure::Spawn)?;
 
         // A child may fill its stdout buffer and stop reading stdin. If we
         // were still writing stdin on the same thread, we'd both be stuck.
@@ -281,20 +305,19 @@ impl BoundedCommand {
         // even if a thread is still blocked on its pipe.
         let mut clock = Run::new(Instant::now(), timeout, self.stderr == Stderr::Capture);
 
-        let mut stdin = child.stdin.take().expect("stdin piped");
+        let mut stdin = tree.take_stdin().expect("stdin piped");
         let bytes = std::mem::take(&mut self.stdin);
         let writer = in_thread(move || {
             // `stdin` drops at the end of this closure, closing the pipe so the
             // child sees EOF.
             stdin.write_all(&bytes).err()
         });
-        let out_rx = drain_pipe_in_thread(child.stdout.take().expect("stdout piped"));
+        let out_rx = drain_pipe_in_thread(tree.take_stdout().expect("stdout piped"));
         let err_rx = self
             .stderr
             .eq(&Stderr::Capture)
-            .then(|| drain_pipe_in_thread(child.stderr.take().expect("stderr piped")));
+            .then(|| drain_pipe_in_thread(tree.take_stderr().expect("stderr piped")));
 
-        let mut status = None;
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut unwritten = None;
@@ -305,17 +328,17 @@ impl BoundedCommand {
                     if !pause.is_zero() {
                         thread::sleep(pause);
                     }
-                    event = match child.try_wait() {
-                        Ok(Some(exited)) => {
-                            status = Some(exited);
-                            RunEvent::Exited
-                        }
-                        Ok(None) => RunEvent::Running,
+                    // Seeing the exit doesn't reap the child, so if a
+                    // descendant keeps a pipe open past the deadline, `end`
+                    // can still kill the group before reaping it.
+                    event = match tree.has_exited() {
+                        Ok(true) => RunEvent::Exited,
+                        Ok(false) => RunEvent::Running,
                         Err(_) => RunEvent::WaitFailed,
                     };
                 }
-                // A descendant may still have a pipe open after we reap
-                // the child. Keep the original deadline for all three pipes.
+                // A descendant may still have a pipe open after the child
+                // exits. Keep the original deadline for all three pipes.
                 RunStep::Collect(Collection::Stdout, wait) => {
                     event = record_pipe_result(out_rx.recv_timeout(wait).ok(), &mut stdout);
                 }
@@ -329,17 +352,25 @@ impl BoundedCommand {
                     event = record_pipe_result(writer.recv_timeout(wait).ok(), &mut unwritten);
                 }
                 RunStep::KillWedged(after) => {
-                    // The child may still be running. We own only this
-                    // process, so any descendants can keep running.
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    // The child may still be running: kill it and its group.
+                    let _ = tree.end();
                     return Err(ChildFailure::Wedged { after });
                 }
-                RunStep::Wedged(after) => return Err(ChildFailure::Wedged { after }),
+                RunStep::Wedged(after) => {
+                    // The child has exited, and something still holds a pipe:
+                    // kill its group, then reap it.
+                    let _ = tree.end();
+                    return Err(ChildFailure::Wedged { after });
+                }
                 RunStep::Done => break,
             }
         }
-        let status = status.expect("the run is done only once the child has exited");
+        // Everything arrived: collect the status and kill nothing, since what
+        // the child left running (an MSBuild node, say) may be serving
+        // another build.
+        let status = tree
+            .reap()
+            .map_err(|_| ChildFailure::Wedged { after: timeout })?;
 
         // If the child reported an error, preserve its status and stderr.
         // A broken pipe can be a side effect of the child exiting early.
