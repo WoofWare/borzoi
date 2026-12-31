@@ -1,125 +1,113 @@
-# #1254 step 4: definition and hover over every symbol set
+# #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-over-symbol-sets-1254`, one commit (55c6faff) on
-step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d), which is on main.
-
-Rebuilt on the review's design (`claude/cloud-notes-1254`). The search,
-`Effort` and the counted budget are gone; step 3's rule decides which
-projects are tried.
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (a00b3cf8),
+on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d). **Not pushed yet:** a
+fresh subagent is reviewing it first, as you asked. This restarts the parked
+`claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
+rounds, as round 1, following the independent review's verdict (definition
+alone).
 
 ## What it does
 
-- **One loop** (`handlers/symbol_sets.rs`) folds the project under each set
-  that its refusal says to try. It records each set's definition at the
-  cursor, and its hover where hover asks. Definition and hover read their
-  answers off the same record.
-- **One env per request.** The first set's fold gets the env, and every other
-  set uses it (`RequestEnv`), so a slow or failing restore happens once. A
-  set's fold starts from another set's earlier fold against the same env (the
-  lowest set's, so not by hash order).
-- **Definition** answers where every set gives the same location.
-- **Hover** decides from definition. If every set finds the same
-  declaration, it gives the sets' common hover; if their hovers differ, it
-  says what it shows depends on the build's `#if` symbols, and never "No
-  definition available". If no set has a definition (a literal, say), it
-  gives a hover every set gives. Otherwise the sets find different
-  declarations, and it gives nothing, which settles the subagent's third
-  finding. The "depends" hover's range is a set's hover's range, or none at
-  all; `identifier_range` is gone.
-- **The message** says whether the sets are tried, worked out with the
-  refusal, so it's right before any request. When they're tried, it says what
-  still falls back to single-file analysis: find-references, completion,
-  document and workspace symbols, semantic tokens and diagnostics.
+It's the verdict's sketch, checked:
 
-## Codex round 4
+- **Definition** (`handlers/definition.rs`, `definition_over_symbol_sets`).
+  Where the project's own fold is refused and its refusal records that every
+  set is tried, each set is located and folded in turn. The loop stops with no
+  answer at the first set that can't be folded, has the cursor in code its
+  `#if` skips (`LocatedFile::reads`), had references fail for a moment, or
+  declines or differs.
+- **Hover** answers nothing over the sets. Where the sets are tried, it no
+  longer says "No definition available". It reads the refusal the project's own
+  fold recorded, without folding again.
+- **The message** gets one sentence: hover and find-references don't see other
+  files, and go-to-definition does only where every way the build may define
+  the `#if` names gives the same answer.
+- **Gone from the parked version:** `handlers/symbol_sets.rs`, hover over the
+  sets and "Depends on the build's `#if` symbols", `RequestEnv`, and the
+  verdict's phrases and `version_doubted`.
+- About 357 added product lines in `crates/lsp/src` (including unit tests in
+  those files), against about 720 before.
 
-No wrong definition, and nothing about the budget, the caches or the order.
-Five findings:
+## What I checked in the sketch, and changed
 
-1. **No hover at all isn't a disagreement.** The "depends" hover is given
-   only where two sets' hovers differ. Where every set finds the definition
-   but none has a hover, hover answers nothing over the sets. The decision is
-   now a method of the shared record (`SetAnswers::hover_decision`), and
-   `hover_is_decided_from_the_definition` checks each of its seven cases
-   directly. Undo check: without the change, it fails.
-2. **A cursor in code a set skips.** The loop now checks, before reading
-   either answer, that the cursor isn't in an `INACTIVECODE` token under any
-   set; if it is, neither definition nor hover answers over the sets.
-   `a_cursor_in_code_one_set_skips_is_not_answered` pins the reviewer's
-   shape: each set reads one of two `, n` lines of a tuple. **But it passes
-   without the check too.** In every shape I tried, the sets already disagree
-   there. So I have no input the check changes, and this fix has no undo
-   check yet. I've asked the subagent hunt below to look for one.
-3. **The message promised too much.** The `Tried` sentence now says the
-   answers come "where all N ways the build may define … agree, and the whole
-   project can be read under each". That stays true whatever else a set's
-   fold meets. Of those other refusals, the evaluation can see one: a
-   language version in doubt. The verdict now records it (`version_doubted`,
-   from `ParseInputs::guessed_from`), and the sentence adds that a file which
-   reads differently at another language version prevents it. The wording
-   test checks both sentences.
-4. **Files scanned twice in a request.** `locate_file_over_symbol_sets` now
-   reads the refusal the request's own fold just recorded, rather than
-   folding again, so a request scans once. Step 3's kept names make a warm
-   request scan none.
-5. **The interruption test cancelled too early.** It now cancels at a
-   generated checkpoint of the request itself (1..16), through a `tracing`
-   subscriber, and asserts that a request stops there if it reaches that
-   checkpoint, and finishes if it doesn't. The subscriber counts only
-   checkpoints a notification can stop: `inbox.checkpoint` now carries
-   `watched`. Without that, a cancellation landing on a checkpoint of work
-   run under `Watch::unwatched()` let the request finish, which is how the
-   first try at this failed. 8 requests stopped at their checkpoint over the
-   run.
+1. **The transient-failure rule had no test.** Now it does, with a test-only
+   switch in `semantic.rs` (`fail_next_resolutions`) that marks the next
+   reference resolution retryable, as a timed-out restore does.
+   `a_set_whose_references_failed_transiently_answers_on_the_next_request`:
+   the first request answers nothing and the next answers `A.a`. Undo check:
+   without the rule the first request answers, and the test fails.
+2. **The skipped-code check.** The split path (`A.` then `a` in both branches)
+   didn't need it to pass "equals the told server". At the `a` that
+   `NET8_0 = false` skips, the server told `false` also answers: its definition
+   range for the path `A.a` covers the skipped lines and the directives. (The
+   hunt saw the same for a tuple's hover.) So it can't catch an answer in
+   skipped code. The fixed cases now also assert, directly, that no definition
+   is given on a line one assignment skips. Undo check: without the check,
+   `a_path_split_by_an_if_is_answered_where_every_set_reads_it` fails at 4:0.
+   The told server's own answer there is an older quirk, not this step's.
+3. **The fixed cases** (`symbol_sets_answers`). Both are held at every
+   character, end of line included, against servers told each value of
+   `NET8_0`:
+   - the split path, in both forms (`A.` / `a`, and `A` / `.a`);
+   - round 5's repeated module (`module B` in two files), and a twin module.
+   
+   Hover is also held never to say "No definition available" where definition
+   answers. Undo check: with hover's silence off, the repeated module fails.
+4. **The generated test** is held to the claim alone: a definition given is
+   the told server's, and hover never says there is none where definition
+   answers. It no longer compares hovers. 31 projects refused, 48 definitions
+   given over the sets, 170 declines.
+5. The `expect(dead_code)` in `semantic/symbol_sets.rs` is gone, and one call
+   in the eviction test was fixed to the sketch's `resolved_prefix_in(&FoldKey, …)`.
+6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
+   after the grading step 4b: "the hover every world gives, or none", with
+   "found, but nothing to describe" as a case of its own.
+
+## SDK searches in a cold request
+
+Item 5 of your message. A project with no recorded SDK root and 5 names (32
+sets), two files, a release build, a real SDK under `nix develop`, one cold
+definition request:
+- **32 searches, together 18.9 ms**, of a 26 ms request. The first took 5.4 ms
+  and the others 0.43 ms on average (at most 1.4 ms).
+- A warm request makes none and takes 0.4 ms.
+
+Looking at the env first needs a request-wide env, which the verdict removed,
+so it isn't a few lines. I left it.
 
 ## Tests
 
-- **A server that was edited, interrupted or asked twice equals a fresh
-  one** (`symbol_sets_states`, new). This is the review's list of
-  contradictions. Two files take turns through a pool of texts: no name, one
-  name, two, a type that depends on a name, an `&&` chain, and 6 names (too
-  many). Steps are random: edits, a definition and a hover stopped at their
-  first checkpoint, every position asked twice. After each step, the
-  message, and definition and hover at every identifier, must equal a fresh
-  server's. Reached: 26 edits, 15 interruptions, 18 repeated asks, and 50
-  comparisons where the sets answered. Undo check: carrying an old verdict
-  over to the next refusal (round 3's code) fails it.
-- **Against a server told the real symbols** (`symbol_sets_answers`): 108
-  answers over sets, all the reference's, 388 declined, 1 "depends" hover,
-  accepted only where the 8 told servers give different hovers.
-- **Against FCS under the real symbols** (`symbol_sets_fcs`): of 254 uses
-  FCS declares in the project, 107 answered over sets, 100 of them in another
-  file. Each must be FCS's declaration, whole range included.
-- **The message's wording** (`the_message_says_whether_the_symbol_sets_are_tried`),
-  rewritten because the sketch deleted it.
-- **One pinned cost test** (`symbol_sets_counts`).
-
-## The hunt for wrong answers
-
-As you asked, a fresh subagent is driving the server: generated small
-projects with `#if` around commas, `open`, whole and twin modules, types,
-cases, parameters and so on; the cursor on every character; each answer
-compared with servers told every possible assignment. It has the diff and the
-round 4 findings, but not my reasoning. I'll add what it finds here.
+- `symbol_sets_answers`: the generated test, the split path, and the repeated
+  module.
+- `symbol_sets_states`: a server that was edited, interrupted or asked twice
+  answers definition, hover and the message as a fresh one does. An
+  interrupted request must stop exactly at the checkpoint it was cancelled at
+  (`seen == at`) or finish before reaching it. 7 requests stopped at their
+  checkpoint.
+- `symbol_sets_counts`: a second set builds no env, and parses only the files
+  that read a name it changes.
+- `symbol_sets_fcs` (`corpus-diff`): every definition over the sets equals
+  FCS's under the real defines.
+- The unit test for the transient rule.
 
 ## Checks
 
-- Passed on 55c6faff: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on a00b3cf8: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
-  `symbol_sets_*` integration tests (5); and the `project_deferral`,
-  `symbol_sets`, `file_folds`, `parses` and `handlers::symbol_sets` unit
-  tests (65).
-- To run after the hunt: the whole of `cargo test -p borzoi`,
-  `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp`
-  sweeps.
-- Left to CI: `tools/ci/project-corpus-gate.sh`. **Step 4b**, next after
-  these reviews, makes the whole-project gate grade such projects; until then
-  CI grades this only on generated projects.
+  five `symbol_sets_*` integration tests; the `symbol_sets`,
+  `project_deferral` and `file_folds` unit tests, and the new one; and the undo
+  checks above.
+- To run: the whole of `cargo test -p borzoi`, `-p borzoi-corpus-diff` and
+  `-p borzoi-oracle-harness`, and the `lsp` sweeps. The disk is tight with step
+  3's checks still running, so this goes after them.
+
+## The hunt on the parked version
+
+`claude/cloud-report/1254-hunt` (no code branch). Nothing wrong over 49 shapes
+and 19,377 positions. It missed the split path, which the parked version's
+check already covered.
 
 ## Not covered
 
-- A failing restore: the env is shared uncached across the sets of one
-  request. There's no test, since that needs a real `dotnet restore` that
-  fails.
-- `[<Conditional>]` (#2485): sema gives no type for such a call, so no answer
-  depends on it.
+- Real projects: step 4b.
