@@ -1833,8 +1833,11 @@ impl<'src> Parser<'src> {
     /// an empty block only claims an `end` that is *not offside* (see the close
     /// logic). A *non-empty* block always claims its `end` regardless of the flag.
     ///
-    /// Returns `closed_block` (mirroring [`Self::parse_type_defn_repr`]): `true`
-    /// iff the augment opened **and** closed its offside member block.
+    /// Returns whether the member block closed and the augment then ended, with FCS's
+    /// `declEnd`, so that an `and` may follow. LexFilter gives no `ODECLEND` before
+    /// something else on the last member's line, or an `and` below it but right of
+    /// the `type`. That is no error here: an object expression's `with` needs no end
+    /// (`opt_declEnd`), and another interface may follow it.
     pub(super) fn parse_with_augmentation_members(
         &mut self,
         sig: bool,
@@ -1942,7 +1945,8 @@ impl<'src> Parser<'src> {
         // earlier span). So an empty block claims its `end` iff the opening
         // `OBLOCKBEGIN` coincides with this `OEND`; an offside `end` is left to the
         // caller's stray-token recovery, matching FCS's rejection.
-        if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) = self.peek().cloned()
+        let ended = if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) =
+            self.peek().cloned()
             && matches!(
                 self.next_non_trivia_raw_at_pos_with_span(),
                 Some((Token::End, raw_span)) if raw_span == end_span,
@@ -1954,15 +1958,12 @@ impl<'src> Parser<'src> {
             self.emit_text(SyntaxKind::END_TOK, end_span);
             self.raw_pos += 1;
             self.filtered.advance();
-        }
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
-        }
-        closed_block
+            self.eat_zero_width_virtual(Virtual::DeclEnd);
+            true
+        } else {
+            self.eat_zero_width_virtual(Virtual::DeclEnd)
+        };
+        closed_block && ended
     }
 
     /// Parse the value-binding block of an object expression —
