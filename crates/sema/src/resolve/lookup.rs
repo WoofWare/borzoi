@@ -9,7 +9,8 @@ use borzoi_assembly::{EntityKind, UnionCases};
 use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
-    EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    EntityHandle, FSharpCoreReading, ImplicitUnionCase, OpenFoldName, OpenFoldSpace,
+    OpenFoldSurface, OpenFoldTarget,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -1145,9 +1146,35 @@ impl<'a> Resolver<'a> {
         }
         // Tier 3 — the as-written root, kept *in addition* to any relative match.
         paths.push((written.to_vec(), true));
+        // Below it, `FSharp.X` read through FSharp.Core's own `Microsoft`.
+        if let FSharpCoreReading::Only(full) = self.fsharp_core_open_reading(written) {
+            paths.push((full, true));
+        }
         OpenTierCandidates {
             paths,
             unnamed_beyond,
+        }
+    }
+
+    /// What `open <written>` reads through FSharp.Core's own `Microsoft`
+    /// ([`AssemblyEnv::fsharp_core_reading`](crate::AssemblyEnv)). A project
+    /// that declares its own namespace or module under `Microsoft.FSharp`
+    /// contests the reading too: F# doesn't reach the project's part this
+    /// way, but a reading of the path would.
+    pub(super) fn fsharp_core_open_reading(&self, written: &[String]) -> FSharpCoreReading {
+        match self.assemblies.fsharp_core_reading(written) {
+            FSharpCoreReading::Only(full) => {
+                let under = |p: &[String]| p.len() >= 2 && p[0] == "Microsoft" && p[1] == "FSharp";
+                let project = self.out.namespace_paths.iter().any(|p| under(p))
+                    || self.preceding.namespace_paths.iter().any(|p| under(p))
+                    || (2..=full.len()).any(|k| self.is_project_module_path(&full[..k]));
+                if project {
+                    FSharpCoreReading::Contested
+                } else {
+                    FSharpCoreReading::Only(full)
+                }
+            }
+            other => other,
         }
     }
 

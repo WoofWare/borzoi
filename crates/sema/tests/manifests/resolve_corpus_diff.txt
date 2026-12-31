@@ -1016,8 +1016,6 @@ src/Compiler/Service/ExternalSymbol.fs:101:3 "RequireQualifiedAccess"	assembly-g
 src/Compiler/Service/ExternalSymbol.fs:102:3 "DebuggerDisplay"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:12:27 "'a"	gap
 src/Compiler/Service/ExternalSymbol.fs:12:45 "'a"	gap
-src/Compiler/Service/ExternalSymbol.fs:131:27 "FSharpValue"	assembly-gap
-src/Compiler/Service/ExternalSymbol.fs:131:27 "FSharpValue.GetUnionFields"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:132:25 "caseInfo.Name"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:134:3 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:149:3 "RequireQualifiedAccess"	assembly-gap

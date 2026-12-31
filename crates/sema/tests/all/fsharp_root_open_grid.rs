@@ -1,0 +1,306 @@
+//! Tests for #2212: `open FSharp.X` opens FSharp.Core's
+//! `Microsoft.FSharp.X`, because F# opens FSharp.Core's part of `Microsoft`
+//! in every file. Each cell is graded against FCS.
+//!
+//! The grid crosses:
+//!
+//! - the **namespace** ([`Opened`]): `Collections`, whose `List<int>` is
+//!   F#'s list there and .NET's after `open System.Collections.Generic`;
+//!   `Reflection`; `Control`, which the fixture
+//!   (`tests/fixtures/fsharp_root_env`) also declares at the root, with an
+//!   `Async` of its own that outranks FSharp.Core's; and `Linq`, where the
+//!   fixture declares a type under `Microsoft.FSharp.Linq` too, which F#
+//!   doesn't reach this way, so we give no answer after that `open`;
+//! - the **spelling** ([`Spelling`]): `FSharp.X`, `global.FSharp.X`, and
+//!   `Microsoft.FSharp.X`, which always worked;
+//! - what comes **before** ([`Before`]): nothing,
+//!   `open System.Collections.Generic`, whose `List` the `open` must hide,
+//!   or the namespace spelled in full, which also opens the fixture's
+//!   `Microsoft.FSharp.Linq.QueryBuilder`, whose name a later
+//!   `open FSharp.Linq` gives back to FSharp.Core, or the fixture's
+//!   `Shadow`, whose `QueryBuilder` it hides;
+//! - the **scope**: a module, or a module in `namespace N`.
+//!
+//! Every answer in the probe must be one of FCS's records at its range
+//! ([`grade`]). Where the spelling starts with `FSharp` and the namespace is
+//! FSharp.Core's alone or also a root one, the probe's name must be
+//! answered, so the grid can't pass by declining. Each cell's verdict is
+//! pinned in `tests/manifests/fsharp_root_open_grid.txt`.
+
+use std::path::Path;
+
+use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::{
+    ensure_fsharp_core_dll, ensure_fsharp_root_fixture_built, ensure_system_runtime_dll,
+    fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+};
+use crate::global_root_grid::{grade, render_all};
+use crate::resolve_signatures::project;
+use crate::unmodelled_contributor_grid::env_of;
+use borzoi_cst::syntax::TextRange;
+use borzoi_oracle_harness::manifest::Manifest;
+use borzoi_sema::{Resolution, resolve_project_files};
+
+/// The namespace the probe opens, under `FSharp`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    Collections,
+    Reflection,
+    Control,
+    Linq,
+}
+
+impl Opened {
+    const ALL: [Opened; 4] = [
+        Opened::Collections,
+        Opened::Reflection,
+        Opened::Control,
+        Opened::Linq,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Opened::Collections => "Collections",
+            Opened::Reflection => "Reflection",
+            Opened::Control => "Control",
+            Opened::Linq => "Linq",
+        }
+    }
+
+    /// The declaration, and the name in it whose last occurrence is graded.
+    fn probe(self) -> (&'static str, &'static str) {
+        match self {
+            Opened::Collections => ("let a (x : List<int>) = x", "List"),
+            Opened::Reflection => ("let f () = FSharpType.IsUnion", "FSharpType"),
+            Opened::Control => ("let f (x : Async) = x", "Async"),
+            Opened::Linq => ("let q (x : QueryBuilder) = x", "QueryBuilder"),
+        }
+    }
+}
+
+/// How the `open` spells the namespace's path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spelling {
+    Short,
+    Rooted,
+    Full,
+}
+
+impl Spelling {
+    const ALL: [Spelling; 3] = [Spelling::Short, Spelling::Rooted, Spelling::Full];
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Spelling::Short => "FSharp",
+            Spelling::Rooted => "global.FSharp",
+            Spelling::Full => "Microsoft.FSharp",
+        }
+    }
+}
+
+/// What the file opens before the probe's `open`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Before {
+    Nothing,
+    /// `open System.Collections.Generic`.
+    Generic,
+    /// The same namespace spelled in full, which also opens another
+    /// library's part of it, so the probe's `open` must bring FSharp.Core's
+    /// names back.
+    Full,
+    /// `open Shadow`, whose `QueryBuilder` only `open FSharp.Linq` hides.
+    Shadow,
+}
+
+struct Cell {
+    label: String,
+    source: String,
+    probe: TextRange,
+    must_answer: bool,
+}
+
+fn cells() -> Vec<Cell> {
+    let mut out = Vec::new();
+    for opened in Opened::ALL {
+        for spelling in Spelling::ALL {
+            for before in [
+                Before::Nothing,
+                Before::Generic,
+                Before::Full,
+                Before::Shadow,
+            ] {
+                for in_namespace in [false, true] {
+                    let (decl, name) = opened.probe();
+                    let before_line = match before {
+                        Before::Nothing => String::new(),
+                        Before::Generic => "open System.Collections.Generic\n".to_string(),
+                        Before::Full => format!("open Microsoft.FSharp.{}\n", opened.name()),
+                        Before::Shadow => "open Shadow\n".to_string(),
+                    };
+                    let open = format!("open {}.{}\n", spelling.prefix(), opened.name());
+                    let source = if in_namespace {
+                        format!("namespace N\n\n{before_line}{open}\nmodule Probe =\n    {decl}\n")
+                    } else {
+                        format!("module Probe\n\n{before_line}{open}\n{decl}\n")
+                    };
+                    let start = source.rfind(name).expect("the probe's name");
+                    let probe = TextRange::new(
+                        u32::try_from(start).unwrap().into(),
+                        u32::try_from(start + name.len()).unwrap().into(),
+                    );
+                    let label = format!(
+                        "{}/{spelling:?}/{before:?}/{}",
+                        opened.name(),
+                        if in_namespace { "namespace" } else { "module" }
+                    );
+                    let must_answer = spelling != Spelling::Full && opened != Opened::Linq;
+                    out.push(Cell {
+                        label,
+                        source,
+                        probe,
+                        must_answer,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every cell, graded against FCS.
+#[test]
+fn every_fsharp_root_open_agrees_with_fcs() {
+    let fixture = ensure_fsharp_root_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let system_runtime = ensure_system_runtime_dll();
+    let refs = system_runtime.parent().expect("the reference pack");
+    let netstandard = refs.join("netstandard.dll");
+    let collections = refs.join("System.Collections.dll");
+    let env = env_of(&[
+        fsharp_core.as_path(),
+        system_runtime.as_path(),
+        netstandard.as_path(),
+        collections.as_path(),
+        fixture,
+    ]);
+    let all = cells();
+    let ask = |source: &str| {
+        let (_, written) = fixture_tree("fsharp_root_open_grid", &[("Probe.fs", source)]);
+        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let fcs = parse_fcs_uses_project(&json, &written);
+        (written, fcs)
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers: Vec<std::sync::Mutex<Option<_>>> =
+        all.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(cell) = all.get(i) else { break };
+                    *answers[i].lock().unwrap() = Some(ask(&cell.source));
+                }
+            });
+        }
+    });
+
+    let mut failures = Vec::new();
+    let mut entries = Vec::new();
+    for (cell, answer) in all.iter().zip(answers) {
+        let (written, fcs) = answer.into_inner().unwrap().expect("every cell was asked");
+        let rendered = render_all(&fcs[0], cell.probe);
+        let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+        if !errors.is_empty() {
+            failures.push(format!(
+                "  {} [FCS ERRORS] {errors:?}\n    source: {:?}",
+                cell.label, cell.source
+            ));
+            continue;
+        }
+        let proj = resolve_project_files(&project(&[("Probe.fs", cell.source.as_str())]), &env);
+        let (graded, _) = grade(&cell.label, &env, &proj, &written, &fcs, |_, _| false);
+        failures.extend(graded);
+        // A type is answered at its name, and FCS may span it wider.
+        let answered = proj.file(0).resolutions().iter().any(|(range, res)| {
+            range.end() == cell.probe.end()
+                && range.start() >= cell.probe.start()
+                && !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+        });
+        if cell.must_answer && !answered {
+            failures.push(format!(
+                "  {} [MUST ANSWER]\n    FCS:  {rendered}\n    source: {:?}",
+                cell.label, cell.source
+            ));
+        }
+        entries.push(format!(
+            "{} | fcs {rendered} | ours {}",
+            cell.label,
+            if answered { "answer" } else { "decline" }
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures over {} cells:\n{}",
+        failures.len(),
+        all.len(),
+        failures.join("\n")
+    );
+    let manifest = Manifest::from_entries(entries).expect("manifest entries");
+    check_manifest(
+        "fsharp_root_open_grid",
+        &manifest,
+        &regenerate("fsharp_root_open_grid::every_fsharp_root_open"),
+    );
+}
+
+/// A project module `FSharp.Collections` in an earlier file merges with
+/// FSharp.Core's namespace when a later file opens `FSharp.Collections`, so
+/// `List<int>` is still F#'s list there. Such an `open` keeps every library
+/// reading out of scope, and its module may hold any type, so we give no
+/// answer for the type after it.
+#[test]
+fn a_project_module_at_the_path_declines() {
+    let fixture = ensure_fsharp_root_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let system_runtime = ensure_system_runtime_dll();
+    let refs = system_runtime.parent().expect("the reference pack");
+    let netstandard = refs.join("netstandard.dll");
+    let collections = refs.join("System.Collections.dll");
+    let env = env_of(&[
+        fsharp_core.as_path(),
+        system_runtime.as_path(),
+        netstandard.as_path(),
+        collections.as_path(),
+        fixture,
+    ]);
+    let earlier = "module FSharp.Collections\n\nlet projVal = 1\n";
+    let probe = "module Probe\n\nopen System.Collections.Generic\nopen FSharp.Collections\n\nlet a (x : List<int>) = x\n";
+    let files = [("Earlier.fs", earlier), ("Probe.fs", probe)];
+    let (_, written) = fixture_tree("fsharp_root_open_project_module", &files);
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+    assert!(errors.is_empty(), "FCS rejects the project: {errors:?}");
+    let start = probe.rfind("List").expect("the probe's name");
+    let span = TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(start + 4).unwrap().into(),
+    );
+    assert_eq!(
+        render_all(&fcs[1], span),
+        "FSharp.Core:Microsoft.FSharp.Collections.List:type",
+        "F# names its own list"
+    );
+    let proj = resolve_project_files(&project(&files), &env);
+    let (failures, _) = grade("project module", &env, &proj, &written, &fcs, |_, _| false);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let declined = proj
+        .file(1)
+        .resolutions()
+        .get(&span)
+        .is_some_and(|res| matches!(res, Resolution::Deferred(_)));
+    assert!(declined, "we give no answer for `List`");
+}

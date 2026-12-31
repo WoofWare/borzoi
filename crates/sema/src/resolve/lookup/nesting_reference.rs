@@ -231,6 +231,11 @@ impl Resolver<'_> {
             }
         }
         out.push((written.to_vec(), true));
+        if let crate::assembly_env::FSharpCoreReading::Only(full) =
+            self.fsharp_core_open_reading(written)
+        {
+            out.push((full, true));
+        }
         out
     }
 

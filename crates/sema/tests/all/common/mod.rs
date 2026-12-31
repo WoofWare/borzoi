@@ -2569,6 +2569,27 @@ pub fn ensure_global_root_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **FSharp-root** fixture (`tests/fixtures/fsharp_root_env`,
+/// `SemaFSharpRootFixture.dll`) once per test binary and return its `.dll`
+/// path: a root `FSharp.Control`, and types under `Microsoft`
+/// (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_root_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build FSharp-root fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **unmodelled-contributor** fixture
 /// (`tests/fixtures/contributor_env`, `SemaContributorFixture.dll`) once per
 /// test binary and return its `.dll` path: referenced statics reaching bare

@@ -1288,6 +1288,20 @@ impl<'a> Resolver<'a> {
                         self.scope.open_generation += 1;
                         self.scope.opacity.raise_unmodelled();
                     }
+                    // `open FSharp.X` also opens FSharp.Core's
+                    // `Microsoft.FSharp.X`, and only FSharp.Core's part of
+                    // it. Where another reference or the project declares
+                    // something there too, a reading of the path would bring
+                    // that in as well, so what this open brings could
+                    // replace anything in scope.
+                    let fsharp_core_contested = !path.is_empty()
+                        && self.fsharp_core_open_reading(&path)
+                            == crate::assembly_env::FSharpCoreReading::Contested;
+                    if fsharp_core_contested {
+                        self.scope.opacity.raise_value();
+                        self.scope.open_generation += 1;
+                        self.scope.opacity.raise_unmodelled();
+                    }
                     let project_resolved = interps.iter().any(|i| match i {
                         OpenInterpretation::Module(_) => true,
                         OpenInterpretation::AssemblyModule(_) => false,
@@ -1502,6 +1516,7 @@ impl<'a> Resolver<'a> {
                             walk_uncertain: vetoed_by_incomplete_prefix
                                 || names_uncovered_dropped_path
                                 || names_unlent_module
+                                || fsharp_core_contested
                                 || unmodelled,
                             rooted,
                             head_is_alias: self.lexical_alias_target(&path[0]).is_some(),

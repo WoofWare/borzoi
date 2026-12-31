@@ -731,6 +731,35 @@ fn type_name_is_value_slot_contestant(kind: EntityKind, is_struct: bool) -> bool
     }
 }
 
+/// Whether FSharp.Core's own `Microsoft` open was contested
+/// ([`AssemblyEnv::fsharp_core_reading`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ContestedFSharpCoreRoot {
+    /// It wasn't, or there is no FSharp.Core.
+    #[default]
+    None,
+    /// The FSharp.Core whose `Microsoft` open was contested.
+    One(AssemblyId),
+    /// More than one FSharp.Core was referenced.
+    Several,
+}
+
+/// What `open FSharp.X` reads through FSharp.Core's own `Microsoft`
+/// ([`AssemblyEnv::fsharp_core_reading`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FSharpCoreReading {
+    /// Nothing: the path doesn't start with `FSharp`, FSharp.Core has
+    /// nothing at `Microsoft.FSharp.X`, or the env opens `Microsoft` as a
+    /// whole.
+    None,
+    /// `Microsoft.FSharp.X`, which only FSharp.Core declares anything at.
+    Only(Vec<String>),
+    /// Another reference declares something at or around
+    /// `Microsoft.FSharp.X`, which F# doesn't reach this way, but a reading
+    /// of the path would.
+    Contested,
+}
+
 /// The **channel** a name is reached through. One of the two dimensions of the
 /// extension-visibility rule (the other is [`ExtensionKind`]); together they decide
 /// [`Presence`], and [`presence`] is the *only* place that decision is written down.
@@ -1056,6 +1085,10 @@ pub struct AssemblyEnv {
     /// auto-open, and a wholesale defer here defers every overloaded call in the
     /// codebase.
     contested_auto_opens: Vec<(AssemblyId, Vec<String>)>,
+    /// FSharp.Core's own `Microsoft` open when it is one of the contested
+    /// opens above, as it is in every real project
+    /// ([`Self::fsharp_core_reading`]).
+    contested_fsharp_core_root: ContestedFSharpCoreRoot,
     /// Whether the referenced-assembly **extension surface is not fully known** —
     /// a *global* projection failure that could hide an extension in any namespace:
     /// an assembly-level `[<AutoOpen>]` list that could not be read (its implicit
@@ -2048,7 +2081,9 @@ impl AssemblyEnv {
             } else {
                 None
             };
-            for path in fslib_prepend.into_iter().chain(raw) {
+            let fslib_prepended = fslib_prepend.is_some();
+            for (i, path) in fslib_prepend.into_iter().chain(raw).enumerate() {
+                let is_fslib_root = fslib_prepended && i == 0;
                 // FCS `splitNamespace`: the attribute argument is a plain
                 // dotted path (no quoted-identifier escaping at this level).
                 let segments: Vec<String> = path.split('.').map(str::to_string).collect();
@@ -2093,6 +2128,15 @@ impl AssemblyEnv {
                         // enters.
                         self.contested_auto_opens
                             .push((contributor, segments.clone()));
+                        if is_fslib_root {
+                            self.contested_fsharp_core_root = match self.contested_fsharp_core_root
+                            {
+                                ContestedFSharpCoreRoot::None => {
+                                    ContestedFSharpCoreRoot::One(contributor)
+                                }
+                                _ => ContestedFSharpCoreRoot::Several,
+                            };
+                        }
                     } else {
                         // The contributor declares **no visible content** at the target,
                         // yet the attribute names it. Either it is a stale/nonexistent
@@ -2597,6 +2641,67 @@ impl AssemblyEnv {
         for child in children {
             self.nodes[child.index()].owning_namespace = namespace.to_vec();
             self.propagate_owning_namespace(child, namespace);
+        }
+    }
+
+    /// What `open <written>` reads through FSharp.Core's own `Microsoft`.
+    ///
+    /// F# opens FSharp.Core's part of `Microsoft` in every file, and its
+    /// children enter at the root (`AddCcuToTcEnv`, `("Microsoft", true)`),
+    /// so `open FSharp.Collections` and `open global.FSharp.Collections`
+    /// open `Microsoft.FSharp.Collections`. Only FSharp.Core's part counts:
+    /// `open Win32` is an error, and another library's
+    /// `Microsoft.FSharp.Collections` isn't reached this way. FSharp.Core is
+    /// imported before every other reference, so a root `FSharp.X` that the
+    /// open also reads outranks this reading (fsc, with the references in
+    /// either order).
+    ///
+    /// We answer only when FSharp.Core's `Microsoft` is a contested open
+    /// ([`Self::contested_auto_opens`]), as it is in every real project: an
+    /// uncontested one is an implicit open of its own. Our readings are of
+    /// paths, not of one reference's part of them, so the reading is
+    /// [`FSharpCoreReading::Only`] when no other reference declares a public
+    /// type below the path, or one the path may run through.
+    pub(crate) fn fsharp_core_reading(&self, written: &[String]) -> FSharpCoreReading {
+        if written.first().map(String::as_str) != Some("FSharp") {
+            return FSharpCoreReading::None;
+        }
+        let core = match self.contested_fsharp_core_root {
+            ContestedFSharpCoreRoot::None => return FSharpCoreReading::None,
+            ContestedFSharpCoreRoot::Several => return FSharpCoreReading::Contested,
+            ContestedFSharpCoreRoot::One(core) => core,
+        };
+        let mut full = Vec::with_capacity(written.len() + 1);
+        full.push("Microsoft".to_string());
+        full.extend(written.iter().cloned());
+        let mut core_declares = false;
+        for &h in &self.top_level_types {
+            if !self.is_public(h) {
+                continue;
+            }
+            // A type in a namespace at or below `full`, or one that `full`
+            // may run through (a module, or a type holding nested ones). Its
+            // name is compiled, so a module `Collections` may be called
+            // `CollectionsModule` here, and a generic type has its arity
+            // after a backtick: any name that starts with the segment counts.
+            let e = self.entity(h);
+            let below = e.namespace.starts_with(&full);
+            let through = e.namespace.len() < full.len()
+                && full.starts_with(&e.namespace)
+                && e.name.starts_with(full[e.namespace.len()].as_str());
+            if !(below || through) {
+                continue;
+            }
+            if self.assembly_provenance(h) == Some(core) {
+                core_declares = true;
+            } else {
+                return FSharpCoreReading::Contested;
+            }
+        }
+        if core_declares {
+            FSharpCoreReading::Only(full)
+        } else {
+            FSharpCoreReading::None
         }
     }
 
@@ -9122,6 +9227,82 @@ pub(crate) mod from_views_tests {
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "Alias")),
             None,
             "a target that is not cross-assembly public must decline",
+        );
+    }
+
+    /// `open FSharp.X` reads FSharp.Core's `Microsoft.FSharp.X` when
+    /// FSharp.Core's `Microsoft` open is contested, as .NET's
+    /// `Microsoft.Win32` makes it in every real project, and only where no
+    /// other reference declares anything at or under that path, or a type
+    /// the path may run through (#2212).
+    #[test]
+    fn open_fsharp_reads_fsharp_cores_part_alone() {
+        let path = |p: &str| -> Vec<String> { p.split('.').map(str::to_string).collect() };
+        let core = ConfigView::new(
+            "FSharp.Core",
+            vec![
+                module_entity(
+                    "FSharp.Core",
+                    &["Microsoft", "FSharp", "Collections"],
+                    "ListModule",
+                ),
+                module_entity(
+                    "FSharp.Core",
+                    &["Microsoft", "FSharp", "Linq"],
+                    "QueryRunExtensions",
+                ),
+                module_entity("FSharp.Core", &["Microsoft", "FSharp", "Core"], "Operators"),
+            ],
+            &[],
+        );
+        let other = ConfigView::new(
+            "Other",
+            vec![
+                module_entity("Other", &["Microsoft", "Win32"], "Registry"),
+                module_entity("Other", &["Microsoft", "FSharp", "Linq", "Deeper"], "Extra"),
+                module_entity("Other", &["Microsoft", "FSharp", "Core"], "OperatorsModule"),
+            ],
+            &[],
+        );
+        let env = AssemblyEnv::from_views(&[core, other]).expect("build env");
+        assert_eq!(
+            env.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::Only(path("Microsoft.FSharp.Collections"))
+        );
+        assert_eq!(
+            env.fsharp_core_reading(&path("FSharp.Linq")),
+            super::FSharpCoreReading::Contested,
+            "another reference declares something under the path"
+        );
+        assert_eq!(
+            env.fsharp_core_reading(&path("FSharp.Core.Operators")),
+            super::FSharpCoreReading::Contested,
+            "another reference's compiled `OperatorsModule` may be the path's module"
+        );
+        assert_eq!(
+            env.fsharp_core_reading(&path("FSharp.Data")),
+            super::FSharpCoreReading::None,
+            "FSharp.Core has nothing there"
+        );
+        assert_eq!(
+            env.fsharp_core_reading(&path("Win32")),
+            super::FSharpCoreReading::None,
+            "only paths that start with `FSharp`"
+        );
+        let alone = AssemblyEnv::from_views(&[ConfigView::new(
+            "FSharp.Core",
+            vec![module_entity(
+                "FSharp.Core",
+                &["Microsoft", "FSharp", "Collections"],
+                "ListModule",
+            )],
+            &[],
+        )])
+        .expect("build env");
+        assert_eq!(
+            alone.fsharp_core_reading(&path("FSharp.Collections")),
+            super::FSharpCoreReading::None,
+            "an uncontested `Microsoft` is an implicit open of its own"
         );
     }
 
