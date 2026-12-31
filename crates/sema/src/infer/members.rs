@@ -681,7 +681,7 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|el| {
                 let fresh = self.solver.table.fresh();
-                self.walk_method_arg(scope, el, Expected::Known(fresh))
+                self.walk_method_arg(scope, el, Expected::Fresh(fresh))
             })
             .collect();
         let tys = self.solver.tys;
@@ -1079,8 +1079,8 @@ impl<'a> Gen<'a> {
             if self.facts.resolved.owns_item(id) {
                 return None;
             }
-            let ty = match self.facts.preceding.get(id) {
-                Ok(&ty) => ty,
+            let ty = match self.preceding_value(id) {
+                Ok(ty) => ty,
                 Err(gap) => {
                     scope.mark_incomplete(Incomplete::PrecedingValue(gap));
                     return None;
