@@ -1,10 +1,14 @@
-# How right is borzoi on F# code by other people? (second version)
+# How right is borzoi on F# code by other people? (third version)
 
-This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 20 projects have figures; five more are running. Nothing in the product changes.
+**Correction for #2465:** web applications have two obstacles, not one. The second version said that applying the SDK's `Remove` would bring them back. It wouldn't: see point 1.
+
+This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 18 projects have figures; the rest are running. Nothing in the product changes.
 
 ## What matters most
 
-1. **Every ASP.NET Core application is refused.** `<Project Sdk="Microsoft.NET.Sdk.Web">` with two files is enough. The SDK itself says `<Compile Remove="wwwroot\**" />`, we don't apply that, and give up on the project. 17 of the 19 web projects that I have asked about so far are refused, on SDK 8 and SDK 10. I found no issue for it.
+1. **Every ASP.NET Core application is refused, for two reasons that both have to go (#2465).** `<Project Sdk="Microsoft.NET.Sdk.Web">` with two files is enough. 22 of the 24 web, Razor and Blazor projects that name their files are refused, on SDK 8 and SDK 10.
+   - The SDK says `<Compile Remove="wwwroot\**" />` (`Sdk.StaticWebAssets.StaticAssets.ProjectSystem.props`, line 48). We don't apply that, and give up on the project.
+   - Without that line (`EnableDefaultContentItems=false`), the project is read, but **still no library name is answered**. `Microsoft.NET.Sdk.Publish.targets`, line 195, gives every `ProjectReference` a default: `<GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove>`. We then distrust the whole reference list, say "no specific cause was recorded", and answer nothing from any library. Adding just that `ItemDefinitionGroup` to a plain project takes it from 5 library names answered of 6 to none, though it has no project reference. The Worker SDK imports the same file, so it loses its library names too.
 2. **A framework symbol in one file refuses the project (#1254).** Library names go from answered to none; names of the same project fall by about a third, because each file is read alone.
 3. **When we do read a project, we are almost never wrong, but answer only half its names:** 51%, against 68% on our own corpus (#1783). Two causes that our corpus doesn't show cost the most, and I found no issue for either: nothing inside a member of `type T with` is answered, and opening a module that has a signature file loses even `|>` and `Some` for the rest of that file.
 4. **The parser is in very good shape.** Of 12,541 files, 12,471 give F#'s tree, none gives a different tree, and 31 are rejected that F# accepts, for about 12 reasons.
@@ -12,15 +16,19 @@ This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 20 projects have 
 
 ## What a user gets today
 
-I asked the server about each project file of the 43 repositories (626 of 840 so far; most aren't restored, which doesn't affect these reasons except where I say).
+I asked the server about each of the 840 project files in the 43 repositories (most aren't restored, which doesn't affect these reasons except where I say). 43 name no source file that exists.
 
 | why the project is refused | projects | repositories | issue |
 |---|---|---|---|
-| a file reads a symbol that the SDK may define | about 30 | 10 | #1254 |
-| `Remove="wwwroot\**"` in the web SDK | 17 | 3 | none found |
+| a file reads a symbol that the SDK may define | 62 | 23 | #1254 |
+| `Remove="wwwroot\**"` in the web SDK | 22 | 5 | #2465 |
+| an old-style project, which imports `$(MSBuildExtensionsPath)` or `$(FSharpTargetsPath)` | 22 | 4 | |
+| a condition on `$(EnableDefaultItems)` | 12, all tiny | 1 | |
+| a Compile item isn't there: made by a build, or downloaded | 10 | 6 | |
 | `OtherFlags` holds a switch we don't recognise | 6 | 2 | #2463 for the slash |
-| a Compile item can't be read (some need a restore first; one, Deedle, isn't UTF-8) | 7 | 4 | none found for UTF-8 |
-| `$(IntermediateOutputPath)`: any project that uses FsLex or FsYacc | seen in FsYacc.Core | 1 | #1028 |
+| `$(IntermediateOutputPath)`: a project that uses FsLex or FsYacc | 3 | 2 | #1028 |
+| a condition on `IsTargetFrameworkCompatible` | 1 (IcedTasks) | 1 | |
+| a file isn't UTF-8 | 1 (Deedle) | 1 | #2468 |
 
 What refusal costs, measured on the same sample of names with and without it (the last column applies that share to all the names we'd get right):
 
@@ -70,7 +78,7 @@ Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generate
 
 | what goes wrong | uses | where | issue |
 |---|---|---|---|
-| a type parameter named again in an interface's member | 11 | Prime, FSharpx.Collections, FSharpLint | none found; #1857 is near |
+| a type parameter named again in an interface's member | 10 | Prime, FSharpx.Collections, FSharpLint | none found; #1857 is near |
 | an extension's overload is missed | 12 | FsCheck, Unquote | #2114 |
 | `open FSharp.Core` is ignored | 7 | Expecto | #2212 |
 | the project's own auto-opened `module Array` loses to the library's | 1 | Expecto | none found; #2142 is near |
@@ -165,7 +173,7 @@ type Rrrr = {
 
 ## What I'd fix first
 
-1. The web SDK's `Remove`: one item operation, and every ASP.NET Core application comes back.
+1. Both web obstacles together (#2465): every ASP.NET Core application comes back.
 2. #1254, for a tenth of the projects.
 3. #1981: 42,000 names, the most of any cause.
 4. Members of `type T with`: 21,000 names, and locals and parameters need nothing new.
