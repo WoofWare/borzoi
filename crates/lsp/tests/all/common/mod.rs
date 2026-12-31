@@ -496,7 +496,31 @@ pub fn invoke_fcs_dump_project_with_refs(
     defines: &[&str],
     lang_version: Option<&str>,
 ) -> String {
+    invoke_fcs_dump_project_named(paths, refs, scope, defines, lang_version, None)
+}
+
+/// [`invoke_fcs_dump_project_with_refs`], with FCS told the project's
+/// assembly name (`BORZOI_FCS_ASSEMBLY_NAME`), as a real project's check must
+/// be: a referenced library's `InternalsVisibleTo` names the project by it.
+/// With `None`, FCS names the assembly after the last source file.
+pub fn invoke_fcs_dump_project_named(
+    paths: &[&Path],
+    refs: &[&Path],
+    scope: OracleRefScope,
+    defines: &[&str],
+    lang_version: Option<&str>,
+    assembly_name: Option<&str>,
+) -> String {
     let mut cmd = fcs_dump_command("uses-project");
+    match assembly_name {
+        Some(name) => {
+            cmd.env("BORZOI_FCS_ASSEMBLY_NAME", name);
+        }
+        // Cleared, as the child inherits this process's environment.
+        None => {
+            cmd.env_remove("BORZOI_FCS_ASSEMBLY_NAME");
+        }
+    }
     if !refs.is_empty() {
         let joined = refs
             .iter()

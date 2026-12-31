@@ -38,6 +38,8 @@ use tempfile::TempDir;
 // targets of their own.
 #[path = "project_resolution/fcs_dump_boundary.rs"]
 mod fcs_dump_boundary;
+#[path = "project_resolution/friend_assembly.rs"]
+mod friend_assembly;
 #[path = "project_resolution/served_compilation_diff.rs"]
 mod served_compilation_diff;
 #[path = "project_resolution/source_reference_gen.rs"]
@@ -212,6 +214,7 @@ fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
         fcs_extra_refs: Vec::new(),
         define_constants: Vec::new(),
         lang_version: None,
+        assembly_name: "Synthetic".to_string(),
     }
 }
 
@@ -272,6 +275,7 @@ fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
         fcs_extra_refs: Vec::new(),
         define_constants: Vec::new(),
         lang_version: None,
+        assembly_name: "Synthetic".to_string(),
     }
 }
 
