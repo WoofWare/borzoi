@@ -78,7 +78,8 @@ pub(crate) struct Fixture {
     pub(crate) name: &'static str,
     pub(crate) files: &'static [(&'static str, &'static str)],
     /// How many distinct targets of each [`kind`] the cursors reach, sorted
-    /// by kind.
+    /// by kind, where a type refused for an unresolved spelling counts as a
+    /// `refused type` and not as a `type`.
     /// A referenced-assembly member counts whether the resolver or inference
     /// serves it.
     targets: &'static [(&'static str, usize)],
@@ -149,7 +150,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet describe (b: Body) =\n    match b with\n    | Body.InternalCall -> \"none\"\n    | Body.Il _ -> \"il\"\nlet x = Body.InternalCall\nlet y = A.size (Body.Il 3)\n",
             ),
         ],
-        targets: &[("item", 6), ("local", 3), ("type", 1)],
+        targets: &[("item", 6), ("local", 3), ("refused type", 1)],
     },
     // Unqualified union cases, a type used across files, and a member on
     // a value of an earlier file's type.
@@ -165,7 +166,12 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet c = Circle 1.0\nlet d : Shape = Square 2.0\nlet f (x: Shape) = area x\nlet g = name.Length\nlet h = A.name.Length\n",
             ),
         ],
-        targets: &[("item", 9), ("local", 4), ("member", 1), ("type", 1)],
+        targets: &[
+            ("item", 9),
+            ("local", 4),
+            ("member", 1),
+            ("refused type", 1),
+        ],
     },
     // A generic union in a namespace beside a module of its name, matched
     // in the module and in two later files of the namespace.
@@ -185,7 +191,24 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "namespace N\n[<RequireQualifiedAccess>]\nmodule Format =\n    let g (b: Body<int>) =\n        match b with\n        | Body.InternalCall -> \"none\"\n        | Body.Il _ -> \"il\"\n",
             ),
         ],
-        targets: &[("item", 5), ("local", 6), ("type", 1)],
+        targets: &[("item", 5), ("local", 6), ("refused type", 1)],
+    },
+    // A class in a namespace, annotated and constructed with `new` in its
+    // own file and annotated in a later one: every use resolves, so its
+    // list is given, across files.
+    Fixture {
+        name: "a type listed across files",
+        files: &[
+            (
+                "A.fs",
+                "namespace N\ntype Point(x: int) =\n    member _.X = x\nmodule Make =\n    let origin : Point = new Point(0)\n",
+            ),
+            (
+                "B.fs",
+                "namespace N\nmodule Use =\n    let f (p: Point) = p.X\n",
+            ),
+        ],
+        targets: &[("item", 2), ("local", 2), ("type", 1)],
     },
 ];
 
@@ -373,6 +396,7 @@ fn whole_fold(
 fn references_serve_the_served_target_at_every_cursor() {
     let mut failures = Vec::new();
     let mut declines = 0;
+    let mut unresolved_types = 0;
     let mut symbol_reasons = 0;
     let mut single_file_lists = 0;
     for fixture in FIXTURES {
@@ -413,6 +437,9 @@ fn references_serve_the_served_target_at_every_cursor() {
         // cursor served it.
         type Answers = (Vec<Occurrence>, Vec<Occurrence>);
         let mut answers: BTreeMap<Key, (String, Answers)> = BTreeMap::new();
+        // Types refused for an unresolved spelling of their name (#2483).
+        let mut refused_targets: std::collections::BTreeSet<Key> =
+            std::collections::BTreeSet::new();
         for (file, (_, text)) in fixture.files.iter().enumerate() {
             for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
                 let at = format!(
@@ -444,8 +471,29 @@ fn references_serve_the_served_target_at_every_cursor() {
                 let Some((range, res)) = served_here else {
                     unreachable!("a cursor served nothing is graded above");
                 };
-                let with = references_at(&mut state, fixture, &uris, file, byte, true)
-                    .unwrap_or_else(|why| panic!("{at}: served {res:?}, yet no list: {why:?}"));
+                // A type whose name a file writes where nothing was resolved
+                // gets no list (#2483): F# may count a constructor call
+                // there.
+                let with = match references_at(&mut state, fixture, &uris, file, byte, true) {
+                    Ok(with) => with,
+                    Err(UsesUnknown::UnresolvedSpelling { .. }) => {
+                        // Only a type, refused in both modes.
+                        let target = key(&resolved, file, res);
+                        let without = references_at(&mut state, fixture, &uris, file, byte, false);
+                        if kind(target) != "type"
+                            || !matches!(without, Err(UsesUnknown::UnresolvedSpelling { .. }))
+                        {
+                            failures.push(format!(
+                                "{at}: {res:?} refused for an unresolved spelling with the \
+                                 declaration, and answered {without:?} without"
+                            ));
+                        }
+                        unresolved_types += 1;
+                        refused_targets.insert(target);
+                        continue;
+                    }
+                    Err(why) => panic!("{at}: served {res:?}, yet no list: {why:?}"),
+                };
                 let (start, end) = (usize::from(range.start()), usize::from(range.end()));
                 if !with
                     .iter()
@@ -522,9 +570,19 @@ fn references_serve_the_served_target_at_every_cursor() {
             }
         }
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
-        for &target in answers.keys() {
+        let listed: std::collections::BTreeSet<Key> = answers.keys().copied().collect();
+        // No cursor on a refused target got a list.
+        for target in listed.intersection(&refused_targets) {
+            failures.push(format!(
+                "{}: {target:?} was refused at one cursor and listed at another",
+                fixture.name
+            ));
+        }
+        for &target in &listed {
             *reached.entry(kind(target)).or_default() += 1;
         }
+        *reached.entry("refused type").or_default() += refused_targets.len();
+        reached.retain(|_, n| *n > 0);
         let reached: Vec<(&str, usize)> = reached.into_iter().collect();
         if reached != fixture.targets {
             failures.push(format!(
@@ -536,6 +594,10 @@ fn references_serve_the_served_target_at_every_cursor() {
         }
     }
     assert!(declines > 0, "no cursor was served a decline");
+    assert!(
+        unresolved_types > 0,
+        "no type was refused for an unresolved spelling"
+    );
     assert!(symbol_reasons > 0, "no decline had hover's reason");
     // The single-file fallback lists at no cursor of the fixtures the fold
     // serves nothing at; a change that makes it list at one moves this count.
@@ -641,6 +703,7 @@ fn reason_name(why: &UsesUnknown) -> &'static str {
         UsesUnknown::UndecidedDefines => "undecided defines",
         UsesUnknown::NotAnalysed => "not analysed",
         UsesUnknown::PossibleLabel => "possible label",
+        UsesUnknown::UnresolvedSpelling { .. } => "unresolved spelling",
     }
 }
 
@@ -710,17 +773,36 @@ fn recorded() -> BTreeMap<(String, String, String, usize), String> {
     out
 }
 
+/// How many cursors that were sent a list are now refused because a type's
+/// name is written where nothing was resolved (#2483).
+const LISTS_REFUSED_FOR_AN_UNRESOLVED_SPELLING: usize = 96;
+
+/// Fixtures written after the answers were recorded, which have none to
+/// compare with.
+const ADDED_AFTER_THE_RECORDING: &[&str] = &["a type listed across files"];
+
 /// At every cursor of every fixture, in both declaration modes, against what
 /// the server sent before it refused with a reason: a list it sent is sent
 /// again, the same, and only where it sent `[]` or `null` may it now send an
-/// error. Those cursors are counted by reason, and some are refused.
+/// error, but for a type refused for an unresolved spelling. Those cursors are counted by reason, and some are refused.
 #[test]
 fn the_server_lists_where_it_listed_before() {
     let before = recorded();
     let mut wrong = Vec::new();
     let mut refused: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut lists_refused = 0;
     let mut asked = std::collections::BTreeSet::new();
-    for fixture in FIXTURES {
+    for name in ADDED_AFTER_THE_RECORDING {
+        assert!(
+            FIXTURES.iter().any(|f| f.name == *name)
+                && !before.keys().any(|(fixture, ..)| fixture == name),
+            "{name}: no such fixture, or it has recorded answers"
+        );
+    }
+    for fixture in FIXTURES
+        .iter()
+        .filter(|f| !ADDED_AFTER_THE_RECORDING.contains(&f.name))
+    {
         let root = tempfile::TempDir::new().expect("a temporary directory");
         let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
         for (file, (name, text)) in fixture.files.iter().enumerate() {
@@ -747,6 +829,9 @@ fn the_server_lists_where_it_listed_before() {
                         Err(why) if was == "[]" || was == "null" => {
                             *refused.entry(why).or_default() += 1;
                         }
+                        // A type's list missed what a later file writes as
+                        // its name where nothing was resolved (#2483).
+                        Err("unresolved spelling") => lists_refused += 1,
                         now => wrong.push(format!("{key:?}: sent {was}, now {now:?}")),
                     }
                 }
@@ -769,5 +854,8 @@ fn the_server_lists_where_it_listed_before() {
         }
     }
     assert!(!refused.is_empty(), "no cursor is refused");
+    // The cursors on `Body` in "union cases across files", in both modes,
+    // whose list left out `B.fs`'s uses of the type.
+    assert_eq!(lists_refused, LISTS_REFUSED_FOR_AN_UNRESOLVED_SPELLING);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

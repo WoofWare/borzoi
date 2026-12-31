@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode, SyntaxToken};
+use borzoi_sema::{Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
 use lsp_types::{Location, ReferenceParams, Uri};
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
@@ -30,7 +30,7 @@ use crate::handlers::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
-use crate::position::position_to_offset;
+use crate::position::{offset_to_position, position_to_offset};
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
@@ -59,6 +59,12 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The symbol is a type, and its name is written in `document` (a file's
+    /// path, or the URI of a buffer with no file), on the line
+    /// numbered `line` from one, where the analyzer resolved nothing. F#
+    /// counts a call of the type's constructor (`T 3`) as a use of the type,
+    /// and the analyzer doesn't resolve those, so it can't list every use.
+    UnresolvedSpelling { document: String, line: usize },
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -92,6 +98,11 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::UnresolvedSpelling { document, line } => format!(
+                "Find-references can't list every use of this type. Its name is written at \
+                 {document}:{line}, where the analyzer couldn't tell what it means, and it may \
+                 call the type's constructor there (F# counts `T 3` as a use of `T`)."
+            ),
         }
     }
 }
@@ -119,6 +130,7 @@ pub fn handle_watched(
         label_head_steps = tracing::field::Empty,
         label_export_entries = tracing::field::Empty,
         result_count = tracing::field::Empty,
+        spelling_tokens_visited = tracing::field::Empty,
     );
     let _guard = span.enter();
     let pos = params.text_document_position.position;
@@ -170,7 +182,17 @@ pub fn handle_watched(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    span.record(
+        "spelling_tokens_visited",
+        scan.map_or(0, |s| s.spelling_tokens_visited) as i64,
+    );
+    // A list that may be missing uses is refused, saying where.
+    Ok(answer.scan.and_then(|scan| match scan.incomplete {
+        Some(UnresolvedPlace { document, line }) => {
+            Err(UsesUnknown::UnresolvedSpelling { document, line })
+        }
+        None => Ok(scan.locations),
+    }))
 }
 
 struct ReferencesAnswer {
@@ -200,6 +222,21 @@ struct ReferenceScan {
     locations: Vec<Location>,
     files_scanned: usize,
     resolutions_scanned: usize,
+    /// Where the list may be missing uses, if it may: a place written as the
+    /// target type's name that the analyzer left unresolved
+    /// ([`unresolved_spelling`]). The answer is then a refusal made from it.
+    incomplete: Option<UnresolvedPlace>,
+    /// How many identifiers [`unresolved_spelling`] looked at.
+    spelling_tokens_visited: usize,
+}
+
+/// A place written as a type's name that the analyzer left unresolved: the
+/// document (a file's path, or the URI of a buffer with no file) and its line,
+/// counted from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnresolvedPlace {
+    document: String,
+    line: usize,
 }
 
 fn resolution_kind(resolution: Resolution) -> &'static str {
@@ -392,13 +429,284 @@ fn project_references(
         docs,
         watch,
     )?;
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved, in its own file or a later one.
+    let mut scan = scan;
+    if let Some((decl_file, def)) = type_declared_at(&fold.resolved, target_res, idx) {
+        let names = type_names(
+            fold.parses.texts()[decl_file]
+                .get(usize::from(def.range.start())..usize::from(def.range.end()))
+                .unwrap_or_default(),
+        );
+        for file_idx in decl_file..fold.resolved.len() {
+            watch.check()?;
+            let Some(impl_file) = fold.parses.files()[file_idx].file.as_impl() else {
+                continue;
+            };
+            let found = unresolved_spelling(
+                impl_file.syntax(),
+                fold.resolved.file(file_idx),
+                &names,
+                &|res| names_a_value(&fold.resolved, file_idx, res),
+            );
+            scan.spelling_tokens_visited += found.tokens_visited;
+            if let Some(at) = found.first {
+                let text = &fold.parses.texts()[file_idx];
+                scan.incomplete = Some(UnresolvedPlace {
+                    document: fold.parses.paths()[file_idx].display().to_string(),
+                    line: offset_to_position(text, at).line as usize + 1,
+                });
+                break;
+            }
+        }
+    }
+    let scan = Ok(scan);
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
+        scan,
         label_cost: labels.cost,
     }))
+}
+
+/// The declaration of `target_res` (the target at a cursor in file `cursor`),
+/// and the file it's in, if it's a type declared in the project.
+fn type_declared_at(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    let (file, def) = match target_res {
+        Resolution::Local(id) => (cursor, resolved.file(cursor).def(id)),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+            resolved.item_def(target_res)?
+        }
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return None,
+    };
+    (def.kind == DefKind::Type).then_some((file, def))
+}
+
+/// The names a type declared as `declared` is written as: its name without
+/// backticks, and without `Attribute` too where it ends so, as an attribute
+/// is written.
+fn type_names(declared: &str) -> Vec<String> {
+    let name = unticked(declared);
+    let mut names = vec![name.to_string()];
+    if let Some(short) = name
+        .strip_suffix("Attribute")
+        .filter(|short| !short.is_empty())
+    {
+        names.push(short.to_string());
+    }
+    names
+}
+
+/// Remove the double backticks around `text`, if it has them.
+fn unticked(text: &str) -> &str {
+    text.strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(text)
+}
+
+/// The first token from `token` on, stepping with `step`, that isn't trivia.
+fn non_trivia(
+    mut token: Option<SyntaxToken>,
+    step: fn(&SyntaxToken) -> Option<SyntaxToken>,
+) -> Option<SyntaxToken> {
+    while token.as_ref().is_some_and(|t| t.kind().is_trivia()) {
+        token = token.as_ref().and_then(step);
+    }
+    token
+}
+
+/// Check whether `res` names a value: a local or an item declared as a
+/// value, a parameter or a pattern's variable.
+fn names_a_value(resolved: &ResolvedProject, file: usize, res: Resolution) -> bool {
+    let def = match res {
+        Resolution::Local(id) => Some(resolved.file(file).def(id)),
+        Resolution::Item(_) => resolved.item_def(res).map(|(_, def)| def),
+        _ => None,
+    };
+    def.is_some_and(|def| {
+        matches!(
+            def.kind,
+            DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+        )
+    })
+}
+
+/// What an identifier is, going by the node it sits in: the name of
+/// something that can't be the type, or possibly a use of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spelling {
+    /// It names something else: a type parameter (`'T`, `^T`), or the name a
+    /// declaration gives to a field, a union or enum case, a member, an
+    /// active pattern's case, a named argument of a function type, or a
+    /// module or namespace.
+    NamesSomethingElse,
+    /// Anything else, which may be a use of the type.
+    MayBeAUse,
+}
+
+/// Decide what `token`, an identifier, is from the kind of node that holds
+/// it ([`Spelling`]). Only the kinds named here name something else; every
+/// other kind, now or added later, may be a use, so a gap here costs a list
+/// and never skips a use.
+fn spelling_of(token: &SyntaxToken) -> Spelling {
+    let Some(parent) = token.parent() else {
+        return Spelling::MayBeAUse;
+    };
+    let names_something_else = match parent.kind() {
+        // A type parameter, declared or used.
+        SyntaxKind::VAR_TYPE | SyntaxKind::TYPAR_DECL | SyntaxKind::TYPAR_EXPR => true,
+        // The name a declaration gives: a field, a case, an abstract or
+        // `member val` member, an active pattern's case, a named argument
+        // in a function type.
+        SyntaxKind::RECORD_FIELD_DECL
+        | SyntaxKind::UNION_CASE
+        | SyntaxKind::UNION_CASE_FIELD
+        | SyntaxKind::ENUM_CASE
+        | SyntaxKind::VAL_FIELD
+        | SyntaxKind::ANON_RECD_TYPE_FIELD
+        | SyntaxKind::VAL_SIG
+        | SyntaxKind::AUTO_PROPERTY
+        | SyntaxKind::ACTIVE_PAT_NAME
+        | SyntaxKind::SIGNATURE_PARAMETER_TYPE => true,
+        SyntaxKind::LONG_IDENT => parent.parent().is_some_and(|holder| match holder.kind() {
+            // A module's or namespace's header, or a module abbreviation.
+            SyntaxKind::NESTED_MODULE_DECL
+            | SyntaxKind::MODULE_OR_NAMESPACE
+            | SyntaxKind::MODULE_ABBREV_DECL => true,
+            // A member's head: `member x.T`, `static member T`.
+            SyntaxKind::LONG_IDENT_PAT => holder.parent().is_some_and(|head_of| {
+                head_of.kind() == SyntaxKind::GET_SET_MEMBER
+                    || (head_of.kind() == SyntaxKind::BINDING
+                        && head_of
+                            .parent()
+                            .is_some_and(|binding_of| binding_of.kind() == SyntaxKind::MEMBER_DEFN))
+            }),
+            _ => false,
+        }),
+        _ => false,
+    };
+    if names_something_else {
+        Spelling::NamesSomethingElse
+    } else {
+        Spelling::MayBeAUse
+    }
+}
+
+/// Check whether `token` is a segment of a dotted path that the resolver
+/// recorded, from its head to some segment, as a value: a module's value
+/// (`NodeId.invariant`) is recorded at the path from its head to the
+/// value's name. Then the segments up to it are modules and the ones after
+/// it members, and none is the type.
+fn in_a_path_to_a_value(
+    token: &SyntaxToken,
+    file: &ResolvedFile,
+    is_value: &dyn Fn(Resolution) -> bool,
+) -> bool {
+    let Some(path) = token
+        .parent()
+        .filter(|p| p.kind() == SyntaxKind::LONG_IDENT)
+    else {
+        return false;
+    };
+    let segments: Vec<SyntaxToken> = path
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+        .collect();
+    let Some(head) = segments.first() else {
+        return false;
+    };
+    let start = head.fcs_range().start();
+    segments.iter().skip(1).any(|segment| {
+        file.resolutions()
+            .get(&TextRange::new(start, segment.fcs_range().end()))
+            .is_some_and(|res| is_value(*res))
+    })
+}
+
+/// What [`unresolved_spelling`] found, and how many identifiers it looked
+/// at.
+struct SpellingScan {
+    first: Option<usize>,
+    tokens_visited: usize,
+}
+
+/// Go through the identifiers of the tree `root` (whose resolutions are
+/// `file`'s) in order, once, and find the first written as one of `names`,
+/// without backticks, that the resolver left unresolved: with no resolution
+/// recorded, or a deferred one. Comments, strings and inactive code aren't
+/// identifiers, so they don't count. Nor does a name whose node shows it
+/// names something else ([`spelling_of`]), a segment of a path the resolver
+/// recorded as a value ([`in_a_path_to_a_value`]), or a name after a dot
+/// whose other side the resolver recorded as a value (a member or field).
+fn unresolved_spelling(
+    root: &SyntaxNode,
+    file: &ResolvedFile,
+    names: &[String],
+    is_value: &dyn Fn(Resolution) -> bool,
+) -> SpellingScan {
+    let declarations: HashSet<TextRange> = file.defs().map(|def| def.range).collect();
+    let mut tokens_visited = 0;
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| token.kind() == SyntaxKind::IDENT_TOK)
+    {
+        tokens_visited += 1;
+        let text = unticked(token.text());
+        if !names.iter().any(|name| name == text)
+            || spelling_of(&token) == Spelling::NamesSomethingElse
+            || in_a_path_to_a_value(&token, file, is_value)
+            || after_a_value(&token, file, is_value)
+        {
+            continue;
+        }
+        let range = token.fcs_range();
+        let recorded = file
+            .resolutions()
+            .get(&range)
+            .or_else(|| file.attribute_resolutions().get(&range));
+        let unresolved = match recorded {
+            None => !declarations.contains(&range),
+            Some(res) => matches!(res, Resolution::Deferred(_) | Resolution::Unresolved),
+        };
+        if unresolved {
+            return SpellingScan {
+                first: Some(usize::from(range.start())),
+                tokens_visited,
+            };
+        }
+    }
+    SpellingScan {
+        first: None,
+        tokens_visited,
+    }
+}
+
+/// Check whether `token` follows a dot whose other side the resolver
+/// recorded as a value (`t.Status`): then it's a member or a field.
+fn after_a_value(
+    token: &SyntaxToken,
+    file: &ResolvedFile,
+    is_value: &dyn Fn(Resolution) -> bool,
+) -> bool {
+    let step: fn(&SyntaxToken) -> Option<SyntaxToken> = |t| t.prev_token();
+    let Some(dot) = non_trivia(step(token), step) else {
+        return false;
+    };
+    dot.kind() == SyntaxKind::DOT_TOK
+        && non_trivia(step(&dot), step)
+            .and_then(|value| file.resolutions().get(&value.fcs_range()).copied())
+            .is_some_and(is_value)
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -544,6 +852,8 @@ fn collect_locations(
         locations: out,
         files_scanned,
         resolutions_scanned,
+        incomplete: None,
+        spelling_tokens_visited: 0,
     })
 }
 
@@ -718,15 +1028,51 @@ fn single_file_references(
         });
     }
     scan_span.record("result_count", out.len() as i64);
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved ([`unresolved_spelling`]).
+    let found = resolved
+        .resolved_def(target_res)
+        .filter(|def| def.kind == DefKind::Type)
+        .and_then(|def| {
+            let declared =
+                text.get(usize::from(def.range.start())..usize::from(def.range.end()))?;
+            Some(unresolved_spelling(
+                file.syntax(),
+                &resolved,
+                &type_names(declared),
+                &|res| {
+                    resolved.resolved_def(res).is_some_and(|def| {
+                        matches!(
+                            def.kind,
+                            DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+                        )
+                    })
+                },
+            ))
+        });
+    // A buffer with no file is named by its URI.
+    let document = uri.to_file_path().map_or_else(
+        |()| uri.as_str().to_string(),
+        |path| path.display().to_string(),
+    );
+    let scan = Ok(ReferenceScan {
+        locations: out,
+        files_scanned,
+        resolutions_scanned,
+        incomplete: found
+            .as_ref()
+            .and_then(|found| found.first)
+            .map(|at| UnresolvedPlace {
+                document,
+                line: offset_to_position(text, at).line as usize + 1,
+            }),
+        spelling_tokens_visited: found.map_or(0, |found| found.tokens_visited),
+    });
     ReferencesAnswer {
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        scan,
         label_cost: LabelCost::default(),
     }
 }
@@ -1029,6 +1375,339 @@ fn ambiguous_argument_label(element: &Expr) -> Option<(TextRange, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One row for each kind of node that holds an identifier in an
+    /// implementation file (each `IDENT_TOK`'s parent, and a `LONG_IDENT`'s
+    /// holder, as a census over the corpus and FCS's own sources found
+    /// them): the source, which occurrence of `X` to look at (or of `xx`,
+    /// where only a lower-case name has that node), the node that
+    /// holds it, the node that holds that, and what [`spelling_of`] says.
+    /// The test checks the holders, so each row covers the kind it names.
+    const SPELLINGS: &[(&str, usize, SyntaxKind, Option<SyntaxKind>, Spelling)] = {
+        use Spelling::{MayBeAUse as Use, NamesSomethingElse as Else};
+        use SyntaxKind as K;
+        &[
+            // Type parameters.
+            ("let f (a: 'X) = a", 0, K::VAR_TYPE, None, Else),
+            ("let f (a: ^X) = a", 0, K::VAR_TYPE, None, Else),
+            ("let f<'X> (a: int) = a", 0, K::TYPAR_DECL, None, Else),
+            (
+                "let inline f<^X when ^X : (static member M : unit -> int)> () = 1",
+                0,
+                K::TYPAR_DECL,
+                None,
+                Else,
+            ),
+            (
+                "let inline f<'X when 'X : (static member M : unit -> int)> () = 'X.M()",
+                2,
+                K::TYPAR_EXPR,
+                None,
+                Else,
+            ),
+            // Names a declaration gives.
+            ("type R = { X: int }", 0, K::RECORD_FIELD_DECL, None, Else),
+            ("type U = X | B", 0, K::UNION_CASE, None, Else),
+            ("exception X of int", 0, K::UNION_CASE, None, Else),
+            ("type U = A of X: int", 0, K::UNION_CASE_FIELD, None, Else),
+            ("type E = X = 1", 0, K::ENUM_CASE, None, Else),
+            ("type C =\n    val X: int", 0, K::VAL_FIELD, None, Else),
+            (
+                "let f (a: {| X: int |}) = a",
+                0,
+                K::ANON_RECD_TYPE_FIELD,
+                None,
+                Else,
+            ),
+            ("type C =\n    abstract X: int", 0, K::VAL_SIG, None, Else),
+            (
+                "type C() =\n    member val X = 1",
+                0,
+                K::AUTO_PROPERTY,
+                None,
+                Else,
+            ),
+            ("let (|X|_|) a = Some a", 0, K::ACTIVE_PAT_NAME, None, Else),
+            (
+                "type C =\n    abstract M: X: int -> int",
+                0,
+                K::SIGNATURE_PARAMETER_TYPE,
+                None,
+                Else,
+            ),
+            (
+                "module X",
+                0,
+                K::LONG_IDENT,
+                Some(K::MODULE_OR_NAMESPACE),
+                Else,
+            ),
+            (
+                "module M\nmodule X =\n    let a = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::NESTED_MODULE_DECL),
+                Else,
+            ),
+            (
+                "module M\nmodule X = List",
+                0,
+                K::LONG_IDENT,
+                Some(K::MODULE_ABBREV_DECL),
+                Else,
+            ),
+            // A member's head.
+            (
+                "type C() =\n    member _.X = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            (
+                "type C() =\n    static member X a = a",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            (
+                "type C() =\n    member this.X with get () = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            (
+                "type C() =\n    interface System.IDisposable with\n        member x.X() = ()",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            (
+                "let o = { new System.Object() with\n    member x.X = 1 }",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            (
+                "type System.String with\n    member x.X = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Else,
+            ),
+            // Anything else may be a use, including a `let`'s head, which
+            // the resolver records itself.
+            (
+                "let X a = a",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Use,
+            ),
+            (
+                "let f a = match a with X.A -> 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_PAT),
+                Use,
+            ),
+            (
+                "let a = M.X",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_EXPR),
+                Use,
+            ),
+            (
+                "let a = X.M",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_EXPR),
+                Use,
+            ),
+            (
+                "let f (a: X) = a",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_TYPE),
+                Use,
+            ),
+            (
+                "[<X>]\nlet a = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::ATTRIBUTE),
+                Use,
+            ),
+            (
+                "open type X",
+                0,
+                K::LONG_IDENT,
+                Some(K::LONG_IDENT_TYPE),
+                Use,
+            ),
+            ("open X", 0, K::LONG_IDENT, Some(K::OPEN_DECL), Use),
+            (
+                "let a = { X = 1 }",
+                0,
+                K::LONG_IDENT,
+                Some(K::RECORD_FIELD),
+                Use,
+            ),
+            (
+                "type X with\n    member _.M = 1",
+                0,
+                K::LONG_IDENT,
+                Some(K::TYPE_DEFN),
+                Use,
+            ),
+            (
+                "let a = (f 1).X",
+                0,
+                K::LONG_IDENT,
+                Some(K::DOT_GET_EXPR),
+                Use,
+            ),
+            (
+                "let f { X = b } = b",
+                0,
+                K::LONG_IDENT,
+                Some(K::RECORD_PAT_FIELD),
+                Use,
+            ),
+            (
+                "let a = 1<X>",
+                0,
+                K::LONG_IDENT,
+                Some(K::MEASURE_NAMED),
+                Use,
+            ),
+            ("let a = X 3", 0, K::IDENT_EXPR, Some(K::APP_EXPR), Use),
+            (
+                "let f (xs: int[]) = xs.[^X(1).N]",
+                0,
+                K::IDENT_EXPR,
+                Some(K::APP_EXPR),
+                Use,
+            ),
+            ("let a = (X, 1)", 0, K::IDENT_EXPR, Some(K::TUPLE_EXPR), Use),
+            (
+                "let a = X + 1",
+                0,
+                K::IDENT_EXPR,
+                Some(K::INFIX_APP_EXPR),
+                Use,
+            ),
+            (
+                "let a = X<int> 3",
+                0,
+                K::IDENT_EXPR,
+                Some(K::TYPE_APP_EXPR),
+                Use,
+            ),
+            ("let xx = 1", 0, K::NAMED_PAT, Some(K::BINDING), Use),
+            (
+                "let f a = match a with A(X = b) -> b",
+                0,
+                K::NAME_PAT_PAIR,
+                None,
+                Use,
+            ),
+            (
+                "type C() =\n    member _.M(?X: int) = 1",
+                0,
+                K::OPTIONAL_VAL_PAT,
+                None,
+                Use,
+            ),
+            ("let a = for X = 1 to 2 do ()", 0, K::FOR_EXPR, None, Use),
+            ("[<X: A>]\nlet a = 1", 0, K::ATTRIBUTE_TARGET, None, Use),
+            (
+                "let f<'a when 'a : X> (a: 'a) = a",
+                0,
+                K::TYPAR_CONSTRAINT,
+                None,
+                Use,
+            ),
+            (
+                "type C() as X =\n    member _.M = 1",
+                0,
+                K::IMPLICIT_CTOR,
+                None,
+                Use,
+            ),
+            (
+                "type D() =\n    inherit C() as X",
+                0,
+                K::INHERIT_MEMBER,
+                None,
+                Use,
+            ),
+            (
+                "type C(a: int) =\n    new() as X = C(1)",
+                0,
+                K::BINDING,
+                None,
+                Use,
+            ),
+            (
+                "let o = { new System.Object() as X with\n    member _.M = 1 }",
+                0,
+                K::OBJ_EXPR,
+                None,
+                Use,
+            ),
+            (
+                "extern int X(int a)",
+                0,
+                K::LONG_IDENT,
+                Some(K::EXTERN_DECL),
+                Use,
+            ),
+            ("extern int f(int X)", 0, K::EXTERN_ARG, None, Use),
+            ("let a = $\"{g():X}\"", 0, K::INTERP_STRING_EXPR, None, Use),
+        ]
+    };
+
+    #[test]
+    fn a_name_is_judged_by_the_node_that_holds_it() {
+        let mut wrong = Vec::new();
+        for &(source, nth, parent, holder, expected) in SPELLINGS {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a test's parse of its own fixture"
+            )]
+            let root = borzoi_cst::parser::parse(source).root;
+            let Some(token) = root
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|t| {
+                    t.kind() == SyntaxKind::IDENT_TOK && matches!(unticked(t.text()), "X" | "xx")
+                })
+                .nth(nth)
+            else {
+                wrong.push(format!("{source:?}: no X number {nth}"));
+                continue;
+            };
+            let found = token.parent().expect("a token has a parent");
+            let found_holder = found.parent().map(|h| h.kind());
+            if found.kind() != parent || holder.is_some_and(|h| Some(h) != found_holder) {
+                wrong.push(format!(
+                    "{source:?}: X sits in {:?} < {found_holder:?}, not {parent:?} < {holder:?}",
+                    found.kind()
+                ));
+            }
+            let got = spelling_of(&token);
+            if got != expected {
+                wrong.push(format!("{source:?}: {got:?}, not {expected:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
     use crate::test_trace::capture;
     use lsp_types::{
         PartialResultParams, Position, ReferenceContext, TextDocumentIdentifier,
@@ -1422,4 +2101,35 @@ mod tests {
         assert_eq!(lookup.i64_field("cached_files"), Some(2));
         assert!(trace.spans_named("resolve_project").is_empty());
     }
+
+    /// A type's check goes through each file's identifiers once, in order:
+    /// the identifiers it visits for a file of 800 and of 1,600 declarations
+    /// are pinned, and every declaration adds exactly one.
+    #[test]
+    fn a_types_check_visits_each_identifier_once() {
+        let visited = |n: usize| {
+            let declarations: String = (0..n).map(|i| format!("let v{i} = {i}\n")).collect();
+            let text = format!(
+                "module Q\ntype T(n: int) =\n    member _.N = n\nlet e : T = new T(0)\n{declarations}"
+            );
+            let (_tmp, mut state, uris) = project_state(&[("Lib.fs".to_string(), text)]);
+            let mut params = params(uris[0].clone(), true);
+            params.text_document_position.position = Position {
+                line: 1,
+                character: 5,
+            };
+            let (locations, trace) = capture(|| handle(&mut state, params));
+            assert!(locations.is_ok_and(|l| l.len() == 3), "the list");
+            trace
+                .only_span("find_references")
+                .i64_field("spelling_tokens_visited")
+                .expect("a count")
+        };
+        let (small, large) = (visited(800), visited(1600));
+        assert_eq!((small, large), (VISITED_800, VISITED_800 + 800));
+    }
+
+    /// The identifiers [`a_types_check_visits_each_identifier_once`] visits
+    /// for 800 declarations.
+    const VISITED_800: i64 = 810;
 }
