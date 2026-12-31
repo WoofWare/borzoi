@@ -6920,8 +6920,8 @@ impl AssemblyEnv {
     /// [`Entity::skipped_members`] — a member the reader dropped because it could not
     /// decode its signature. Such a member could hide or overload the name, so a walk
     /// that sees only the decoded `members` (where it looks absent) must defer rather
-    /// than resolve a base member. Matched on the IL name (a skipped member carries no
-    /// decoded source name); an undecodable member that *also* carries a
+    /// than resolve a base member. Matched on the name that the skip records, which for a
+    /// method is the IL one: an undecodable method that *also* carries a
     /// `[<CompiledName>]` rename is the vanishingly rare miss.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
         self.entity(level)
@@ -7623,15 +7623,16 @@ impl AssemblyEnv {
 
 /// The **F# source name** a member is referenced by, across the four kinds.
 /// For a method this is its `CompilationSourceName` (`printfn`) when the IL
-/// renamed it (`PrintFormatLine`), else the IL name; the other kinds have no
-/// such attribute, so their IL name *is* the source name. Matching on the
+/// renamed it (`PrintFormatLine`), else the IL name; a renamed property's
+/// accessors have its name, and the F# signature a renamed literal's. An event
+/// keeps its own. Matching on the
 /// source name is correct, not merely additive: once F# sets `[<CompiledName>]`
 /// the compiled name is not a legal source identifier.
 pub(crate) fn member_name(member: &Member) -> &str {
     match member {
         Member::Method(m) => m.source_name.as_deref().unwrap_or(&m.name),
-        Member::Field(f) => &f.name,
-        Member::Property(p) => &p.name,
+        Member::Field(f) => f.source_name.as_deref().unwrap_or(&f.name),
+        Member::Property(p) => p.source_name.as_deref().unwrap_or(&p.name),
         Member::Event(e) => &e.name,
     }
 }
@@ -8621,6 +8622,7 @@ pub(crate) mod from_views_tests {
     /// A public readable non-indexer instance property `name : System.Int32`.
     fn int_prop(name: &str) -> Member {
         Member::Property(Property {
+            source_name: None,
             name: name.to_string(),
             access: Access::Public,
             ty: TypeRef::Primitive(Primitive::I4),

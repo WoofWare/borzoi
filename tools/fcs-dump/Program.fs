@@ -10613,8 +10613,8 @@ let private carriesFSharpSignature (path: string) : bool =
             md.GetString(md.GetManifestResource(h).Name).StartsWith("FSharpSignature", StringComparison.Ordinal))
     with _ -> false
 
-/// For an `assembly-entities` request, `switches` (a script's options) without
-/// any reference whose file name is a requested F# assembly's; any other
+/// For an `assembly-entities` or `library-members` request, `switches` (a
+/// script's options) without any reference whose file name is a requested F# assembly's; any other
 /// `kind`'s switches unchanged. FCS would load a script reference of the same
 /// name (the implicit FSharp.Core, say) in preference to the appended
 /// request, leaving the requested pickle unread. Only an F# assembly's FCS
@@ -10626,7 +10626,7 @@ let private carriesFSharpSignature (path: string) : bool =
 /// for the reason [`collectAssemblyEntityRows`] gives: every `let` in that
 /// loop's sequence nests the rest of it one level deeper in the AST.
 let private dropScriptRefsNamedLike (kind: string) (refs: string list) (switches: string[]) : string[] =
-    if kind <> "assembly-entities" then switches else
+    if kind <> "assembly-entities" && kind <> "library-members" then switches else
     let requested =
         refs
         |> List.filter carriesFSharpSignature
@@ -10697,6 +10697,68 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
     for e in assembly.Contents.Entities do
         let ns = if e.IsNamespace then "" else (try Option.defaultValue "" e.Namespace with _ -> "")
         walk ns e
+    rows.ToArray()
+
+/// How many arguments a value of type `t` takes, one after another: the count
+/// the checker makes of an active pattern's type (`stripFunTy`,
+/// `TypedTreeOps.fs`), which looks through type abbreviations.
+let rec private argumentsTaken (t: FSharpType) : int =
+    if t.IsAbbreviation then argumentsTaken t.AbbreviatedType
+    elif t.IsFunctionType then 1 + argumentsTaken t.GenericArguments.[1]
+    else 0
+
+/// Every value, function and member of every type and module the referenced
+/// assembly at `target` declares (the `library-members` request), by the name
+/// F# code uses (`Name`) and the one in the metadata (`CompiledName`). `Path`
+/// is the compiled names of the namespaces, modules and types around it,
+/// without the suffix that counts type parameters. `Type` and `Declared`
+/// tell apart two members that share a name. `Takes` is the number of
+/// arguments that the type of a module's value or function takes, and null for
+/// a member.
+let private libraryMembersOf (checkResults: FSharpCheckFileResults) (target: string) =
+    let assembly =
+        checkResults.ProjectContext.GetReferencedAssemblies()
+        |> List.tryFind (fun a ->
+            match a.FileName with
+            | Some f -> String.Equals(Path.GetFullPath f, target, System.StringComparison.OrdinalIgnoreCase)
+            | None -> false)
+        |> Option.defaultWith (fun () -> failwithf "library-members: %s not referenced" target)
+    let rows = ResizeArray<_>()
+    let withoutArity (name: string) =
+        match name.LastIndexOf '`' with
+        | -1 -> name
+        | at -> name.Substring(0, at)
+    let kindOf (m: FSharpMemberOrFunctionOrValue) =
+        if m.LiteralValue.IsSome then "literal"
+        elif m.IsProperty then "property"
+        elif m.IsEvent then "event"
+        elif m.IsPropertyGetterMethod || m.IsPropertySetterMethod
+             || m.IsEventAddMethod || m.IsEventRemoveMethod then "accessor"
+        elif m.IsMember then "method"
+        else "value"
+    let rec walk (path: string list) (e: FSharpEntity) =
+        if e.IsNamespace then
+            for c in e.NestedEntities do walk (path @ [ e.LogicalName ]) c
+        elif not e.IsFSharpAbbreviation then
+            let path = path @ [ withoutArity e.CompiledName ]
+            for m in e.MembersFunctionsAndValues do
+                let at = m.DeclarationLocation
+                rows.Add(
+                    {| Path = List.toArray path
+                       Kind = kindOf m
+                       Name = m.LogicalName
+                       CompiledName = m.CompiledName
+                       IsInstance = m.IsInstanceMember
+                       IsExtension = m.IsExtensionMember
+                       IsPublic = m.Accessibility.IsPublic
+                       Declared = sprintf "%s:%d:%d" at.FileName at.StartLine at.StartColumn
+                       Type = (try renderTypeCanonical m.FullType with ex -> "unrendered: " + ex.Message)
+                       Takes = (if m.IsMember then Nullable() else Nullable(argumentsTaken m.FullType)) |})
+            for c in e.NestedEntities do walk path c
+    for e in assembly.Contents.Entities do
+        match e.Namespace with
+        | Some ns when not e.IsNamespace -> walk (List.ofArray (ns.Split '.')) e
+        | _ -> walk [] e
     rows.ToArray()
 
 /// The names FCS's completion lists at the end of `text`'s last line with an
@@ -10874,6 +10936,13 @@ let private fileBatchCore () =
                         | first :: _ -> Path.GetFullPath first
                         | [] -> failwith "extension-members: no reference to read"
                     JsonSerializer.Serialize({| Members = extensionMembersOf checkResults target |}, compact)
+                | "library-members" ->
+                    // See `libraryMembersOf`. Batch-only.
+                    let target =
+                        match refs with
+                        | first :: _ -> Path.GetFullPath first
+                        | [] -> failwith "library-members: no reference to read"
+                    JsonSerializer.Serialize({| Members = libraryMembersOf checkResults target |}, compact)
                 | other ->
                     failwithf "unknown kind %s" other
         with ex ->
