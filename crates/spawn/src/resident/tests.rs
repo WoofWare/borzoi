@@ -199,3 +199,48 @@ fn dropping_the_handle_kills_the_child_even_if_it_ignores_sigterm() {
     assert!(waited < PROMPT, "the drop took {waited:?}");
     assert!(!alive(id), "the dropped child is still running");
 }
+
+/// A child that starts a job which holds its stdout (#1504): dropping the
+/// handle kills the job too, so the pipe closes and the reader's thread
+/// ends.
+#[test]
+fn dropping_the_handle_kills_what_the_child_started() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let pids = dir.path().join("pids");
+    let mut cmd = sh(&format!("sleep {OUTLIVE} & echo $! > \"$PIDS\"; exec cat"));
+    cmd.env("PIDS", &pids);
+    let child = ResidentChild::spawn(cmd).expect("sh starts");
+    let (child, echoed) = child.ask(b"ready", DEADLINE).expect("cat echoes");
+    assert_eq!(echoed, b"ready");
+    let job: u32 = std::fs::read_to_string(&pids)
+        .expect("the shell wrote its job's ID")
+        .trim()
+        .parse()
+        .expect("a process ID");
+    drop(child);
+    let deadline = Instant::now() + PROMPT;
+    while alive_and_not_a_zombie(job) {
+        assert!(
+            Instant::now() < deadline,
+            "the job {job} outlived the child"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether process `id` is running: `ps` lists it, and not as a zombie
+/// (which only its new parent can reap).
+fn alive_and_not_a_zombie(id: u32) -> bool {
+    let out = crate::output_bounded(
+        {
+            let mut cmd = Command::new("ps");
+            cmd.args(["-o", "stat=", "-p", &id.to_string()]);
+            cmd
+        },
+        Duration::from_secs(30),
+    )
+    .expect("ps runs");
+    let state = String::from_utf8_lossy(&out.stdout);
+    let state = state.trim();
+    !state.is_empty() && !state.starts_with('Z')
+}
