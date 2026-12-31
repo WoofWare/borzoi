@@ -159,8 +159,9 @@ use escapes::{
     classify_byte_char, long_unicode_escapes,
 };
 use numeric::{
-    IntSuffixedError, classify_suffixed_int, float32_body_parses, validate_decimal_int,
-    validate_xieee32, validate_xieee64, validate_xint_int32,
+    IntSuffixedError, classify_suffixed_int, float32_body_parses, numeric_value_is_lexical,
+    split_fold_sign, split_int_suffix, validate_decimal_int, validate_xieee32, validate_xieee64,
+    validate_xint_int32,
 };
 use pat::PatCtx;
 use tree_builder::TreeBuilder;
@@ -628,7 +629,8 @@ fn parse_tree(
         .collect();
 
     // FS1161 tabs, FS0046 reserved-identifier warnings, `:`/`$` inside an
-    // operator lexeme and FS1156 malformed numeric literals: lexer-level
+    // operator lexeme, FS1156 malformed numeric literals, and the value errors
+    // of literals with a non-ASCII digit: lexer-level
     // diagnostics, scanned off the raw table before the parser consumes it.
     // The errors are merged into `errors` below (and sorted into source order
     // alongside the directive and production errors); the reserved-identifier warnings
@@ -639,7 +641,7 @@ fn parse_tree(
         reserved_warnings,
         operator_char_errors,
         colon_directive_errors,
-        malformed_numeric_errors,
+        numeric_lexeme_errors,
     ] = lexical_diagnostics(source, &raw_tokens);
 
     // The preprocessor recognises `#elif` at every version. Like FCS,
@@ -753,7 +755,7 @@ fn parse_tree(
     errors.extend(tab_errors);
     errors.extend(operator_char_errors);
     errors.extend(colon_directive_errors);
-    errors.extend(malformed_numeric_errors);
+    errors.extend(numeric_lexeme_errors);
     errors.extend(langversion_errors);
     errors.extend(gates);
     errors.extend(filter_gates);
@@ -1025,32 +1027,70 @@ fn extended_interpolation_diagnostics(
 /// used to produce the tokens.
 ///
 /// The five lists contain, in order, tab errors, warnings about reserved
-/// identifiers, invalid operator characters, misplaced `#:` directives
-/// and malformed numeric literals. All have [`DiagnosticClass::Recovery`].
+/// identifiers, invalid operator characters, misplaced `#:` directives,
+/// and errors in numeric literals (malformed ones, and the value errors of
+/// ones with a non-ASCII digit). All have [`DiagnosticClass::Recovery`].
 pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 5] {
     [
         tab_diagnostics(source, raw_tokens),
         reserved_ident_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
-        malformed_numeric_diagnostics(raw_tokens),
+        numeric_lexeme_diagnostics(raw_tokens),
     ]
     .map(|found| found.into_iter().map(ParseError::recovery).collect())
 }
 
-/// FS1156 over each [`Token::MalformedNumeric`]: FCS's lexer reports it for
-/// every `(int | xint | float) ident_char+` lexeme it reads (`lex.fsl`), at
-/// the lexeme, wherever the parser then puts the token.
-fn malformed_numeric_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+/// The errors that F#'s lexer reports for numeric literals. It reports them
+/// over the literal itself, whatever the parser later does with the token
+/// (`lex.fsl`'s `fail args lexbuf`):
+///
+/// - FS1156 over each [`Token::MalformedNumeric`], a literal followed by
+///   identifier characters (`(int | xint | float) ident_char+`);
+/// - a value error over each literal with a non-ASCII digit
+///   ([`numeric_value_is_lexical`]). For every kind but big integers, F#
+///   passes the text to a .NET parser that reads ASCII digits only. That
+///   parser fails, so F# reports the kind's range error or invalid-float
+///   error, and uses zero as the value. F# keeps a big integer's text as it
+///   is, and reports no error.
+///
+/// The parser checks the value of an ASCII literal where it uses it, because
+/// the check needs the sign that the parser folds in. It leaves literals with
+/// a non-ASCII digit to this pass, which sees them wherever they are used: a
+/// constant, a unit of measure's `1`, exponent or denominator, a
+/// `.( :: ).1` field, or the start of a range (`int..`).
+fn numeric_lexeme_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
     (0..raw_tokens.len())
-        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::MalformedNumeric))
-        .map(|i| ParseError {
-            message: "This is not a valid numeric literal. Valid numeric literals include 1, \
-                      0x1, 0o1, 0b1, 1l (int/int32), 1u (uint/uint32), 1L (int64), 1UL \
-                      (uint64), 1s (int16), 1us (uint16), 1y (int8/sbyte), 1uy (uint8/byte), \
-                      1.0 (float/double), 1.0f (float32/single), 1.0m (decimal), 1I (bigint)."
-                .to_string(),
-            span: raw_tokens.span(i),
+        .filter_map(|i| {
+            let RawKind::Lexed(kind) = raw_tokens.kind(i) else {
+                return None;
+            };
+            let message = match kind {
+                TokenKind::MalformedNumeric => {
+                    "This is not a valid numeric literal. Valid numeric literals include 1, \
+                     0x1, 0o1, 0b1, 1l (int/int32), 1u (uint/uint32), 1L (int64), 1UL \
+                     (uint64), 1s (int16), 1us (uint16), 1y (int8/sbyte), 1uy (uint8/byte), \
+                     1.0 (float/double), 1.0f (float32/single), 1.0m (decimal), 1I (bigint)."
+                }
+                TokenKind::Int | TokenKind::IntDotDot | TokenKind::IntSuffixed
+                    if numeric_value_is_lexical(raw_tokens.text(i)) =>
+                {
+                    "This number is outside the allowable range for its type"
+                }
+                TokenKind::Float64 | TokenKind::Float32
+                    if numeric_value_is_lexical(raw_tokens.text(i)) =>
+                {
+                    "This is not a valid floating point literal"
+                }
+                TokenKind::Decimal if numeric_value_is_lexical(raw_tokens.text(i)) => {
+                    "This number is outside the allowable range for decimal literals"
+                }
+                _ => return None,
+            };
+            Some(ParseError {
+                message: message.to_string(),
+                span: raw_tokens.span(i),
+            })
         })
         .collect()
 }
