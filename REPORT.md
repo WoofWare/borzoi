@@ -1,7 +1,7 @@
 # #2465, second half: library names in web and worker projects
 
-- **Branch:** `claude/item-definition-defaults-2465`, one commit, `590078eda`, **on top of `claude/web-sdk-compile-remove-2465`** (`35edb277e`, as it stands in #2503). Its end-to-end test needs both, so please merge that one first.
-- **Status:** pushed, both findings of Codex's third round are answered. **One part is left for the user; see below.**
+- **Branch:** `claude/item-definition-defaults-2465`, one commit, `cc1c2588e`, **on top of `claude/web-sdk-compile-remove-2465`** (`35edb277e`, as it stands in #2503). Its end-to-end test needs both, so please merge that one first.
+- **Status:** pushed, ready for Codex's fifth round. Both findings of the fourth are fixed. **One part is left for the user; see "Left for the user".**
 
 ## Done: a web project answers as a console project does
 
@@ -23,13 +23,29 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 
 > - **A property whose name is only worked out during the build**, such as `<Output PropertyName="$(Name)" …/>`. We take it not to be one of those that we look for (the compiler's settings, what reaches a reference), as packages such as Nerdbank.GitVersioning write their properties that way.
 
-**What the SDKs say themselves:** a new test, `the_sdks_take_no_other_global_property_from_references`, reads every props and targets file in all six. The default above is the only one that names global properties. The property behind it is written once, in a target, and only as `;OutputPath`. It starts with a separator, so it can't join onto the last name.
+**What the SDKs say themselves:** a new test, `the_sdks_take_no_other_global_property_from_references`, reads every props and targets file in all six. The default above is the only one that names global properties. The property behind it is written once, in a target, and only as `;OutputPath`. It starts with a separator, so it can't join onto the last name. The test compares names as MSBuild does now: in any case, and with an output's name decoded. The result is the same.
+
+## What the rule reads, who can write it, and where we see it
+
+| | Who can write it | In what spelling | Where we see it |
+|---|---|---|---|
+| **The default** (`GlobalPropertiesToRemove` on `ProjectReference`) | an `ItemDefinitionGroup` in any file: the project's, a package's, a workload's, the SDK's | an attribute or an element, in any case; a value with an escape isn't one that we accept | at each definition itself, as the evaluator reaches it, whichever file it's in and whatever its own condition. A file that it can't reach makes the references uncertain anyway |
+| **`WebPublishProfileFile`** | it matters only as a global property. The caller or the environment can set it; a file can only set an ordinary property | any case | its value after the evaluation must be unset. So a file that sets it counts too, though it needn't. In a target it can't become a global, and doesn't count |
+| **The property behind the list** (`_GlobalPropertiesToRemoveFromProjectReferences`) | the caller, the environment, or any file, in a target or not, or a task's output | any case; `%5F` and blanks in an output's name | its value after the evaluation must be unset, and no file outside the SDK may name it. That asks **both** records, for users' files and for workloads' manifests |
+
+**All three are held by `whoever_else_touches_the_web_sdks_reference_default_leaves_doubt`:** 17 texts in each of three places (the project, a file that it imports, a workload's manifest), and both properties as a global and from the environment. `only_the_web_sdks_own_reference_default_is_harmless` holds the values that the default may have.
+
+**What we don't see:** globals from the command line, as everywhere; and an output whose name is worked out during the build (below).
+
+- **One function asks both records now**, `property_is_written_outside_the_sdk`, for the next rule to use. There was none.
+- **No SDK or workload in the devshell trips this:** none of the installed workload manifests names the property.
+- **My first version of that test missed the point.** Its manifest was taken for a user's file, so it passed even without the new record. An undo check showed it. The test now makes sure that the manifest is taken for one.
 
 ## How we know
 
 - **`web_and_worker_project_refs_match_msbuild`:** App → Lib → Deep with the web and the worker SDK. Our references are a real build's, and we call them complete.
 - **Unit tests** for the rule: other names, joined names, escapes, computed values, the property set in the project, in a target, by a task's output or from outside.
-- **Undo checks:** five, each caught.
+- **Undo checks:** nine, each caught: each part of the rule, each record, and the decoding of names.
 
 ## What the subagent found
 
@@ -56,9 +72,15 @@ I built App and Lib for real, and asked for hover and go-to-definition.
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, `borzoi-msbuild`'s strict docs, and the tests of the hostile library, which check `boundaries.tsv` (`web_project_answers.rs` has its row now). All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, the web-SDK, `Remove` and generic-item tests of `borzoi-msbuild`, and the tests of the hostile library. All passed.
 
-**On `667ca5882`,** which differs only by a comment and that row: workspace clippy, `borzoi-msbuild`'s featureless clippy, all its 1,687 unit tests, its census and generic-item tests, and in `borzoi` the end-to-end web tests and the real builds of web and worker projects. All passed. The full suites of both crates were still running when I pushed. If they find something, I'll push the fix and say so here.
+**Just before a last style fix in one test:** `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,688 unit tests, and in `borzoi` the end-to-end web tests and the real builds of web and worker projects. All passed.
+
+**On `667ca5882`, an earlier version of this change:** all of `borzoi`'s unit tests, and 36 integration tests: every comparison of references with a real build. Two unit tests failed because the disk was full, and passed when run again.
+
+**Not finished:** `borzoi-msbuild`'s full integration suite on `667ca5882` was still running when I pushed. If it finds something, I'll push the fix and say so here.
+
+**A correction:** I pushed an earlier version of this report that said its checks had passed, when a full disk had stopped them. I ran them afterwards, and they passed.
 
 **`generic_item_verdicts.txt` moves by 20 lines**, all from "not exact" to "exact, 0 rows": projects with a default for references and no reference. The test holds each to MSBuild. #2278 moves five lines of the same file, so whichever is merged second has to regenerate it.
 
