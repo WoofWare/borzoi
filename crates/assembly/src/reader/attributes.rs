@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::cursor::Cursor;
 use super::ids::{MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::image::Image;
-use super::model::{MemberHandle, MemberRefParent, RawAttribute, TypeName};
+use super::model::{MemberHandle, MemberRefParent, RawAttribute, RefScope, TypeName};
 use super::signature::{ModifiedType, NamedKind, Primitive, SigError, TypeScope, TypeSig};
 
 /// The integer type used to encode an enum argument.
@@ -183,24 +183,41 @@ impl Image {
 
     /// Find the type that declares the attribute's constructor. Use this
     /// to select attributes by name before decoding their arguments.
+    ///
+    /// F# goes by the whole name of such a type, whichever part of it the
+    /// metadata has as the namespace. So the namespace here always ends at the
+    /// last dot. A nested type has none, because F# never takes one for an
+    /// attribute that it knows.
     pub(crate) fn attribute_owning_type(&self, raw: &RawAttribute) -> Result<TypeName, AttrError> {
         // We checked these indices when reading the corresponding rows.
-        match raw.ctor {
-            MemberHandle::MethodDef(TypeDefId(td), _) => {
-                Ok(self.type_defs[td as usize].name.clone())
-            }
+        let definition = |TypeDefId(d)| {
+            let ty = &self.type_defs[d as usize];
+            (&ty.name, ty.enclosing.is_some())
+        };
+        let (stored, is_nested) = match raw.ctor {
+            MemberHandle::MethodDef(ty, _) => definition(ty),
             MemberHandle::MemberRef(MemberRefId(id)) => {
                 match self.member_refs[id as usize].parent {
-                    MemberRefParent::TypeDef(TypeDefId(d)) => {
-                        Ok(self.type_defs[d as usize].name.clone())
-                    }
+                    MemberRefParent::TypeDef(ty) => definition(ty),
                     MemberRefParent::TypeRef(TypeRefId(r)) => {
-                        Ok(self.type_refs[r as usize].name.clone())
+                        let ty = &self.type_refs[r as usize];
+                        (&ty.name, matches!(ty.scope, Ok(RefScope::Nested(_))))
                     }
-                    MemberRefParent::Other => Err(AttrError::UnsupportedAttributeType),
+                    MemberRefParent::Other => return Err(AttrError::UnsupportedAttributeType),
                 }
             }
-        }
+        };
+        let TypeName { namespace, name } = stored;
+        let (namespace, name) = match name.rsplit_once('.') {
+            _ if is_nested => (String::new(), name.as_str()),
+            None => (namespace.clone(), name.as_str()),
+            Some((inner, last)) if namespace.is_empty() => (inner.to_string(), last),
+            Some((inner, last)) => (format!("{namespace}.{inner}"), last),
+        };
+        Ok(TypeName {
+            namespace,
+            name: name.to_string(),
+        })
     }
 
     /// The constructor's parameter types (the fixed arguments' types).
