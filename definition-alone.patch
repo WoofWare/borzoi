@@ -1,0 +1,1604 @@
+diff --git a/crates/lsp/src/handlers/definition.rs b/crates/lsp/src/handlers/definition.rs
+index 156c1495c..eb9d6bf9a 100644
+--- a/crates/lsp/src/handlers/definition.rs
++++ b/crates/lsp/src/handlers/definition.rs
+@@ -38,7 +38,7 @@ use crate::handlers::{
+     smallest_resolution_at,
+ };
+ use crate::position::position_to_offset;
+-use crate::semantic::{FileResolution, LocatedFile, RequestEnv, SemanticState};
++use crate::semantic::{FileResolution, LocatedFile, SemanticState};
+ use crate::server::State;
+ use crate::workspace::Workspace;
+ 
+@@ -65,8 +65,8 @@ pub struct PendingFetch {
+ 
+ /// A resolved referenced-assembly definition: an immediately-available location,
+ /// or a cold remote source the shell must fetch.
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-pub(super) enum Located {
++#[derive(Debug, PartialEq, Eq)]
++enum Located {
+     Ready(Location),
+     Deferred(PendingFetch),
+ }
+@@ -208,14 +208,9 @@ fn project_definition(
+         ..
+     } = state;
+     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
+-        // Where the project is refused only for names its build may add, the
+-        // answer every one of its symbol sets gives, if they all give one.
+         return Ok(
+-            match super::symbol_sets::over_symbol_sets(state, &path, uri, None, byte, watch)?
+-                .as_ref()
+-                .and_then(super::symbol_sets::SetAnswers::definition)
+-            {
+-                Some(located) => ProjectDefinition::Served(Some(located.clone())),
++            match definition_over_symbol_sets(state, &path, uri, byte, watch)? {
++                Some(location) => ProjectDefinition::Served(Some(location)),
+                 None => ProjectDefinition::NotServed,
+             },
+         );
+@@ -227,7 +222,7 @@ fn project_definition(
+     else {
+         return Ok(ProjectDefinition::NotServed);
+     };
+-    let answer = fold_definition(state, &located, &resolution, uri, byte, watch, None)?;
++    let answer = fold_definition(state, &located, &resolution, uri, byte, watch)?;
+     Ok(match answer {
+         // A `.fsi` Compile slot is inert in the folds, which is not a decline.
+         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
+@@ -235,18 +230,70 @@ fn project_definition(
+     })
+ }
+ 
++/// The definition every symbol set the project's build may use gives, where the
++/// project is refused only for names its build may add (#1254). `None` where
++/// the sets are not tried, one of them can't be folded, declines or skips the
++/// code at the cursor, or two of them differ.
++fn definition_over_symbol_sets(
++    state: &mut State,
++    path: &Path,
++    uri: &Uri,
++    byte: usize,
++    watch: &Watch,
++) -> Result<Option<Located>, Superseded> {
++    let State {
++        semantic,
++        workspace,
++        docs,
++        ..
++    } = state;
++    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)? else {
++        return Ok(None);
++    };
++    let mut agreed: Option<Located> = None;
++    for located in sets {
++        if located.file().file.as_impl().is_none() || !located.reads(byte) {
++            return Ok(None);
++        }
++        let State {
++            semantic,
++            workspace,
++            docs,
++            ..
++        } = state;
++        let Some(resolution) =
++            semantic.file_resolution_watched(&located, workspace, docs, watch)?
++        else {
++            return Ok(None);
++        };
++        // References that could not be resolved this time (a restore that timed
++        // out) are tried again by the next request, not by the next set.
++        if resolution.retryable() {
++            return Ok(None);
++        }
++        let Some(definition) = fold_definition(state, &located, &resolution, uri, byte, watch)?
++        else {
++            return Ok(None);
++        };
++        if agreed.as_ref().is_some_and(|agreed| *agreed != definition) {
++            return Ok(None);
++        }
++        agreed = Some(definition);
++    }
++    Ok(agreed)
++}
++
+ /// Where the folds' record at `byte` of the located file leads: `None` where
+ /// they declined the name there, recorded nothing, or named a symbol with no
+ /// source to go to. A referenced-assembly source not yet cached resolves to
+ /// [`Located::Deferred`] for the shell to fetch.
+-pub(super) fn fold_definition(
++fn fold_definition(
+     state: &mut State,
+     located: &LocatedFile,
+     resolution: &FileResolution,
+     uri: &Uri,
+     byte: usize,
+     watch: &Watch,
+-    shared: Option<&mut RequestEnv>,
+ ) -> Result<Option<Located>, Superseded> {
+     let State {
+         semantic,
+@@ -278,11 +325,7 @@ pub(super) fn fold_definition(
+             // Inference folds the prefix in Compile order (a receiver may be
+             // an earlier file's value) and is cached per project.
+             let inferred = match located.file().file.as_impl() {
+-                Some(_) => match shared {
+-                    Some(shared) => semantic
+-                        .file_inference_over_sets(located, workspace, docs, watch, shared)?,
+-                    None => semantic.file_inference_watched(located, workspace, docs, watch)?,
+-                },
++                Some(_) => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                 None => None,
+             };
+             // The file's inference, paired with the env it ran against.
+diff --git a/crates/lsp/src/handlers/hover.rs b/crates/lsp/src/handlers/hover.rs
+index 2c8cdf087..2cc107408 100644
+--- a/crates/lsp/src/handlers/hover.rs
++++ b/crates/lsp/src/handlers/hover.rs
+@@ -80,18 +80,23 @@ pub fn handle_watched(
+         // before this one nor the project's assemblies, so a name it resolves
+         // where the folds declined is one it resolved by not looking.
+         Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
+-        // A signature item, which the folds leave inert.
+-        Some(_) => single_file_hover(state, &uri, &text, byte),
+-        // No project's own fold serves the file. Where its project is refused
+-        // only for names its build may add, every symbol set's fold may agree.
+-        None => match hover_over_symbol_sets(state, &uri, &text, byte, watch)? {
+-            Some(hover) => Some(hover),
+-            None => single_file_hover(state, &uri, &text, byte),
+-        },
++        // No project serves the file, or it is a signature item, which the
++        // folds leave inert.
++        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+     };
+     if let Some(hover) = described {
+         return Ok(Some(hover));
+     }
++    // Go-to-definition may find what this single-file analysis can't, so
++    // hover doesn't say there is nothing to find.
++    if prefix.is_none()
++        && let Ok(path) = uri.to_file_path()
++        && state
++            .semantic
++            .tries_symbol_sets(&path, &mut state.workspace, watch)?
++    {
++        return Ok(None);
++    }
+     // Nothing could *describe* the cursor. If it sits on a name we declined
+     // to resolve, explain why instead of staying silent.
+     Ok(definition_unavailable_hover(
+@@ -105,9 +110,9 @@ pub fn handle_watched(
+ 
+ /// What a project hover reads: the cursor's file located in its project, and
+ /// the prefix up to it resolved and inferred, with the env both ran against.
+-pub(super) struct FilePrefix {
+-    pub(super) located: LocatedFile,
+-    pub(super) inference: FileInference,
++struct FilePrefix {
++    located: LocatedFile,
++    inference: FileInference,
+ }
+ 
+ impl FilePrefix {
+@@ -152,43 +157,6 @@ fn file_prefix(
+     Ok(Some(FilePrefix { located, inference }))
+ }
+ 
+-/// The hover of the project's fold under each symbol set its build may use,
+-/// where the project is refused under its evaluation's own symbols only
+-/// because its files read names the evaluation leaves undecided (#1254).
+-///
+-/// It is decided from go-to-definition first, off the same folds
+-/// ([`super::symbol_sets`]). Where every set leads it to the same place, the
+-/// name is the same declaration under every set: the hover is every set's
+-/// where they all give the same, and otherwise says that what hover shows of
+-/// the name, such as its type, depends on which of the names the build
+-/// defines. It never says the name has no definition. Where no set has a
+-/// definition at the cursor, the hover is every set's where they all give the
+-/// same one, its text and range alike. Otherwise, the sets find different
+-/// declarations, and the hover is `None`: the caller then answers as for a
+-/// refused project.
+-fn hover_over_symbol_sets(
+-    state: &mut State,
+-    uri: &lsp_types::Uri,
+-    text: &str,
+-    byte: usize,
+-    watch: &Watch,
+-) -> Result<Option<Hover>, Superseded> {
+-    let Ok(path) = uri.to_file_path() else {
+-        return Ok(None);
+-    };
+-    let Some(answers) =
+-        super::symbol_sets::over_symbol_sets(state, &path, uri, Some(text), byte, watch)?
+-    else {
+-        return Ok(None);
+-    };
+-    Ok(answers.hover_decision())
+-}
+-
+-/// The heading of a hover that says what it shows depends on the build's
+-/// symbols: the hover of a name that every symbol set finds the same
+-/// declaration of, where the sets' hovers differ.
+-pub const DEPENDS_ON_SYMBOLS: &str = "**Depends on the build's `#if` symbols**";
+-
+ /// Whether a position was classified against a real evaluated project. Lets
+ /// [`definition_unavailable_hover`] fall back to single-file classification
+ /// *only* when the file truly isn't in a project — never re-classifying (with a
+@@ -351,12 +319,7 @@ fn unavailable_hover(
+ 
+ /// Project-level hover: the cursor's file is in a fully-evaluated project,
+ /// so we can resolve cross-file `Item`s and assembly entities too.
+-pub(super) fn project_hover(
+-    state: &mut State,
+-    prefix: &FilePrefix,
+-    text: &str,
+-    byte: usize,
+-) -> Option<Hover> {
++fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize) -> Option<Hover> {
+     let FilePrefix { located, inference } = prefix;
+     let State {
+         semantic,
+diff --git a/crates/lsp/src/handlers/mod.rs b/crates/lsp/src/handlers/mod.rs
+index 10f000e33..e7c1d125f 100644
+--- a/crates/lsp/src/handlers/mod.rs
++++ b/crates/lsp/src/handlers/mod.rs
+@@ -29,7 +29,6 @@ pub mod document_symbol;
+ pub mod hover;
+ pub mod references;
+ pub mod semantic_tokens;
+-mod symbol_sets;
+ pub mod workspace_diagnostic;
+ pub mod workspace_symbol;
+ 
+diff --git a/crates/lsp/src/handlers/symbol_sets.rs b/crates/lsp/src/handlers/symbol_sets.rs
+deleted file mode 100644
+index e35fa11e2..000000000
+--- a/crates/lsp/src/handlers/symbol_sets.rs
++++ /dev/null
+@@ -1,267 +0,0 @@
+-//! Go-to-definition and hover where a project is refused under its
+-//! evaluation's own symbols only because its files read names the evaluation
+-//! leaves undecided (#1254, `docs/symbol-sets-plan.md`, step 4).
+-//!
+-//! One loop folds the project under each symbol set its refusal says to try
+-//! ([`SemanticState::locate_file_over_symbol_sets`]) and records each set's
+-//! definition at the cursor, and its hover where hover asks, where the
+-//! cursor is in code every set reads. The request gives
+-//! every set the env the first one was given ([`RequestEnv`]). Definition and
+-//! hover each read their answer off the same record, so they can't tell two
+-//! stories of one state.
+-
+-use std::path::Path;
+-
+-use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Uri};
+-
+-use super::definition::{Located, fold_definition};
+-use super::hover::{DEPENDS_ON_SYMBOLS, FilePrefix, project_hover};
+-use crate::inbox::{Superseded, Watch};
+-use crate::semantic::{RequestEnv, SemanticState};
+-use crate::server::State;
+-
+-/// What every set said at the cursor, in the order of its sets.
+-pub(super) struct SetAnswers {
+-    /// The names the sets give values.
+-    pub(super) names: Vec<String>,
+-    /// Each set's definition: `None` where it declined, recorded nothing, or
+-    /// read the file as a signature item.
+-    pub(super) definitions: Vec<Option<Located>>,
+-    /// Each set's hover, where hover asked; `None` where it has none.
+-    pub(super) hovers: Vec<Option<Hover>>,
+-}
+-
+-impl SetAnswers {
+-    /// The definition every set gives, where they all give the same one.
+-    pub(super) fn definition(&self) -> Option<&Located> {
+-        let first = self.definitions.first()?.as_ref()?;
+-        self.definitions
+-            .iter()
+-            .all(|definition| definition.as_ref() == Some(first))
+-            .then_some(first)
+-    }
+-
+-    /// The hover every set gives, where they all give the same one.
+-    pub(super) fn hover(&self) -> Option<&Hover> {
+-        let first = self.hovers.first()?.as_ref()?;
+-        self.hovers
+-            .iter()
+-            .all(|hover| hover.as_ref() == Some(first))
+-            .then_some(first)
+-    }
+-
+-    /// What hover answers, decided from the definition first
+-    /// (`hover::hover_over_symbol_sets`).
+-    pub(super) fn hover_decision(&self) -> Option<Hover> {
+-        let defined = self.definition().is_some();
+-        // A hover every set gives says one thing of one declaration, or of a
+-        // name with none, such as a literal; where the sets find different
+-        // declarations, it would say otherwise than go-to-definition does.
+-        let undefined = self.definitions.iter().all(Option::is_none);
+-        if let Some(hover) = self.hover()
+-            && (defined || undefined)
+-        {
+-            return Some(hover.clone());
+-        }
+-        // That what hover shows depends on the symbols is said only where two
+-        // sets' hovers do differ: where none has one, there is nothing to say.
+-        if !defined || self.hovers.iter().all(Option::is_none) {
+-            return None;
+-        }
+-        // The range of a set's hover, where one has a hover at the cursor.
+-        let range = self.hovers.iter().flatten().find_map(|hover| hover.range);
+-        Some(Hover {
+-            contents: HoverContents::Markup(MarkupContent {
+-                kind: MarkupKind::Markdown,
+-                value: format!(
+-                    "{DEPENDS_ON_SYMBOLS}\n\nThis name is the same declaration whichever of {} \
+-                     the build defines, but what hover shows of it, such as its type, depends \
+-                     on which it does. Go to definition still finds it.",
+-                    self.names
+-                        .iter()
+-                        .map(|name| format!("`{name}`"))
+-                        .collect::<Vec<_>>()
+-                        .join(", "),
+-                ),
+-            }),
+-            range,
+-        })
+-    }
+-}
+-
+-/// What each symbol set's fold says at `byte` of the file at `path`, or
+-/// `None` where the project's sets are not tried: its own fold serves it, it
+-/// is refused for anything but undecided names, or past the limit
+-/// ([`crate::project_deferral::SymbolSetsVerdict`]). With `hover_text`, the
+-/// text of the file, each set's hover is asked too.
+-pub(super) fn over_symbol_sets(
+-    state: &mut State,
+-    path: &Path,
+-    uri: &Uri,
+-    hover_text: Option<&str>,
+-    byte: usize,
+-    watch: &Watch,
+-) -> Result<Option<SetAnswers>, Superseded> {
+-    let State {
+-        semantic,
+-        workspace,
+-        docs,
+-        ..
+-    } = state;
+-    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)? else {
+-        return Ok(None);
+-    };
+-    let names = sets
+-        .first()
+-        .map(|first| first.symbols().values().keys().cloned().collect())
+-        .unwrap_or_default();
+-    let mut shared: RequestEnv = None;
+-    let mut answers = SetAnswers {
+-        names,
+-        definitions: Vec::with_capacity(sets.len()),
+-        hovers: Vec::with_capacity(sets.len()),
+-    };
+-    for located in sets {
+-        // A cursor in code some set skips is answered by no set: what a set
+-        // that reads the code around it would say is of other code.
+-        if !active_at(&located, byte) {
+-            return Ok(None);
+-        }
+-        if located.file().file.as_impl().is_none() {
+-            answers.definitions.push(None);
+-            answers.hovers.push(None);
+-            continue;
+-        }
+-        let State {
+-            semantic,
+-            workspace,
+-            docs,
+-            ..
+-        } = state;
+-        let resolution =
+-            semantic.file_resolution_over_sets(&located, workspace, docs, watch, &mut shared)?;
+-        let definition = match &resolution {
+-            Some(resolution) => fold_definition(
+-                state,
+-                &located,
+-                resolution,
+-                uri,
+-                byte,
+-                watch,
+-                Some(&mut shared),
+-            )?,
+-            None => None,
+-        };
+-        answers.definitions.push(definition);
+-        let hover = match hover_text {
+-            Some(text) => hover_of(state, located, text, byte, watch, &mut shared)?,
+-            None => None,
+-        };
+-        answers.hovers.push(hover);
+-    }
+-    Ok(Some(answers))
+-}
+-
+-/// Whether `byte` of the located file is in code its set's parse reads: not
+-/// in a region an `#if` skips under that set.
+-fn active_at(located: &crate::semantic::LocatedFile, byte: usize) -> bool {
+-    let Ok(offset) = borzoi_cst::syntax::TextSize::try_from(byte) else {
+-        return false;
+-    };
+-    let root = located.file().file.syntax();
+-    if offset > root.text_range().end() {
+-        return false;
+-    }
+-    !root
+-        .token_at_offset(offset)
+-        .any(|token| token.kind() == borzoi_cst::syntax::SyntaxKind::INACTIVECODE)
+-}
+-
+-/// The hover of one set's fold at `byte` of `text`.
+-fn hover_of(
+-    state: &mut State,
+-    located: crate::semantic::LocatedFile,
+-    text: &str,
+-    byte: usize,
+-    watch: &Watch,
+-    shared: &mut RequestEnv,
+-) -> Result<Option<Hover>, Superseded> {
+-    let State {
+-        semantic,
+-        workspace,
+-        docs,
+-        ..
+-    } = state;
+-    let Some(inference) = SemanticState::file_inference_over_sets(
+-        semantic, &located, workspace, docs, watch, shared,
+-    )?
+-    else {
+-        return Ok(None);
+-    };
+-    Ok(project_hover(
+-        state,
+-        &FilePrefix { located, inference },
+-        text,
+-        byte,
+-    ))
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use lsp_types::{Location, Position, Range};
+-
+-    use super::*;
+-
+-    fn located(line: u32) -> Option<Located> {
+-        Some(Located::Ready(Location {
+-            uri: "file:///w/A.fs".parse().unwrap(),
+-            range: Range::new(Position::new(line, 4), Position::new(line, 5)),
+-        }))
+-    }
+-
+-    fn hover(text: &str) -> Option<Hover> {
+-        Some(Hover {
+-            contents: HoverContents::Markup(MarkupContent {
+-                kind: MarkupKind::Markdown,
+-                value: text.to_string(),
+-            }),
+-            range: Some(Range::new(Position::new(3, 4), Position::new(3, 5))),
+-        })
+-    }
+-
+-    fn answers(definitions: Vec<Option<Located>>, hovers: Vec<Option<Hover>>) -> SetAnswers {
+-        SetAnswers {
+-            names: vec!["NET8_0".to_string()],
+-            definitions,
+-            hovers,
+-        }
+-    }
+-
+-    fn depends(decided: &Option<Hover>) -> bool {
+-        decided.as_ref().is_some_and(|hover| {
+-            matches!(&hover.contents, HoverContents::Markup(markup) if markup.value.starts_with(DEPENDS_ON_SYMBOLS))
+-        })
+-    }
+-
+-    /// Hover over the sets, case by case: the sets' common hover where they
+-    /// agree on the definition or none has one; "depends" only where they
+-    /// agree on the definition and two hovers differ; nothing where none has
+-    /// a hover, or the definitions differ.
+-    #[test]
+-    fn hover_is_decided_from_the_definition() {
+-        let same = answers(vec![located(2), located(2)], vec![hover("a"), hover("a")]);
+-        assert_eq!(same.hover_decision(), hover("a"));
+-        let literal = answers(vec![None, None], vec![hover("1"), hover("1")]);
+-        assert_eq!(literal.hover_decision(), hover("1"));
+-        let differ = answers(vec![located(2), located(2)], vec![hover("a"), hover("b")]);
+-        assert!(depends(&differ.hover_decision()));
+-        let one_has_none = answers(vec![located(2), located(2)], vec![hover("a"), None]);
+-        assert!(depends(&one_has_none.hover_decision()));
+-        let none_has_one = answers(vec![located(2), located(2)], vec![None, None]);
+-        assert_eq!(none_has_one.hover_decision(), None);
+-        let two_declarations = answers(vec![located(2), located(4)], vec![hover("a"), hover("a")]);
+-        assert_eq!(two_declarations.hover_decision(), None);
+-        let one_declines = answers(vec![located(2), None], vec![hover("a"), hover("b")]);
+-        assert_eq!(one_declines.hover_decision(), None);
+-    }
+-}
+diff --git a/crates/lsp/src/project_deferral.rs b/crates/lsp/src/project_deferral.rs
+index aa6f313cd..a2a871d3e 100644
+--- a/crates/lsp/src/project_deferral.rs
++++ b/crates/lsp/src/project_deferral.rs
+@@ -398,10 +398,9 @@ pub struct Deferral {
+     capability: DeferredCapability,
+     stage: DeclineStage,
+     causes: Causes,
+-    /// Whether go-to-definition and hover still answer the project over every
+-    /// symbol set its build may use ([`SymbolSetsVerdict::Tried`]), so that
+-    /// the sentence says what is lost without them.
+-    answered_over_symbol_sets: bool,
++    /// Whether go-to-definition tries every symbol set the project's build may
++    /// use ([`SymbolSetsVerdict::Tried`]).
++    definition_tries_symbol_sets: bool,
+ }
+ 
+ impl Deferral {
+@@ -414,7 +413,7 @@ impl Deferral {
+             capability,
+             stage,
+             causes: Causes::from_rendered(causes),
+-            answered_over_symbol_sets: false,
++            definition_tries_symbol_sets: false,
+         }
+     }
+ 
+@@ -433,11 +432,11 @@ impl Deferral {
+     /// The sentence the client sees for this feature. Compare these sentences
+     /// separately so a change to one feature doesn't repeat warnings about another.
+     pub fn clause(&self) -> String {
+-        let consequence = if self.answered_over_symbol_sets {
+-            "go-to-definition and hover answer only where every way the build may define its \
+-             `#if` names agrees; find-references, completion, document and workspace symbols, \
+-             semantic tokens and diagnostics fall back to single-file analysis and won't see \
+-             other files in this project or its referenced assemblies"
++        let consequence = if self.definition_tries_symbol_sets {
++            "falling back to single-file analysis: find-references and hover won't see other \
++             files in this project or its referenced assemblies, and go-to-definition sees them \
++             only where every way the build may define the project's `#if` names gives the same \
++             answer"
+         } else {
+             self.capability.consequence()
+         };
+@@ -445,21 +444,14 @@ impl Deferral {
+     }
+ }
+ 
+-/// What reading a project under every symbol set its build may use came to,
+-/// where its files read names only the build decides
+-/// ([`FoldRefusal::UndecidedSymbols`]).
++/// Whether a project whose files read names only the build decides
++/// ([`FoldRefusal::UndecidedSymbols`]) is read under every symbol set its
++/// build may use: the rule of `semantic::symbol_sets`, a function of the
++/// project's evaluation and texts alone.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum SymbolSetsVerdict {
+-    /// Go-to-definition and hover try every way of giving these names values,
+-    /// and answer where all of them agree.
+-    ///
+-    /// `version_doubted` says the project's language version is in doubt, so
+-    /// a file that reads differently at another version the build may use
+-    /// stops every set's fold, as it stops the project's own.
+-    Tried {
+-        names: Vec<String>,
+-        version_doubted: bool,
+-    },
++    /// Every way of giving these names values is tried.
++    Tried { names: Vec<String> },
+     /// The files mention more such names than the most a project may for its
+     /// sets to be tried: these.
+     TooMany { names: Vec<String> },
+@@ -468,44 +460,6 @@ pub enum SymbolSetsVerdict {
+     TooDear { names: Vec<String>, files: usize },
+ }
+ 
+-impl SymbolSetsVerdict {
+-    /// What it means for the user, as the end of a sentence.
+-    fn phrase(&self) -> String {
+-        match self {
+-            SymbolSetsVerdict::Tried {
+-                names,
+-                version_doubted,
+-            } => format!(
+-                "go-to-definition and hover still answer where all {} ways the build may \
+-                 define {} agree, and the whole project can be read under each{}",
+-                1 << names.len(),
+-                names.join(", "),
+-                if *version_doubted {
+-                    ", which a file that reads differently at another language version the \
+-                     build may use prevents"
+-                } else {
+-                    ""
+-                },
+-            ),
+-            SymbolSetsVerdict::TooMany { names } => format!(
+-                "the project's files read {} such names ({}), more than the {} for which \
+-                 go-to-definition and hover try every way the build may define them",
+-                names.len(),
+-                names.join(", "),
+-                crate::semantic::MOST_UNDECIDED_NAMES,
+-            ),
+-            SymbolSetsVerdict::TooDear { names, files } => format!(
+-                "the build may define {} in {} ways, too many for go-to-definition and hover \
+-                 to read the project's {files} files once for each (at most {} files, or four \
+-                 times the project's)",
+-                names.join(", "),
+-                1 << names.len(),
+-                crate::semantic::MOST_FILES_READ,
+-            ),
+-        }
+-    }
+-}
+-
+ /// Why we couldn't analyse the files in compilation order even though we could
+ /// evaluate the project.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -535,8 +489,10 @@ pub enum FoldRefusal {
+     /// It explains why the build may still define the ones in `names`. If it is
+     /// absent, [`deferrals`] explains why we don't know the project's symbols.
+     ///
+-    /// `sets` is what reading the project under every symbol set its build may
+-    /// use came to, once a request has tried it (#1254).
++    /// `sets` says whether the project is read under every symbol set its
++    /// build may use (#1254), worked out with the refusal from the project's
++    /// evaluation and texts; `None` where its own defines are unknown, so no
++    /// set can give a name a value.
+     UndecidedSymbols {
+         file: PathBuf,
+         names: Vec<String>,
+@@ -549,14 +505,14 @@ pub enum FoldRefusal {
+ }
+ 
+ impl FoldRefusal {
+-    /// The names whose every set of values definition and hover try, if this
+-    /// refusal is one they try them for.
++    /// The names whose every set of values is tried, if this refusal is one
++    /// they are tried for.
+     pub(crate) fn names_tried(&self) -> Option<&[String]> {
+         match self {
+             FoldRefusal::UndecidedSymbols {
+                 sets: Some(sets), ..
+             } => match &**sets {
+-                SymbolSetsVerdict::Tried { names, .. } => Some(names),
++                SymbolSetsVerdict::Tried { names } => Some(names),
+                 SymbolSetsVerdict::TooMany { .. } | SymbolSetsVerdict::TooDear { .. } => None,
+             },
+             _ => None,
+@@ -589,21 +545,16 @@ impl FoldRefusal {
+                 lang_version_doubt_phrase(cause)
+             )),
+             FoldRefusal::UndecidedSymbols {
+-                file,
+-                names,
+-                added,
+-                sets,
++                file, names, added, ..
+             } => {
+                 let why = added
+                     .as_ref()
+                     .map(|added| format!(", because {}", build_added_phrase(added)));
+-                let sets = sets.as_ref().map(|sets| format!("; {}", sets.phrase()));
+                 Some(format!(
+-                    "{}'s `#if` directives read {}, which the build may define or not{}{}",
++                    "{}'s `#if` directives read {}, which the build may define or not{}",
+                     file.display(),
+                     names.join(", "),
+                     why.unwrap_or_default(),
+-                    sets.unwrap_or_default(),
+                 ))
+             }
+             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
+@@ -793,7 +744,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
+             DeclineStage::Fold,
+             std::iter::once(cause).chain(why.iter().map(render_define_cause)),
+         );
+-        deferral.answered_over_symbol_sets = matches!(
++        deferral.definition_tries_symbol_sets = matches!(
+             fold,
+             FoldOutcome::Refused(refusal) if refusal.names_tried().is_some()
+         );
+diff --git a/crates/lsp/src/project_deferral/tests.rs b/crates/lsp/src/project_deferral/tests.rs
+index 8d5a49149..052b23e7e 100644
+--- a/crates/lsp/src/project_deferral/tests.rs
++++ b/crates/lsp/src/project_deferral/tests.rs
+@@ -698,79 +698,6 @@ fn the_message_says_what_else_may_define_a_symbol() {
+     }
+ }
+ 
+-/// Whether the project is read under every symbol set is said in words a
+-/// user can act on: that definition and hover still answer, and what still
+-/// doesn't; or which names there are too many of, or in too many files.
+-#[test]
+-fn the_message_says_whether_the_symbol_sets_are_tried() {
+-    let message = |sets| {
+-        let refusal = FoldRefusal::UndecidedSymbols {
+-            file: PathBuf::from("/w/A.fs"),
+-            names: vec!["NET8_0".to_string()],
+-            added: None,
+-            sets: Some(Box::new(sets)),
+-        };
+-        let parsed = certain_project();
+-        let ds = deferrals(
+-            evaluated_as(&parsed, Served::default()),
+-            FoldOutcome::Refused(&refusal),
+-        );
+-        deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+-    };
+-    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+-    let tried = message(SymbolSetsVerdict::Tried {
+-        names: names(&["NET8_0", "TRACE"]),
+-        version_doubted: false,
+-    });
+-    for part in [
+-        "go-to-definition and hover still answer where all 4 ways the build may define NET8_0, TRACE agree, and the whole project can be read under each",
+-        "find-references, completion, document and workspace symbols",
+-    ] {
+-        assert!(tried.contains(part), "{part}: {tried}");
+-    }
+-    assert!(
+-        !tried.contains("go-to-definition, find-references and hover won't see"),
+-        "{tried}"
+-    );
+-    assert!(!tried.contains("language version"), "{tried}");
+-    let doubted = message(SymbolSetsVerdict::Tried {
+-        names: names(&["NET8_0"]),
+-        version_doubted: true,
+-    });
+-    assert!(
+-        doubted.contains("which a file that reads differently at another language version"),
+-        "{doubted}"
+-    );
+-    for (sets, parts) in [
+-        (
+-            SymbolSetsVerdict::TooDear {
+-                names: names(&["NET8_0", "TRACE"]),
+-                files: 300,
+-            },
+-            vec![
+-                "NET8_0, TRACE in 4 ways",
+-                "the project's 300 files",
+-                "at most 1024 files",
+-            ],
+-        ),
+-        (
+-            SymbolSetsVerdict::TooMany {
+-                names: names(&["A", "B", "C", "D", "E", "F"]),
+-            },
+-            vec!["6 such names (A, B, C, D, E, F)", "more than the 5"],
+-        ),
+-    ] {
+-        let message = message(sets);
+-        for part in parts {
+-            assert!(message.contains(part), "{part}: {message}");
+-        }
+-        assert!(
+-            message.contains("go-to-definition, find-references and hover won't see"),
+-            "{message}"
+-        );
+-    }
+-}
+-
+ /// Uncertain `#if` symbols decline nothing until a file reads one, and then
+ /// the message names the file, the symbol and why it is not known.
+ #[test]
+diff --git a/crates/lsp/src/semantic.rs b/crates/lsp/src/semantic.rs
+index 04793225e..eaabe9c7e 100644
+--- a/crates/lsp/src/semantic.rs
++++ b/crates/lsp/src/semantic.rs
+@@ -68,7 +68,6 @@ mod project_id_tests;
+ mod stale_build_tests;
+ mod symbol_sets;
+ pub use file_folds::{FileInference, FileResolution, LocatedFile};
+-pub(crate) use symbol_sets::{MOST_FILES_READ, MOST_UNDECIDED_NAMES, RequestEnv};
+ 
+ #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+ struct ReferencedAssemblyProjection {
+@@ -1793,15 +1792,11 @@ impl SemanticState {
+             workspace,
+             docs,
+             watch,
+-            None,
+         )
+     }
+ 
+     /// [`Self::resolved_prefix_and_env_watched`], with the project's files
+     /// parsed under `symbols`.
+-    ///
+-    /// A fold over several symbol sets is handed the env the request's first
+-    /// set was given, or the place to put it ([`RequestEnv`]).
+     fn resolved_prefix_in(
+         &mut self,
+         key: &FoldKey,
+@@ -1809,7 +1804,6 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<ResolvedPrefix>, Superseded> {
+         let key = key.clone();
+         let symbols = &key.symbols;
+@@ -1905,26 +1899,19 @@ impl SemanticState {
+         let restore_env = self.restore_env(workspace);
+         // The env the fast path built in finding the cached fold's env moved
+         // is the one this generation resolves to: reuse it.
+-        let pinned = shared.as_deref().cloned().flatten();
+-        let (env, shortfall, retryable) = match (replaced, pinned) {
+-            (_, Some(pinned)) => pinned,
+-            (Some((served, retryable)), None) => (served.env, served.shortfall, retryable),
+-            (None, None) => {
+-                let (served, retryable) = self.cached_assembly_env(
+-                    project,
+-                    dotnet_root,
+-                    root_reads,
+-                    &target_framework,
+-                    workspace,
+-                    restore_env,
+-                    watch,
+-                )?;
+-                (served.env, served.shortfall, retryable)
+-            }
++        let (served, retryable) = match replaced {
++            Some(replaced) => replaced,
++            None => self.cached_assembly_env(
++                project,
++                dotnet_root,
++                root_reads,
++                &target_framework,
++                workspace,
++                restore_env,
++                watch,
++            )?,
+         };
+-        if let Some(shared) = shared {
+-            shared.get_or_insert_with(|| (Arc::clone(&env), shortfall, retryable));
+-        }
++        let CachedAssemblyEnv { env, shortfall, .. } = served;
+         watch.check()?;
+         // The fold horizon: `.file(up_to_index)` and everything it can
+         // reference (files `0..up_to_index`), nothing after. The *whole*
+@@ -2053,6 +2040,7 @@ impl SemanticState {
+                     resolved: Arc::clone(&resolved),
+                     env: Arc::clone(&env),
+                     shortfall,
++                    retryable,
+                     parses: parses.clone(),
+                 },
+             );
+@@ -2091,6 +2079,7 @@ impl SemanticState {
+             resolved,
+             env,
+             shortfall,
++            retryable,
+             parses,
+         }))
+     }
+@@ -2180,7 +2169,6 @@ impl SemanticState {
+             workspace,
+             docs,
+             watch,
+-            None,
+         )
+     }
+ 
+@@ -2193,10 +2181,8 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<InferredPrefix>, Superseded> {
+-        let Some(prefix) =
+-            self.resolved_prefix_in(key, up_to_index, workspace, docs, watch, shared)?
++        let Some(prefix) = self.resolved_prefix_in(key, up_to_index, workspace, docs, watch)?
+         else {
+             return Ok(None);
+         };
+@@ -2784,24 +2770,17 @@ impl ParseInputs {
+ fn undecided_symbols(
+     file: &Path,
+     parse: Option<&borzoi_cst::parser::Parse>,
+-    inputs: &ParseInputs,
++    decided: &DecidedSymbols,
++    project_files: &[PathBuf],
+     docs: &Vfs,
+     scanned: &mut symbol_sets::ScannedNames,
+     watch: &Watch,
+ ) -> Result<Option<FoldRefusal>, Superseded> {
+-    let decided = &inputs.symbols.decided;
+     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
+     if decided.decides(queried) {
+         return Ok(None);
+     }
+-    let sets = symbol_sets::symbol_sets(
+-        &inputs.items,
+-        decided,
+-        docs,
+-        scanned,
+-        watch,
+-        inputs.guessed_from().is_some(),
+-    )?;
++    let sets = symbol_sets::symbol_sets(project_files, decided, docs, scanned, watch)?;
+     Ok(Some(FoldRefusal::UndecidedSymbols {
+         file: file.to_path_buf(),
+         names: queried
+@@ -2853,7 +2832,7 @@ fn build_parses(
+     let _span = tracing::info_span!("build_parses", project = %project.display()).entered();
+     let ParseInputs {
+         items: includes,
+-        symbols: FileSymbols { symbols, .. },
++        symbols: FileSymbols { symbols, decided },
+         lang,
+         lang_version_untrust,
+         compiler_floor,
+@@ -2931,9 +2910,15 @@ fn build_parses(
+         }) {
+             let (source_file, recovery, source) = hit;
+             // The variant may be another project's, whose verdict decides more.
+-            if let Some(refusal) =
+-                undecided_symbols(&include, source.parse(), inputs, docs, scanned, watch)?
+-            {
++            if let Some(refusal) = undecided_symbols(
++                &include,
++                source.parse(),
++                decided,
++                includes,
++                docs,
++                scanned,
++                watch,
++            )? {
+                 return Ok(Err(refusal));
+             }
+             files.push(source_file);
+@@ -2959,9 +2944,15 @@ fn build_parses(
+         // gate below refuses the file unless it has the same tree at every
+         // version the build may check at, and a tree holds the directives that
+         // ask.
+-        if let Some(refusal) =
+-            undecided_symbols(&include, Some(parse), inputs, docs, scanned, watch)?
+-        {
++        if let Some(refusal) = undecided_symbols(
++            &include,
++            Some(parse),
++            decided,
++            includes,
++            docs,
++            scanned,
++            watch,
++        )? {
+             tracing::info!(
+                 project = %project.display(),
+                 file = %include.display(),
+@@ -3156,6 +3147,8 @@ pub struct ResolvedPrefix {
+     env: Arc<AssemblyEnv>,
+     /// Why `env`'s identity set is incomplete, where it is.
+     shortfall: Option<ReferenceShortfall>,
++    /// Whether a transient failure left `env` incomplete, so nothing caches it.
++    retryable: bool,
+     parses: ProjectParses,
+ }
+ 
+@@ -6763,7 +6756,6 @@ mod tests {
+                 &mut ws,
+                 &docs,
+                 &watch,
+-                None,
+             ))?;
+             Some(
+                 prefix.resolved.files()[0]
+diff --git a/crates/lsp/src/semantic/file_folds.rs b/crates/lsp/src/semantic/file_folds.rs
+index 303590a81..77ad9f78f 100644
+--- a/crates/lsp/src/semantic/file_folds.rs
++++ b/crates/lsp/src/semantic/file_folds.rs
+@@ -11,7 +11,7 @@ use borzoi_sema::{
+     AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
+ };
+ 
+-use super::symbol_sets::{RequestEnv, every_set};
++use super::symbol_sets::every_set;
+ use super::{
+     InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
+     SemanticState,
+@@ -49,14 +49,15 @@ impl LocatedFile {
+         })
+     }
+ 
+-    /// The project this item was located in.
+-    pub fn project(&self) -> &Path {
+-        &self.project
+-    }
+-
+-    /// The symbol set the project's files were parsed under.
+-    pub fn symbols(&self) -> &SymbolSet {
+-        &self.symbols
++    /// Whether this item's parse reads the code at `byte`: no `#if` skips it.
++    pub(crate) fn reads(&self, byte: usize) -> bool {
++        let root = self.file().file.syntax();
++        borzoi_cst::syntax::TextSize::try_from(byte).is_ok_and(|offset| {
++            offset <= root.text_range().end()
++                && !root
++                    .token_at_offset(offset)
++                    .any(|token| token.kind() == borzoi_cst::syntax::SyntaxKind::INACTIVECODE)
++        })
+     }
+ 
+     /// This item's parse.
+@@ -89,10 +90,17 @@ pub struct FileResolution {
+     env: Arc<AssemblyEnv>,
+     /// Why `env`'s identity set is incomplete, where it is.
+     shortfall: Option<ReferenceShortfall>,
++    retryable: bool,
+     idx: usize,
+ }
+ 
+ impl FileResolution {
++    /// Whether a transient failure left the env incomplete, so the next
++    /// request builds it again.
++    pub(crate) fn retryable(&self) -> bool {
++        self.retryable
++    }
++
+     /// The located item's resolution. A prefix fold up to the item covers it
+     /// ([`SemanticState::resolved_prefix_and_env_watched`]), and
+     /// [`ResolvedProject::file`] panics on a fold that does not.
+@@ -185,6 +193,29 @@ impl SemanticState {
+         ))
+     }
+ 
++    /// The names whose every set of values is tried for `project`, as its own
++    /// fold, which the caller has just asked, recorded with its refusal.
++    fn names_tried(&self, project: &Path, workspace: &Workspace) -> Option<&[String]> {
++        let id = super::ProjectId::new(project);
++        match self.fold_outcome(&id, workspace.evaluation_id(&id)) {
++            FoldOutcome::Refused(refusal) => refusal.names_tried(),
++            _ => None,
++        }
++    }
++
++    /// Whether go-to-definition tries symbol sets for the file at `path`
++    /// ([`Self::locate_file_over_symbol_sets`]).
++    pub(crate) fn tries_symbol_sets(
++        &self,
++        path: &Path,
++        workspace: &mut Workspace,
++        watch: &Watch,
++    ) -> Result<bool, Superseded> {
++        Ok(workspace
++            .owning_project_watched(path, watch)?
++            .is_some_and(|project| self.names_tried(&project, workspace).is_some()))
++    }
++
+     /// The Compile item `path` names, located under each symbol set its
+     /// project's files may be read under (`symbol_sets`), where the project is
+     /// refused under its evaluation's own symbols only because its files read
+@@ -209,14 +240,7 @@ impl SemanticState {
+             return Ok(None);
+         };
+         watch.check()?;
+-        // The caller has just asked the project's own fold, which recorded
+-        // its refusal and what it says of the sets: read, not folded again.
+-        let id = super::ProjectId::new(&project);
+-        let evaluation = workspace.evaluation_id(&id);
+-        let FoldOutcome::Refused(refusal) = self.fold_outcome(&id, evaluation) else {
+-            return Ok(None);
+-        };
+-        let Some(sets) = refusal.names_tried().map(every_set) else {
++        let Some(sets) = self.names_tried(&project, workspace).map(every_set) else {
+             return Ok(None);
+         };
+         let mut located = Vec::with_capacity(sets.len());
+@@ -241,31 +265,6 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-    ) -> Result<Option<FileResolution>, Superseded> {
+-        self.file_resolution_with(located, workspace, docs, watch, None)
+-    }
+-
+-    /// [`Self::file_resolution_watched`], for a file located under one of a
+-    /// project's symbol sets ([`Self::locate_file_over_symbol_sets`]): the
+-    /// fold is given the request's env.
+-    pub(crate) fn file_resolution_over_sets(
+-        &mut self,
+-        located: &LocatedFile,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        shared: &mut RequestEnv,
+-    ) -> Result<Option<FileResolution>, Superseded> {
+-        self.file_resolution_with(located, workspace, docs, watch, Some(shared))
+-    }
+-
+-    fn file_resolution_with(
+-        &mut self,
+-        located: &LocatedFile,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<FileResolution>, Superseded> {
+         Ok(self
+             .resolved_prefix_in(
+@@ -274,7 +273,6 @@ impl SemanticState {
+                 workspace,
+                 docs,
+                 watch,
+-                shared,
+             )?
+             .and_then(|prefix| FileResolution::of(located, prefix)))
+     }
+@@ -287,31 +285,6 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-    ) -> Result<Option<FileInference>, Superseded> {
+-        self.file_inference_with(located, workspace, docs, watch, None)
+-    }
+-
+-    /// [`Self::file_inference_watched`], for a file located under one of a
+-    /// project's symbol sets, with the request's env
+-    /// ([`Self::file_resolution_over_sets`]).
+-    pub(crate) fn file_inference_over_sets(
+-        &mut self,
+-        located: &LocatedFile,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        shared: &mut RequestEnv,
+-    ) -> Result<Option<FileInference>, Superseded> {
+-        self.file_inference_with(located, workspace, docs, watch, Some(shared))
+-    }
+-
+-    fn file_inference_with(
+-        &mut self,
+-        located: &LocatedFile,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<FileInference>, Superseded> {
+         let Some(InferredPrefix { prefix, inference }) = self.inferred_prefix_in(
+             &super::FoldKey::new(&located.project, &located.symbols),
+@@ -319,7 +292,6 @@ impl SemanticState {
+             workspace,
+             docs,
+             watch,
+-            shared,
+         )?
+         else {
+             return Ok(None);
+@@ -358,6 +330,7 @@ impl FileResolution {
+             resolved: prefix.resolved,
+             env: prefix.env,
+             shortfall: prefix.shortfall,
++            retryable: prefix.retryable,
+             idx: located.idx,
+         })
+     }
+diff --git a/crates/lsp/src/semantic/symbol_sets.rs b/crates/lsp/src/semantic/symbol_sets.rs
+index c22f2d774..03d805dab 100644
+--- a/crates/lsp/src/semantic/symbol_sets.rs
++++ b/crates/lsp/src/semantic/symbol_sets.rs
+@@ -24,14 +24,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ 
+-use borzoi_cst::directives::names_in_conditions;
+-use borzoi_sema::AssemblyEnv;
+-
+-use super::ReferenceShortfall;
+ use crate::inbox::{Superseded, Watch};
+ use crate::project_deferral::SymbolSetsVerdict;
+ use crate::vfs::Vfs;
+ use crate::workspace::{DecidedSymbols, SymbolSet};
++use borzoi_cst::directives::names_in_conditions;
+ 
+ /// The most undecided names a project's files may mention for it to be folded
+ /// under every set of values for them: 2⁵ = 32 sets.
+@@ -41,29 +38,16 @@ pub(crate) const MOST_UNDECIDED_NAMES: usize = 5;
+ /// four times its files.
+ pub(crate) const MOST_FILES_READ: usize = 1024;
+ 
+-/// The assembly env the first set's fold was given, which the request gives
+-/// every other set's: the env reads no symbols, so it is the same for all of
+-/// them, and references that took long to resolve (a restore) are resolved
+-/// once, even where a transient failure keeps the env from being cached (the
+-/// flag).
+-pub(crate) type RequestEnv = Option<(Arc<AssemblyEnv>, Option<ReferenceShortfall>, bool)>;
+-
+ /// What reading the project whose Compile items are `files` under every
+ /// symbol set comes to, stopping at a checkpoint before each file once
+ /// `watch` sees a notification. A file's names are scanned once for each text
+ /// it has (`scanned`).
+-///
+-/// `version_doubted` says the language version the project's files are
+-/// parsed at may not be the build's: a set's fold then refuses a file whose
+-/// tree differs at another version the build may use, as the project's own
+-/// fold does, which the verdict records for the message to say.
+ pub(super) fn symbol_sets(
+     files: &[PathBuf],
+     decided: &DecidedSymbols,
+     docs: &Vfs,
+     scanned: &mut ScannedNames,
+     watch: &Watch,
+-    version_doubted: bool,
+ ) -> Result<Option<SymbolSetsVerdict>, Superseded> {
+     // Only a project whose own defines are known has names a set can give a
+     // value ([`SymbolSet::apply`]).
+@@ -96,10 +80,7 @@ pub(super) fn symbol_sets(
+             files: files.len(),
+         }));
+     }
+-    Ok(Some(SymbolSetsVerdict::Tried {
+-        names,
+-        version_doubted,
+-    }))
++    Ok(Some(SymbolSetsVerdict::Tried { names }))
+ }
+ 
+ /// The names each file's `#if` and `#elif` lines mention
+@@ -139,6 +120,10 @@ impl ScannedNames {
+ 
+ /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
+ /// first giving every name `false`.
++#[cfg_attr(
++    not(test),
++    expect(dead_code, reason = "no request is answered over symbol sets yet")
++)]
+ pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
+     (0..1u64 << names.len())
+         .map(|bits| {
+diff --git a/crates/lsp/src/semantic/symbol_sets/tests.rs b/crates/lsp/src/semantic/symbol_sets/tests.rs
+index 30f762113..318c16cde 100644
+--- a/crates/lsp/src/semantic/symbol_sets/tests.rs
++++ b/crates/lsp/src/semantic/symbol_sets/tests.rs
+@@ -240,7 +240,7 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+     }
+     let (names, sets) = match verdict(&mut sema, &mut ws, &docs, &proj) {
+         None => (BTreeSet::new(), vec![SymbolSet::served()]),
+-        Some(SymbolSetsVerdict::Tried { names, .. }) => {
++        Some(SymbolSetsVerdict::Tried { names }) => {
+             let sets = every_set(&names);
+             (names.into_iter().collect::<BTreeSet<_>>(), sets)
+         }
+@@ -531,7 +531,7 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
+         });
+         let mut scanned = ScannedNames::default();
+         let found = tracing::subscriber::with_default(Arc::clone(&subscriber), || {
+-            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch, false)
++            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch)
+         });
+         assert!(found.is_err(), "stopped at checkpoint {at}");
+         assert_eq!(
+@@ -542,23 +542,9 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
+     }
+     let mut scanned = ScannedNames::default();
+     let watch = Watch::unwatched();
+-    let first = never_superseded(symbol_sets(
+-        &paths,
+-        &decided,
+-        &docs,
+-        &mut scanned,
+-        &watch,
+-        false,
+-    ));
++    let first = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+     assert_eq!(scanned.scanned(), paths.len() as u64);
+-    let again = never_superseded(symbol_sets(
+-        &paths,
+-        &decided,
+-        &docs,
+-        &mut scanned,
+-        &watch,
+-        false,
+-    ));
++    let again = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+     assert_eq!(again, first);
+     assert_eq!(
+         scanned.scanned(),
+@@ -606,19 +592,18 @@ fn a_renamed_symbol_drops_its_sets_folds() {
+             uri.clone(),
+             format!("#if NET{}_0\nlet a = 1\n#endif\n", i + 20),
+         );
+-        let Some(SymbolSetsVerdict::Tried { names, .. }) =
+-            verdict(&mut sema, &mut ws, &docs, &proj)
++        let Some(SymbolSetsVerdict::Tried { names }) = verdict(&mut sema, &mut ws, &docs, &proj)
+         else {
+             panic!("tried")
+         };
+         for set in every_set(&names) {
+             never_superseded(sema.resolved_prefix_in(
+-                &FoldKey::new(&proj, &set),
++                &proj,
++                &set,
+                 usize::MAX,
+                 &mut ws,
+                 &docs,
+                 &Watch::unwatched(),
+-                None,
+             ));
+         }
+         let held = |keys: Vec<&FoldKey>| {
+diff --git a/crates/lsp/tests/all/symbol_sets_answers.rs b/crates/lsp/tests/all/symbol_sets_answers.rs
+index f25252530..462876f2b 100644
+--- a/crates/lsp/tests/all/symbol_sets_answers.rs
++++ b/crates/lsp/tests/all/symbol_sets_answers.rs
+@@ -156,8 +156,6 @@ struct Exercised {
+     declined: u64,
+     /// Positions of a file with no `#if` whose hover is the file's alone.
+     alone: u64,
+-    /// Positions whose hover says it depends on the build's symbols.
+-    depends: u64,
+ }
+ 
+ fn at(uri: &Uri, position: Position) -> TextDocumentPositionParams {
+@@ -295,9 +293,6 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+     if refused {
+         exercised.refused += 1;
+     }
+-    // A server told each way of giving the undecided names values, made the
+-    // first time a hover over the sets says it depends on them.
+-    let mut every_way: Vec<State> = Vec::new();
+     for (uri, alone_uri, text) in &files {
+         for position in identifier_starts(text) {
+             let raw = answers(&mut plain, uri, position);
+@@ -330,51 +325,6 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+                 exercised.alone += 1;
+                 given[1] = None;
+             }
+-            // A hover that says what it shows depends on the build's symbols
+-            // claims only that every set finds the same declaration, which
+-            // go-to-definition must then give, as the reference does.
+-            if given[1]
+-                .as_ref()
+-                .is_some_and(|hover| hover.contains(hover::DEPENDS_ON_SYMBOLS))
+-            {
+-                prop_assert!(
+-                    given[0].is_some(),
+-                    "a definition at {:?} of\n{}",
+-                    position,
+-                    text
+-                );
+-                // And only where the hovers do differ: under some two ways
+-                // of giving the undecided names values.
+-                if every_way.is_empty() {
+-                    for bits in 0..1u32 << UNDECIDED.len() {
+-                        let mut state = crate::common::state().with_ownership_ceiling(&dir);
+-                        state.workspace = std::mem::take(&mut state.workspace)
+-                            .with_assumed_symbols(SymbolSet::new(
+-                                UNDECIDED
+-                                    .iter()
+-                                    .enumerate()
+-                                    .map(|(i, name)| (name.to_string(), bits & (1 << i) != 0))
+-                                    .collect(),
+-                            ));
+-                        for (uri, _, text) in &files {
+-                            state.docs.insert(uri.clone(), text.clone());
+-                        }
+-                        every_way.push(state);
+-                    }
+-                }
+-                let hovers: std::collections::BTreeSet<Option<String>> = every_way
+-                    .iter_mut()
+-                    .map(|state| said(&answers(state, uri, position)[1]))
+-                    .collect();
+-                prop_assert!(
+-                    hovers.len() > 1,
+-                    "the hovers don't differ at {:?} of\n{}",
+-                    position,
+-                    text
+-                );
+-                exercised.depends += 1;
+-                given[1] = None;
+-            }
+             for (given, reference) in given.iter().zip(&reference) {
+                 if let Some(given) = given {
+                     prop_assert_eq!(
+@@ -394,40 +344,6 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+     Ok(())
+ }
+ 
+-/// A binding whose value's type differs by set is the same declaration under
+-/// every set: its hover says that what it shows depends on the build's
+-/// symbols, and go-to-definition finds it.
+-#[test]
+-fn a_hover_the_sets_disagree_on_says_it_depends_on_the_symbols() {
+-    let case = Case {
+-        files: vec![
+-            vec![Item::If {
+-                cond: 1,
+-                negated: false,
+-                then: vec![Item::Let {
+-                    name: 1,
+-                    value: Value::Int,
+-                }],
+-                otherwise: Some(vec![Item::Let {
+-                    name: 1,
+-                    value: Value::Text,
+-                }]),
+-            }],
+-            vec![Item::Let {
+-                name: 0,
+-                value: Value::Use {
+-                    file: Some(0),
+-                    name: 1,
+-                },
+-            }],
+-        ],
+-        real: vec![true, false, false],
+-    };
+-    let mut exercised = Exercised::default();
+-    run(&case, &mut exercised).unwrap();
+-    assert!(exercised.depends > 0, "{exercised:?}");
+-}
+-
+ /// Every answer over the symbol sets is the answer under the real symbols,
+ /// and the generator reaches answers over sets and declines.
+ #[test]
+@@ -448,7 +364,7 @@ fn answers_over_symbol_sets_are_the_real_symbols_answers() {
+     let e = exercised.into_inner();
+     eprintln!("{e:?}");
+     assert!(
+-        e.refused > 0 && e.answered_over_sets > 0 && e.declined > 0 && e.depends > 0,
++        e.refused > 0 && e.answered_over_sets > 0 && e.declined > 0,
+         "{e:?}"
+     );
+ }
+@@ -488,3 +404,90 @@ fn a_cursor_in_code_one_set_skips_is_not_answered() {
+         "a hover where the code is read"
+     );
+ }
++
++/// Round 5's shape, and paths split by an `#if`.
++#[test]
++fn probes() {
++    let cases: [&[&str]; 5] = [
++        &[
++            "module A\n#if NET8_0\n#endif\nlet a = 1\n",
++            "module B\nlet z = 1\n",
++            "module B\nlet b = A.a\n",
++        ],
++        &[
++            "module Twin\n#if NET8_0\n#endif\nlet q = 1\n",
++            "module Twin\nlet f x = x\n",
++        ],
++        &[
++            "module A\nlet a = 1\n",
++            "module B\nlet b =\n    A.\n#if NET8_0\n        a\n#else\n        a\n#endif\n",
++        ],
++        &[
++            "module A\nlet a = 1\n",
++            "module B\nlet b =\n    A\n#if NET8_0\n        .a\n#else\n        .a\n#endif\n",
++        ],
++        &[
++            "module A\n#if NET8_0\nlet a = 1\n#else\nlet a = \"s\"\n#endif\nlet c = a\n",
++            "module B\nlet b = A.c\nlet d = A.nope\n",
++        ],
++    ];
++    for files in cases {
++        let tmp = TempDir::new().unwrap();
++        let dir = host_fs::canonicalize(tmp.path()).unwrap();
++        let compile: String = (0..files.len())
++            .map(|i| format!("<Compile Include=\"F{i}.fs\" />"))
++            .collect();
++        fs::write(
++            dir.join("P.fsproj"),
++            format!("<Project><ItemGroup>{compile}</ItemGroup></Project>"),
++        )
++        .unwrap();
++        let mut state = crate::common::state().with_ownership_ceiling(&dir);
++        let uris: Vec<Uri> = files
++            .iter()
++            .enumerate()
++            .map(|(i, text)| {
++                let path = dir.join(format!("F{i}.fs"));
++                fs::write(&path, text).unwrap();
++                let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
++                state.docs.insert(uri.clone(), text.to_string());
++                uri
++            })
++            .collect();
++        let (uri, text) = (uris.last().unwrap(), files.last().unwrap());
++        let mut told = crate::common::state().with_ownership_ceiling(&dir);
++        told.workspace = std::mem::take(&mut told.workspace).with_assumed_symbols(SymbolSet::new([("NET8_0".to_string(), true)].into_iter().collect()));
++        for (uri, text) in uris.iter().zip(files) { told.docs.insert(uri.clone(), text.to_string()); }
++        eprintln!("told, on the directive: {}", answers(&mut told, uri, Position::new(3, 5))[0].is_some());
++        eprintln!("=== {text}");
++        for (line, content) in text.lines().enumerate() {
++            for column in 0..content.len() {
++                let position = Position::new(line as u32, column as u32);
++                let [definition, hover] = answers(&mut state, uri, position);
++                let short = definition.as_ref().map(|d| {
++                    d.split("dr")
++                        .last()
++                        .unwrap_or("")
++                        .chars()
++                        .rev()
++                        .take(110)
++                        .collect::<String>()
++                        .chars()
++                        .rev()
++                        .collect::<String>()
++                });
++                eprintln!(
++                    "{line}:{column} def={short:?} hover={}",
++                    hover
++                        .as_deref()
++                        .map_or("-", |h| if h.contains(UNAVAILABLE) {
++                            "UNAVAILABLE"
++                        } else {
++                            "text"
++                        })
++                );
++                assert!(definition.is_none() || !hover.is_some_and(|h| h.contains(UNAVAILABLE)));
++            }
++        }
++    }
++}
+diff --git a/crates/lsp/tests/all/symbol_sets_counts.rs b/crates/lsp/tests/all/symbol_sets_counts.rs
+index 8f28cc222..1ee6fda2a 100644
+--- a/crates/lsp/tests/all/symbol_sets_counts.rs
++++ b/crates/lsp/tests/all/symbol_sets_counts.rs
+@@ -134,7 +134,6 @@ fn a_second_symbol_set_costs_a_fold_and_the_files_that_read_its_names() {
+                     names.sort();
+                     names
+                 },
+-                version_doubted: false,
+             }),
+             "k = {k}: the message says the sets answer"
+         );
+diff --git a/crates/lsp/tests/all/symbol_sets_states.rs b/crates/lsp/tests/all/symbol_sets_states.rs
+index f0d18d507..eb62fa1aa 100644
+--- a/crates/lsp/tests/all/symbol_sets_states.rs
++++ b/crates/lsp/tests/all/symbol_sets_states.rs
+@@ -265,11 +265,29 @@ fn run(steps: &[Step], exercised: &mut Exercised) -> Result<(), TestCaseError> {
+                         watch,
+                     )
+                 });
+-                prop_assert_eq!(definition.is_err(), seen >= at, "{} of {}", at, seen);
++                prop_assert!(
++                    if definition.is_err() {
++                        seen == at
++                    } else {
++                        seen < at
++                    },
++                    "{} of {}",
++                    at,
++                    seen
++                );
+                 let (hover, seen) = stopped_at(at, |watch| {
+                     hover::handle_watched(&mut lived, hover_params(&uris[1], position), watch)
+                 });
+-                prop_assert_eq!(hover.is_err(), seen >= at, "{} of {}", at, seen);
++                prop_assert!(
++                    if hover.is_err() {
++                        seen == at
++                    } else {
++                        seen < at
++                    },
++                    "{} of {}",
++                    at,
++                    seen
++                );
+                 if definition.is_err() || hover.is_err() {
+                     exercised.interrupted += 1;
+                 }
+@@ -295,8 +313,8 @@ fn run(steps: &[Step], exercised: &mut Exercised) -> Result<(), TestCaseError> {
+         if said
+             .iter()
+             .skip(1)
+-            .any(|answer| answer.contains("Ready(Some(") || answer.contains("Some(Hover"))
+-            && expected[0].contains("ways the build may define")
++            .any(|answer| answer.contains("Ready(Some("))
++            && expected[0].contains("every way the build may define")
+         {
+             exercised.answered += 1;
+         }
