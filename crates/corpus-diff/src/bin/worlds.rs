@@ -14,15 +14,17 @@
 //! - `BORZOI_WORLDS_LIMIT`: the most worlds to read a project in (16).
 //! - `BORZOI_WORLDS_DEFINES`: a JSON file that maps each project's absolute
 //!   path to the list of symbols that the real build gives the F# compiler.
-//!   Without it, we build each project to find them, which writes its `bin`
-//!   and `obj`.
+//!   Without it, we ask MSBuild for the compiler's arguments, running the
+//!   build's targets up to the compiler step but not the compiler. That
+//!   writes the files a build writes under `obj/` before it compiles.
 //!
 //! It writes one JSON line per project to standard output, and a summary to
 //! standard error. See `borzoi_corpus_diff::worlds` for what the figures mean.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use borzoi::sdk_discovery::HostfxrHelper;
 use borzoi_corpus_diff::worlds::{Measurement, NotMeasured, measure};
@@ -30,9 +32,7 @@ use borzoi_corpus_diff::{
     LoadLimits, LoadOptions, ProjectCandidateSettings, UsesProjectOracle,
     project_candidates_from_settings, project_corpus_run_options_from_env, workspace_with,
 };
-use borzoi_oracle_harness::msbuild_oracle::{
-    BuildEnvironment, BuildInputs, FscArgsRequest, fsc_args,
-};
+use borzoi_spawn::BoundedCommand;
 
 // The workspace can launch this executable to locate the .NET SDK.
 #[cfg(unix)]
@@ -51,48 +51,68 @@ fn main() -> ExitCode {
     }
 }
 
-/// The symbols that a real build of `project` gives the F# compiler, for the
-/// target framework that we serve, without `COMPILED`.
+/// The symbols that a build of `project` gives the F# compiler, for the target
+/// framework that we serve, without `COMPILED`. We run the build's own targets
+/// up to the compiler step, with the compiler not run and its arguments kept,
+/// and the step forced even where the project is already built.
 fn built_defines(project: &Path, options: &LoadOptions) -> Result<BTreeSet<String>, String> {
     let served = workspace_with(
         options.build_properties.clone(),
         options.hostfxr_helper.clone(),
     )
     .served_tfm_for_project(project);
-    let environment = BuildEnvironment::inherited(std::env::vars());
-    // Run the compiler even where the project is already built, so that the
-    // build reports its arguments. (What it compiles doesn't change.)
-    let inputs = BuildInputs::new()
-        .global("NonExistentFile", "__NonExistentSubDir__/__NonExistentFile__")
-        .map_err(|e| format!("{e:?}"))?;
-    let build = fsc_args(&FscArgsRequest {
-        project,
-        environment: &environment,
-        inputs: &inputs,
-    })
-    .map_err(|e| format!("the build gave no compiler arguments: {e:?}"))?;
-    let ours: Vec<_> = build
-        .invocations
-        .iter()
-        .filter(|i| i.project == project)
-        .filter(|i| match served.as_deref() {
-            Some(tfm) => i.globals.get("TargetFramework").map(String::as_str) == Some(tfm),
-            None => true,
-        })
-        .collect();
-    let [invocation] = ours.as_slice() else {
+    let directory = project.parent().ok_or("the project has no directory")?;
+    let mut cmd = Command::new("dotnet");
+    cmd.current_dir(directory)
+        .env("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+        .args([
+            "msbuild",
+            "-nologo",
+            "-m:1",
+            "-nodeReuse:false",
+            "-t:_CheckForBuildWithNoBuild;BeforeBuild;BuildOnlySettings;PrepareForBuild;\
+             PreBuildEvent;ResolveReferences;PrepareResources;ResolveKeySource;Compile",
+            "-p:SkipCompilerExecution=true",
+            "-p:ProvideCommandLineArgs=true",
+            "-p:BuildProjectReferences=false",
+            "-p:NonExistentFile=__NonExistentSubDir__/__NonExistentFile__",
+            "-getItem:FscCommandLineArgs",
+        ])
+        .args(
+            options
+                .build_properties
+                .iter()
+                .map(|(k, v)| format!("-p:{k}={v}")),
+        );
+    if let Some(tfm) = served.as_deref() {
+        cmd.arg(format!("-p:TargetFramework={tfm}"));
+    }
+    cmd.arg(project);
+    let output = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(600))
+        .run()
+        .map_err(|e| format!("MSBuild didn't finish: {e:?}"))?;
+    if !output.status.success() {
         return Err(format!(
-            "expected one compiler run for {served:?}, found {}",
-            ours.len()
+            "MSBuild failed: {}",
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .rfind(|l| l.contains("error"))
+                .unwrap_or("")
         ));
-    };
-    let args = invocation
-        .arguments()
-        .map_err(|e| format!("unreadable compiler arguments: {e:?}"))?;
-    Ok(args
-        .defines
-        .into_iter()
-        .filter(|d| d != "COMPILED")
+    }
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("MSBuild's output isn't JSON: {e}"))?;
+    let arguments = json["Items"]["FscCommandLineArgs"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or("MSBuild gave no compiler arguments")?;
+    Ok(arguments
+        .iter()
+        .filter_map(|a| a["Identity"].as_str())
+        .filter_map(|a| a.strip_prefix("--define:"))
+        .filter(|d| *d != "COMPILED")
+        .map(str::to_string)
         .collect())
 }
 
