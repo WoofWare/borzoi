@@ -1,6 +1,6 @@
 # #2197: a property or literal renamed by `[<CompiledName>]`
 
-Branch `claude/renamed-members-2197`, one commit on `066dfe0`: `756c2576f5a7161a4d64caf8dfd1bb21f78a08f6`.
+Branch `claude/renamed-members-2197`, one commit on `ce1e07c`: `044de4db3d784189126048cb0bc652a6c8bd564e`.
 
 ## What it claims
 
@@ -10,7 +10,8 @@ Branch `claude/renamed-members-2197`, one commit on `066dfe0`: `756c2576f5a7161a
   now go where F# goes.
 - **No member that `main` answers rightly loses its answer, but for the
   `static member val` below.** I dumped every member that `main`'s reader and this
-  one give for every DLL in the packages, 191 of them, and compared the two. They
+  one give for every DLL in the packages, 191 of them, on this very commit, and
+  compared the two. They
   differ in two modules, and each gains one literal: `String.empty` in ExtCore and
   `setCookie` in Suave.
 - A renamed property's computed documentation ID has the F# name, as the
@@ -19,23 +20,28 @@ Branch `claude/renamed-members-2197`, one commit on `066dfe0`: `756c2576f5a7161a
 A property's accessors keep its F# name (`get_Prop`), and the F# signature has a
 literal's. An event keeps its F# name when it is renamed, so it needed nothing.
 
-## The findings of round 1
+## The findings of round 2
 
-1. **Two properties that compile to one.** The splitting is gone, and the clone
-   with it. Neither property is given, and both F# names are marked as unread. That
-   settles the nullability and the `Obsolete` mark.
-   One case differs from what you wrote. Where both can be *read*, the compiled
-   property has only the first one's getter, and its type and attributes too. So the
-   first keeps its answer, and only the second is marked.
-2. **An ordinary method called `get_P`.** It must have the `SpecialName` flag now,
-   which the compiler puts on every accessor (`IlxGen.fs`, `GenMethodForBinding`).
-   The fixture has `get_A` and `set_B` beside an inherited `A` and `B`.
-3. **The sweep finds the renames by itself.** F#'s own list gives a property's
-   compiled name as its accessor's, so it doesn't show a rename. The sweep goes by
-   names instead: F# has one that the metadata of the type lacks, which has one that
-   F# lacks, or two names have each other's types. Each such member must have F#'s
-   type under F#'s name, or an unread mark. A DLL that borzoi can't read fails the
-   sweep. A fixture test checks that the rule finds eight known renames.
+1. **A wrong type from a reference assembly.** Fixed as you wrote it: an F# property
+   whose type isn't what its getter returns and its setter takes is marked as unread.
+   (A getter of `unit` returns nothing, which counts as agreeing.) `signature_agrees`
+   itself was too strict, since it also compares index parameters, and
+   `FSharpOption.IsNone` has a static getter that takes the instance.
+   My exception is out too. Where two properties compile to one, both are unread.
+   If both can be read, the metadata doesn't say which property lost the second
+   getter. So every property of that type with a getter is unread, static and
+   instance apart, or with a setter if it is a setter that's left over. None of the
+   191 DLLs has such a type.
+   The tests now grade the reference assembly that the build makes, beside the
+   library itself. It has your `Hidden`/`Reads` pair.
+2. **`projector_fsharp_properties`.** `756c257` had that change already; the round
+   may have run on the commit before it. The group passes on this commit.
+3. **The sweep.** `fcs-dump` has a new request, `metadata-members`, which lists every
+   property, field and event of the metadata tables with .NET's own reader. F# gives
+   a property's accessor, and the tables say which property has that accessor, so the
+   sweep needs nothing from our reader to find a rename. The fixture test pins all of
+   them: 26 that agree and 14 unread, `SharedLiterals`, `Merged` and `Taken.Q` among
+   them.
 
 ## What it doesn't claim
 
@@ -45,6 +51,9 @@ literal's. An event keeps its F# name when it is renamed, so it needed nothing.
   and gives none. A rule for it takes more than one line, so I left it.
 - An inherited static (`Derived.Prop`) gets no answer, renamed or not, as before.
 - Two literals of one compiled name get no answer.
+- One thing a reference assembly can hide: if the property that was left out has the
+  *same* type as the one that remains, its `[<Obsolete>]` is still on the compiled
+  property, and nothing shows that it isn't the other's.
 
 ## How I know
 
@@ -52,15 +61,16 @@ literal's. An event keeps its F# name when it is renamed, so it needed nothing.
 
 - Every public property and literal has F#'s type under F#'s name, and the names
   that the reader says it couldn't read are listed exactly.
-- 91 uses, by F# and compiled names, some where an older or an inherited member has
-  the same names. borzoi answers 47 as F# does, with the same type, gives no answer
-  for the 15 listed in the test, and none of the rest are F# names.
+- 96 uses, by F# and compiled names, some where an older or an inherited member has
+  the same names. borzoi answers 45 as F# does, with the same type, gives no answer
+  for the 20 listed in the test, and none of the rest are F# names.
 
 **This is rare in practice.** Of the 99 F# libraries that F# reads alone, one has a
 renamed property or literal (`String.empty` in ExtCore), and it agrees.
 
-Undoing each part fails the tests: the pair, the `SpecialName` flag, the second
-property's mark, and the literal's name.
+Undoing each part fails the tests: the type check, `unit`, the pair, the property
+beside a leftover getter, the leftover getter's own name, the `SpecialName` flag,
+and the literal's name.
 
 ## A manifest that moved
 
@@ -70,17 +80,14 @@ that `get_First` backs.
 
 ## Checks
 
-- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
-  features) and strict rustdoc: clean. Clippy ran before the last amendment, which
-  changed only the test file below.
-- `borzoi-assembly`: 596 library tests and 7 doctests pass. Of the other 500, one
-  failed: `projector_fsharp_properties` still expected both properties of a pair,
-  as my first version gave them. It now expects both as unread, and passes.
-- The new tests, the sweep over packages and the undo checks: as described above.
-- **Not finished:** the whole `borzoi-sema` suite and the project gate's first step.
-  They are running now, and I'll update this report.
+- `cargo fmt --check`, and `projector_fsharp_properties`: pass on this commit. So do
+  the new tests, the sweep over packages and the undo checks, on the same code but
+  for one simplification at the end.
+- **Not finished:** Clippy, strict rustdoc, and the whole `borzoi-assembly` and
+  `borzoi-sema` suites. They are running now, and I'll update this report.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's steps after
+  the first, which I'm running too.
 
 ## Not checked
 
