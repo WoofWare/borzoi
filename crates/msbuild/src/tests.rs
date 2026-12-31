@@ -4779,6 +4779,87 @@ fn item_definition_group_project_reference_edge_affecting_default_marks_uncertai
     }
 }
 
+/// The web SDK's default for `<ProjectReference>` changes nothing, unless the
+/// property that it names is set, or somebody sets the one that MSBuild puts
+/// behind it. Any other default counts.
+#[test]
+fn only_the_web_sdks_own_reference_default_is_harmless() {
+    let uncertain = |before: &str, default: &str, globals: &[&str]| {
+        let text = format!(
+            r#"<Project><PropertyGroup><Name>WebPublishProfileFile</Name></PropertyGroup>{before}
+<ItemDefinitionGroup><ProjectReference>{default}</ProjectReference></ItemDefinitionGroup>
+<ItemGroup><ProjectReference Include="../B/B.fsproj" /></ItemGroup></Project>"#
+        );
+        let globals: Vec<(&str, &str)> = globals.iter().map(|name| (*name, "x")).collect();
+        parse_with(&text, &globals).project_references_uncertain
+    };
+    let list =
+        |value: &str| format!("<GlobalPropertiesToRemove>{value}</GlobalPropertiesToRemove>");
+    let web = list("%(GlobalPropertiesToRemove);WebPublishProfileFile");
+    let suffix = "_GlobalPropertiesToRemoveFromProjectReferences";
+    assert!(!uncertain("", &web, &["Configuration", "Other"]));
+    for global in ["webpublishprofilefile", suffix] {
+        assert!(uncertain("", &web, &[global]), "{global}");
+    }
+    for value in ["", "WebPublishProfileFile", " webpublishprofilefile ; ;"] {
+        assert!(!uncertain("", &list(value), &[]), "{value:?}");
+    }
+    for value in [
+        "Config",
+        "A;WebPublishProfileFile",
+        "TargetFramework;RuntimeIdentifier",
+        "%(GlobalPropertiesToRemove)WebPublishProfileFile",
+        "%(ProjectReference.GlobalPropertiesToRemove);A",
+        "%(Filename)",
+        "$(Name)",
+        "WebPublishProfileFil%65",
+    ] {
+        assert!(uncertain("", &list(value), &[]), "{value:?}");
+    }
+    // Each default that's written counts.
+    assert!(uncertain("", &format!("{}{web}", list("A")), &[]));
+    assert!(uncertain(
+        "",
+        &format!("{web}<Targets>Clean</Targets>"),
+        &[]
+    ));
+    let set = |name: &str, value: &str| {
+        format!("<PropertyGroup><{name}>{value}</{name}></PropertyGroup>")
+    };
+    for before in [
+        set("WebPublishProfileFile", "a.pubxml"),
+        set(suffix, ";TargetFramework"),
+        set(suffix, ""),
+        format!("<Target Name=\"T\">{}</Target>", set(suffix, "x")),
+        format!(
+            "<Target Name=\"T\"><X><Output TaskParameter=\"Y\" PropertyName=\"{suffix}\" /></X></Target>"
+        ),
+    ] {
+        assert!(uncertain(&before, &web, &[]), "{before}");
+    }
+}
+
+/// A default that would change references is of no account in a project that
+/// has none.
+#[test]
+fn a_reference_default_matters_only_beside_a_reference() {
+    for (items, uncertain) in [
+        ("", false),
+        (r#"<PackageReference Include="A" Version="1.0" />"#, false),
+        (r#"<ProjectReference Include="../B/B.fsproj" />"#, true),
+        (
+            r#"<ProjectReference Include="../B/B.fsproj" /><ProjectReference Remove="../B/B.fsproj" />"#,
+            false,
+        ),
+    ] {
+        let p = parse(&format!(
+            r#"<Project><ItemDefinitionGroup><ProjectReference><Targets>Clean</Targets></ProjectReference></ItemDefinitionGroup>
+<ItemGroup>{items}</ItemGroup></Project>"#
+        ));
+        assert_eq!(p.project_references_uncertain, uncertain, "{items}");
+    }
+}
+
 #[test]
 fn untrusted_group_condition_hiding_a_reference_mutation_marks_uncertain() {
     // dotnet 10 probe (2026-07-10): an `<ItemGroup>` gated on a condition
