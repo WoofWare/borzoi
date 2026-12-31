@@ -19,7 +19,7 @@ use borzoi_oracle_harness::BatchChild;
 use borzoi_spawn::BoundedCommand;
 use serde_json::{Value, json};
 
-use crate::common::fcs_dump_command;
+use crate::common::{fcs_dump_command, request_for};
 
 /// A resident `op` child whose answers are bounded well below a hang.
 fn child(op: &'static str) -> BatchChild {
@@ -69,13 +69,19 @@ fn a_source_or_reference_that_is_not_a_regular_file_is_refused_unopened() {
     let references_device = dir.path().join("References.fsx");
     std::fs::write(&references_device, "#r \"Device.dll\"\nlet z = 1\n").expect("write");
     let text = |p: &Path| p.display().to_string();
-    let project =
-        |paths: Vec<String>, refs: Vec<String>| json!({"paths": paths, "refs": refs}).to_string();
     let file = |path: String, refs: Vec<String>| {
         json!({"kind": "uses", "path": path, "refs": refs}).to_string()
     };
-    for op in ["uses-project-batch", "xmldoc-batch", "file-batch"] {
+    for op in [
+        "uses-project-batch",
+        "name-tables-batch",
+        "xmldoc-batch",
+        "file-batch",
+    ] {
         let mut oracle = child(op);
+        let project = |paths: Vec<String>, refs: Vec<String>| {
+            request_for(op, json!({"paths": paths, "refs": refs})).to_string()
+        };
         let ask = |source: &Path, reference: Option<&Path>| {
             let refs: Vec<String> = reference.map(text).into_iter().collect();
             if op == "file-batch" {
@@ -163,14 +169,19 @@ fn a_source_not_named_as_fsharp_source_is_refused() {
     for name in names {
         std::fs::write(dir.path().join(name), "module Lib\nlet b = A.a\n").expect("write");
     }
-    for op in ["uses-project-batch", "xmldoc-batch", "file-batch"] {
+    for op in [
+        "uses-project-batch",
+        "name-tables-batch",
+        "xmldoc-batch",
+        "file-batch",
+    ] {
         let mut oracle = child(op);
         for name in names {
             let lib = dir.path().join(name);
             let request = if op == "file-batch" {
                 json!({"kind": "uses", "path": text(&lib), "refs": []}).to_string()
             } else {
-                json!({"paths": [text(&a), text(&lib)], "refs": []}).to_string()
+                request_for(op, json!({"paths": [text(&a), text(&lib)], "refs": []})).to_string()
             };
             let answer = oracle
                 .try_request(&request)

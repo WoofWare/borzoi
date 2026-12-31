@@ -14,7 +14,7 @@ use std::path::Path;
 use borzoi_spawn::BoundedCommand;
 use serde_json::{Value, json};
 
-use crate::common::fcs_dump_command;
+use crate::common::{fcs_dump_command, request_for};
 
 /// The answer lines `op` writes for `lines`, each ended by a line feed, sent
 /// in one batch.
@@ -105,6 +105,13 @@ const JSON_OPS: &[JsonOp] = &[
         },
     },
     JsonOp {
+        op: "name-tables-batch",
+        good: name_tables_request,
+        fields: Fields::Request {
+            path_field: "paths",
+        },
+    },
+    JsonOp {
         op: "xmldoc-batch",
         good: project_request,
         fields: Fields::Request {
@@ -124,6 +131,10 @@ fn file_request(a: &str) -> Value {
 
 fn project_request(a: &str) -> Value {
     json!({"paths": [a], "refs": [], "defines": [], "langversion": null, "exclusiveRefs": false})
+}
+
+fn name_tables_request(a: &str) -> Value {
+    request_for("name-tables-batch", project_request(a))
 }
 
 fn graph_request(a: &str) -> Value {

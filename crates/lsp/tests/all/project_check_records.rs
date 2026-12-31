@@ -1,9 +1,9 @@
-//! The project-check oracles (`uses-project-batch`, `xmldoc-batch`) describe
+//! The project-check oracles ([`ORACLES`]) describe
 //! the code fsc compiles, as it is when they are asked, or refuse.
 //!
 //! Each takes its records from FCS's whole-project check. These could still
 //! put something other than the build's code in a record, and each case here
-//! puts one to both oracles:
+//! puts one to each oracle:
 //!
 //! - a `#line` directive, which moves where FCS reports a range (so a record
 //!   keyed by the reported file would hold another file's diagnostics) and
@@ -22,15 +22,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::common::{ensure_fsharp_compiler_service_dll, fcs_dump_batch_child, host_fs};
+use crate::common::{
+    ensure_fsharp_compiler_service_dll, fcs_dump_batch_child, host_fs, request_for,
+};
 
-const ORACLES: [&str; 2] = ["uses-project-batch", "xmldoc-batch"];
+const ORACLES: [&str; 3] = ["uses-project-batch", "name-tables-batch", "xmldoc-batch"];
 
 /// The resident child of `oracle`, one per oracle for the whole group, held
 /// for a test's whole sequence of requests.
 fn resident(oracle: &'static str) -> MutexGuard<'static, borzoi_oracle_harness::BatchChild> {
-    static CHILDREN: [OnceLock<Mutex<borzoi_oracle_harness::BatchChild>>; 2] =
-        [OnceLock::new(), OnceLock::new()];
+    static CHILDREN: [OnceLock<Mutex<borzoi_oracle_harness::BatchChild>>; 3] =
+        [const { OnceLock::new() }; 3];
     let i = ORACLES
         .iter()
         .position(|o| *o == oracle)
@@ -88,9 +90,8 @@ fn ask_with(
         "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "inputsMayChange": inputs_may_change,
-    })
-    .to_string();
-    let line = child.request(&request);
+    });
+    let line = child.request(&request_for(oracle, request).to_string());
     let v: Value = serde_json::from_str(&line)
         .unwrap_or_else(|e| panic!("{oracle}: unparseable response ({e}): {line}"));
     match v.get("BatchError") {
@@ -337,8 +338,9 @@ fn every_hostile_spelling_of_a_request_is_refused_or_means_it() {
         "inputsMayChange": false,
     });
     let census = coverage::open(file!(), "project_check_requests", &[]);
-    let mutations = wire::mutations(&request);
     for oracle in ORACLES {
+        let request = request_for(oracle, request.clone());
+        let mutations = wire::mutations(&request);
         let mut child = fcs_dump_batch_child(oracle);
         let expected = child.request(&request.to_string());
         assert!(

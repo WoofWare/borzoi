@@ -445,6 +445,17 @@ pub fn fcs_dump_command(subcommand: &str) -> Command {
     }
 }
 
+/// `request`, a project's paths and how to check them, with the fields that the
+/// project-check oracle `op` has to be given beside those.
+pub fn request_for(op: &str, mut request: serde_json::Value) -> serde_json::Value {
+    if op == "name-tables-batch" {
+        // Few enough to keep the tables small.
+        request["names"] = serde_json::json!(["a"]);
+        request["usesPerFile"] = serde_json::json!(1);
+    }
+    request
+}
+
 /// A resident `fcs-dump <subcommand>` oracle (one JSON request per line, one
 /// response line back), built and spawned the same way as every other
 /// `fcs-dump` call here.

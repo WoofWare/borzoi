@@ -815,14 +815,48 @@ type private ProjectRequest =
       /// The inputs may change during a run (see the module doc).
       InputsMayChange: bool }
 
+let private projectRequestFields =
+    [ "paths"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange" ]
+
+let private projectRequestOf (fields: Map<string, JsonElement>) : ProjectRequest =
+    { Paths = pathsField fields
+      Refs = refsField fields
+      Defines = definesField fields
+      LangVersion = langVersionField fields
+      ExclusiveRefs = boolField fields "exclusiveRefs"
+      InputsMayChange = boolField fields "inputsMayChange" }
+
 let private projectRequest (line: string) : ProjectRequest =
-    readRequest [ "paths"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange" ] line (fun fields ->
-        { Paths = pathsField fields
-          Refs = refsField fields
-          Defines = definesField fields
-          LangVersion = langVersionField fields
-          ExclusiveRefs = boolField fields "exclusiveRefs"
-          InputsMayChange = boolField fields "inputsMayChange" })
+    readRequest projectRequestFields line projectRequestOf
+
+/// A `name-tables-batch` request: a project-check request, with what to print
+/// of F#'s name tables. `names` keeps only the entries for these names, and
+/// `usesPerFile` prints the tables at no more than that many uses of each
+/// file, evenly spread over it. `"all"` is for all of them. That's a great deal,
+/// so a request has to say it: neither field may be absent.
+type private NameTablesRequest =
+    { Project: ProjectRequest
+      Names: Set<string> option
+      UsesPerFile: int option }
+
+let private nameTablesRequest (line: string) : NameTablesRequest =
+    let isAll (v: JsonElement) =
+        v.ValueKind = JsonValueKind.String && v.GetString() = "all"
+    readRequest (projectRequestFields @ [ "names"; "usesPerFile" ]) line (fun fields ->
+        { Project = projectRequestOf fields
+          Names =
+            match Map.tryFind "names" fields with
+            | None -> failwith "names: missing"
+            | Some v when isAll v -> None
+            | Some _ -> Some(Set.ofArray (stringsField fields "names"))
+          UsesPerFile =
+            match Map.tryFind "usesPerFile" fields with
+            | None -> failwith "usesPerFile: missing"
+            | Some v when isAll v -> None
+            | Some v ->
+                match v.ValueKind = JsonValueKind.Number, v.TryGetInt32() with
+                | true, (true, n) when n > 0 -> Some n
+                | _ -> failwithf "usesPerFile: expected a positive number, not %s" (v.GetRawText()) })
 
 /// What a `file-batch` request checks: one file, or (`types-project`) a
 /// project of several.
@@ -7583,6 +7617,22 @@ let private projectCheckRecords
                Uses = usesIn path |})
        Diagnostics = diagnosticsIn None |}
 
+/// What `read` makes of the project check of `projOpts` ([`checkProjectNow`]).
+/// It is given the options that were checked, under which FCS still holds the
+/// check of each file while `read` runs.
+let private checkedProject
+    (checker: FSharpChecker)
+    (projOpts: FSharpProjectOptions)
+    (userOpName: string)
+    (inputsMayChange: bool)
+    (read: FSharpProjectOptions -> FSharpCheckProjectResults -> 'R)
+    : 'R =
+    let results, release = checkProjectNow checker projOpts userOpName inputsMayChange
+    try
+        read results.ProjectContext.ProjectOptions results
+    finally
+        release ()
+
 /// [`projectCheckRecords`] of the project check of `projOpts`
 /// ([`checkProjectNow`]), whose sources are `paths`.
 let private checkedProjectRecords
@@ -7593,11 +7643,8 @@ let private checkedProjectRecords
     (paths: string[])
     (inputsMayChange: bool)
     =
-    let results, release = checkProjectNow checker projOpts userOpName inputsMayChange
-    try
-        projectCheckRecords projectUse results paths
-    finally
-        release ()
+    checkedProject checker projOpts userOpName inputsMayChange (fun _ results ->
+        projectCheckRecords projectUse results paths)
 
 /// Project-aware sibling of `dumpUses`: type-check an ordered set of source
 /// files as a *single project* (not isolated scripts), so name resolution sees
@@ -7639,7 +7686,10 @@ let private checkedProjectRecords
 /// `System.IO.FileSystem`, and the differential recorded a divergence for a
 /// resolution both sides had right. A caller whose refs merely *supplement* the
 /// SDK's (the fixture harnesses) must leave it off.
-let private usesProjectFiles
+///
+/// `read` is given that check, for an oracle that prints more of it than the
+/// records ([`checkedProject`]); [`usesProjectFiles`] prints the records alone.
+let private usesProjectThen
     (checker: FSharpChecker)
     (paths: string[])
     (refArgs: string[])
@@ -7647,7 +7697,8 @@ let private usesProjectFiles
     (defineArgs: string[])
     (langVersionArgs: string[])
     (inputsMayChange: bool)
-    =
+    (read: FSharpProjectOptions -> FSharpCheckProjectResults -> 'R)
+    : 'R =
     // Script resolution supplies the SDK's references and nothing else, so it
     // reads no source: a script's directives (`#r`, `#load`, `#I`) are read
     // with `EDITING` defined, and the project check reads each source's own
@@ -7697,7 +7748,11 @@ let private usesProjectFiles
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange
+    checkedProject checker projOpts "fcs-dump-uses-project" inputsMayChange read
+
+let private usesProjectFiles checker paths refArgs exclusiveRefs defineArgs langVersionArgs inputsMayChange =
+    usesProjectThen checker paths refArgs exclusiveRefs defineArgs langVersionArgs inputsMayChange (fun _ results ->
+        projectCheckRecords projectSymbolUse results paths)
 
 let private dumpUsesProject () =
     let paths =
@@ -7780,15 +7835,15 @@ let private usesProjectBatchCore () =
 
     answerEachLine respond
 
-/// [`usesProjectBatchCore`] on a large-stack thread, mirroring [`fileBatch`]:
+/// Run a resident op on a large-stack thread, mirroring [`fileBatch`]:
 /// a deeply-nested project's typed tree can recurse past the default 1 MB stack
 /// and take the resident child down with an uncatchable `StackOverflowException`.
-let private usesProjectBatch () =
+let private onLargeStack (answer: unit -> unit) =
     let mutable captured: exn option = None
     let worker =
         System.Threading.Thread(
             (fun () ->
-                try usesProjectBatchCore ()
+                try answer ()
                 with ex -> captured <- Some ex),
             512 * 1024 * 1024)
     worker.Start()
@@ -7796,6 +7851,293 @@ let private usesProjectBatch () =
     match captured with
     | Some ex -> raise ex
     | None -> ()
+
+let private usesProjectBatch () = onLargeStack usesProjectBatchCore
+
+// ---------------------------------------------------------------------------
+// `name-tables-batch`: F#'s own name tables
+// ---------------------------------------------------------------------------
+//
+// F# looks a name up in one environment (`NameResolutionEnv`,
+// `NameResolution.fs`): a dozen tables, one for each kind of place that a name
+// can stand in. This op prints the tables as they were when F# looked up a
+// name of the project, so that a model of them can be compared with F#'s own,
+// entry by entry, for every name in scope and not only for the one looked up.
+//
+// The environment is internal to FCS, and is read by reflection. Whatever isn't
+// where this code expects it is an error, and so is a field of the environment
+// ([`nameTables`]) or a kind of entry ([`TableEntries.Item`]) that isn't
+// known here: a new FCS can't have something left out without anybody noticing.
+
+/// The value of a property or field of `o`, wherever in its class's bases it is
+/// declared.
+let private peek (o: obj) (name: string) : objnull =
+    let anywhere =
+        BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.DeclaredOnly
+    let rec find (t: Type) =
+        match Option.ofObj (t.GetProperty(name, anywhere)) with
+        | Some p -> p.GetValue o
+        | None ->
+            match Option.ofObj (t.GetField(name, anywhere)), Option.ofObj t.BaseType with
+            | Some f, _ -> f.GetValue o
+            | None, Some b -> find b
+            | None, None -> failwithf "name-tables: FCS's %O has no %s" (o.GetType()) name
+    find (o.GetType())
+
+/// [`peek`], where there must be a value.
+let private peekObj (o: obj) (name: string) : obj =
+    match peek o name with
+    | null -> failwithf "name-tables: %s of FCS's %O is null" name (o.GetType())
+    | v -> v
+
+let private peekItems (o: obj) (name: string) : seq<obj> =
+    Seq.cast<obj> (peekObj o name :?> System.Collections.IEnumerable)
+
+/// Where a declaration is.
+type private TablePlace =
+    /// The project declares it: the place of its name.
+    | InProject of file: string * line: int * col: int
+    /// A reference does: its path of logical names.
+    | InReference of assembly: string * path: string[]
+
+/// What a table holds, or part of it: a declaration, or a kind of entry made of
+/// others (`Of`, by their place in the response's `Entries`).
+type private TableEntry =
+    { Kind: string
+      Place: TablePlace option
+      Of: int[] }
+
+/// The entries and names that a response's tables are made of, each printed once
+/// however many tables it is in.
+type private TableEntries() =
+    let names = System.Collections.Generic.Dictionary<string, int>()
+    let entries = System.Collections.Generic.Dictionary<TableEntry, int>(HashIdentity.Structural)
+    let namesInOrder = ResizeArray<string>()
+    let entriesInOrder = ResizeArray<TableEntry>()
+
+    let intern (seen: System.Collections.Generic.Dictionary<'T, int>) (all: ResizeArray<'T>) (value: 'T) =
+        match seen.TryGetValue value with
+        | true, i -> i
+        | false, _ ->
+            all.Add value
+            seen[value] <- all.Count - 1
+            all.Count - 1
+
+    let entry kind place (parts: int[]) =
+        intern entries entriesInOrder { Kind = kind; Place = place; Of = parts }
+
+    let made kind parts = entry kind None parts
+
+    let declared kind (range: range) =
+        entry kind (Some(InProject(range.FileName, range.StartLine, range.StartColumn))) [||]
+
+    let referenced kind assembly path = entry kind (Some(InReference(assembly, path))) [||]
+
+    let rangeOf (declaration: obj) = peekObj declaration "Range" :?> range
+
+    let referencedPath (nonLocal: obj) =
+        string (peekObj (peekObj nonLocal "Ccu") "AssemblyName"), peekObj nonLocal "Path" :?> string[]
+
+    member _.Names = namesInOrder.ToArray()
+
+    member _.Entries =
+        entriesInOrder.ToArray()
+        |> Array.map (fun e ->
+            {| Kind = e.Kind
+               Declared =
+                match e.Place with
+                | Some(InProject(file, line, col)) -> box {| File = file; Line = line; Col = col |}
+                | _ -> null
+               Referenced =
+                match e.Place with
+                | Some(InReference(assembly, path)) -> box {| Assembly = assembly; Path = path |}
+                | _ -> null
+               Of = e.Of |})
+
+    member _.Name(name: string) = intern names namesInOrder name
+
+    /// A type, exception, module or namespace. FCS's reference to one is
+    /// non-local (`nlr`) where another assembly declares it.
+    member _.Entity(reference: obj) =
+        match peek reference "nlr" with
+        | null -> declared "entity" (rangeOf (peekObj reference "Deref"))
+        | nonLocal -> referencedPath nonLocal ||> referenced "entity"
+
+    /// A value, function or active pattern.
+    member _.Value(reference: obj) =
+        let value = peekObj reference "Deref"
+        match peek reference "nlr" with
+        | null -> declared "value" (rangeOf value)
+        | nonLocal ->
+            let assembly, path = referencedPath (peekObj (peekObj nonLocal "EnclosingEntity") "nlr")
+            referenced "value" assembly (Array.append path [| string (peekObj value "LogicalName") |])
+
+    /// F# makes some type parameters itself, and gives those no place (`range0`):
+    /// `'a` of `abstract M: 'a -> 'a`, in a member that implements it.
+    member _.TypeParameter(typar: obj) =
+        match rangeOf typar with
+        | nowhere when Range.equals nowhere Range.range0 -> made "typeParameter" [||]
+        | range -> declared "typeParameter" range
+
+    /// An `Item`, as the tables of expressions and of patterns hold one.
+    member this.Item(item: obj) =
+        /// Members of one name: what declares each, which for an extension member
+        /// is a module.
+        let members kind (declarerOf: string) (infos: seq<obj>) =
+            infos |> Seq.map (fun i -> this.Entity(peekObj i declarerOf)) |> Seq.toArray |> made kind
+        match item.GetType().Name with
+        | "Value" -> this.Value(peekObj item "Item")
+        | "UnionCase" -> made "unionCase" [| this.Entity(peekObj (peekObj item "Item1") "TyconRef") |]
+        | "ExnCase" -> made "exception" [| this.Entity(peekObj item "Item") |]
+        | "ActivePatternCase" ->
+            made "activePatternCase" [| this.Value(peekObj (peekObj item "Item") "ActivePatternVal") |]
+        // A case of the active pattern whose body this is.
+        | "ActivePatternResult" -> made "activePatternResult" [||]
+        | "UnqualifiedType" -> peekItems item "Item" |> Seq.map this.Entity |> Seq.toArray |> made "types"
+        // What `open type` brings in.
+        | "MethodGroup" -> members "methods" "DeclaringTyconRef" (peekItems item "methods")
+        | "Property" -> members "property" "DeclaringTyconRef" (peekItems item "info")
+        | "Event" -> members "event" "DeclaringTyconRef" [ peekObj item "Item" ]
+        | "ILField" -> members "field" "DeclaringTyconRef" [ peekObj item "Item" ]
+        | "RecdField" -> members "field" "TyconRef" [ peekObj item "Item" ]
+        // An operation of the computation expression around.
+        | "CustomOperation" -> made "customOperation" [||]
+        | other -> failwithf "name-tables: %s is no kind of entry that this op knows" other
+
+/// What of F#'s environment [`nameTables`] doesn't print, and why.
+let private nameTablesLeftOut =
+    [ "eDisplayEnv", "how a type is printed"
+      "eUnqualifiedEnclosingTypeInsts", "the type arguments that come with a type that `open type` brought in"
+      "eUnqualifiedRecordOrUnionTypeInsts", "the type arguments that come with a label or case that `open type` brought in"
+      "eIndexedExtensionMembers", "members, which are looked up in a type and not by name alone"
+      "eUnindexedExtensionMembers", "the same, for extensions of a type variable"
+      "eOpenedTypeOperators", "operators, which type inference looks for" ]
+
+/// The tables of `environment`, a `NameResolutionEnv`: for each name (with its
+/// number of type parameters, in the two tables that go by it) what it is an
+/// entry for, newest first where the table keeps more than one. Each row is the
+/// name's place in [`TableEntries.Names`], then those of what it has.
+let private nameTables (entries: TableEntries) (names: Set<string> option) (environment: obj) =
+    let printed = System.Collections.Generic.HashSet<string>()
+    let wanted (name: string) = names |> Option.forall (Set.contains name)
+    let rows (field: string) (keyOf: obj -> string) (nameOf: obj -> string) (render: obj -> seq<int>) =
+        printed.Add field |> ignore
+        // A `LayeredMultiMap` isn't enumerable itself, and wraps a map of lists.
+        let table =
+            match peekObj environment field with
+            | :? System.Collections.IEnumerable as t -> t
+            | t -> peekObj t "contents" :?> System.Collections.IEnumerable
+        [| for pair in Seq.cast<obj> table do
+               let key = peekObj pair "Key"
+               if wanted (nameOf key) then
+                   Array.append [| entries.Name(keyOf key) |] (Seq.toArray (render (peekObj pair "Value"))) |]
+    let text (key: obj) = key :?> string
+    let byName field render = rows field text text render
+    let byArity field render =
+        let name (key: obj) = string (peekObj key "Item1")
+        rows field (fun key -> sprintf "%s`%O" (name key) (peekObj key "Item2")) name render
+    let one (render: obj -> int) (value: obj) = Seq.singleton (render value)
+    let many (render: obj -> int) (values: obj) =
+        Seq.cast<obj> (values :?> System.Collections.IEnumerable) |> Seq.map render
+    let tables =
+        {| Unqualified = byName "eUnqualifiedItems" (one entries.Item)
+           Pattern = byName "ePatItems" (one entries.Item)
+           Modules = byName "eModulesAndNamespaces" (many entries.Entity)
+           RootModules = byName "eFullyQualifiedModulesAndNamespaces" (many entries.Entity)
+           Types = byName "eTyconsByAccessNames" (many entries.Entity)
+           RootTypes = byName "eFullyQualifiedTyconsByAccessNames" (many entries.Entity)
+           TypesByArity = byArity "eTyconsByDemangledNameAndArity" (one entries.Entity)
+           RootTypesByArity = byArity "eFullyQualifiedTyconsByDemangledNameAndArity" (one entries.Entity)
+           Labels = byName "eFieldLabels" (many (fun field -> entries.Entity(peekObj field "TyconRef")))
+           TypeParameters = byName "eTypars" (one entries.TypeParameter) |}
+    let known = Set.union (Set.ofSeq printed) (nameTablesLeftOut |> List.map fst |> Set.ofList)
+    let fields =
+        FSharpType.GetRecordFields(
+            environment.GetType(),
+            BindingFlags.Public ||| BindingFlags.NonPublic
+        )
+        |> Seq.map _.Name
+        |> Set.ofSeq
+    if fields <> known then
+        failwithf
+            "name-tables: FCS's environment has %A, which this op neither prints nor leaves out by name; and it lacks %A"
+            (Set.toList (fields - known))
+            (Set.toList (known - fields))
+    tables
+
+/// The tables at the names that FCS looked up in each of `paths` while it
+/// checked the project, in the order it did so, and the pools they refer to.
+///
+/// FCS keeps the environment of each name it records (`CapturedNameResolution`,
+/// for tooltips and completion). Its records of names being declared (`Binding`)
+/// aren't printed, which leaves out one kind of lookup: a name in a pattern that
+/// turned out to be new. Nor is a record printed that names no text of its file.
+/// FCS has none for a name that means nothing, nor for a case of an active
+/// pattern in that pattern's own body.
+let private capturedNameTables
+    (checker: FSharpChecker)
+    (options: FSharpProjectOptions)
+    (paths: string[])
+    (request: NameTablesRequest)
+    =
+    let entries = TableEntries()
+    let lookups =
+        [| for path in paths do
+               let _, check =
+                   checker.GetBackgroundCheckResultsForFileInProject(path, options)
+                   |> Async.RunSynchronously
+               let details = peekObj (peekObj check "details") "Value"
+               let captured =
+                   peekItems (peekObj (peekObj details "Item1") "ScopeResolutions") "CapturedNameResolutions"
+                   |> Seq.filter (fun c ->
+                       (peekObj c "Range" :?> range).FileName = path
+                       && string (peekObj c "ItemOccurrence") <> "Binding")
+                   |> Seq.toArray
+               let count = captured.Length
+               let printed = request.UsesPerFile |> Option.fold min count
+               for i in 0 .. printed - 1 do
+                   let c = captured[int ((int64 i * int64 count + int64 count / 2L) / int64 printed)]
+                   {| File = path
+                      Range = peekObj c "Range" :?> range
+                      Occurrence = string (peekObj c "ItemOccurrence")
+                      Tables = nameTables entries request.Names (peekObj c "NameResolutionEnv") |} |]
+    lookups, entries
+
+/// Resident oracle of F#'s name tables. One [`NameTablesRequest`] per stdin line,
+/// and one response line: what `uses-project-batch` answers for the project
+/// ([`projectCheckRecords`]), with `Lookups` ([`capturedNameTables`]) and the
+/// `Names` and `Entries` that their tables' rows refer to.
+let private nameTablesBatchCore () =
+    let checker = projectChecker ()
+    let compact = buildOptionsCompact ()
+
+    let respond (line: string) : string =
+        try
+            let request = nameTablesRequest line
+            let project = request.Project
+            let paths = project.Paths |> Array.map Path.GetFullPath
+            let payload =
+                usesProjectThen
+                    checker
+                    paths
+                    (requestRefArgs project.Refs)
+                    project.ExclusiveRefs
+                    (project.Defines |> Array.map (fun d -> "--define:" + d))
+                    (pinnedLangVersionArgs project.LangVersion)
+                    project.InputsMayChange
+                    (fun options results ->
+                        let records = projectCheckRecords projectSymbolUse results paths
+                        let lookups, entries = capturedNameTables checker options paths request
+                        {| Files = records.Files
+                           Diagnostics = records.Diagnostics
+                           Lookups = lookups
+                           Names = entries.Names
+                           Entries = entries.Entries |})
+            JsonSerializer.Serialize(payload, compact)
+        with ex ->
+            JsonSerializer.Serialize({| BatchError = ex.Message |}, compact)
+
+    answerEachLine respond
 
 let private required (where: string) (name: string) (fields: System.Collections.Generic.Dictionary<string, JsonElement>) =
     match fields.TryGetValue name with
@@ -11466,6 +11808,9 @@ let private run (argv: string[]) : int =
         0
     | [| "uses-project-batch" |] ->
         usesProjectBatch ()
+        0
+    | [| "name-tables-batch" |] ->
+        onLargeStack nameTablesBatchCore
         0
     | [| "uses-project-graph-batch" |] ->
         usesProjectGraphBatch ()

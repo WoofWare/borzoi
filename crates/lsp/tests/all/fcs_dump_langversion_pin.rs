@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::common::{
-    OracleRefScope, fcs_dump_batch_child, host_fs, invoke_fcs_dump_project_with_refs,
+    OracleRefScope, fcs_dump_batch_child, host_fs, invoke_fcs_dump_project_with_refs, request_for,
 };
 
 /// FCS's "feature is not available in this language version".
@@ -72,12 +72,12 @@ fn file_codes(v: &Value) -> Vec<i64> {
         .collect()
 }
 
-fn project_request(file: &Path, lang: &str) -> String {
-    serde_json::json!({
+fn project_request(oracle: &str, file: &Path, lang: &str) -> String {
+    let request = serde_json::json!({
         "paths": [file.display().to_string()],
         "langversion": lang,
-    })
-    .to_string()
+    });
+    request_for(oracle, request).to_string()
 }
 
 /// The check at 7.0 reports the 8.0 feature's gate and not FS3880, and the
@@ -93,34 +93,34 @@ fn assert_checked_at_the_pin(oracle: &str, at_7: &[i64], at_8: &[i64]) {
     );
 }
 
-#[test]
-fn uses_project_batch_checks_at_an_out_of_support_pin() {
+/// A resident oracle whose response holds [`project_codes`] checks at the pin.
+fn assert_project_oracle_checks_at_the_pin(oracle: &'static str) {
     let (_dir, file) = fixture();
-    let mut child = fcs_dump_batch_child("uses-project-batch");
+    let mut child = fcs_dump_batch_child(oracle);
     let mut codes = |lang| {
         project_codes(&parse(
-            "uses-project-batch",
-            &child.request(&project_request(&file, lang)),
+            oracle,
+            &child.request(&project_request(oracle, &file, lang)),
         ))
     };
     let at_7 = codes("7.0");
     let at_8 = codes("8.0");
-    assert_checked_at_the_pin("uses-project-batch", &at_7, &at_8);
+    assert_checked_at_the_pin(oracle, &at_7, &at_8);
+}
+
+#[test]
+fn uses_project_batch_checks_at_an_out_of_support_pin() {
+    assert_project_oracle_checks_at_the_pin("uses-project-batch");
+}
+
+#[test]
+fn name_tables_batch_checks_at_an_out_of_support_pin() {
+    assert_project_oracle_checks_at_the_pin("name-tables-batch");
 }
 
 #[test]
 fn xmldoc_batch_checks_at_an_out_of_support_pin() {
-    let (_dir, file) = fixture();
-    let mut child = fcs_dump_batch_child("xmldoc-batch");
-    let mut codes = |lang| {
-        project_codes(&parse(
-            "xmldoc-batch",
-            &child.request(&project_request(&file, lang)),
-        ))
-    };
-    let at_7 = codes("7.0");
-    let at_8 = codes("8.0");
-    assert_checked_at_the_pin("xmldoc-batch", &at_7, &at_8);
+    assert_project_oracle_checks_at_the_pin("xmldoc-batch");
 }
 
 #[test]

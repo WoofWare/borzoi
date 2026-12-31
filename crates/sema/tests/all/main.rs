@@ -105,6 +105,7 @@ mod member_hiding_diff;
 mod module_function_measures_diff;
 mod module_open_matrix;
 mod name_env_grid;
+mod name_tables_oracle;
 mod named_argument_trivia_diff;
 mod namespace_block_type_grid;
 mod namespace_fold_matrix;
