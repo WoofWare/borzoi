@@ -1110,11 +1110,12 @@ fn shared_source(n: usize, cell: Cell) -> Option<String> {
     }
 }
 
-/// An assembly view that drops the named top-level types of `drop`,
-/// recording each as the reader records a type it cannot decode.
-struct DroppingView<'a> {
-    inner: &'a Ecma335Assembly,
-    drop: &'a [(Vec<String>, &'static str)],
+/// An assembly view that drops some types, recording each as the reader records
+/// a type it cannot decode.
+pub(crate) struct DroppingView<'a> {
+    pub(crate) inner: &'a Ecma335Assembly,
+    /// Whether to drop a type, told the types it is nested in, outermost first.
+    pub(crate) drops: &'a dyn Fn(&[&Entity], &Entity) -> bool,
 }
 
 /// Whether `e` is one of `types`, a list of `(namespace, top-level name)`.
@@ -1122,6 +1123,33 @@ fn names_one_of(e: &Entity, types: &[(Vec<String>, &'static str)]) -> bool {
     types.iter().any(|(ns, name)| {
         e.namespace == *ns && (e.name == *name || e.name.starts_with(&format!("{name}`")))
     })
+}
+
+impl DroppingView<'_> {
+    /// Those of `entities`, nested in `within`, that stay, without what is
+    /// dropped from them. The rest go to `dropped`.
+    fn kept(
+        &self,
+        within: &[&Entity],
+        entities: Vec<Entity>,
+        dropped: &mut Vec<SkippedProjectionItem>,
+    ) -> Vec<Entity> {
+        let mut kept = Vec::new();
+        for mut e in entities {
+            if (self.drops)(within, &e) {
+                let namespace = &within.first().unwrap_or(&&e).namespace;
+                dropped.push(SkippedProjectionItem {
+                    name: format!("{}.{}", namespace.join("."), e.name),
+                    reason: "dropped by the test".to_string(),
+                });
+                continue;
+            }
+            let nested = std::mem::take(&mut e.nested_types);
+            e.nested_types = self.kept(&[within, &[&e]].concat(), nested, dropped);
+            kept.push(e);
+        }
+        kept
+    }
 }
 
 impl EcmaView for DroppingView<'_> {
@@ -1143,17 +1171,7 @@ impl EcmaView for DroppingView<'_> {
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
         let (entities, mut skips) = self.inner.enumerate_type_defs_with_skips()?;
-        let mut kept = Vec::new();
-        for e in entities {
-            if names_one_of(&e, self.drop) {
-                skips.dropped_types.push(SkippedProjectionItem {
-                    name: format!("{}.{}", e.namespace.join("."), e.name),
-                    reason: "dropped by the grid".to_string(),
-                });
-            } else {
-                kept.push(e);
-            }
-        }
+        let kept = self.kept(&[], entities, &mut skips.dropped_types);
         Ok((kept, skips))
     }
 
@@ -1194,9 +1212,13 @@ fn env_of(fixture: &Path, drop: Vec<(Vec<String>, &'static str)>) -> AssemblyEnv
     let sysrt = Ecma335Assembly::parse(&sysrt).expect("parse System.Runtime.dll");
     let netstd = Ecma335Assembly::parse(&netstd).expect("parse netstandard.dll");
     let grid = Ecma335Assembly::parse(&grid).expect("parse the grid fixture");
+    let drops = |within: &[&Entity], e: &Entity| within.is_empty() && names_one_of(e, &drop);
     let views: Vec<DroppingView> = [&core, &sysrt, &netstd, &grid]
         .into_iter()
-        .map(|inner| DroppingView { inner, drop: &drop })
+        .map(|inner| DroppingView {
+            inner,
+            drops: &drops,
+        })
         .collect();
     AssemblyEnv::from_views(&views).expect("build the grid's env")
 }
