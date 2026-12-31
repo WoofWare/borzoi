@@ -254,6 +254,25 @@ impl ParseMemo {
         fresh
     }
 
+    /// Forget `path`'s parses under `symbols`: those of a symbol set no fold
+    /// reads any more.
+    pub fn forget(&mut self, path: &Path, symbols: &HashSet<String>) {
+        if let Some(parses) = self
+            .files
+            .get_mut(&path_dedup_key(&lexically_normalize(path)))
+        {
+            parses.retain(|parse| parse.symbols() != symbols);
+        }
+    }
+
+    /// How many parses the memo holds of `path`, under any inputs.
+    #[cfg(test)]
+    pub(crate) fn held(&self, path: &Path) -> usize {
+        self.files
+            .get(&path_dedup_key(&lexically_normalize(path)))
+            .map_or(0, Vec::len)
+    }
+
     /// Start counting a new generation.
     pub fn begin_generation(&mut self) {
         self.counts = ParseCounts::default();
