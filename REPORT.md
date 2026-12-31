@@ -112,8 +112,9 @@ All on this commit, but where it says otherwise:
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
 - `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- The new tests and the sweep over packages: pass. The dump of 191 DLLs is from just before the
-  last rebase, with the same rule.
+- The new tests, the sweep over packages and the dump of 191 DLLs: pass. (An earlier push of
+  this report said that the dump had this rule. It hadn't, and I've repeated it: the same 39
+  methods.)
 - `borzoi-sema`: the whole suite passed on the version before the subagent's finding. I'll run it
   on this one, with the project gate's first step, once part 1's has finished, and update this
   report.
