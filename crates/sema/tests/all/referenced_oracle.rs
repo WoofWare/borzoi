@@ -179,6 +179,14 @@ fn cells() -> Vec<(&'static str, GraphCell)> {
                 "namespace ExtCs\nopen System.Runtime.CompilerServices\n[<Extension>]\ntype Exts =\n    [<Extension>]\n    static member Twice(s: string) = s + s\nmodule Lets =\n    [<Extension>]\n    let shout (s: string) = s.ToUpper()\n",
             ),
         ),
+        // FCS's list of the members of `T` leaves out `hidden`, and gives the extensions of
+        // `Another.T` in place of `T`'s own `Both` and `Own`.
+        (
+            "extension_beside_a_type_of_the_same_name",
+            one(
+                "namespace ExtTwo\nopen System.Runtime.CompilerServices\nmodule Another =\n    type T() = class end\n[<Extension>]\nmodule M =\n    type Another.T with\n        [<Extension>]\n        static member Both(s: string) = 0\n        static member Own(s: string) = 0\n        [<Extension>]\n        static member Theirs(s: string) = 0\n    [<Extension>]\n    let Same (s: string) = 0\n    [<Extension>]\n    type T() =\n        [<Extension>]\n        let hidden (s: string) = 1\n        member _.Uses = hidden \"\"\n        [<Extension>]\n        static member Both(s: string) = 1\n        [<Extension>]\n        static member Own(s: string) = 1\n        static member Theirs(s: string) = 1\n        [<Extension>]\n        static member Same(s: string) = 1\n",
+            ),
+        ),
         (
             "intrinsic_augmentation",
             one("namespace Aug\ntype R = { X: int }\ntype R with\n    member r.Y = r.X\n"),

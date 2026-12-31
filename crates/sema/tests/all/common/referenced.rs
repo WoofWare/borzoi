@@ -11,7 +11,7 @@
 //!   `FSharpReference` boundary, decoded by
 //!   `borzoi_assembly::unpickle_signature`, name exactly the entities FCS's
 //!   own view of the imported assembly lists (`FSharpAssembly.Contents`), and
-//!   every extension member that view lists is a decoded row.
+//!   exactly the extension members among the values that FCS reads there.
 //! - **D1 in rows.** The DLL FCS compiles from the same argument vector reads
 //!   the same entity and extension rows. Its assembly-level auto-opens may
 //!   differ from the in-memory list: FCS takes an assembly attribute for
@@ -24,7 +24,7 @@
 //!   differs from the one compilers write and the reader panics.
 
 use borzoi_assembly::existence::{
-    ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer, PickledEntityKind, PickledEntityRow,
+    ExtensionRow, IndexLayer, PickleLayer, PickledEntityKind, PickledEntityRow,
 };
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_cst::language_version::LanguageVersion;
@@ -252,24 +252,15 @@ struct EntityLine<'a> {
     extension: bool,
 }
 
-/// The decoded rows name exactly the entities FCS's view lists, and every
-/// extension member it lists is a decoded row.
+/// The decoded rows name exactly the entities FCS's view lists, and exactly the
+/// extension members among the values that FCS reads.
 fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
     if let Some(why) = entity_disagreement(&rows.entities, &found.entities) {
         panic!("{name}: the decoded signature is not FCS's view of it {why}");
     }
-    let index = ExistenceIndex {
-        il: Vec::new(),
-        pickle: PickleLayer::Read {
-            rows: rows.entities.clone(),
-            strings: Default::default(),
-        },
-        extensions: rows.extensions.clone(),
-    };
     let failures = crate::assembly_entities_diff::pickle_extension_failures(
-        &index,
+        &rows.extensions,
         &found.extension_members,
-        false,
     );
     assert!(
         failures.is_empty(),

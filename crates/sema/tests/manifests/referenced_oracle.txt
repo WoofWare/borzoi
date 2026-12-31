@@ -13,6 +13,7 @@ compiled_name_collision	found entities=2 extensions=0 auto-opens=[] [FCS: FS37]
 compiled_symbol	found entities=2 extensions=0 auto-opens=[]; D1 held
 defines	found entities=2 extensions=0 auto-opens=[]; D1 held
 exceptions	found entities=5 extensions=0 auto-opens=[]; D1 held
+extension_beside_a_type_of_the_same_name	found entities=5 extensions=8 auto-opens=[]; D1 held
 extension_csharp_style	found entities=3 extensions=2 auto-opens=[]; D1 held
 extension_csharp_style_getter_named_method	found entities=2 extensions=2 auto-opens=[]; D1 held
 extension_fsharp	found entities=2 extensions=3 auto-opens=[]; D1 held
