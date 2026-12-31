@@ -312,6 +312,7 @@ crates/msbuild/tests/all/all_projects_property_diff.rs	not-applicable	a table of
 crates/msbuild/tests/all/common/case_axis.rs	pending	2
 crates/msbuild/tests/all/common/mod.rs	pending	2
 crates/msbuild/tests/all/common/path_spelling.rs	pending	2
+crates/msbuild/tests/all/compile_remove_diff.rs	not-applicable	a closed grid of what comes before a <Compile Remove> (nothing, an item, or something that may be one), the Remove's item type, its condition and what it names, over a closed table of spellings (case, separators, .., escaped and live wildcards, a colon, trailing dots, a letter outside ASCII, item lists); the claim is that before every item the text named doesn't matter, and after one the walk always declines, so a drawn value could reach no other answer
 crates/msbuild/tests/all/computed_metadata_diff.rs	draws	computed_metadata=value
 crates/msbuild/tests/all/condition_diff.rs	pending	2
 crates/msbuild/tests/all/condition_properties.rs	pending	2
@@ -347,6 +348,7 @@ crates/msbuild/tests/all/fsproj_sdk_import_graph_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_stale_gate_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_target_definitions_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_target_execution_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_web_sdk_compile_diff.rs	not-applicable	a closed table of web, Razor, Blazor and plain projects, crossing what Directory.Build.props adds with what the project lists or removes, evaluated by each SDK's own MSBuild; where a Remove stands among the items is the dimension, and what one names is compile_remove_diff's
 crates/msbuild/tests/all/gate_axis_agreement_grid.rs	not-applicable	a closed table of gates (literal, refused, unpinned, unmodelled) over the three axes they decide, each held to MSBuild; the refusals are the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/all/glob_msbuild_diff.rs	pending	2
 crates/msbuild/tests/all/global_json_host_field_diff.rs	draws	global_json_fields=value;global_json_version=value
