@@ -1,6 +1,8 @@
 # The copied name environment, started from the libraries: report
 
-31 December 2026. Branch `claude/name-table-libraries`, one commit, on top of `claude/name-table-paths`: `7a88b3f4702c01ef7d83e881e20f0c38abe8f1b3`. Tests only. This is your piece 3.
+31 December 2026. Branch `claude/name-table-libraries`, one commit, on top of `claude/name-table-paths`: `5fe0c73331c960f0977ed37c20740592630d0200`. Tests only. This is your piece 3.
+
+**Correction.** The first version of this report said that the stack merges cleanly with `main`. It had no conflicts, but it didn't compile: `PickleLayer::Read` had changed. The branch is now based on `main` at `648a77b90`, with three lines changed for that. Don't use the old `7a88b3f47`.
 
 ## In short
 
@@ -65,7 +67,7 @@ A fresh tester, who had only the code, found seven faults: names that the model 
 
 ## Checks
 
-All on `7a88b3f47`:
+On the old `7a88b3f47`:
 
 | Check | Result |
 |---|---|
@@ -77,7 +79,7 @@ All on `7a88b3f47`:
 
 - The three new tests take about 40 seconds.
 - I didn't run lsp's tests or the whole-project gate again. The product's code is unchanged.
-- `main` has moved on by three commits since `f118943`. The stack merges with it cleanly, but I haven't run the checks on the two together.
+- On the new base, this branch alone passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The last branch's report has the full checks for the stack, all but sema's sweeps.
 
 ## Not done
 
