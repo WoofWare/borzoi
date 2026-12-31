@@ -1,0 +1,5 @@
+  M Lib.A+B::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.A::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+T .<Module> NotPublic
+T Lib.A Public, BeforeFieldInit
+T Lib.A+B NestedAssembly, BeforeFieldInit

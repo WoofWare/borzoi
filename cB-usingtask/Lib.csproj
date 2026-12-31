@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <!-- what the Microsoft.Net.Compilers.Toolset package does, with SDK 8's Roslyn standing in for the package's -->
+  <PropertyGroup>
+    <RoslynCompilerType>Package</RoslynCompilerType>
+    <RoslynTasksAssembly>$(BORZOI_DOTNET_ROOT_SDK8)/sdk/8.0.425/Roslyn/Microsoft.Build.Tasks.CodeAnalysis.dll</RoslynTasksAssembly>
+    <CSharpCoreTargetsPath>$(BORZOI_DOTNET_ROOT_SDK8)/sdk/8.0.425/Roslyn/Microsoft.CSharp.Core.targets</CSharpCoreTargetsPath>
+  </PropertyGroup>
+  <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.Csc" AssemblyFile="$(RoslynTasksAssembly)" />
+</Project>

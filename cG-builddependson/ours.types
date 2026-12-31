@@ -1,0 +1,3 @@
+  M Lib.Plain::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+T .<Module> NotPublic
+T Lib.Plain Public, BeforeFieldInit

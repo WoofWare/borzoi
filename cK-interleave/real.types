@@ -1,0 +1,9 @@
+  M Lib.C::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M NsA.Base::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M NsA.Base::FromA Public, HideBySig sig3
+  M NsB.Base::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M NsB.Base::FromB Public, HideBySig sig3
+T .<Module> NotPublic : 
+T Lib.C Public, BeforeFieldInit : NsA.Base
+T NsA.Base Public, BeforeFieldInit : System.Object
+T NsB.Base Public, BeforeFieldInit : System.Object

@@ -1,0 +1,12 @@
+  F Lib.A::<P>k__BackingField Private
+  M Lib.A::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.A::get_P Public, HideBySig, SpecialName sig3
+  M Lib.A::set_P Public, HideBySig, SpecialName sig4
+  M Lib.E+<G>$BA41CFE2B5EDAEB8C1B9062F59ED4D69+<M>$DE9F57644BDC66EDA3F1FD365749DA9F::<Extension>$ Public, Static, HideBySig, SpecialName sig4
+  M Lib.E+<G>$BA41CFE2B5EDAEB8C1B9062F59ED4D69::get_Twice Public, HideBySig, SpecialName sig3
+  M Lib.E::get_Twice Public, Static, HideBySig sig4
+T .<Module> NotPublic
+T Lib.A Public, BeforeFieldInit
+T Lib.E Public, Abstract, Sealed, BeforeFieldInit
+T Lib.E+<G>$BA41CFE2B5EDAEB8C1B9062F59ED4D69 NestedPublic, Sealed, SpecialName
+T Lib.E+<G>$BA41CFE2B5EDAEB8C1B9062F59ED4D69+<M>$DE9F57644BDC66EDA3F1FD365749DA9F NestedPublic, Abstract, Sealed, SpecialName

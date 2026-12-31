@@ -1,0 +1,4 @@
+7c7
+< T Lib.C Public, BeforeFieldInit : NsB.Base
+---
+> T Lib.C Public, BeforeFieldInit : NsA.Base

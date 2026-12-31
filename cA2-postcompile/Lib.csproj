@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Remove="other/**" /></ItemGroup>
+  <!-- a weaver-like step after CoreCompile, with no mention of any query property -->
+  <Target Name="Weave" AfterTargets="CoreCompile">
+    <Csc Sources="other/Woven.cs;@(Compile)" OutputAssembly="@(IntermediateAssembly)" References="@(ReferencePathWithRefAssemblies)" NoStandardLib="true" TargetType="library" UseSharedCompilation="false" />
+  </Target>
+</Project>

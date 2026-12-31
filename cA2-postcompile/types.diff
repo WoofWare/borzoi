@@ -1,0 +1,4 @@
+1a2
+>   M Lib.AddedByWeaver::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+3a5
+> T Lib.AddedByWeaver Public, BeforeFieldInit

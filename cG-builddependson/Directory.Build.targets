@@ -1,0 +1,8 @@
+<Project>
+  <!-- the classic way to put a code generator in front of a build -->
+  <PropertyGroup><BuildDependsOn>GenerateMyCode;$(BuildDependsOn)</BuildDependsOn></PropertyGroup>
+  <Target Name="GenerateMyCode">
+    <WriteLinesToFile File="$(IntermediateOutputPath)Gen.cs" Lines="namespace Lib%3B public class Generated {}" Overwrite="true" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)Gen.cs" /></ItemGroup>
+  </Target>
+</Project>

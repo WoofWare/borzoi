@@ -1,0 +1,5 @@
+  M Lib.LeadingHash::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.Plain::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+T .<Module> NotPublic
+T Lib.LeadingHash Public, BeforeFieldInit
+T Lib.Plain Public, BeforeFieldInit

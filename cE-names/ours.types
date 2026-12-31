@@ -1,0 +1,11 @@
+  M Lib.Comma::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.Dash::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.Hash::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.Plain::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+  M Lib.Space::.ctor Public, HideBySig, SpecialName, RTSpecialName sig3
+T .<Module> NotPublic
+T Lib.Comma Public, BeforeFieldInit
+T Lib.Dash Public, BeforeFieldInit
+T Lib.Hash Public, BeforeFieldInit
+T Lib.Plain Public, BeforeFieldInit
+T Lib.Space Public, BeforeFieldInit
