@@ -41,7 +41,7 @@ use crate::project_assets::{
 };
 use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
-use crate::reference_choice::{Fate, ReferenceOrigin, choose};
+use crate::reference_choice::{Fate, Manifest, ReferenceOrigin, choose};
 use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
@@ -141,6 +141,12 @@ struct ReferencedAssemblyProjection {
     has_assembly_references: Option<bool>,
     /// `EcmaView::qualified_names`; `None` when unread.
     qualified_names: Option<Vec<String>>,
+    /// The DLL's file version, where it has a plain one
+    /// ([`crate::reference_choice::file_version`]).
+    file_version: Option<crate::reference_choice::FileVersion>,
+    /// The digest of the DLL's bytes. `None` for a projection made of anything but
+    /// a read of the file.
+    contents: Option<u128>,
 }
 
 /// Why one referenced DLL contributed nothing to the [`AssemblyEnv`]. The two
@@ -5300,8 +5306,14 @@ fn build_env_through(
         .zip(&references.origins)
         .map(|((outcome, path), origin)| {
             let read = outcome.as_ref().and_then(|outcome| outcome.as_ref().ok());
-            let identity = read.and_then(|read| read.manifest_identity.as_ref());
-            (*path, *origin, identity)
+            let manifest = read.and_then(|read| {
+                Some(Manifest {
+                    identity: read.manifest_identity.as_ref()?,
+                    file_version: read.file_version,
+                    contents: read.contents,
+                })
+            });
+            (*path, *origin, manifest)
         })
         .collect();
     let fates = choose(&named);
@@ -5530,8 +5542,10 @@ fn project_read(
     path: &Path,
     read: msbuild_observed::WholeRead,
 ) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
+    let mut value = project_dll(path, &read.bytes)?;
+    value.contents = Some(read.digest);
     Ok(ComputedFrom {
-        value: project_dll(path, &read.bytes)?,
+        value,
         stamp: read.stamp,
         digest: read.digest,
     })
@@ -5556,7 +5570,15 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
             SkipCause::UnknownIdentity("the assembly reader panicked parsing it".to_string())
         })?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity),
+        Ok(view) => {
+            let mut projection =
+                enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity)?;
+            projection.file_version =
+                catch_reader_panic(path, "file_version", || view.file_version())
+                    .and_then(|read| read.ok().flatten())
+                    .and_then(|text| crate::reference_choice::file_version(&text));
+            Ok(projection)
+        }
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {
@@ -5688,6 +5710,8 @@ fn enumerate_view_catching<V: EcmaView>(
                 doc_id_dialect,
                 has_assembly_references,
                 qualified_names,
+                file_version: None,
+                contents: None,
             })
         }
         Err(err) => Err(format!("its types could not be enumerated: {err}")),

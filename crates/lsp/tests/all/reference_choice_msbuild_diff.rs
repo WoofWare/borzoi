@@ -57,6 +57,8 @@ struct Package {
     file_version: Option<&'static str>,
     /// Public-signed with this framework DLL's key.
     key: Option<&'static str>,
+    /// Its DLL is a copy of this package's, which comes before it in the table.
+    copy_of: Option<&'static str>,
 }
 
 const fn package(
@@ -73,6 +75,7 @@ const fn package(
         assembly_version,
         file_version: Some(file_version),
         key: None,
+        copy_of: None,
     }
 }
 
@@ -137,13 +140,23 @@ const PACKAGES: &[Package] = &[
         version: "5.0.0",
         ..frameworks("Http.Newest", "System.Net.Http", "9.0.0.0")
     },
+    Package {
+        file_version: Some("99.0.0.0"),
+        ..frameworks("Tar.NewerFile", "System.Formats.Tar", "10.0.0.0")
+    },
+    Package {
+        copy_of: Some("Low"),
+        ..package(COPY_OF_LOW, "Shared", "1.0.0.0", "1.0.0.0")
+    },
     package("Tar.Unsigned", "System.Formats.Tar", "99.0.0.0", "1.0.0.0"),
     // .NET tells these names apart, and Unicode's upper case doesn't.
     package("Sharp", "Straße", "1.0.0.0", "1.0.0.0"),
     package("DoubleS", "Strasse", "2.0.0.0", "1.0.0.0"),
 ];
 
-const FOR_NAMED_ENTRIES: usize = 6;
+const FOR_NAMED_ENTRIES: usize = 8;
+
+const COPY_OF_LOW: &str = "Z.Copy";
 
 /// An F# library.
 struct Library {
@@ -356,7 +369,15 @@ fn named_entries() -> Vec<Entry> {
             "Tar.Unsigned",
             Declined,
         ),
-        ("framework-tie", &["Tar.Twin"], &[], TAR, Declined),
+        ("framework-tie", &["Tar.Twin"], &[], TAR, Settled),
+        (
+            "framework-tie-newer-file",
+            &["Tar.NewerFile"],
+            &[],
+            "Tar.NewerFile",
+            Settled,
+        ),
+        ("copies", &["Low", COPY_OF_LOW], &[], "Low", Settled),
         (
             "packages-tie",
             &["Low", "Low.Twin"],
@@ -369,7 +390,7 @@ fn named_entries() -> Vec<Entry> {
             &["Low", "Low.NewerFile"],
             &[],
             "Low.NewerFile",
-            Declined,
+            Settled,
         ),
         (
             "packages-tokens",
@@ -567,8 +588,14 @@ fn write_packages(folder: &Path, scratch: &Path) -> BTreeMap<&'static str, PathB
     let netstandard = netstandard_folder(folder).join("netstandard.dll");
     let runtime = ensure_system_runtime_dll();
     let mut oracle = oracle().lock().unwrap();
-    let mut dlls = BTreeMap::new();
+    let mut dlls: BTreeMap<&'static str, PathBuf> = BTreeMap::new();
     for package in PACKAGES {
+        let file = package.file.unwrap_or(package.name);
+        if let Some(original) = package.copy_of {
+            let copy = write_package(folder, package.id, package.version, file, &dlls[original]);
+            dlls.insert(package.id, copy);
+            continue;
+        }
         let file_version = package.file_version.map_or(String::new(), |v| {
             format!("[assembly: System.Reflection.AssemblyFileVersion(\"{v}\")]\n")
         });
@@ -589,7 +616,6 @@ fn write_packages(folder: &Path, scratch: &Path) -> BTreeMap<&'static str, PathB
             }
         }
         .unwrap_or_else(|e| panic!("{} does not compile: {e:#?}", package.id));
-        let file = package.file.unwrap_or(package.name);
         dlls.insert(
             package.id,
             write_package(folder, package.id, package.version, file, &dll),
@@ -886,6 +912,11 @@ fn compare_with_real_builds(entries: Vec<Entry>) -> Vec<String> {
     for entry in &entries {
         let mut marked: Vec<Marked> = Vec::new();
         for id in &entry.packages {
+            let package = PACKAGES.iter().find(|p| p.id == *id).unwrap();
+            if package.copy_of.is_some() {
+                // Its type is the original's.
+                continue;
+            }
             marked.push(Marked {
                 label: (*id).to_string(),
                 marker: format!("Marks.{}", marker(id)),
@@ -1047,12 +1078,25 @@ fn compare_with_real_builds(entries: Vec<Entry>) -> Vec<String> {
             host_fs::read_to_string(&given).unwrap_or_else(|e| panic!("{}: {e}", given.display()));
         let given = real(&mut given.lines().map(PathBuf::from));
         let held = real(&mut held.iter().cloned());
-        if *complete && given != held {
+        // It doesn't matter which of two copies of a file is read.
+        let not_in = |ones: &BTreeSet<PathBuf>, others: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
+            let read = |dll: &PathBuf| host_fs::read(dll).unwrap();
+            let is_copy = |dll: &&PathBuf| {
+                others
+                    .iter()
+                    .filter(|other| other.file_name() == dll.file_name())
+                    .any(|other| read(other) == read(dll))
+            };
+            ones.difference(others)
+                .filter(|dll| !is_copy(dll))
+                .cloned()
+                .collect()
+        };
+        let (missing, extra) = (not_in(&given, &held), not_in(&held, &given));
+        if *complete && !(missing.is_empty() && extra.is_empty()) {
             failures.push(format!(
-                "  [WRONG] {}: only the build has {:?}, and only we have {:?}",
-                entry.name,
-                given.difference(&held).collect::<Vec<_>>(),
-                held.difference(&given).collect::<Vec<_>>()
+                "  [WRONG] {}: only the build has {missing:?}, and only we have {extra:?}",
+                entry.name
             ));
         }
         if let Some((read, answer)) = &entry.expected {

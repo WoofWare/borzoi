@@ -3,10 +3,12 @@
 #   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all reference_choice_msbuild_diff::the_env_holds_the_dlls_that_a_builds_compiler_reads
 alias	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
 case-differs	packages [Lowercase,High] projects [] | F# reads [High,Lowercase,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
+copies	packages [Low,Z.Copy] projects [] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | we have the same
 framework-beside-project	packages [] projects [Tar] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
 framework-over-older	packages [Memory.Old] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | we have the same
 framework-replaces	packages [System.Memory] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
-framework-tie	packages [Tar.Twin] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
+framework-tie	packages [Tar.Twin] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | we have the same
+framework-tie-newer-file	packages [Tar.NewerFile] projects [] | F# reads [Tar.NewerFile,framework:System.Memory] | we have the same
 framework-token	packages [Tar.Unsigned] projects [] | F# reads [Tar.Unsigned,framework:System.Memory] | we have no answer, as a clash isn't settled
 netstandard-newer-package	packages [Http.Newest] projects [] | F# reads [Http.Newest] | we have the same
 netstandard-older-package	packages [Http.New] projects [] | F# reads [Http.New] | we have no answer, as a clash isn't settled
@@ -18,7 +20,7 @@ own-target-list	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framew
 package-beside-project	packages [Low] projects [R2] | F# reads [R2,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
 package-equals-project	packages [Low] projects [S1] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
 package-over-older	packages [Memory.New] projects [] | F# reads [Memory.New,framework:System.Formats.Tar] | we have the same
-packages-file-version	packages [Low,Low.NewerFile] projects [] | F# reads [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled
+packages-file-version	packages [Low,Low.NewerFile] projects [] | F# reads [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory] | we have the same
 packages-higher	packages [Low,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | we have the same
 packages-higher-file-version-is-lower	packages [Low.NewerFile,High,A.Lowest] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | we have the same
 packages-one-assembly-name	packages [High,Shared.AsRenamed] projects [] | F# reads [Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory] | we have no answer, as a clash isn't settled

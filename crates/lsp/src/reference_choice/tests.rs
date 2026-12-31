@@ -33,12 +33,21 @@ struct Dll {
     origin: ReferenceOrigin,
     /// `None` if we couldn't read it.
     identity: Option<AssemblyIdentity>,
+    file_version: Option<FileVersion>,
+    contents: Option<u128>,
 }
 
 fn fates(dlls: &[Dll]) -> Vec<Fate> {
     let refs: Vec<Reference<'_>> = dlls
         .iter()
-        .map(|dll| (Path::new(&dll.path), dll.origin, dll.identity.as_ref()))
+        .map(|dll| {
+            let manifest = dll.identity.as_ref().map(|identity| Manifest {
+                identity,
+                file_version: dll.file_version,
+                contents: dll.contents,
+            });
+            (Path::new(&dll.path), dll.origin, manifest)
+        })
         .collect();
     choose(&refs)
 }
@@ -55,11 +64,13 @@ fn dll(
         path: format!("/{folder}/{file}.dll"),
         origin,
         identity: Some(identity(name, version, token)),
+        file_version: Some([1, 0, 0, 0]),
+        contents: None,
     }
 }
 
 /// DLLs drawn from few enough names, files, versions and tokens that most of
-/// them clash, and settled clashes are common.
+/// them clash, and settled clashes are common. Some are copies of others.
 fn references() -> impl Strategy<Value = Vec<Dll>> {
     let name = || prop_oneof![8 => Just("A"), 1 => Just("a"), 1 => Just("B")];
     let origin = proptest::sample::select(vec![
@@ -72,25 +83,36 @@ fn references() -> impl Strategy<Value = Vec<Dll>> {
         ReferenceOrigin::Elsewhere,
     ]);
     let token = prop_oneof![8 => Just(None), 1 => Just(Some(1))];
-    let one = (name(), name(), 0u16..5, token, origin, 0u8..12);
+    let file_version = proptest::sample::select(vec![None, Some(1), Some(1), Some(2)]);
+    let identity_drawn = (name(), 0u16..3, token, file_version);
+    let one = (name(), identity_drawn, origin, 0u8..12, 0u8..4);
     proptest::collection::vec(one, 1..5).prop_map(|drawn| {
-        drawn
-            .into_iter()
-            .enumerate()
-            .map(|(i, (file, name, version, token, origin, unread))| Dll {
-                identity: (unread != 0).then(|| identity(name, version, token)),
+        let mut dlls: Vec<Dll> = Vec::new();
+        for (i, (file, (name, version, token, file_version), origin, unread, copy)) in
+            drawn.into_iter().enumerate()
+        {
+            let mut new = Dll {
+                file_version: file_version.map(|v| [v, 0, 0, 0]),
+                contents: Some(i as u128),
                 ..dll(&i.to_string(), file, name, version, token, origin)
-            })
-            .collect()
+            };
+            if let (0, Some(copied)) = (copy, dlls.last()) {
+                new.identity.clone_from(&copied.identity);
+                new.file_version = copied.file_version;
+                new.contents = copied.contents;
+            }
+            if unread == 0 {
+                new.identity = None;
+            }
+            dlls.push(new);
+        }
+        dlls
     })
 }
 
-/// The rule of the module's docs, asked of one DLL at a time, where `A` and `a`
-/// are the only names that may be one.
-fn expected(dlls: &[Dll], i: usize) -> Fate {
-    if dlls[i].identity.is_none() {
-        return Fate::Used;
-    }
+/// The DLLs that share a name with the `i`th, directly or through others, and the
+/// `i`th itself. `A` and `a` are the only names here that count as one.
+fn clash_of(dlls: &[Dll], i: usize) -> Vec<usize> {
     let names = |dll: &Dll| {
         let file = dll.path[3..].to_lowercase();
         let name = dll.identity.as_ref().map(|id| id.name.to_lowercase());
@@ -109,43 +131,115 @@ fn expected(dlls: &[Dll], i: usize) -> Fate {
             })
             .collect();
         if more.is_empty() {
-            break;
+            return clash;
         }
         clash.extend(more);
     }
-    if clash == [i] {
-        return Fate::Used;
+}
+
+/// Which of two DLLs with one file name the SDK's task keeps, or `None` if it
+/// can't decide. `replaced` says whether the framework replaces the packages that
+/// it may.
+fn task_keeps(dlls: &[Dll], a: usize, b: usize, replaced: bool) -> Option<usize> {
+    let framework = |i: usize| dlls[i].origin == ReferenceOrigin::Framework;
+    let gone = |i: usize| replaced && dlls[i].origin == REPLACEABLE;
+    if framework(a) && gone(b) {
+        return Some(a);
     }
-    let beats_all = |w: usize| {
-        let winner = &dlls[w];
-        let Some(winning) = &winner.identity else {
-            return false;
-        };
-        winner.origin != REPLACEABLE
-            && clash.iter().all(|&j| {
-                let other = &dlls[j];
-                other.origin != ReferenceOrigin::Elsewhere
-                    && other.path[3..] == winner.path[3..]
-                    && other.identity.as_ref().is_some_and(|id| {
-                        id.name == winning.name
-                            && id.public_key_token == winning.public_key_token
-                            && (j == w || id.version < winning.version)
-                    })
-            })
-    };
-    match clash.iter().find(|&&w| beats_all(w)) {
-        Some(&w) if w == i => Fate::Used,
-        Some(_) => Fate::Superseded,
-        None => Fate::Unsettled,
+    if framework(b) && gone(a) {
+        return Some(b);
+    }
+    let version = |i: usize| dlls[i].identity.as_ref().unwrap().version;
+    if version(a) != version(b) {
+        return Some(if version(a) > version(b) { a } else { b });
+    }
+    let (file_a, file_b) = (dlls[a].file_version?, dlls[b].file_version?);
+    if file_a != file_b {
+        return Some(if file_a > file_b { a } else { b });
+    }
+    match (framework(a), framework(b)) {
+        (true, false) => Some(a),
+        (false, true) => Some(b),
+        _ => None,
     }
 }
 
+/// The DLLs of `order` that reach the compiler: the task takes them one by one,
+/// compares each with the winner so far of its file name, and keeps both if it
+/// can't decide. A later winner over that one beats both.
+fn reaching_the_compiler(dlls: &[Dll], order: &[usize], replaced: bool) -> Vec<usize> {
+    let mut reached = Vec::new();
+    let mut by_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for &i in order {
+        if dlls[i].origin == ReferenceOrigin::Elsewhere {
+            reached.push(i);
+            continue;
+        }
+        let kept = by_file.entry(&dlls[i].path[3..]).or_default();
+        match kept.first().map(|&w| (w, task_keeps(dlls, w, i, replaced))) {
+            None | Some((_, None)) => kept.push(i),
+            Some((w, Some(winner))) if winner == w => {}
+            Some(_) => *kept = vec![i],
+        }
+    }
+    reached.extend(by_file.into_values().flatten());
+    reached
+}
+
+fn orders(of: &[usize]) -> Vec<Vec<usize>> {
+    if of.is_empty() {
+        return vec![Vec::new()];
+    }
+    (0..of.len())
+        .flat_map(|i| {
+            let mut rest = of.to_vec();
+            let first = rest.remove(i);
+            orders(&rest).into_iter().map(move |mut order| {
+                order.insert(0, first);
+                order
+            })
+        })
+        .collect()
+}
+
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(10_000))]
+
+    /// Whatever the order of the references, and whatever the framework replaces,
+    /// nothing reaches the compiler from a settled clash but the DLL that we use,
+    /// or a copy of it.
     #[test]
-    fn only_the_highest_of_packages_and_the_framework_settles_a_clash(dlls in references()) {
+    fn a_settled_clash_leaves_the_compiler_no_choice(dlls in references()) {
         let fates = fates(&dlls);
-        for (i, fate) in fates.iter().enumerate() {
-            prop_assert_eq!(*fate, expected(&dlls, i), "DLL {}", i);
+        for i in 0..dlls.len() {
+            let clash = clash_of(&dlls, i);
+            let used: Vec<usize> =
+                clash.iter().copied().filter(|&j| fates[j] == Fate::Used).collect();
+            if clash == [i] {
+                prop_assert_eq!(fates[i], Fate::Used);
+                continue;
+            }
+            if clash.iter().any(|&j| dlls[j].identity.is_none()) {
+                let wanted = match &dlls[i].identity {
+                    Some(_) => Fate::Unsettled,
+                    None => Fate::Used,
+                };
+                prop_assert_eq!(fates[i], wanted);
+                continue;
+            }
+            let unsettled = clash.iter().filter(|&&j| fates[j] == Fate::Unsettled).count();
+            if unsettled > 0 {
+                prop_assert_eq!(unsettled, clash.len());
+                continue;
+            }
+            prop_assert_eq!(used.len(), 1);
+            for order in orders(&clash) {
+                for replaced in [false, true] {
+                    for j in reaching_the_compiler(&dlls, &order, replaced) {
+                        prop_assert_eq!(dlls[j].contents, dlls[used[0]].contents);
+                    }
+                }
+            }
         }
     }
 }
@@ -169,7 +263,35 @@ fn a_clash_is_settled_only_if_every_condition_holds() {
             dll("new", "X", "X", 2, None, ReferenceOrigin::Elsewhere),
             unsettled,
         ),
-        ("a tie", dll("new", "X", "X", 1, None, PACKAGE), unsettled),
+        (
+            "a tie, which the framework wins",
+            dll("new", "X", "X", 1, None, PACKAGE),
+            [Fate::Used, Fate::Superseded],
+        ),
+        (
+            "a tie, and the package's file version is higher",
+            Dll {
+                file_version: Some([1, 0, 0, 1]),
+                ..dll("new", "X", "X", 1, None, PACKAGE)
+            },
+            settled,
+        ),
+        (
+            "the same, but a list may say otherwise",
+            Dll {
+                file_version: Some([1, 0, 0, 1]),
+                ..dll("new", "X", "X", 1, None, REPLACEABLE)
+            },
+            unsettled,
+        ),
+        (
+            "a tie, and we can't compare file versions",
+            Dll {
+                file_version: None,
+                ..dll("new", "X", "X", 1, None, PACKAGE)
+            },
+            unsettled,
+        ),
         (
             "another token",
             dll("new", "X", "X", 2, Some(1), PACKAGE),
@@ -199,6 +321,54 @@ fn a_clash_is_settled_only_if_every_condition_holds() {
     let new = dll("new", "X", "X", 2, None, framework);
     let replaceable = dll("old", "X", "X", 1, None, REPLACEABLE);
     assert_eq!(fates(&[replaceable, new]), settled);
+}
+
+/// Two copies of one file are as good as one, wherever they come from. A third DLL
+/// still has to lose to one of them.
+#[test]
+fn copies_of_one_file_are_settled() {
+    let copy = |folder: &str, origin| Dll {
+        contents: Some(1),
+        ..dll(folder, "X", "X", 1, None, origin)
+    };
+    let (used, dropped, unsettled) = (Fate::Used, Fate::Superseded, Fate::Unsettled);
+    let elsewhere = ReferenceOrigin::Elsewhere;
+    let two = [copy("a", PACKAGE), copy("b", PACKAGE)];
+    assert_eq!(fates(&two), [used, dropped]);
+    let two = [copy("a", elsewhere), copy("b", elsewhere)];
+    assert_eq!(fates(&two), [used, dropped]);
+    let other = |version| Dll {
+        contents: Some(2),
+        ..dll("c", "X", "X", version, None, PACKAGE)
+    };
+    let three = |version| [copy("a", PACKAGE), copy("b", PACKAGE), other(version)];
+    assert_eq!(fates(&three(0)), [used, dropped, dropped]);
+    assert_eq!(fates(&three(1)), [unsettled; 3]);
+    assert_eq!(fates(&three(2)), [dropped, dropped, used]);
+    // The framework may replace the first package, and its DLL then drives out both.
+    let framework = Dll {
+        contents: Some(3),
+        ..dll("d", "X", "X", 0, None, ReferenceOrigin::Framework)
+    };
+    let three = [copy("a", REPLACEABLE), copy("b", PACKAGE), framework];
+    assert_eq!(fates(&three), [unsettled; 3]);
+}
+
+#[test]
+fn a_file_version_is_read_only_if_it_is_plain() {
+    for (text, version) in [
+        ("1.2.3.4", Some([1, 2, 3, 4])),
+        ("1.2", Some([1, 2, 0, 0])),
+        ("4.6.26419.02", Some([4, 6, 26419, 2])),
+        ("65536.0.0.0", None),
+        ("1.2.3.4.5", None),
+        ("1.2.3-beta", None),
+        ("1..2", None),
+        ("+1", None),
+        ("", None),
+    ] {
+        assert_eq!(file_version(text), version, "{text:?}");
+    }
 }
 
 #[test]

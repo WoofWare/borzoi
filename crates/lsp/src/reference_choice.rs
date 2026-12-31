@@ -8,22 +8,30 @@
 //! But the .NET SDK settles most clashes before the compiler starts. Its
 //! `ResolvePackageFileConflicts` task compares the packages' DLLs and the
 //! framework's, and of those with one file name it keeps the one with the
-//! highest assembly version. So a clash is **settled** if
+//! highest assembly version; of those that tie, the one with the highest file
+//! version; and of those that still tie, the framework's. So a clash is
+//! **settled** if one of its DLLs wins against each of the others:
 //!
-//! - every DLL in it comes from a package or from the framework,
-//! - they all have the same file name, assembly name and public key token, and
-//! - one has a higher assembly version than each of the others.
+//! - both come from a package or from the framework, they have the same file
+//!   name, assembly name and public key token, and the task keeps the first; or
+//! - they are copies of one file, so that it doesn't matter which is read, and
+//!   the framework can't replace either.
 //!
-//! Then we use that one. An exception to the task's rule is a framework's list
-//! of the packages it replaces, whose DLLs lose to the framework's whatever
-//! their versions. A clash that the list might decide against the highest
-//! version is not settled ([`ReferenceOrigin::Package`]).
+//! Then we use that one. Ties are common. `System.Text.Json` has assembly version
+//! 8.0.0.0 in every release of .NET 8, and some packages come with copies of
+//! other packages' DLLs.
+//!
+//! An exception to the task's rule is a framework's list of the packages it
+//! replaces, whose DLLs lose to the framework's whatever their versions. A clash
+//! that the list might decide against the highest version is not settled
+//! ([`ReferenceOrigin::Package`]).
 //!
 //! In any other clash we use none of the DLLs, and the project's references have
 //! to count as incomplete.
 //!
 //! `reference_choice_msbuild_diff` compares this with real builds.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -58,8 +66,31 @@ pub(crate) enum Fate {
     Unsettled,
 }
 
-/// One reference DLL. The identity is `None` if we couldn't read the DLL.
-pub(crate) type Reference<'a> = (&'a Path, ReferenceOrigin, Option<&'a AssemblyIdentity>);
+/// One reference DLL. The manifest is `None` if we couldn't read the DLL.
+pub(crate) type Reference<'a> = (&'a Path, ReferenceOrigin, Option<Manifest<'a>>);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Manifest<'a> {
+    pub(crate) identity: &'a AssemblyIdentity,
+    /// The DLL's `AssemblyFileVersionAttribute`, if it has one that is a plain
+    /// version.
+    pub(crate) file_version: Option<FileVersion>,
+    /// A digest of the file, if we have one.
+    pub(crate) contents: Option<u128>,
+}
+
+pub(crate) type FileVersion = [u16; 4];
+
+/// The version in the text of an `AssemblyFileVersionAttribute`, if it's plain:
+/// one to four decimal numbers.
+pub(crate) fn file_version(text: &str) -> Option<FileVersion> {
+    let mut version = [0; 4];
+    for (i, part) in text.split('.').enumerate() {
+        let plain = part.bytes().all(|b| b.is_ascii_digit());
+        *version.get_mut(i)? = plain.then(|| part.parse().ok())??;
+    }
+    Some(version)
+}
 
 /// The fate of each of `refs`, a project's references in any order. A DLL we
 /// couldn't read is [`Fate::Used`]: whoever couldn't read it has to say so. It
@@ -84,9 +115,9 @@ pub(crate) fn choose(refs: &[Reference<'_>]) -> Vec<Fate> {
     let files: Vec<(usize, Reference<'_>)> = files.into_values().collect();
     for clash in clashes(&files) {
         let winner = settled(&clash);
-        for (index, (_, _, identity)) in clash {
+        for (index, (_, _, manifest)) in clash {
             fates[index] = match winner {
-                _ if identity.is_none() => Fate::Used,
+                _ if manifest.is_none() => Fate::Used,
                 Some(winner) if winner == index => Fate::Used,
                 Some(_) => Fate::Superseded,
                 None => Fate::Unsettled,
@@ -120,26 +151,53 @@ fn settled(clash: &[(usize, Reference<'_>)]) -> Option<usize> {
         .map(|(index, _)| *index)
 }
 
-/// Does the SDK's rule keep the first of these two DLLs and drop the second?
+/// Can we use the first of these two DLLs and not the second? Either the SDK's
+/// rule keeps the first, or it doesn't matter.
 fn beats(
-    (path, origin, identity): &Reference<'_>,
+    (path, origin, manifest): &Reference<'_>,
     (other_path, other_origin, other): &Reference<'_>,
 ) -> bool {
-    let (Some(identity), Some(other)) = (identity, other) else {
+    let (Some(manifest), Some(other)) = (manifest, other) else {
         return false;
     };
+    let copies = manifest.contents.is_some() && manifest.contents == other.contents;
+    // If the framework replaces one of two packages, the task can drop the other's
+    // copy along with it.
+    let may_be_replaced = [origin, other_origin].into_iter().any(|origin| {
+        matches!(
+            origin,
+            ReferenceOrigin::Package {
+                may_be_replaced: true
+            }
+        )
+    });
+    if copies && (!may_be_replaced || *origin == ReferenceOrigin::Framework) {
+        return true;
+    }
     let named = |path: &Path, identity: &AssemblyIdentity| {
         let file_name = path.file_name().map(OsStr::to_owned);
         (file_name, identity.name.clone(), identity.public_key_token)
     };
-    named(path, identity) == named(other_path, other)
-        && match (origin, other_origin) {
-            (ReferenceOrigin::Elsewhere, _) | (_, ReferenceOrigin::Elsewhere) => false,
-            (ReferenceOrigin::Package { may_be_replaced }, _) => {
-                !may_be_replaced && identity.version > other.version
-            }
-            (ReferenceOrigin::Framework, _) => identity.version > other.version,
+    if named(path, manifest.identity) != named(other_path, other.identity) {
+        return false;
+    }
+    let by_version = match manifest.identity.version.cmp(&other.identity.version) {
+        Ordering::Equal => match (manifest.file_version, other.file_version) {
+            (Some(file_version), Some(other)) => file_version.cmp(&other),
+            (None, _) | (_, None) => return false,
+        },
+        decided => decided,
+    };
+    match (origin, other_origin) {
+        (ReferenceOrigin::Elsewhere, _) | (_, ReferenceOrigin::Elsewhere) => false,
+        (ReferenceOrigin::Package { may_be_replaced }, _) => {
+            !may_be_replaced && by_version == Ordering::Greater
         }
+        (ReferenceOrigin::Framework, ReferenceOrigin::Package { .. }) => {
+            by_version != Ordering::Less
+        }
+        (ReferenceOrigin::Framework, ReferenceOrigin::Framework) => by_version == Ordering::Greater,
+    }
 }
 
 /// The groups of two or more of `files` that share a file name or an assembly
@@ -147,11 +205,11 @@ fn beats(
 fn clashes<'a>(files: &[(usize, Reference<'a>)]) -> Vec<Vec<(usize, Reference<'a>)>> {
     let mut group_of: Vec<usize> = (0..files.len()).collect();
     let mut first_with: BTreeMap<(bool, String), usize> = BTreeMap::new();
-    for (i, (_, (path, _, identity))) in files.iter().enumerate() {
+    for (i, (_, (path, _, manifest))) in files.iter().enumerate() {
         let file_name = path.file_name().map(OsStr::to_string_lossy);
         let names = [
             file_name.map(|name| (true, any_case(&name))),
-            identity.map(|identity| (false, any_case(&identity.name))),
+            manifest.map(|manifest| (false, any_case(&manifest.identity.name))),
         ];
         for name in names.into_iter().flatten() {
             let other = *first_with.entry(name).or_insert(i);
