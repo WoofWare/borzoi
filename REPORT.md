@@ -1,4 +1,6 @@
-# How right is borzoi on F# code by other people? (fifth version)
+# How right is borzoi on F# code by other people? (sixth version)
+
+**New in this version:** the #1254 prototype's run (its own section), and three new wrong answers that it turned up: 8, 9 and 10.
 
 **Withdrawn: wrong answer 7 (#2472). It was my mistake, and SDK 11 projects are not affected.** With the real FSharp.Core 11.0.101 from nuget.org, borzoi gets both programs right (13 library names right, none wrong). My package folder held a copy of 11.0.101 with no DLL in it: one of my first scripts restored into it from the devshell's offline source. So borzoi had no FSharp.Core at all in B2R2, and F#'s compiler used its own. I should have looked at the package before I blamed its version. Only B2R2 was affected. I've measured it again with the real package: 69% right, and those 28 wrong answers are gone.
 
@@ -92,10 +94,13 @@ Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generate
 | 1 | a type parameter named again in an override or an interface's member | 14 | Prime, B2R2, FSharpx.Collections, FSharpLint | the comparator will accept ours |
 | 2 | an extension's overload is missed | 12 | FsCheck, Unquote | #2114 |
 | 3 | `open FSharp.Core` is ignored | 7 | Expecto | #2212 |
-| 4 | the project's own auto-opened `module Array` or `Result` loses to the library's | 1, and 93 in FsToolkit.ErrorHandling (not one of the 23): 43 uses of `map`, `mapError` and `bind`, and 50 of `Result` | Expecto | none found; #2142 is near |
+| 4 | the project's own auto-opened `module Array` or `Result` loses to the library's | 1, and 93 in FsToolkit.ErrorHandling (not one of the 23): 43 uses of `map`, `mapError` and `bind`, and 50 of `Result` | Expecto | #2473 |
 | 5a | an active pattern whose body is `function` | 2 | FSharpLint, Deedle | #2156 |
 | 5b | an active pattern from an opened or auto-opened module: its argument is taken for a new name | 2 | Deedle, Fantomas | #1989 for a module that opens itself; the forms with a written `open` or a signature file are more |
 | 6 | a hover shows `'a` where the argument's type isn't known | 1 | FSharpLint | #2470 |
+| 8 | a library's module takes the name of its type | 84, not in the 23 | FSharp.Data's tests | none found; #2206 is near |
+| 9 | the project's module wins over a library's that is opened later | 8, not in the 23 | FsCheck's tests | none found; #1778 is near |
+| 10 | an internal of a library that makes the project its friend | 5, not in the 23 | FsCheck's tests | #999 |
 | 7 | **withdrawn** as I first put it; what is left: `List` and `Array` mean .NET's types when the references hold no FSharp.Core | none in a sound project | | #2472 |
 
 **1. F# moves the type parameter.**
@@ -139,6 +144,37 @@ let use1 = all                              // hover says AggregateException -> 
 open System.Collections.Generic
 let f (acc: int list) = acc |> List.toArray     // we say System.Collections.Generic.List
 ```
+
+**8. A library's module takes the name of a type** (84 names in FSharp.Data's tests). The library has a type and a module of one name. We say the module and F# says the type, in two cases:
+```fsharp
+// the library
+namespace L
+type D = { X: int }
+type U = | P | Q of int
+[<AutoOpen>]
+module Ext =
+    type D with static member Parse (s: string) = { X = s.Length }
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module D = let x (d: D) = d.X
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module U = let z (u: U) = u
+// the project, after `open L`
+let a = D.Parse "x"         // D is the type: only it has Parse, as an extension
+let b = U.P.ToString()      // U is the type. `U.P` alone is right.
+```
+- We give no answer for `Parse` or `P`, so only the first name is wrong. The real code is `HtmlDocument.Parse html` and `JsonValue.Null.InnerText()`.
+- F#'s rule is the one in 4: a module counts only if it has the rest of the path. #2206 is the same mistake by another route. I found no issue for these two.
+
+**9. The order of two `open`s is ignored when the project and a library both have the module** (8 names in FsCheck's tests). This names the wrong function in ordinary code:
+```fsharp
+module Other.A
+open T                      // the project's own namespace, with `module Gen = let constant (x: string) = x`
+open L                      // a library's, with `module Gen = let constant (x: int) = x`
+let a = Gen.constant 1      // F#: the library's, opened last. We say the project's.
+```
+- It's the same without `open T`, in a file that is itself in the namespace `T`. With the `open`s the other way round we're right. Near #1778; I found no issue for it.
+
+**10. A static member of a library's internal type or an internal static member,** where the library names the project in `InternalsVisibleTo`: `Random.Next2 3` goes to `System.Random`, and `Result.Both` to FSharp.Core's `Result`. This is #999.
 
 The programs for 2, 3 and 5:
 ```fsharp
@@ -262,7 +298,50 @@ type Rrrr = {
 
 ## Counts for #1254
 
-`counts.jsonl` holds the output of `count_unknown_names.py` (my copy is beside it) over 840 projects: 807 evaluate, 71 read a name that we can't decide, in 23 repositories; at most 5 names each. I changed the script in one place: borzoi leaves `TRACE` undecided unless the project writes it, which moves one project. The prototype's run is next.
+`counts.jsonl` holds the output of `count_unknown_names.py` (my copy is beside it) over 840 projects: 807 evaluate, 71 read a name that we can't decide, in 23 repositories; at most 5 names each. I changed the script in one place: borzoi leaves `TRACE` undecided unless the project writes it, which moves one project.
+
+## The #1254 prototype
+
+**Reading a project once for every way its undecided symbols could go keeps 98.5% of the right answers, and never gives a wrong one that the real symbols wouldn't.** I ran `claude/answers-under-every-symbol-set-1254`, with `BORZOI_WORLDS_LIMIT=32`, over the 71 projects that read an undecided name. 32 could be measured, in 15 repositories.
+
+| over the 32 projects | names |
+|---|---|
+| right with the real symbols | 131,458 |
+| right in every world | 129,438 (98.5%) |
+| lost | 2,020 |
+| no answer even with the real symbols | 114,072 |
+| wrong with the real symbols | 256 |
+| wrong in every world | 251, all of them among the 256 |
+| right in every world, but not with the real symbols | 0 |
+
+**Today:** each of these projects is refused, so no library name is answered, and about a third of the own names are lost too. I have the server's own answers for five of them only: the table under "What a user gets today". I didn't measure the server for the other 27.
+
+**Why the 2,020 are lost.** There are two reasons, and both come from the code itself:
+- **1,847 are inside an `#if`**, so some world skips them. Most are in two projects: FsToolkit (about 900) and Elmish.Tests (280).
+- **173 are outside it but use a name that an `#if` declares.** For 138 of them, some world has no declaration at all: FSharpPlus defines `nullArgCheck` in one branch only. For the other 35, each branch has its own declaration, so the worlds give different places. An answer that lists both places would keep those.
+- **None are lost to an impossible world.** Five projects have some, such as `NET7_0_OR_GREATER` without `NET5_0_OR_GREATER`: 18 of FsToolkit's 32 are possible. Leaving them out saves time and memory, but not one name.
+- **None are lost to the limit.** No project has more than 5 names, so 32 worlds always do.
+
+**Two projects lose much more than the others:** Elmish.Tests keeps 77.5% and FsToolkit 88.6%. The next lowest is Fake.Core.Xml, at 94.8%.
+
+**Cost.** Loading one world takes 0.5 s in the middle case and 5 s at most (FsCheck.Test, 18 s for its 4). FsToolkit's 32 took 16 s. Memory grows by 290 MB a world in the middle case and 1 GB at most (FSharpLint's tests). The prototype keeps every world and all its answers, so a server should need less. The machine was running other builds at the time, so take the times as upper bounds.
+
+**The 251 that are wrong in every world** are wrong with the real symbols too, so none is the prototype's doing. By cause:
+
+| names | cause |
+|---|---|
+| 117 | 4: the project's own auto-opened `Result`, `Task`, `Observable` or `Array` (#2473): FsToolkit 88, its IcedTasks library 13, AsyncSeq 15, Expecto 1 |
+| 84 | 8, new: FSharp.Data's tests |
+| 27 | debatable: in `row?Name`, a request at the `?` answers for `row`, which ends there |
+| 8 | 9, new: FsCheck's tests |
+| 7 | 3: `open FSharp.Core` (#2212): Expecto |
+| 5 | an internal type of a library that names the project in `InternalsVisibleTo` (#999): FsCheck's tests |
+| 2 | 5b: an active pattern's argument (#1989): FSharp.Data |
+| 1 | not ours: FCS calls a struct's constructor `System.Threading.Tasks..ctor`, as it does for `Nullable` |
+
+**39 projects weren't measured.** 18 have errors in FCS, which I did not trace. 7 aren't restored. 7 are refused for another reason, such as `OtherFlags`. In 5, MSBuild or FCS fails. In Fantomas.Core.Tests the prototype finds no undecided name. FSharp.Data.DesignTime hit my limit of 1,500 s with no output; I don't know whether the prototype or FCS was at fault.
+
+**How:** `worlds.jsonl` is the prototype's output, one line a project, with every lost name (I raised its limit of 30, and had it print the wrong ones). `lost.py` sorts them. A world counts as possible if `X_OR_GREATER` goes with every lower version, only one of `NET`, `NETSTANDARD` and `NETFRAMEWORK` is set, and `FABLE_COMPILER_PYTHON` comes with `FABLE_COMPILER`. I ran everything twice, with the same counts. The causes of the 251 are by name and by the small programs, not proved one by one.
 
 ## The method
 
@@ -284,6 +363,6 @@ Everything is on `claude/other-authors-study` (not for merging). `study/README.m
 2. #1254, for a tenth of the projects.
 3. #1981: 77,000 names, the most of any cause.
 4. #2466, 36,000, and #2467, up to 22,000.
-5. Wrong answer 4: it names the wrong function in ordinary code.
+5. Wrong answers 4 (#2473) and 9: they name the wrong function in ordinary code.
 6. #2471: up to 23,000 names, 8,500 of them with the type written down.
 7. Small and cheap: #2468, #2463, #2212, #2469.
