@@ -280,6 +280,9 @@ pub struct Workspace {
     /// harness. These override the LSP's default `Configuration`/`Platform`
     /// seeds and are cached with the workspace instance.
     extra_build_properties: HashMap<String, String>,
+    /// Values for undecided `#if` names that every project is served under
+    /// ([`Self::with_assumed_symbols`]). Empty in the language server.
+    assumed_symbols: SymbolSet,
 }
 
 /// A project's evaluation plus the .NET install root the SDK resolver
@@ -1491,7 +1494,18 @@ impl Workspace {
             next_evaluation: Cell::new(0),
             env,
             extra_build_properties,
+            assumed_symbols: SymbolSet::served(),
         }
+    }
+
+    /// Serve every project as if its build defined the names `symbols` gives
+    /// values, where its evaluation leaves them undecided
+    /// ([`SymbolSet::apply`]). A test tells a server the real build's symbols
+    /// this way, to compare what it answers with what a server answers over
+    /// every symbol set. The language server never sets it.
+    pub fn with_assumed_symbols(mut self, symbols: SymbolSet) -> Self {
+        self.assumed_symbols = symbols;
+        self
     }
 
     /// Stop the search for an owning project after checking `ceiling`. A test can set
@@ -2351,7 +2365,7 @@ impl Workspace {
             }
             | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
-        FileSymbols { symbols, decided }
+        self.assumed_symbols.apply(FileSymbols { symbols, decided })
     }
 
     /// Which F# language version should we use for `file`? Use its project's version

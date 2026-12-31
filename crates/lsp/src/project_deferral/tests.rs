@@ -656,6 +656,7 @@ fn message_for_undecided_foo(parsed: &ParsedProject, served: Served<'_>) -> Stri
         file: PathBuf::from("/w/A.fs"),
         names: vec!["FOO".to_string()],
         added: None,
+        sets: None,
     };
     let ds = deferrals(evaluated_as(parsed, served), FoldOutcome::Refused(&refusal));
     deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
@@ -671,6 +672,7 @@ fn the_message_says_what_else_may_define_a_symbol() {
             file: PathBuf::from("/w/A.fs"),
             names: vec!["NET8_0".to_string()],
             added: Some(added),
+            sets: None,
         };
         let parsed = certain_project();
         let ds = deferrals(
@@ -691,6 +693,56 @@ fn the_message_says_what_else_may_define_a_symbol() {
     ] {
         let message = message(added);
         for part in ["/w/A.fs", "NET8_0", why] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+}
+
+/// What reading the project under every symbol set came to is said in words
+/// a user can act on: that definition and hover still answer, or which names
+/// were read in too many files, or that there were too many names.
+#[test]
+fn the_message_says_what_the_symbol_sets_came_to() {
+    let message = |sets| {
+        let refusal = FoldRefusal::UndecidedSymbols {
+            file: PathBuf::from("/w/A.fs"),
+            names: vec!["NET8_0".to_string()],
+            added: None,
+            sets: Some(sets),
+        };
+        let parsed = certain_project();
+        let ds = deferrals(
+            evaluated_as(&parsed, Served::default()),
+            FoldOutcome::Refused(&refusal),
+        );
+        deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+    };
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    for (sets, parts) in [
+        (
+            SymbolSetsVerdict::Answered { sets: 4 },
+            vec!["go-to-definition and hover still answer", "all 4 ways"],
+        ),
+        (
+            SymbolSetsVerdict::TooDear {
+                names: names(&["NET8_0", "TRACE"]),
+                files: 12,
+            },
+            vec![
+                "12 files read NET8_0, TRACE",
+                "only the build decides",
+                "too many files",
+            ],
+        ),
+        (
+            SymbolSetsVerdict::TooMany {
+                names: names(&["A", "B", "C", "D", "E", "F"]),
+            },
+            vec!["6 such names (A, B, C, D, E, F)", "more than the 5"],
+        ),
+    ] {
+        let message = message(sets);
+        for part in parts {
             assert!(message.contains(part), "{part}: {message}");
         }
     }

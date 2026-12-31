@@ -436,6 +436,46 @@ impl Deferral {
     }
 }
 
+/// What reading a project under every symbol set its build may use came to,
+/// where its files read names only the build decides
+/// ([`FoldRefusal::UndecidedSymbols`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SymbolSetsVerdict {
+    /// Every set folds, so go-to-definition and hover answer where all of them
+    /// agree.
+    Answered { sets: usize },
+    /// The files read more such names than the most a project may read for its
+    /// sets to be tried: at least these.
+    TooMany { names: Vec<String> },
+    /// The sets would take too many parses: these names are read in this many
+    /// files.
+    TooDear { names: Vec<String>, files: usize },
+}
+
+impl SymbolSetsVerdict {
+    /// What it means for the user, as the end of a sentence.
+    fn phrase(&self) -> String {
+        match self {
+            SymbolSetsVerdict::Answered { sets } => format!(
+                "go-to-definition and hover still answer where all {sets} ways the build may \
+                 define them agree"
+            ),
+            SymbolSetsVerdict::TooMany { names } => format!(
+                "the project's files read {} such names ({}), more than the {} for which \
+                 go-to-definition and hover try every way the build may define them",
+                names.len(),
+                names.join(", "),
+                crate::semantic::MOST_UNDECIDED_NAMES,
+            ),
+            SymbolSetsVerdict::TooDear { names, files } => format!(
+                "{files} files read {}, which only the build decides: too many files for \
+                 go-to-definition and hover to try every way it may define them",
+                names.join(", "),
+            ),
+        }
+    }
+}
+
 /// Why we couldn't analyse the files in compilation order even though we could
 /// evaluate the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,10 +504,14 @@ pub enum FoldRefusal {
     /// `added` is present if we do know which symbols the project itself defines.
     /// It explains why the build may still define the ones in `names`. If it is
     /// absent, [`deferrals`] explains why we don't know the project's symbols.
+    ///
+    /// `sets` is what reading the project under every symbol set its build may
+    /// use came to, once a request has tried it (#1254).
     UndecidedSymbols {
         file: PathBuf,
         names: Vec<String>,
         added: Option<BuildAddedSymbols>,
+        sets: Option<SymbolSetsVerdict>,
     },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
@@ -500,15 +544,22 @@ impl FoldRefusal {
                 file.display(),
                 lang_version_doubt_phrase(cause)
             )),
-            FoldRefusal::UndecidedSymbols { file, names, added } => {
+            FoldRefusal::UndecidedSymbols {
+                file,
+                names,
+                added,
+                sets,
+            } => {
                 let why = added
                     .as_ref()
                     .map(|added| format!(", because {}", build_added_phrase(added)));
+                let sets = sets.as_ref().map(|sets| format!("; {}", sets.phrase()));
                 Some(format!(
-                    "{}'s `#if` directives read {}, which the build may define or not{}",
+                    "{}'s `#if` directives read {}, which the build may define or not{}{}",
                     file.display(),
                     names.join(", "),
                     why.unwrap_or_default(),
+                    sets.unwrap_or_default(),
                 ))
             }
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(

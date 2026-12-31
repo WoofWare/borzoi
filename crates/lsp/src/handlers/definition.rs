@@ -43,6 +43,7 @@ use crate::server::State;
 use crate::workspace::Workspace;
 
 /// A go-to-definition response or a download needed before the server can reply.
+#[derive(Debug)]
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -54,7 +55,7 @@ pub enum DefinitionOutcome {
 
 /// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
 /// the reply. If downloads are unavailable, try [`url_location`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFetch {
     pub url: String,
     pub dest: PathBuf,
@@ -64,6 +65,7 @@ pub struct PendingFetch {
 
 /// A resolved referenced-assembly definition: an immediately-available location,
 /// or a cold remote source the shell must fetch.
+#[derive(PartialEq, Eq)]
 enum Located {
     Ready(Location),
     Deferred(PendingFetch),
@@ -206,7 +208,7 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(ProjectDefinition::NotServed);
+        return over_symbol_sets(state, &path, uri, byte, watch);
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
@@ -221,6 +223,59 @@ fn project_definition(
         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
         answer => ProjectDefinition::Served(answer),
     })
+}
+
+/// What the folds say of the cursor where the project is refused under its
+/// evaluation's own symbols only because its files read names the evaluation
+/// leaves undecided (#1254): the answer of the project's fold under each
+/// symbol set its build may use
+/// ([`SemanticState::locate_file_over_symbol_sets`]), where every set gives
+/// the same one. A set that declines, records nothing at the cursor, or
+/// names a symbol with no source disagrees with one that answers, and so
+/// does a set under which the file is a signature item, so the answer is
+/// [`ProjectDefinition::NotServed`] wherever they don't all agree, as it is
+/// for a refused project.
+fn over_symbol_sets(
+    state: &mut State,
+    path: &Path,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+) -> Result<ProjectDefinition, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)? else {
+        return Ok(ProjectDefinition::NotServed);
+    };
+    let mut agreed = None;
+    for located in &sets {
+        if located.file().file.as_impl().is_none() {
+            return Ok(ProjectDefinition::NotServed);
+        }
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(resolution) = semantic.file_resolution_watched(located, workspace, docs, watch)?
+        else {
+            return Ok(ProjectDefinition::NotServed);
+        };
+        let Some(answer) = fold_definition(state, located, &resolution, uri, byte, watch)? else {
+            return Ok(ProjectDefinition::NotServed);
+        };
+        match &agreed {
+            None => agreed = Some(answer),
+            Some(first) if *first == answer => {}
+            Some(_) => return Ok(ProjectDefinition::NotServed),
+        }
+    }
+    Ok(ProjectDefinition::Served(agreed))
 }
 
 /// Where the folds' record at `byte` of the located file leads: `None` where
