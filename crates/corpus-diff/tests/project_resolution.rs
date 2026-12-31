@@ -322,6 +322,7 @@ fn synthetic_assembly_env() -> AssemblyEnv {
         interfaces: Vec::new(),
         members: vec![value],
         skipped_members: Vec::new(),
+        renamed_members: vec![],
         method_def_tokens: Vec::new(),
         is_sealed: false,
         nested_types: Vec::new(),

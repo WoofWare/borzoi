@@ -30,9 +30,10 @@
 //! which a same-module reference spells stripped), or a namespace in which
 //! some DLL dropped an undecodable type, all decline with a typed reason.
 
-use borzoi_assembly::{AssemblyIdentity, TypeRef};
+use borzoi_assembly::{AssemblyIdentity, EntityKind, TypeRef};
 
 use super::{AssemblyEnv, AssemblyKey, EntityHandle};
+use crate::hash::{HashMap, HashSet};
 
 /// What [`AssemblyEnv::il_type_definition`] established about a type reference
 /// in compiled metadata. Only [`Self::Resolved`] identifies a declaration.
@@ -68,11 +69,101 @@ const FORWARDER_FUEL: usize = 8;
 /// ([`borzoi_assembly::Entity::metadata_arity_suffix`] on the definition).
 type Segment<'a> = (&'a str, usize);
 
+#[cfg(test)]
+thread_local! {
+    /// How many types [`IlIndex::of`] and [`IlIndex::named`] have gone through.
+    pub(super) static TYPES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The assemblies and the top-level types of an env, by the names that a reference
+/// has for them. Made once, so that looking one up doesn't go through them all.
+#[derive(Debug, Default, Clone)]
+pub(super) struct IlIndex {
+    /// The simple name of every assembly.
+    names: HashSet<String>,
+    /// Those names by what they are in lower and in upper case.
+    in_one_case: HashMap<String, Vec<String>>,
+    /// By [`borzoi_assembly::Entity::name`].
+    types: HashMap<String, Vec<EntityHandle>>,
+}
+
+impl IlIndex {
+    fn of(env: &AssemblyEnv) -> Self {
+        let mut index = IlIndex::default();
+        let identities = env.assembly_identities.iter().flatten();
+        for name in identities.map(|a| &a.name) {
+            index.names.insert(name.clone());
+        }
+        for &h in &env.top_level_types {
+            #[cfg(test)]
+            TYPES_READ.with(|n| n.set(n.get() + 1));
+            let entity = env.entity(h);
+            if !index.names.contains(&entity.assembly.name) {
+                index.names.insert(entity.assembly.name.clone());
+            }
+            match index.types.get_mut(&entity.name) {
+                Some(types) => types.push(h),
+                None => {
+                    index.types.insert(entity.name.clone(), vec![h]);
+                }
+            }
+        }
+        for name in &index.names {
+            for folded in [name.to_lowercase(), name.to_uppercase()] {
+                let spellings = index.in_one_case.entry(folded).or_default();
+                spellings.push(name.clone());
+            }
+        }
+        index
+    }
+
+    /// Whether an assembly has a name that differs from `name` only in case.
+    fn has_another_spelling(&self, name: &str) -> bool {
+        [name.to_lowercase(), name.to_uppercase()]
+            .iter()
+            .filter_map(|folded| self.in_one_case.get(folded))
+            .flatten()
+            .any(|other| other != name)
+    }
+
+    /// The top-level types called `name`, whatever their namespace and assembly.
+    fn named(&self, name: &str) -> impl Iterator<Item = EntityHandle> + '_ {
+        let types = self.types.get(name).into_iter().flatten().copied();
+        #[cfg(test)]
+        let types = types.inspect(|_| TYPES_READ.with(|n| n.set(n.get() + 1)));
+        types
+    }
+}
+
 impl AssemblyEnv {
+    fn il_index(&self) -> &IlIndex {
+        self.il_index.get_or_init(|| IlIndex::of(self))
+    }
+
     /// Find the definition of a compiled type reference `ty`. Pass a handle
     /// `from` in the assembly containing the reference. This matters when the
     /// reference omits the assembly name.
     pub fn il_type_definition(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |_| true)
+    }
+
+    /// [`Self::il_type_definition`] of a parent of `from`. An abbreviation beside it
+    /// (`type B = B<int>`) makes nothing uncertain, as no reference in metadata is to
+    /// one.
+    pub(super) fn il_parent(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |h| {
+            let entity = self.entity(h);
+            entity.kind != EntityKind::Abbreviation || entity.metadata_name.is_some()
+        })
+    }
+
+    /// [`Self::il_type_definition`], if only the types of `may_be` count.
+    fn il_type_definition_among(
+        &self,
+        from: EntityHandle,
+        ty: &TypeRef,
+        may_be: impl Fn(EntityHandle) -> bool,
+    ) -> IlTypeDefinition {
         let TypeRef::Named {
             assembly,
             namespace,
@@ -102,12 +193,12 @@ impl AssemblyEnv {
             },
         };
         for _ in 0..FORWARDER_FUEL {
-            let top = match self.top_level_in(key, namespace, segments[0]) {
+            let top = match self.top_level_in(key, namespace, segments[0], &may_be) {
                 Ok(top) => top,
                 Err(why) => return why,
             };
             if let Some(top) = top {
-                return self.descend(top, &segments[1..]);
+                return self.descend(top, &segments[1..], &may_be);
             }
             // Not declared here: a forwarder of this assembly may say where
             // the type lives now. Forwarders are keyed by the raw metadata
@@ -169,40 +260,20 @@ impl AssemblyEnv {
         if !self.qualified_names_read || self.qualified_names.contains(&name.to_lowercase()) {
             return Err(IlTypeDefinition::Ambiguous);
         }
-        let differs_in_case = |other: &str| {
-            other != name
-                && (other.to_lowercase() == name.to_lowercase()
-                    || other.to_uppercase() == name.to_uppercase())
-        };
-        if self
-            .assembly_identities
-            .iter()
-            .flatten()
-            .any(|a| differs_in_case(&a.name))
-            || self
-                .top_level_types
-                .iter()
-                .any(|&h| differs_in_case(&self.entity(h).assembly.name))
-        {
+        let index = self.il_index();
+        if index.has_another_spelling(name) {
             return Err(IlTypeDefinition::Ambiguous);
         }
         if let Some(key) = self.unique_assembly_key_for_name(name) {
             return Ok(key);
         }
-        let any = self
-            .assembly_identities
-            .iter()
-            .flatten()
-            .any(|a| a.name == name)
-            || self
-                .top_level_types
-                .iter()
-                .any(|&h| self.entity(h).assembly.name == name);
-        Err(if any || self.assembly_identities_incomplete {
-            IlTypeDefinition::Ambiguous
-        } else {
-            IlTypeDefinition::NotFound
-        })
+        Err(
+            if index.names.contains(name) || self.assembly_identities_incomplete {
+                IlTypeDefinition::Ambiguous
+            } else {
+                IlTypeDefinition::NotFound
+            },
+        )
     }
 
     /// The top-level type of DLL `key` in `namespace` with the name and arity
@@ -212,20 +283,22 @@ impl AssemblyEnv {
         key: AssemblyKey<'_>,
         namespace: &[String],
         (bare, arity): Segment<'_>,
+        may_be: &impl Fn(EntityHandle) -> bool,
     ) -> Result<Option<EntityHandle>, IlTypeDefinition> {
-        let types = self.types_in_namespace(namespace);
-        if types.is_empty() {
-            return Ok(None);
-        }
-        let named = types
-            .iter()
-            .copied()
-            .filter(|&h| self.assembly_key(h) == key && self.entity(h).name == bare);
+        let named = self.il_index().named(bare).filter(|&h| {
+            let entity = self.entity(h);
+            entity.namespace == namespace && self.assembly_key(h) == key && may_be(h)
+        });
         bind_segment(self, named, arity)
     }
 
     /// Descend from `parent` through the nested segments `rest`.
-    fn descend(&self, parent: EntityHandle, rest: &[Segment<'_>]) -> IlTypeDefinition {
+    fn descend(
+        &self,
+        parent: EntityHandle,
+        rest: &[Segment<'_>],
+        may_be: &impl Fn(EntityHandle) -> bool,
+    ) -> IlTypeDefinition {
         let Some((&(bare, arity), rest)) = rest.split_first() else {
             return IlTypeDefinition::Resolved(parent);
         };
@@ -233,9 +306,9 @@ impl AssemblyEnv {
             .children(parent)
             .iter()
             .copied()
-            .filter(|&c| self.entity(c).name == bare);
+            .filter(|&c| self.entity(c).name == bare && may_be(c));
         match bind_segment(self, named, arity) {
-            Ok(Some(child)) => self.descend(child, rest),
+            Ok(Some(child)) => self.descend(child, rest, may_be),
             Ok(None) => IlTypeDefinition::NotFound,
             Err(why) => why,
         }

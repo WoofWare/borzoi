@@ -63,15 +63,12 @@ hit P:DocIdsFs.Funcs.Limit <= Field Limit()
 hit P:DocIdsFs.Funcs.answer <= Method answer()
 hit P:DocIdsFs.Funcs.counter <= Method counter()
 hit P:DocIdsFs.Hidden.Elided.V <= Field V()
-hit P:DocIdsFs.Hidden.Renamed.A(System.Int32) <= Property B(System.Int32)
-hit P:DocIdsFs.Hidden.Renamed.B(System.String) <= Property D(System.String)
-hit P:DocIdsFs.Hidden.RenamedAlike.A(System.Int32) <= Property B(System.Int32)
-hit P:DocIdsFs.Hidden.RenamedAlike.B(System.Int32) <= Property D(System.Int32)
 hit P:DocIdsFs.IShape.Area <= Property Area()
 hit P:DocIdsFs.Maybe`1.HasValue <= Property HasValue()
 hit P:DocIdsFs.Maybe`1.Item(System.Int32) <= Property Item(System.Int32)
 hit P:DocIdsFs.Maybe`1.Kept <= Property Kept()
 hit P:DocIdsFs.Maybe`1.Sink(System.Int32) <= Property Sink()
+hit P:DocIdsFs.NamedAsAccessor.Plain <= Property Plain()
 hit P:DocIdsFs.Point.Sum <= Property Sum()
 hit P:DocIdsFs.Point.X <= Field X()
 hit P:DocIdsFs.Point.Y <= Field Y()
@@ -111,6 +108,7 @@ hit T:DocIdsFs.IntId <= Marker DocIdsFs.IntId
 hit T:DocIdsFs.Maybe`1 <= Type DocIdsFs.Maybe`1
 hit T:DocIdsFs.Maybe`1.Just <= Case Just
 hit T:DocIdsFs.Maybe`1.Nothing <= Case Nothing
+hit T:DocIdsFs.NamedAsAccessor <= Type DocIdsFs.NamedAsAccessor
 hit T:DocIdsFs.Pair`1 <= Marker DocIdsFs.Pair`1
 hit T:DocIdsFs.ParamMarker <= Type DocIdsFs.ParamMarker
 hit T:DocIdsFs.Point <= Type DocIdsFs.Point
@@ -133,7 +131,7 @@ hit T:DocIdsFs.Tree`1.Node <= Type DocIdsFs.Tree`1/Node
 hit T:DocIdsFs.Widget <= Type DocIdsFs.Widget
 hit T:DocIdsFs.Zero`0 <= Type DocIdsFs.Zero`0
 hit T:DocIdsFs.m <= Type DocIdsFs.m
-keys 145
+keys 148
 miss M:DocIdsFs.Dropped`1.Corner(System.Int32[0:])
 miss M:DocIdsFs.Hidden.Elided.Corner(System.Int32[0:, 0:])
 miss M:DocIdsFs.Hidden.RankShared(System.Int32[0:])
@@ -141,7 +139,12 @@ miss M:DocIdsFs.IShape.add_Fired(System.EventHandler)
 miss M:DocIdsFs.IShape.remove_Fired(System.EventHandler)
 miss M:DocIdsFs.Widget.add_Changed(Microsoft.FSharp.Control.FSharpHandler{System.Int32})
 miss M:DocIdsFs.Widget.remove_Changed(Microsoft.FSharp.Control.FSharpHandler{System.Int32})
+miss P:DocIdsFs.Hidden.Renamed.A(System.Int32)
+miss P:DocIdsFs.Hidden.Renamed.B(System.String)
+miss P:DocIdsFs.Hidden.RenamedAlike.A(System.Int32)
+miss P:DocIdsFs.Hidden.RenamedAlike.B(System.Int32)
 miss P:DocIdsFs.Hidden.SharedHidden.Second
+miss P:DocIdsFs.NamedAsAccessor.Odd
 miss P:DocIdsFs.SharedName.First
 miss P:DocIdsFs.SharedName.Second
 miss P:DocIdsFs.StaticCompiledStruct.Doubled

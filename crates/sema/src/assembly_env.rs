@@ -989,6 +989,9 @@ pub struct AssemblyEnv {
     /// the name buckets feed the hot head-slot and collision queries. Every
     /// bucket keeps all handles in interning order.
     types_by_namespace: TypeIndex,
+    /// What a reference in compiled metadata is looked up by ([`il_types`]), made on
+    /// first use.
+    il_index: std::sync::OnceLock<il_types::IlIndex>,
     /// Every prefix of a namespace containing a public top-level type. Prefixes
     /// are segment-structured, so a quoted identifier containing `.` cannot
     /// collide with a multi-segment namespace. Includes the empty prefix exactly
@@ -6970,18 +6973,65 @@ impl AssemblyEnv {
         Some(Some((level, MemberIndex::new(idx), ty)))
     }
 
-    /// Whether `level` records an **undecodable** member of `name` in
-    /// [`Entity::skipped_members`] — a member the reader dropped because it could not
-    /// decode its signature. Such a member could hide or overload the name, so a walk
-    /// that sees only the decoded `members` (where it looks absent) must defer rather
-    /// than resolve a base member. Matched on the IL name (a skipped member carries no
-    /// decoded source name); an undecodable member that *also* carries a
-    /// `[<CompiledName>]` rename is the vanishingly rare miss.
+    /// Whether `level` may have a member of the name that the reader left out: one
+    /// that it couldn't decode ([`Entity::skipped_members`]), or one that
+    /// `[<CompiledName>]` renames ([`Entity::renamed_members`]). Such a member could
+    /// hide or overload the name, so a walk that sees only the decoded `members` (where
+    /// it looks absent) must defer rather than resolve a base member. An undecodable
+    /// member is matched on its IL name, so one that *also* carries a
+    /// `[<CompiledName>]` is the vanishingly rare miss.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
+        let entity = self.entity(level);
+        entity.skipped_members.iter().any(|m| m.name == name) || self.renames(level, name)
+    }
+
+    /// Whether `[<CompiledName>]` renames a member of `level` to or from `name`.
+    fn renames(&self, level: EntityHandle, name: &str) -> bool {
         self.entity(level)
-            .skipped_members
+            .renamed_members
             .iter()
-            .any(|skipped| skipped.name == name)
+            .any(|m| m.name == name)
+    }
+
+    /// Whether `handle`, or a type or interface that it inherits from, lacks a
+    /// member of the name because `[<CompiledName>]` renames it. One that we didn't
+    /// read may.
+    pub(crate) fn may_have_renamed(&self, handle: EntityHandle, name: &str) -> bool {
+        // Unlike `base_chain`, this follows a parent that is generic or in a module.
+        let is_interface = self.entity(handle).kind == EntityKind::Interface;
+        let mut levels = vec![handle];
+        let mut next = 0;
+        while let Some(&level) = levels.get(next) {
+            next += 1;
+            if self.renames(level, name) {
+                return true;
+            }
+            let entity = self.entity(level);
+            // F# has found the name, whatever else the type inherits.
+            if entity.members.iter().any(|m| {
+                member_name(m) == name
+                    && member_is_public(m)
+                    && self.presence_of(level, m, Channel::Qualified) != Presence::Absent
+            }) {
+                return false;
+            }
+            let parents = if is_interface {
+                entity.interfaces.as_slice()
+            } else {
+                entity.base_type.as_slice()
+            };
+            for parent in parents {
+                match self.il_parent(level, parent) {
+                    IlTypeDefinition::Resolved(parent) if levels.contains(&parent) => {}
+                    IlTypeDefinition::Resolved(parent) => levels.push(parent),
+                    // `Object` renames nothing, whichever assembly we lack it from.
+                    IlTypeDefinition::DroppedNearby => return true,
+                    _ if is_system_object(parent) => {}
+                    _ => return true,
+                }
+            }
+        }
+        false
     }
 
     /// Find one public, non-generic instance method. Returns its declaring
@@ -7403,7 +7453,7 @@ impl AssemblyEnv {
             let e = self.entity(level);
             !self.namespace_has_dropped_type(&e.namespace)
                 && !e.members.iter().any(|m| member_name(m) == name)
-                && !e.skipped_members.iter().any(|m| m.name == name)
+                && !self.has_skipped_member(level, name)
                 && !self.children(level).iter().any(|&child| {
                     let c = self.entity(child);
                     c.name == name || c.source_name.as_deref() == Some(name)
@@ -8077,6 +8127,125 @@ pub(crate) mod from_views_tests {
     };
     use proptest::prelude::*;
 
+    /// A type may have a renamed member if it or a type above it has one, or if
+    /// one above it can't be seen.
+    #[test]
+    fn a_renamed_member_is_looked_for_in_every_parent() {
+        let named = |name: &str| TypeRef::Named {
+            assembly: None,
+            namespace: vec!["N".to_string()],
+            name: name.to_string(),
+            type_args: vec![],
+            segment_arities: vec![0],
+        };
+        let ty = |kind, name: &str, base: Option<&str>, interfaces: &[&str]| {
+            let mut ty = module_entity("A", &["N"], name);
+            ty.kind = kind;
+            ty.base_type = base.map(named);
+            ty.interfaces = interfaces.iter().map(|i| named(i)).collect();
+            ty
+        };
+        let renaming = |mut ty: Entity| {
+            ty.renamed_members = vec![renamed("Prop")];
+            ty
+        };
+        let (class, interface) = (EntityKind::Class, EntityKind::Interface);
+        let mut owner = ty(class, "Owner", Some("Unread"), &[]);
+        owner.members.push(int_prop("Prop"));
+        // `Outer.Inner`, which renames a member.
+        let mut outer = module_entity("A", &["N"], "Outer");
+        let mut inner = renaming(ty(class, "Inner", None, &[]));
+        inner.namespace = vec![];
+        outer.nested_types = vec![inner];
+        let mut of_inner = ty(class, "HeirOfInner", None, &[]);
+        of_inner.base_type = Some(TypeRef::Named {
+            assembly: None,
+            namespace: vec!["N".to_string()],
+            name: "Outer/Inner".to_string(),
+            type_args: vec![],
+            segment_arities: vec![0, 0],
+        });
+        // No assembly here has `System.Object`, and it renames nothing.
+        let mut plain = ty(class, "Plain", None, &[]);
+        plain.base_type = Some(TypeRef::Named {
+            assembly: Some(ident("System.Runtime")),
+            namespace: vec!["System".to_string()],
+            name: "Object".to_string(),
+            type_args: vec![],
+            segment_arities: vec![0],
+        });
+        // It renames nothing, and `Base` is above it.
+        let mut near = ty(class, "Near", Some("Base"), &[]);
+        near.members.push(int_prop("Prop"));
+        // Beside `Generic<'a>` is an abbreviation, `type Generic = Generic<int>`.
+        let mut generic = ty(class, "Generic", None, &[]);
+        generic.generic_parameters = vec![type_parameter(0)];
+        generic.metadata_name = Some("Generic`1".to_string());
+        let mut abbreviation = ty(EntityKind::Abbreviation, "Generic", None, &[]);
+        abbreviation.metadata_name = None;
+        let mut of_generic = ty(class, "HeirOfGeneric", None, &[]);
+        of_generic.base_type = Some(TypeRef::Named {
+            assembly: None,
+            namespace: vec!["N".to_string()],
+            name: "Generic".to_string(),
+            type_args: vec![borzoi_assembly::NullableType::oblivious(
+                TypeRef::Primitive(Primitive::I4),
+            )],
+            segment_arities: vec![1],
+        });
+        let env = AssemblyEnv::from_entities(vec![
+            owner,
+            near,
+            ty(class, "HeirOfNear", Some("Near"), &[]),
+            renaming(generic),
+            abbreviation,
+            of_generic,
+            plain,
+            outer,
+            of_inner,
+            renaming(ty(class, "Base", None, &[])),
+            ty(class, "Heir", Some("Base"), &[]),
+            ty(class, "HeirOfUnread", Some("Unread"), &[]),
+            renaming(ty(interface, "IBase", None, &[])),
+            ty(interface, "IOther", None, &[]),
+            ty(interface, "IHeir", None, &["IOther", "IBase"]),
+            ty(interface, "IHeirOfHeir", None, &["IHeir"]),
+            ty(interface, "IHeirOfUnread", None, &["IOther", "IUnread"]),
+            // F# doesn't look for a class's statics in its interfaces.
+            ty(class, "Implementer", None, &["IBase", "IUnread"]),
+        ]);
+        for (of, prop, other) in [
+            ("Owner", false, true),
+            ("Plain", false, false),
+            ("Near", false, false),
+            ("HeirOfNear", false, false),
+            ("HeirOfGeneric", true, false),
+            ("Base", true, false),
+            ("Heir", true, false),
+            ("HeirOfInner", true, false),
+            ("HeirOfUnread", true, true),
+            ("IBase", true, false),
+            ("IOther", false, false),
+            ("IHeir", true, false),
+            ("IHeirOfHeir", true, false),
+            ("IHeirOfUnread", true, true),
+            ("Implementer", false, false),
+        ] {
+            let handle = env
+                .lookup_type(&["N".to_string()], of, 0)
+                .expect("the type");
+            assert_eq!(env.may_have_renamed(handle, "Prop"), prop, "{of}.Prop");
+            assert_eq!(env.may_have_renamed(handle, "Other"), other, "{of}.Other");
+        }
+    }
+
+    fn renamed(name: &str) -> borzoi_assembly::RenamedMember {
+        borzoi_assembly::RenamedMember {
+            name: name.to_string(),
+            is_static: true,
+        }
+    }
+
     fn ident(name: &str) -> AssemblyIdentity {
         AssemblyIdentity {
             name: name.to_string(),
@@ -8149,8 +8318,10 @@ pub(crate) mod from_views_tests {
     fn a_module_named_with_its_suffix_is_found_as_written() {
         let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
         module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        module.renamed_members = vec![renamed("Left")];
         let env = AssemblyEnv::from_entities(vec![module]);
         let take = |path: &[&str]| env.existence().a_module_may_take_the_path(path);
+        assert!(take(&["DemoModule", "Left"]));
         assert!(take(&["DemoModule", "Leaf"]));
         assert!(take(&["DemoModuleModule", "Leaf"]));
         assert!(!take(&["Demo", "Leaf"]));
@@ -8362,6 +8533,7 @@ pub(crate) mod from_views_tests {
             interfaces: vec![],
             members: vec![],
             skipped_members: vec![],
+            renamed_members: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
             is_readonly: false,
@@ -8856,8 +9028,8 @@ pub(crate) mod from_views_tests {
 
     fn skipped(name: &str) -> borzoi_assembly::SkippedMember {
         borzoi_assembly::SkippedMember {
-            name: name.to_owned(),
-            reason: String::new(),
+            name: name.to_string(),
+            reason: "undecodable".to_string(),
         }
     }
 
@@ -8929,6 +9101,7 @@ pub(crate) mod from_views_tests {
                 "dropped member",
                 Entity {
                     skipped_members: vec![skipped("Hidden")],
+                    renamed_members: vec![],
                     ..class("B", Some(object.clone()), vec![])
                 },
             ),
@@ -8971,6 +9144,7 @@ pub(crate) mod from_views_tests {
                 op_method("intrinsic", Some(N::Named("notAnExtension".to_string()))),
             ],
             skipped_members: skips,
+            renamed_members: vec![],
             ..module_entity("Lib", &["Lib"], "Ext")
         };
         let env = AssemblyEnv::from_entities(vec![module(vec![skipped("plainFunction")])]);
@@ -9712,6 +9886,35 @@ pub(crate) mod from_views_tests {
                 expected,
                 "{label}"
             );
+        }
+    }
+
+    /// The first reference goes through every type, and each one after it only through
+    /// those of its name.
+    #[test]
+    fn a_type_reference_is_looked_up_without_reading_every_type() {
+        use super::il_types::TYPES_READ;
+        let mut types = vec![object_entity("Core")];
+        types.extend((0..1000).map(|i| module_entity("Core", &["System"], &format!("M{i}"))));
+        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+            manifest_input("Core", types, Some(false), Some(vec![])),
+            manifest_input(
+                "Lib",
+                vec![module_entity("Lib", &["Lib"], "M")],
+                Some(true),
+                Some(vec![]),
+            ),
+        ]);
+        let from = handle_of(&env, &["Lib"], "M");
+        let object = handle_of(&env, &["System"], "Object");
+        for at_most in [1003, 1, 1] {
+            TYPES_READ.with(|n| n.set(0));
+            assert_eq!(
+                env.il_type_definition(from, &system_ref("Core", "Object")),
+                super::IlTypeDefinition::Resolved(object)
+            );
+            let read = TYPES_READ.with(|n| n.get());
+            assert!(read <= at_most, "{read} types");
         }
     }
 

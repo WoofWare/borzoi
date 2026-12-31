@@ -122,6 +122,7 @@ mod own_module_names_grid;
 mod project_half_matrix;
 mod record_label_gen_diff;
 mod referenced_oracle;
+mod renamed_members_diff;
 mod reopened_namespace_grid;
 mod resolve_active_patterns;
 mod resolve_assembly;

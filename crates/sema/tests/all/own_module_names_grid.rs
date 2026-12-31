@@ -2158,8 +2158,9 @@ pub(crate) fn unread_members(dlls: &[&Path]) -> String {
         let mut types: Vec<(String, &Entity)> = types.collect();
         while let Some((within, ty)) = types.pop() {
             let path = format!("{within}.{}", ty.name);
-            let skipped = ty.skipped_members.iter();
-            unread.extend(skipped.map(|member| format!("{path}.{}", member.name)));
+            let skipped = ty.skipped_members.iter().map(|member| &member.name);
+            let missing = skipped.chain(ty.renamed_members.iter().map(|m| &m.name));
+            unread.extend(missing.map(|name| format!("{path}.{name}")));
             if ty.kind == EntityKind::Union && ty.union_cases == UnionCases::Unknowable {
                 unread.insert(format!("{path}.(its cases)"));
             }

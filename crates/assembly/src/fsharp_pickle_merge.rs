@@ -21,8 +21,8 @@ use crate::model::{
     AbbreviationTarget, Access, ArgGroup, ArgGroups, AssemblyIdentity, Augmentation, CaseFields,
     CompilerMessage, CurriedArg, CurriedArgs, Entity, EntityKind, EqualityComparison,
     FSharpConstraints, FsharpSourceRange, Member, MemberMeasures, MethodLike, NamedTypeHead,
-    Obsolete, ReadValFacts, SkippedMember, TypeParameter, TypeRef, UnionCase, UnionCases,
-    ValMeasures,
+    Obsolete, ReadValFacts, RenamedMember, SkippedMember, TypeParameter, TypeRef, UnionCase,
+    UnionCases, ValMeasures,
 };
 use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
@@ -626,6 +626,133 @@ pub(crate) fn apply_extension_member_index(
             ecma.static_extension_member_names = statics;
         }
     }
+    Ok(())
+}
+
+/// Drop the properties and events that `[<CompiledName>]` renames, by the F#
+/// signature, and each one that shares a name with one in its type. Both names of a
+/// renamed one are recorded there ([`Entity::renamed_members`]).
+///
+/// The accessors don't always show it. A reference assembly leaves out one that
+/// others can't use. With `member val P = 1 with private get, set`, each accessor
+/// has a property of its own, and the attribute is only the getter's. What is
+/// left then is a setter that looks as if nothing renamed it.
+///
+/// Two properties that compile to one have the type and attributes of whichever
+/// comes first in the source, which can be one that a reference assembly leaves
+/// out. The signature shows that too, except for a property that a signature file
+/// hides, or lists without its `[<CompiledName>]`: a visible property of its
+/// compiled name can still have its type or attributes.
+pub(crate) fn refuse_renamed_properties(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+    join: &PickleJoin,
+) -> Result<(), ImportError> {
+    let mut vals = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |_, entity, _, _, _| {
+            vals.extend(entity.module_type.vals.iter().copied());
+            Ok(())
+        },
+    )?;
+    // The type that declares each renamed property, and its two names.
+    let mut renamed: Vec<(&PickledTcRef, [RenamedMember; 2])> = Vec::new();
+    for stamp in vals {
+        let v = pickled.tables.vals.get(stamp)?;
+        // An extension property compiles to a function of its module.
+        let Some(info) = v.member_info.as_ref().filter(|info| {
+            v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER == 0
+                && matches!(
+                    info.flags.kind,
+                    PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
+                )
+        }) else {
+            continue;
+        };
+        let class = ["Microsoft", "FSharp", "Core", "CompiledNameAttribute"];
+        if let Some(attr) = pickled_attribute(pickled, &v.attribs, &class)
+            && let Some(Some(PickledConst::String(compiled))) =
+                attr.args_unnamed.first().map(pickled_attribute_const)
+        {
+            let own = (v.logical_name.strip_prefix("get_"))
+                .or_else(|| v.logical_name.strip_prefix("set_"))
+                .unwrap_or(&v.logical_name);
+            if own != compiled {
+                let names = [own, compiled].map(|name| RenamedMember {
+                    name: name.to_string(),
+                    is_static: !info.flags.is_instance,
+                });
+                renamed.push((&info.apparent_parent, names));
+            }
+        }
+    }
+    if renamed.is_empty() {
+        return Ok(());
+    }
+
+    // A member names the type that declares it by its logical path from the root.
+    let mut paths: HashMap<u32, Vec<&str>> = HashMap::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |stamp, entity, _, _, _| {
+            let own = paths.entry(stamp).or_default().clone();
+            for &child in &entity.module_type.entities {
+                let name = pickled.tables.tycons.get(child)?.logical_name.as_str();
+                paths.insert(child, [own.as_slice(), &[name]].concat());
+            }
+            Ok(())
+        },
+    )?;
+    let by_path: HashMap<&[&str], u32> = (paths.iter())
+        .map(|(&stamp, path)| (path.as_slice(), stamp))
+        .collect();
+    let strings = &pickled.header.strings;
+    let declaring_row = |parent: &PickledTcRef| {
+        let stamp = match *parent {
+            PickledTcRef::Local(stamp) => stamp,
+            PickledTcRef::NonLocal(index) => {
+                let named = pickled.header.nlerefs.get(index as usize)?;
+                let path: Option<Vec<&str>> = (named.path.iter())
+                    .map(|&i| strings.get(i as usize).map(String::as_str))
+                    .collect();
+                *by_path.get(path?.as_slice())?
+            }
+        };
+        join.joined_path(stamp)
+    };
+    let mut of_one: HashMap<&RowPath, Vec<RenamedMember>> = HashMap::new();
+    // Where we can't tell which type it is, it could be any.
+    let mut of_all: Vec<RenamedMember> = Vec::new();
+    for (parent, names) in renamed {
+        match declaring_row(parent) {
+            Some(row) => of_one.entry(row).or_default().extend(names),
+            None => of_all.extend(names),
+        }
+    }
+    visit_rows_mut(entities, &mut |row, entity| {
+        if entity.kind == EntityKind::Module {
+            return;
+        }
+        let of_this = row.and_then(|row| of_one.get(row));
+        for member in of_this.into_iter().flatten().chain(&of_all) {
+            if !entity.renamed_members.contains(member) {
+                entity.renamed_members.push(member.clone());
+            }
+        }
+        let renamed = &entity.renamed_members;
+        (entity.members).retain(|m| !crate::ecma335_assembly::is_renamed_property(m, renamed));
+    });
     Ok(())
 }
 
@@ -1845,28 +1972,32 @@ fn rebuild_module_member_list(
                 .iter()
                 .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
             match claimed {
-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
-                // literal cannot be surfaced under its F# name — record it as a skip
-                // (which makes the consumer conservative) rather than surface it under
-                // the wrong one.
-                Some(i)
-                    if v.compiled_name
-                        .as_deref()
-                        .is_none_or(|c| c == v.logical_name) =>
-                {
+                // A literal that `[<CompiledName>]` renames has no answer under
+                // either name. F# lets no other literal of the module have the
+                // compiled name as its own (FS0037).
+                Some(i) if v.logical_name == name => {
                     let Some(field) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
                     members.push(field);
                 }
-                _ => ecma.skipped_members.push(SkippedMember {
+                _ => {
+                    if v.logical_name != name {
+                        let names = [v.logical_name.clone(), name.to_string()];
+                        ecma.renamed_members.extend(names.map(|name| RenamedMember {
+                            name,
+                            is_static: true,
+                        }));
+                    }
+                    ecma.skipped_members.push(SkippedMember {
                     name: name.to_string(),
                     reason: format!(
                         "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
                          (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
                         v.logical_name
                     ),
-                }),
+                    });
+                }
             }
             continue;
         }
@@ -2993,6 +3124,7 @@ fn abbreviation_marker(
         interfaces: Vec::new(),
         members: Vec::new(),
         skipped_members: Vec::new(),
+        renamed_members: Vec::new(),
         method_def_tokens: Vec::new(),
         nested_types: Vec::new(),
         is_readonly: false,
@@ -4953,6 +5085,7 @@ mod tests {
             interfaces: Vec::new(),
             members: Vec::new(),
             skipped_members: Vec::new(),
+            renamed_members: Vec::new(),
             method_def_tokens: Vec::new(),
             is_sealed: false,
             nested_types: Vec::new(),

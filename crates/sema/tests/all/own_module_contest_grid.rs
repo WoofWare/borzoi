@@ -33,15 +33,16 @@
 //! nothing, as it does for the start of a path that it can't finish.
 //!
 //! The walk's reader has to make out everything in the library ([`unread_members`]),
-//! but for the literals that a `[<CompiledName>]` renames (#2197). What the walk does
-//! when more is missing is not this grid's subject.
+//! but for the literals and properties that a `[<CompiledName>]` renames, which have no
+//! answer by either name (#2197). What the walk does when more is missing is not this
+//! grid's subject.
 //!
 //! The names of the library that the walk does answer are in
 //! `tests/manifests/own_module_contest_grid.txt`, by the pair and the probe
 //! ([`listed`]). A pair in which it answers none has no line. In some pairs the walk
 //! takes the wrong value or union case for `Hd` by itself, with or without the
 //! `open`. The manifest has each of those answers too, with F#'s. Its line `(unread)`
-//! lists the literals that are missing.
+//! lists the literals and properties that are missing.
 //!
 //! That is a selection of the pairs, each with a part of the probes. If two things are
 //! together in some pair of the grid, such as a shape and a place, they are in one that is
@@ -598,8 +599,8 @@ const RENAMED: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// Those of [`RENAMED`] that are properties. #2197 is to give no answer for a property if some
-/// property in the assembly is renamed to its name, and most shapes here have a property `Lf`.
+/// Those of [`RENAMED`] that are properties, or to F# are: an event is one. A property has no
+/// answer by its compiled name, as by its own (#2197), which `renamed_members_diff` is about.
 const RENAMED_PROPERTIES: &[&str] = &[
     "AutoOpenType",
     "Property",
