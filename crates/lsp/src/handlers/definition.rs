@@ -38,11 +38,12 @@ use crate::handlers::{
     smallest_resolution_at,
 };
 use crate::position::position_to_offset;
-use crate::semantic::{FileResolution, LocatedFile, SemanticState};
+use crate::semantic::{Effort, FileResolution, LocatedFile, SemanticState};
 use crate::server::State;
 use crate::workspace::Workspace;
 
 /// A go-to-definition response or a download needed before the server can reply.
+#[derive(Debug)]
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -54,7 +55,7 @@ pub enum DefinitionOutcome {
 
 /// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
 /// the reply. If downloads are unavailable, try [`url_location`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFetch {
     pub url: String,
     pub dest: PathBuf,
@@ -64,6 +65,7 @@ pub struct PendingFetch {
 
 /// A resolved referenced-assembly definition: an immediately-available location,
 /// or a cold remote source the shell must fetch.
+#[derive(PartialEq, Eq)]
 enum Located {
     Ready(Location),
     Deferred(PendingFetch),
@@ -206,7 +208,7 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(ProjectDefinition::NotServed);
+        return over_symbol_sets(state, &path, uri, byte, watch, &mut Effort::default());
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
@@ -215,12 +217,109 @@ fn project_definition(
     else {
         return Ok(ProjectDefinition::NotServed);
     };
-    let answer = fold_definition(state, &located, &resolution, uri, byte, watch)?;
+    let answer = fold_definition(state, &located, &resolution, uri, byte, watch, None)?;
     Ok(match answer {
         // A `.fsi` Compile slot is inert in the folds, which is not a decline.
         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
         answer => ProjectDefinition::Served(answer),
     })
+}
+
+/// What the folds say of the cursor where the project is refused under its
+/// evaluation's own symbols only because its files read names the evaluation
+/// leaves undecided (#1254): the answer of the project's fold under each
+/// symbol set its build may use
+/// ([`SemanticState::locate_file_over_symbol_sets`]), where every set gives
+/// the same one. A set that declines, records nothing at the cursor, or
+/// names a symbol with no source disagrees with one that answers, and so
+/// does a set under which the file is a signature item, so the answer is
+/// [`ProjectDefinition::NotServed`] wherever they don't all agree, as it is
+/// for a refused project.
+/// Whether every symbol set the project's build may use leads go-to-definition
+/// at `byte` of the file at `path` to the same place
+/// ([`over_symbol_sets`]), counting its work in the request's `effort`.
+pub(crate) fn agrees_over_symbol_sets(
+    state: &mut State,
+    path: &Path,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+    effort: &mut Effort,
+) -> Result<bool, Superseded> {
+    Ok(matches!(
+        over_symbol_sets(state, path, uri, byte, watch, effort)?,
+        ProjectDefinition::Served(Some(_))
+    ))
+}
+
+/// What the folds say of the cursor where the project is refused under its
+/// evaluation's own symbols only because its files read names the evaluation
+/// leaves undecided (#1254): the answer of the project's fold under each
+/// symbol set its build may use
+/// ([`SemanticState::locate_file_over_symbol_sets`]), where every set gives
+/// the same one. A set that declines, records nothing at the cursor, or
+/// names a symbol with no source disagrees with one that answers, and so
+/// does a set under which the file is a signature item, so the answer is
+/// [`ProjectDefinition::NotServed`] wherever they don't all agree, as it is
+/// for a refused project.
+///
+/// The request's work is counted in `effort`, and once it is past its bound
+/// before a set is folded, no more are: the answer is
+/// [`ProjectDefinition::NotServed`], and what the request had done is
+/// recorded for the project's message.
+fn over_symbol_sets(
+    state: &mut State,
+    path: &Path,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+    effort: &mut Effort,
+) -> Result<ProjectDefinition, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch, effort)?
+    else {
+        return Ok(ProjectDefinition::NotServed);
+    };
+    let mut agreed = None;
+    for located in &sets {
+        if effort.spent() {
+            let verdict = effort.too_dear(located.symbols().values().keys());
+            state
+                .semantic
+                .record_symbol_sets_verdict(located.project(), Some(verdict));
+            return Ok(ProjectDefinition::NotServed);
+        }
+        if located.file().file.as_impl().is_none() {
+            return Ok(ProjectDefinition::NotServed);
+        }
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(resolution) =
+            semantic.file_resolution_over_sets(located, workspace, docs, watch, effort)?
+        else {
+            return Ok(ProjectDefinition::NotServed);
+        };
+        let Some(answer) =
+            fold_definition(state, located, &resolution, uri, byte, watch, Some(effort))?
+        else {
+            return Ok(ProjectDefinition::NotServed);
+        };
+        match &agreed {
+            None => agreed = Some(answer),
+            Some(first) if *first == answer => {}
+            Some(_) => return Ok(ProjectDefinition::NotServed),
+        }
+    }
+    Ok(ProjectDefinition::Served(agreed))
 }
 
 /// Where the folds' record at `byte` of the located file leads: `None` where
@@ -234,6 +333,7 @@ fn fold_definition(
     uri: &Uri,
     byte: usize,
     watch: &Watch,
+    effort: Option<&mut Effort>,
 ) -> Result<Option<Located>, Superseded> {
     let State {
         semantic,
@@ -265,7 +365,11 @@ fn fold_definition(
             // Inference folds the prefix in Compile order (a receiver may be
             // an earlier file's value) and is cached per project.
             let inferred = match located.file().file.as_impl() {
-                Some(_) => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                Some(_) => match effort {
+                    Some(effort) => semantic
+                        .file_inference_over_sets(located, workspace, docs, watch, effort)?,
+                    None => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                },
                 None => None,
             };
             // The file's inference, paired with the env it ran against.

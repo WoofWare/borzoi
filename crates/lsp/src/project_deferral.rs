@@ -398,6 +398,10 @@ pub struct Deferral {
     capability: DeferredCapability,
     stage: DeclineStage,
     causes: Causes,
+    /// Whether go-to-definition and hover still answer the project over every
+    /// symbol set its build may use ([`SymbolSetsVerdict::Answered`]), so that
+    /// the sentence says what is lost without them.
+    answered_over_symbol_sets: bool,
 }
 
 impl Deferral {
@@ -410,6 +414,7 @@ impl Deferral {
             capability,
             stage,
             causes: Causes::from_rendered(causes),
+            answered_over_symbol_sets: false,
         }
     }
 
@@ -428,11 +433,67 @@ impl Deferral {
     /// The sentence the client sees for this feature. Compare these sentences
     /// separately so a change to one feature doesn't repeat warnings about another.
     pub fn clause(&self) -> String {
-        format!(
-            "{} — {}.",
-            self.capability.consequence(),
-            self.causes.render()
-        )
+        let consequence = if self.answered_over_symbol_sets {
+            "go-to-definition and hover answer only where every way the build may define its \
+             `#if` names agrees; find-references, completion, document and workspace symbols, \
+             semantic tokens and diagnostics fall back to single-file analysis and won't see \
+             other files in this project or its referenced assemblies"
+        } else {
+            self.capability.consequence()
+        };
+        format!("{} — {}.", consequence, self.causes.render())
+    }
+}
+
+/// What reading a project under every symbol set its build may use came to,
+/// where its files read names only the build decides
+/// ([`FoldRefusal::UndecidedSymbols`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SymbolSetsVerdict {
+    /// Every set folds, so go-to-definition and hover answer where all of them
+    /// agree.
+    Answered { sets: usize },
+    /// The files read more such names than the most a project may read for its
+    /// sets to be tried: at least these.
+    TooMany { names: Vec<String> },
+    /// One request did more work over the sets than it may: so many parses,
+    /// resolutions and inferences of files, with these names found.
+    TooDear {
+        names: Vec<String>,
+        parses: usize,
+        resolutions: usize,
+        inferences: usize,
+    },
+}
+
+impl SymbolSetsVerdict {
+    /// What it means for the user, as the end of a sentence.
+    fn phrase(&self) -> String {
+        match self {
+            SymbolSetsVerdict::Answered { sets } => format!(
+                "go-to-definition and hover still answer where all {sets} ways the build may \
+                 define them agree"
+            ),
+            SymbolSetsVerdict::TooMany { names } => format!(
+                "the project's files read {} such names ({}), more than the {} for which \
+                 go-to-definition and hover try every way the build may define them",
+                names.len(),
+                names.join(", "),
+                crate::semantic::MOST_UNDECIDED_NAMES,
+            ),
+            SymbolSetsVerdict::TooDear {
+                names,
+                parses,
+                resolutions,
+                inferences,
+            } => format!(
+                "the project's files read {}, which only the build decides, in too many \
+                 places for go-to-definition and hover to try every way it may define them: \
+                 they stopped after {parses} parses, {resolutions} name resolutions and \
+                 {inferences} type inferences of its files",
+                names.join(", "),
+            ),
+        }
     }
 }
 
@@ -464,10 +525,14 @@ pub enum FoldRefusal {
     /// `added` is present if we do know which symbols the project itself defines.
     /// It explains why the build may still define the ones in `names`. If it is
     /// absent, [`deferrals`] explains why we don't know the project's symbols.
+    ///
+    /// `sets` is what reading the project under every symbol set its build may
+    /// use came to, once a request has tried it (#1254).
     UndecidedSymbols {
         file: PathBuf,
         names: Vec<String>,
         added: Option<BuildAddedSymbols>,
+        sets: Option<SymbolSetsVerdict>,
     },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
@@ -500,15 +565,22 @@ impl FoldRefusal {
                 file.display(),
                 lang_version_doubt_phrase(cause)
             )),
-            FoldRefusal::UndecidedSymbols { file, names, added } => {
+            FoldRefusal::UndecidedSymbols {
+                file,
+                names,
+                added,
+                sets,
+            } => {
                 let why = added
                     .as_ref()
                     .map(|added| format!(", because {}", build_added_phrase(added)));
+                let sets = sets.as_ref().map(|sets| format!("; {}", sets.phrase()));
                 Some(format!(
-                    "{}'s `#if` directives read {}, which the build may define or not{}",
+                    "{}'s `#if` directives read {}, which the build may define or not{}{}",
                     file.display(),
                     names.join(", "),
                     why.unwrap_or_default(),
+                    sets.unwrap_or_default(),
                 ))
             }
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
@@ -693,11 +765,19 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
             _ => &[],
         };
-        out.push(Deferral::new(
+        let mut deferral = Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
             std::iter::once(cause).chain(why.iter().map(render_define_cause)),
-        ));
+        );
+        deferral.answered_over_symbol_sets = matches!(
+            fold,
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols {
+                sets: Some(SymbolSetsVerdict::Answered { .. }),
+                ..
+            })
+        );
+        out.push(deferral);
     }
 
     if eval.drops_reference_edges() {

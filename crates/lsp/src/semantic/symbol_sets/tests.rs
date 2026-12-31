@@ -580,6 +580,7 @@ fn twenty_names_stay_within_the_bounds() {
                             &mut ws,
                             &docs,
                             &Watch::unwatched(),
+                            None,
                         ));
                     }
                 }

@@ -68,6 +68,7 @@ mod project_id_tests;
 mod stale_build_tests;
 mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
+pub(crate) use symbol_sets::{Effort, MOST_UNDECIDED_NAMES};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ReferencedAssemblyProjection {
@@ -1800,11 +1801,16 @@ impl SemanticState {
             workspace,
             docs,
             watch,
+            None,
         )
     }
 
     /// [`Self::resolved_prefix_and_env_watched`], with the project's files
     /// parsed under `symbols`.
+    ///
+    /// A fold over several symbol sets is handed the request's `effort`,
+    /// which counts the files it resolves afresh and gives every set the env
+    /// the first was given ([`symbol_sets::Effort`]).
     fn resolved_prefix_in(
         &mut self,
         project: &Path,
@@ -1813,6 +1819,7 @@ impl SemanticState {
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        mut effort: Option<&mut symbol_sets::Effort>,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
         let key = FoldKey::new(project, symbols);
         self.use_fold(&key);
@@ -1908,19 +1915,32 @@ impl SemanticState {
         let restore_env = self.restore_env(workspace);
         // The env the fast path built in finding the cached fold's env moved
         // is the one this generation resolves to: reuse it.
-        let (served, retryable) = match replaced {
-            Some(replaced) => replaced,
-            None => self.cached_assembly_env(
-                project,
-                dotnet_root,
-                root_reads,
-                &target_framework,
-                workspace,
-                restore_env,
-                watch,
-            )?,
+        let pinned = effort.as_ref().and_then(|effort| effort.env.clone());
+        let (env, shortfall, retryable) = match (replaced, pinned) {
+            (_, Some((env, shortfall))) => (env, shortfall, false),
+            (Some((served, retryable)), None) => (served.env, served.shortfall, retryable),
+            (None, None) => {
+                let (served, retryable) = self.cached_assembly_env(
+                    project,
+                    dotnet_root,
+                    root_reads,
+                    &target_framework,
+                    workspace,
+                    restore_env,
+                    watch,
+                )?;
+                (served.env, served.shortfall, retryable)
+            }
         };
-        let CachedAssemblyEnv { env, shortfall, .. } = served;
+        if let Some(effort) = effort.as_deref_mut() {
+            if retryable {
+                effort.transient = true;
+                return Ok(None);
+            }
+            effort
+                .env
+                .get_or_insert_with(|| (Arc::clone(&env), shortfall));
+        }
         watch.check()?;
         // The fold horizon: `.file(up_to_index)` and everything it can
         // reference (files `0..up_to_index`), nothing after. The *whole*
@@ -1944,10 +1964,25 @@ impl SemanticState {
             // they must have been resolved against this exact env (a rebuilt env,
             // whose inputs moved or a transient-sidecar recovery, is a fresh
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
+            //
+            // With none of its own, a fold under one symbol set starts from
+            // another set's fold of the project against the same env: the
+            // two read the same files but those whose parse reads a name the
+            // sets give different values, and the incremental fold re-resolves
+            // every file whose tree, or whose view of the files before it,
+            // differs.
             let reusable_prev = self
                 .prev_resolved
                 .get(&key)
-                .filter(|prev| Arc::ptr_eq(&prev.env, &env));
+                .filter(|prev| Arc::ptr_eq(&prev.env, &env))
+                .or_else(|| {
+                    self.prev_resolved
+                        .iter()
+                        .find(|(other, prev)| {
+                            other.project == key.project && Arc::ptr_eq(&prev.env, &env)
+                        })
+                        .map(|(_, prev)| prev)
+                });
             took_incremental = reusable_prev.is_some();
             let resolve_span = tracing::info_span!(
                 "resolve_project",
@@ -2018,6 +2053,9 @@ impl SemanticState {
         }
         self.folds += 1;
         self.last_fold_reused_files = reused_files;
+        if let Some(effort) = effort {
+            effort.resolutions += want_len.saturating_sub(reused_files);
+        }
         if retryable {
             tracing::info!(
                 project = %project.display(),
@@ -2174,11 +2212,13 @@ impl SemanticState {
             workspace,
             docs,
             watch,
+            None,
         )
     }
 
     /// [`Self::inferred_prefix_watched`], with the project's files parsed
-    /// under `symbols`.
+    /// under `symbols`, counting what it infers afresh in `effort` where it
+    /// is handed one ([`Self::resolved_prefix_in`]).
     fn inferred_prefix_in(
         &mut self,
         project: &Path,
@@ -2187,9 +2227,17 @@ impl SemanticState {
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        mut effort: Option<&mut symbol_sets::Effort>,
     ) -> Result<Option<InferredPrefix>, Superseded> {
-        let Some(prefix) =
-            self.resolved_prefix_in(project, symbols, up_to_index, workspace, docs, watch)?
+        let Some(prefix) = self.resolved_prefix_in(
+            project,
+            symbols,
+            up_to_index,
+            workspace,
+            docs,
+            watch,
+            effort.as_deref_mut(),
+        )?
         else {
             return Ok(None);
         };
@@ -2201,10 +2249,22 @@ impl SemanticState {
             ..
         } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
+        // As for the resolution, an inference under another symbol set
+        // against the same env stands in where this set has none: a file's
+        // inference is reused only where its resolution, and every file's
+        // before it, is the same allocation.
         let cached = self
             .inferred_projects
             .get(&key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
+            .or_else(|| {
+                self.inferred_projects
+                    .iter()
+                    .find(|(other, cached)| {
+                        other.project == key.project && Arc::ptr_eq(&cached.env, env)
+                    })
+                    .map(|(_, cached)| cached)
+            })
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
             && cached.shared_prefix(resolved) >= want
@@ -2229,6 +2289,11 @@ impl SemanticState {
                 None => (borzoi_sema::infer_project(files, resolved, env), Vec::new()),
             };
             self.last_inference_reused_files = reused.iter().filter(|r| **r).count();
+            if let Some(effort) = effort {
+                effort.inferences += resolved
+                    .len()
+                    .saturating_sub(self.last_inference_reused_files);
+            }
             Arc::new(inferred)
         };
         self.inferred_projects.insert(
@@ -2557,8 +2622,30 @@ impl SemanticState {
             }
             Err(refusal) => {
                 let evaluation = workspace.evaluation_id(&key.project);
+                let mut refusal = refusal.clone();
+                // What the symbol sets came to ([`Self::symbol_sets`]) stands
+                // for the same refusal under the same evaluation, as last
+                // confirmed: the next request that tries the sets confirms it.
+                if let (
+                    FoldRefusal::UndecidedSymbols {
+                        file, names, sets, ..
+                    },
+                    Some((
+                        FoldRefusal::UndecidedSymbols {
+                            file: was_file,
+                            names: was_names,
+                            sets: was_sets,
+                            ..
+                        },
+                        was_evaluation,
+                    )),
+                ) = (&mut refusal, self.observed_fold_refusals.get(key))
+                    && (&*file, &*names, evaluation) == (was_file, was_names, *was_evaluation)
+                {
+                    sets.clone_from(was_sets);
+                }
                 self.observed_fold_refusals
-                    .insert(key.clone(), (refusal.clone(), evaluation));
+                    .insert(key.clone(), (refusal, evaluation));
             }
         }
         Ok(outcome)
@@ -2777,6 +2864,7 @@ fn undecided_symbols(
             DecidedSymbols::AllButAdded { added, .. } => Some(added.clone()),
             DecidedSymbols::Every | DecidedSymbols::Only(_) => None,
         },
+        sets: None,
     })
 }
 
@@ -6706,6 +6794,7 @@ mod tests {
                 &mut ws,
                 &docs,
                 &watch,
+                None,
             ))?;
             Some(
                 prefix.resolved.files()[0]

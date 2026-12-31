@@ -40,7 +40,7 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
+use crate::semantic::{Effort, FileInference, LocatedFile, ReferenceShortfall, SemanticState};
 use crate::server::{State, path_extension};
 use crate::workspace::Workspace;
 use crate::xml_doc::inherit::Outcome;
@@ -80,9 +80,14 @@ pub fn handle_watched(
         // before this one nor the project's assemblies, so a name it resolves
         // where the folds declined is one it resolved by not looking.
         Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
-        // No project serves the file, or it is a signature item, which the
-        // folds leave inert.
-        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+        // A signature item, which the folds leave inert.
+        Some(_) => single_file_hover(state, &uri, &text, byte),
+        // No project's own fold serves the file. Where its project is refused
+        // only for names its build may add, every symbol set's fold may agree.
+        None => match hover_over_symbol_sets(state, &uri, &text, byte, watch)? {
+            Some(hover) => Some(hover),
+            None => single_file_hover(state, &uri, &text, byte),
+        },
     };
     if let Some(hover) = described {
         return Ok(Some(hover));
@@ -146,6 +151,136 @@ fn file_prefix(
     };
     Ok(Some(FilePrefix { located, inference }))
 }
+
+/// The hover of the project's fold under each symbol set its build may use,
+/// where the project is refused under its evaluation's own symbols only
+/// because its files read names the evaluation leaves undecided (#1254).
+///
+/// It is decided from go-to-definition first. Where every set leads it to the
+/// same place, the name is the same declaration under every set: the hover
+/// is every set's where they all give the same, and otherwise says that what
+/// hover shows of the name, such as its type, depends on which of the names
+/// the build defines. It never says the name has no definition. Where the
+/// sets don't agree on the definition, the hover is every set's where they
+/// all give the same one, its text and range alike, and `None` otherwise: the
+/// caller then answers as for a refused project.
+///
+/// The request's work is counted in one [`Effort`], through both.
+fn hover_over_symbol_sets(
+    state: &mut State,
+    uri: &lsp_types::Uri,
+    text: &str,
+    byte: usize,
+    watch: &Watch,
+) -> Result<Option<Hover>, Superseded> {
+    let Ok(path) = uri.to_file_path() else {
+        return Ok(None);
+    };
+    let mut effort = Effort::default();
+    let defined =
+        super::definition::agrees_over_symbol_sets(state, &path, uri, byte, watch, &mut effort)?;
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) =
+        semantic.locate_file_over_symbol_sets(&path, workspace, docs, watch, &mut effort)?
+    else {
+        return Ok(None);
+    };
+    let names: Vec<String> = sets
+        .first()
+        .map(|first| first.symbols().values().keys().cloned().collect())
+        .unwrap_or_default();
+    // Each set's hover, until a set gives none or the request's work is
+    // spent: `None` then.
+    let mut hovers: Option<Vec<Hover>> = Some(Vec::with_capacity(sets.len()));
+    for located in sets {
+        if effort.spent() {
+            hovers = None;
+            break;
+        }
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(inference) =
+            semantic.file_inference_over_sets(&located, workspace, docs, watch, &mut effort)?
+        else {
+            hovers = None;
+            break;
+        };
+        let prefix = FilePrefix { located, inference };
+        let hover = prefix
+            .serves_implementation()
+            .then(|| project_hover(state, &prefix, text, byte))
+            .flatten();
+        match (hover, hovers.as_mut()) {
+            (Some(hover), Some(hovers)) => hovers.push(hover),
+            _ => {
+                hovers = None;
+                break;
+            }
+        }
+    }
+    if let Some(hovers) = &hovers
+        && let Some(first) = hovers.first()
+        && hovers.iter().all(|hover| hover == first)
+    {
+        return Ok(Some(first.clone()));
+    }
+    if !defined {
+        return Ok(None);
+    }
+    let range = hovers
+        .as_ref()
+        .and_then(|hovers| hovers.first())
+        .and_then(|hover| hover.range)
+        .or_else(|| identifier_range(text, byte));
+    Ok(Some(Hover {
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: format!(
+                "{DEPENDS_ON_SYMBOLS}\n\nThis name is the same declaration whichever of {} \
+                 the build defines, but what hover shows of it, such as its type, depends on \
+                 which it does. Go to definition still finds it.",
+                names
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        }),
+        range,
+    }))
+}
+
+/// The LSP range of the identifier around `byte` of `text`, if there is one
+/// there: its letters, digits, underscores and apostrophes.
+fn identifier_range(text: &str, byte: usize) -> Option<lsp_types::Range> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let start = text[..byte]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| part(*c))
+        .last()
+        .map_or(byte, |(i, _)| i);
+    let end = text[byte..]
+        .char_indices()
+        .find(|(_, c)| !part(*c))
+        .map_or(text.len(), |(i, _)| byte + i);
+    let at = |offset: usize| borzoi_cst::syntax::TextSize::try_from(offset).ok();
+    let (start, end) = (at(start)?, at(end)?);
+    (start < end).then(|| super::range_to_lsp(text, TextRange::new(start, end)))
+}
+
+/// The heading of a hover that says what it shows depends on the build's
+/// symbols ([`hover_over_symbol_sets`]).
+pub const DEPENDS_ON_SYMBOLS: &str = "**Depends on the build's `#if` symbols**";
 
 /// Whether a position was classified against a real evaluated project. Lets
 /// [`definition_unavailable_hover`] fall back to single-file classification

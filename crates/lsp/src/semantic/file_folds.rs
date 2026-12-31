@@ -11,18 +11,22 @@ use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
 };
 
+use super::symbol_sets::{Effort, SymbolSets};
 use super::{
     InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
     SemanticState,
 };
 use crate::inbox::{Superseded, Watch};
+use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::vfs::Vfs;
-use crate::workspace::Workspace;
+use crate::workspace::{SymbolSet, Workspace};
 
 /// A source file's position in a particular set of project parses.
 #[derive(Debug, Clone)]
 pub struct LocatedFile {
     project: PathBuf,
+    /// The symbol set the project's files were parsed under.
+    symbols: SymbolSet,
     parses: ProjectParses,
     idx: usize,
 }
@@ -30,13 +34,29 @@ pub struct LocatedFile {
 impl LocatedFile {
     /// The first item of `parses` that names `path`
     /// ([`ProjectParses::index_of`]), or `None` when no item does.
-    fn locate(project: PathBuf, parses: &ProjectParses, path: &Path) -> Option<Self> {
+    fn locate(
+        project: PathBuf,
+        symbols: &SymbolSet,
+        parses: &ProjectParses,
+        path: &Path,
+    ) -> Option<Self> {
         let idx = parses.index_of(path)?;
         Some(LocatedFile {
             project,
+            symbols: symbols.clone(),
             parses: parses.clone(),
             idx,
         })
+    }
+
+    /// The project this item was located in.
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
+    /// The symbol set the project's files were parsed under.
+    pub fn symbols(&self) -> &SymbolSet {
+        &self.symbols
     }
 
     /// This item's parse.
@@ -157,7 +177,71 @@ impl SemanticState {
         else {
             return Ok(None);
         };
-        Ok(LocatedFile::locate(project, parses, path))
+        Ok(LocatedFile::locate(
+            project,
+            &SymbolSet::served(),
+            parses,
+            path,
+        ))
+    }
+
+    /// The Compile item `path` names, located under each symbol set its
+    /// project's files may be read under (`symbol_sets`), where the project is
+    /// refused under its evaluation's own symbols only because its files read
+    /// names the evaluation leaves undecided. `None` where it is refused for
+    /// anything else, the names can't be closed, there are too many of them,
+    /// or no item names `path`. The project's own fold is asked first
+    /// ([`Self::locate_file_watched`]), so a caller asks this only where that
+    /// found nothing.
+    ///
+    /// The search counts its parses in `effort`, the request's, which the
+    /// caller hands on to each set's fold
+    /// ([`Self::file_resolution_over_sets`]).
+    pub(crate) fn locate_file_over_symbol_sets(
+        &mut self,
+        path: &Path,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+        effort: &mut Effort,
+    ) -> Result<Option<Vec<LocatedFile>>, Superseded> {
+        let Some(project) = workspace.owning_project_watched(path, watch)? else {
+            return Ok(None);
+        };
+        watch.check()?;
+        if self
+            .parses_for_project_watched(&project, workspace, docs, watch)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let id = super::ProjectId::new(&project);
+        let evaluation = workspace.evaluation_id(&id);
+        if !matches!(
+            self.fold_outcome(&id, evaluation),
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. })
+        ) {
+            return Ok(None);
+        }
+        let SymbolSets::Found { names, sets } =
+            self.symbol_sets(&project, workspace, docs, watch, effort)?
+        else {
+            return Ok(None);
+        };
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let mut located = Vec::with_capacity(sets.len());
+        for set in &sets {
+            let Some(parses) = self.parses_in(&project, set, workspace, docs, watch)? else {
+                return Ok(None);
+            };
+            let Some(file) = LocatedFile::locate(project.clone(), set, parses, path) else {
+                return Ok(None);
+            };
+            located.push(file);
+        }
+        Ok(Some(located))
     }
 
     /// Resolve names through `located` in compilation order. Return `None` if
@@ -170,8 +254,41 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileResolution>, Superseded> {
+        self.file_resolution_with(located, workspace, docs, watch, None)
+    }
+
+    /// [`Self::file_resolution_watched`], for a file located under one of a
+    /// project's symbol sets ([`Self::locate_file_over_symbol_sets`]): the
+    /// fold counts in the request's `effort`, and is given its env.
+    pub(crate) fn file_resolution_over_sets(
+        &mut self,
+        located: &LocatedFile,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+        effort: &mut Effort,
+    ) -> Result<Option<FileResolution>, Superseded> {
+        self.file_resolution_with(located, workspace, docs, watch, Some(effort))
+    }
+
+    fn file_resolution_with(
+        &mut self,
+        located: &LocatedFile,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+        effort: Option<&mut Effort>,
+    ) -> Result<Option<FileResolution>, Superseded> {
         Ok(self
-            .resolved_prefix_and_env_watched(&located.project, located.idx, workspace, docs, watch)?
+            .resolved_prefix_in(
+                &located.project,
+                &located.symbols,
+                located.idx,
+                workspace,
+                docs,
+                watch,
+                effort,
+            )?
             .and_then(|prefix| FileResolution::of(located, prefix)))
     }
 
@@ -184,8 +301,40 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileInference>, Superseded> {
-        let Some(InferredPrefix { prefix, inference }) =
-            self.inferred_prefix_watched(&located.project, located.idx, workspace, docs, watch)?
+        self.file_inference_with(located, workspace, docs, watch, None)
+    }
+
+    /// [`Self::file_inference_watched`], for a file located under one of a
+    /// project's symbol sets, counting in the request's `effort`
+    /// ([`Self::file_resolution_over_sets`]).
+    pub(crate) fn file_inference_over_sets(
+        &mut self,
+        located: &LocatedFile,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+        effort: &mut Effort,
+    ) -> Result<Option<FileInference>, Superseded> {
+        self.file_inference_with(located, workspace, docs, watch, Some(effort))
+    }
+
+    fn file_inference_with(
+        &mut self,
+        located: &LocatedFile,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+        effort: Option<&mut Effort>,
+    ) -> Result<Option<FileInference>, Superseded> {
+        let Some(InferredPrefix { prefix, inference }) = self.inferred_prefix_in(
+            &located.project,
+            &located.symbols,
+            located.idx,
+            workspace,
+            docs,
+            watch,
+            effort,
+        )?
         else {
             return Ok(None);
         };
@@ -359,7 +508,12 @@ mod tests {
         for paths in every_compile_list() {
             let parses = parses_of(&paths);
             for query in QUERIES.map(Path::new) {
-                let located = LocatedFile::locate(project.clone(), &parses, query);
+                let located = LocatedFile::locate(
+                    project.clone(),
+                    &crate::workspace::SymbolSet::served(),
+                    &parses,
+                    query,
+                );
                 let Some(idx) = parses.index_of(query) else {
                     assert!(located.is_none(), "{query:?} in {paths:?}");
                     missed += 1;
@@ -397,13 +551,26 @@ mod tests {
         let parses = parses_of(&paths);
         let project = PathBuf::from("/proj/App.fsproj");
         for (idx, path) in paths.iter().enumerate() {
-            let located = LocatedFile::locate(project.clone(), &parses, path)
-                .expect("an item of the project");
+            let located = LocatedFile::locate(
+                project.clone(),
+                &crate::workspace::SymbolSet::served(),
+                &parses,
+                path,
+            )
+            .expect("an item of the project");
             assert_eq!(located.index(), idx);
             assert_eq!(located.parses().paths()[located.index()], *path);
             assert_eq!(&**located.text(), format!("// item {idx}\n"));
         }
-        assert!(LocatedFile::locate(project, &parses, Path::new("/proj/D.fs")).is_none());
+        assert!(
+            LocatedFile::locate(
+                project,
+                &crate::workspace::SymbolSet::served(),
+                &parses,
+                Path::new("/proj/D.fs")
+            )
+            .is_none()
+        );
     }
 
     /// The files [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`]

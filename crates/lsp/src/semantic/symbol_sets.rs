@@ -32,10 +32,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
-use super::{FoldKey, ParseInputs, ProjectId, SemanticState};
+use borzoi_sema::AssemblyEnv;
+
+use super::{FoldKey, ParseInputs, ProjectId, ReferenceShortfall, SemanticState};
 use crate::inbox::{Superseded, Watch};
-use crate::project_deferral::FoldRefusal;
+use crate::project_deferral::{FoldRefusal, SymbolSetsVerdict};
 use crate::vfs::Vfs;
 use crate::workspace::{DecidedSymbols, SymbolSet, Workspace};
 
@@ -63,12 +66,40 @@ pub(crate) struct Effort {
     most: Option<usize>,
     /// Files parsed afresh.
     pub(crate) parses: usize,
+    /// Files resolved afresh, by the folds of the sets.
+    pub(crate) resolutions: usize,
+    /// Files inferred afresh, by the folds of the sets.
+    pub(crate) inferences: usize,
+    /// The assembly env the first set's fold was given, which every other
+    /// set's is given too: the env reads no symbols, so it is the same for
+    /// all of them, and a reference that took long to resolve (a restore)
+    /// is resolved once.
+    pub(crate) env: Option<(Arc<AssemblyEnv>, Option<ReferenceShortfall>)>,
+    /// Whether the env was one a transient failure left incomplete, which is
+    /// not cached: the request then folds no more sets, as a request over
+    /// one fold answers nothing past such an env either.
+    pub(crate) transient: bool,
 }
 
 impl Effort {
+    /// What the request had done when it stopped, over `names`.
+    pub(crate) fn too_dear<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a String>,
+    ) -> SymbolSetsVerdict {
+        SymbolSetsVerdict::TooDear {
+            names: names.into_iter().cloned().collect(),
+            parses: self.parses,
+            resolutions: self.resolutions,
+            inferences: self.inferences,
+        }
+    }
+
     /// Whether some kind of work is past the most.
     pub(crate) fn spent(&self) -> bool {
-        self.most.is_some_and(|most| self.parses > most)
+        self.most.is_some_and(|most| {
+            self.parses > most || self.resolutions > most || self.inferences > most
+        })
     }
 }
 
@@ -139,7 +170,34 @@ impl SemanticState {
         if let SymbolSets::Found { names, .. } = &outcome {
             self.names_found.insert(id, names.clone());
         }
+        let verdict = match &outcome {
+            SymbolSets::Found { names, sets } if !names.is_empty() => {
+                Some(SymbolSetsVerdict::Answered { sets: sets.len() })
+            }
+            SymbolSets::TooMany { names } => Some(SymbolSetsVerdict::TooMany {
+                names: names.iter().cloned().collect(),
+            }),
+            SymbolSets::TooDear { names, .. } => Some(effort.too_dear(names)),
+            SymbolSets::Found { .. } | SymbolSets::Refused(_) => None,
+        };
+        self.record_symbol_sets_verdict(project, verdict);
         Ok(outcome)
+    }
+
+    /// Record what reading `project` under every symbol set came to on the
+    /// refusal of its fold under its evaluation's own symbols, so that the
+    /// message that explains the refusal says it ([`SymbolSetsVerdict`]).
+    pub(crate) fn record_symbol_sets_verdict(
+        &mut self,
+        project: &Path,
+        verdict: Option<SymbolSetsVerdict>,
+    ) {
+        if let Some((FoldRefusal::UndecidedSymbols { sets, .. }, _)) = self
+            .observed_fold_refusals
+            .get_mut(&FoldKey::new(project, &SymbolSet::served()))
+        {
+            *sets = verdict;
+        }
     }
 
     /// The closure, from the names `start`, with the names that any set's
