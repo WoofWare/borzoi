@@ -76,11 +76,11 @@ that `get_First` backs.
   group passes (5).
 - `renamed_members_diff` and the seven undo checks: as described above. They ran
   before the helper moved.
-- **Not finished: the whole `borzoi-sema` suite.** It is about half done, and I'll
-  update this report with the result. So far it found one thing, now fixed: two
-  tests in `fsharp_member_diff` expected no answer for a property renamed by
-  `[<CompiledName>]`, which this change answers. F# binds both uses and agrees on
-  the member and its type. I moved the two pins, and the group passes (5).
+- `borzoi-sema`: 374 library tests and 4 doctests pass. Of the others, 1,930
+  passed and two failed, both in `fsharp_member_diff`: they expected no answer for
+  a property renamed by `[<CompiledName>]`, which this change answers. F# binds
+  both uses and agrees on the member and its type. I moved the two pins, and the
+  group passes (5).
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
   `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the whole-project
   gate. None has run on this branch. This branch adds a field to struct literals
