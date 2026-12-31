@@ -2,57 +2,73 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its second review.** Branch `claude/glued-words-in-inactive-branches-2453`, one commit, `9bb81592d`, on `main` at `7fcb15a3a`.
+**Ready for its third review.** Branch `claude/glued-words-in-inactive-branches-2453`, one commit, `c036edb9e`, on `main` at `9dddaa8f7`.
 
-## The three findings
+## The four findings
 
 I checked each with F#, and each was right.
 
-**1 and 2 have one cause, and one replacement fixes both.** The driver now holds F#'s own state (`Conditionals` in `driver.rs`):
+**1. The carriage return.** We report FS1171 over it, after `#if`, `#elif`, `#else` and `#endif`, in active and inactive branches. `#nowarn` and `#warnon` stay with #2106. The 846 newly accepted files are now **126**.
 
-- the `#if`s that F# has entered, each with the last directive it read there (`#if`, `#elif` or `#else`)
-- while it skips, the nested `#if`s that it only counts. F# throws that count away when it goes back to active code, and so do we.
+**2. The order of the errors.** Settled by deciding first whether the directive belongs where it is. If it doesn't, that's the only error, as in F#. So the two errors never come together. A new property, `errors_are_in_source_order`, checks files made of wrong directives. The hostile-source sweep checks it too.
 
-The entry for every `#if`, its three flags, and my two flags for "after extra text" and "after a carriage return" are gone. It's a clean swap, not a rewrite of the driver: the source is 77 lines shorter than in my last version.
+**3. The property in `line.rs`.** It now says that the error for extra text covers that text up to the end of the line, and that any other error starts where the directive does. `the_error_for_extra_text_covers_only_that_text` has fixed cases, `#else!` among them. The old property was wrong for `#else!`, so a run with enough cases would have failed.
 
-- **Finding 1:** we report the extra text and nothing else, show no `ghost`, and keep `real`.
-- **Finding 2:** we now skip `#else!` and the comment as F# does. **But your exact example still loses `real`, for another reason.** In `#if !U\rlet a = 1\n…\nlet real = 2`, our parser takes `let real` for the body of `let a`. That's #2275, not the lexer. With nothing after the carriage return, `real` is kept, and that's in the test.
-- **Finding 3:** the error covers only the extra text, in active code as well. The new test now compares the errors' places. It leaves out one: for an `#if` that is never closed, F# puts the error on the last directive that it skipped, and we put it on the `#if`, as `main` does.
+**4. The text after a misplaced word.** This was easy with the new state, and I did it. If an `#else` or `#endif` is itself an error, we take only the word and read on from there. In your example the quotes are one string, and `z` stays.
 
-## The figures again
+F# can find another directive in that text (`#endif #else`, `#else #if U`), so we look for one there too. Without that, 76 lines of the grid would have got worse than on `main`.
 
-Same files as last time.
+**It settles the seven grid lines, and much more.** F# does the same for an `#else` or `#endif` with no `#if` at all, which is most of the grid. No line is worse than on `main` now:
 
-**Valid code,** 197,640 generated files:
+| `directive_run_grid`'s list | lines |
+|---|---|
+| on `main` | 3,541 |
+| last time | 3,334 |
+| **now** | **1,927** |
+
+1,208 of the lines that are left list fewer differences than on `main`. In no cell do we now disagree with F# about whether the file is valid.
+
+## The figures
+
+Same files as before.
+
+**Verdicts,** 197,640 files:
 
 | F# | `main` | now | last time | this time |
 |---|---|---|---|---|
 | accepts | accepts | **rejects** | 0 | **0** |
 | accepts | rejects | accepts | 1,985 | 1,985 |
-| rejects | accepts | rejects | 1,547 | 3,774 |
-| rejects | rejects | accepts | 297 | 846 |
+| rejects | accepts | rejects | 3,774 | **7,983** |
+| rejects | rejects | accepts | 846 | **126** |
 
-Of the 846, 721 have FS1171 for a carriage return as F#'s first error, which #2106 adds. 91 have a bad condition in an inactive `#if` or `#elif`, and 34 have a carriage return in ordinary code or a directive after one. `main` rejected them because it had matched directives wrongly.
+Of the 126, 88 have a bad condition in an inactive `#if` or `#elif`, 11 have a `#nowarn` or `#warnon` that ends in a carriage return (#2106), and 27 have a carriage return in ordinary code or a directive after one.
 
 **Declarations,** 111,414 random files, nearly all broken:
 
 | | last time | this time |
 |---|---|---|
-| files that get one back | 2,732 | **3,844** |
-| files that lose one | 78 | **345** |
+| files that get one back | 3,844 | 3,879 |
+| files that lose one | 345 | 369 |
+| … with a carriage return without a line feed | 302 | 326 |
 | … with a word like `#elseX` | 43 | 43 |
-| … with a carriage return without a line feed | 35 | 302 |
 
-**The lost ones went up, not down,** and I looked for the reason:
+On the grid of 11,136 files with no carriage returns, none is lost and 1,936 get one back.
 
-- After `#if U\r`, F# reads the rest of the line as active code, and now we do too. In `#if U\rlet q = 1\n#endif\nlet last = 1\n`, `main` skips `let q` and keeps `last`. We now read both, as F# does, and then our parser drops `last`. It's a `let` left of the one before it, with no separator between: #2275.
-- **I put #2275's change on top in a scratch copy, and the 345 fell to 173.** The ones left that I read have a third `let` in a row (#1493).
-- The 43 didn't move. `main` misreads an indented `#elseX` in active code (#1335), and so do we.
-- On the grid of 11,136 sources with no carriage returns, still none is lost, and 1,936 files get one back. But #2275 can also cost a declaration without a carriage return: see the independent search.
+**Declarations that we show and F# doesn't,** in 15,000 of the broken files: 10,063 files on `main`, and 5,651 now.
 
-I could keep the old number by reading code after a lone carriage return as `main` does. But that's the flag from finding 2.
+## The property tests
 
-**Declarations that we show and F# doesn't** (`ghost`): in 15,000 of the broken files without a carriage return, 634 newly show one and 472 no longer do. `main` shows one in 10,063 of them. In those that I read, F#'s parser had given up at an earlier error, such as a second `#else`, and dropped everything after it.
+With `PROPTEST_CASES=200000`, all 318 unit tests of the lexer and the directives pass, the new ones among them. The 252 tests of the directives also pass with 1,000,000 cases per property.
+
+## Where it's still weak
+
+In the order in which I'd look:
+
+1. **A directive after other code on its line,** such as `x #endif`. F# reads it as a directive and reports that it should come first. We read it as code, as `main` does, except right after a misplaced word. I compared F#'s tokens with ours in 38,880 files with something after a misplaced word: 9 differ, and all 9 have this. It's the likeliest place for another finding.
+2. **` #elseX` and ` #endifX` in active code** (#1335). `main` misreads them, and so do we. All 43 losses without a carriage return contain one.
+3. **After a carriage return, our parser can lose a later `let`.** That's #2275, not the lexer. Last time, #2275's change took the 345 down to 173. I didn't repeat that.
+4. **A bad condition after a `!`.** F# takes `#if !(` as true, and we take it as false, as `main` does. We also don't report a bad condition in a nested `#if`.
+5. **The unit tests' reference walks use the same step as the lexer** (`Conditionals::read`). So they check that the lexer uses it consistently, and not that it's right. Only the comparisons with F# do that: the grids, and the searches in this report, which aren't in the repository.
 
 ## The rules
 
@@ -66,52 +82,36 @@ In an inactive branch, F#'s lexer has a rule for each directive, and one that sk
 | `#endifX`, `#if(U)`, `#if` alone | text | text |
 | `#elif(U)`, `#elif` alone | text | an error |
 
-`#else` follows `#endif`.
-
-**What this covers of the rest of #2453:** the extra text after a nested `#endif X`, and the active code after an FS1171, both come with F#'s state. What's left is a carriage return without a line feed in ordinary code.
-
-## Tests
-
-- **`we_find_the_same_directives_as_fcs_in_an_inactive_branch`:** 17,600 sources, one and two `#if`s deep. The verdict, the tokens and the errors' places are F#'s, but for the unclosed `#if` above.
-- **`we_find_the_same_declarations_as_fcs_after_a_bad_directive`:** seven broken files, now with findings 1 and 2. We find the same top-level `let`s as F#, no fewer and no more.
-- **`directive_run_grid`'s list:** 207 lines go, and 257 list fewer differences. **Seven list one more:** a second `#else #if U`. F# fails at that `#else`, and then reads the ` #if U` after it as another `#if` (#1335).
-- **`bare_elif_is_not_gated`** wanted an error for a bare `#elif` in an inactive branch, where F# has none. It asks F# now.
-
-## The independent search
-
-A fresh subagent got the code and the claim, and was told to look at what comes after an error. It compared the two state machines by reading, and then F#'s tokens with ours over about 410,000 sources. Those include every sequence of up to five of twelve lines, with a `let` after each line to show whether the code is active.
-
-- **Valid files newly rejected:** none, over about 131,000 sources (about 5,500 of them valid). In 32,000 more, our lexer never reported an error in a file that F# accepts.
-- **Our state after an error is F#'s,** but for one kind that `main` has too: a condition with a mistake after a `!`. F# reads the broken part as a symbol that isn't defined, so `#if !(` is true. We read any broken condition as false. In `#if !(\nlet a = 1\n#else\nlet b = 1\n#endif\n`, F# keeps `a` and we keep `b`. I left that alone. It has no issue that I know of.
-- **The FS1171 error's place:** no difference beyond #2106 and #1335.
-- **One small file without a carriage return loses a declaration:**
-
-  ```fsharp
-  #if !U
-  #else U
-      let x2 = 1
-  #endif
-  let last = 1
-  ```
-
-  F# keeps both, and `main` keeps `last`. We now read `x2`, as F# does, and then lose both. That is #2275 again: `main` rejects the valid file `    let x2 = 1\nlet last = 1\n` for the same reason. With #2275's change on top, both files are right and nothing is lost. It takes a first declaration that is indented. With `let a = 1` before it, nothing is lost.
-- **Broken files like the ones people write** (`#endif U`, `#else;;`, `#endif (* U *)`): 11,792, and none loses anything. In about 88,000 stranger ones without a carriage return, 19 lose one.
-- **No panic,** and no other crate that relied on the old range or on an entry for each nested `#if`. It read those crates and didn't run them. I ran the tests of `borzoi`.
+`#else` follows `#endif`. The state that we keep is F#'s: the `#if`s that it has entered, and the nested ones that it only counts while it skips.
 
 ## Collision with #1335
 
-`claude/else-endif-outcomes-1335` changes the same functions, and conflicts with this branch and with `main` alone in the same three files. It's now smaller than it looks: this branch has the inactive side, going back to active code after extra text, and the place of the FS1171. What #1335 still has to add is in active code: the text glued to `#else` and `#endif`, and reading on after a directive that is itself an error.
+`claude/else-endif-outcomes-1335` changes the same functions, and conflicts in the same three files. **This branch now does most of its work:** the text after a misplaced `#else` or `#endif`, the place of the errors, and going back to active code. What's left of #1335 is point 2 above, and taking the exclusion out of `parser_diff_glued_ident_suffix_grid`, which I haven't tried. I'd close that branch and start again from this one.
+
+#2106 has less left too: only `#nowarn` and `#warnon`.
+
+## Tests
+
+- `we_find_the_same_directives_as_fcs_in_an_inactive_branch`: 17,600 sources. The verdict, the tokens and the errors' places are F#'s, except that F# puts the error for an `#if` that is never closed on the last directive that it skipped, and we put it on the `#if`.
+- `we_find_the_same_declarations_as_fcs_after_a_bad_directive`: nine broken files, with the examples of both reviews that our parser can read. It now checks the FS1171 errors and the verdict as well.
+- `bare_elif_is_not_gated` wanted an error for a bare `#elif` in an inactive branch, where F# has none. It asks F# now.
+- `check_no_errors_on_balanced_sources` leaves out files with a carriage return without a line feed. F# reports errors in those.
 
 ## Checks
 
-On this code, at `main` d38521197:
+On the commit that I pushed, all of these pass:
 
-- `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,374 unit tests, all 4,344 integration tests, and every sweep in `tools/ci/corpus-sweeps.sh cst`. No other manifest moves
-- `borzoi`: all 2,094 tests. `borzoi-generator`, `borzoi-print` and `borzoi-oracle-harness`: 374 tests
+| check | result |
+|---|---|
+| `cargo fmt --check`, workspace clippy (all targets, all features), clippy on `borzoi-cst` alone, docs | no warnings |
+| `borzoi-cst` unit tests | 1,376 passed |
+| `borzoi-cst` integration tests | 4,347 passed |
+| `borzoi-generator`, `borzoi-print`, `borzoi-oracle-harness` | 376 passed |
+| `corpus-sweeps.sh cst` | 25 passed |
 
-Then I rebased over two commits that change only test tooling, and reran `fmt`, the directive tests and `borzoi-oracle-harness` (309 tests).
+`main` gained two commits, #2449 and #2458, so I rebased. There were no conflicts, and the change is identical. I ran three things only before the rebase, on `7fcb15a3a`: the tests of `borzoi` (2,094 passed), the runs of the property tests with more cases, and the comparisons with F# under "The figures".
 
 ## What I didn't check
 
 - The whole-project gate (`project-corpus-gate.sh`), the tests of `borzoi-sema`, and anything on macOS.
+- No subagent this time, as you asked.
