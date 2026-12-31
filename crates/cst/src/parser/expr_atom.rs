@@ -3242,18 +3242,18 @@ impl<'src> Parser<'src> {
     /// on malformed input, which is exactly when a panic costs a user their
     /// diagnostics. `parser_panic_sweep` is the standing check.
     pub(super) fn parse_const_payload(&mut self) {
-        match self.peek().cloned() {
-            Some((Ok(FilteredToken::Raw(Token::Int(text))), span)) => {
-                // The lexer takes any width; FCS rejects an out-of-i32-range
-                // value, so surface the same error.
-                if validate_decimal_int(text).is_err() {
-                    self.errors.push(ParseError {
-                        message: format!("integer literal {text:?} outside 32-bit signed range"),
-                        span,
-                    });
-                }
-                self.bump_into(SyntaxKind::INT32_LIT);
+        // A number, with the error for one whose value its type can't hold.
+        if let Some((Ok(FilteredToken::Raw(tok)), span)) = self.peek()
+            && let Some((kind, error)) = classify_number(tok)
+        {
+            if let Some(message) = error {
+                let span = span.clone();
+                self.errors.push(ParseError { message, span });
             }
+            self.bump_into(kind);
+            return;
+        }
+        match self.peek().cloned() {
             // FCS's malformed numeric literal is the `INT32` 0; its FS1156 is
             // a lexical diagnostic (`malformed_numeric_diagnostics`).
             Some((Ok(FilteredToken::Raw(Token::MalformedNumeric(_))), _)) => {
@@ -3261,71 +3261,6 @@ impl<'src> Parser<'src> {
             }
             Some((Ok(FilteredToken::Raw(Token::True | Token::False)), _)) => {
                 self.bump_into(SyntaxKind::BOOL_LIT);
-            }
-            Some((Ok(FilteredToken::Raw(Token::XInt(text))), span)) => {
-                // FCS routes bare hex/oct/bin literals through `int32`
-                // (`lex.fsl`:411-419), which uses 32-bit two's complement —
-                // so `0x80000000` parses to `i32::MIN`, `0xFFFFFFFF` to `-1`,
-                // and only > u32 magnitudes error. The token text retains
-                // the `0x`/`0o`/`0b` prefix; the normaliser is the one that
-                // decodes the bit pattern, so this arm only validates range
-                // before emitting INT32_LIT.
-                match validate_xint_int32(text) {
-                    Ok(()) => {}
-                    Err(()) => self.errors.push(ParseError {
-                        message: format!("integer literal {text:?} outside 32-bit signed range"),
-                        span,
-                    }),
-                }
-                self.bump_into(SyntaxKind::INT32_LIT);
-            }
-            Some((
-                Ok(FilteredToken::Raw(Token::IntSuffixed(text) | Token::XIntSuffixed(text))),
-                span,
-            )) => {
-                match classify_suffixed_int(text) {
-                    Ok(kind) => self.bump_into(kind),
-                    Err(IntSuffixedError::UnsupportedSuffix) => {
-                        // The suffix table grows commit-by-commit (plan
-                        // commits 5/6/7 add small/wide/native widths). Until
-                        // the matching kind lands, treat unsupported suffixes
-                        // as ERROR so the lossless invariant holds and the
-                        // diff test for that suffix is the gating signal.
-                        self.errors.push(ParseError {
-                            message: format!(
-                                "integer suffix in {text:?} not yet supported in phase 2"
-                            ),
-                            span,
-                        });
-                        self.bump_into(SyntaxKind::ERROR);
-                    }
-                    Err(IntSuffixedError::OutOfRange) => {
-                        self.errors.push(ParseError {
-                            message: format!("integer literal {text:?} outside its type's range"),
-                            span,
-                        });
-                        self.bump_into(SyntaxKind::ERROR);
-                    }
-                }
-            }
-            Some((Ok(FilteredToken::Raw(Token::Float64(text))), span)) => {
-                // Decimal/exponent doubles: FCS's `floatp`/`floate`
-                // (`lex.fsl`:283-285), then `float(removeUnderscores ...)`
-                // parses the cleaned text; `f64::from_str` on the cleaned
-                // text gives the value verdict.
-                if text
-                    .chars()
-                    .filter(|c| *c != '_')
-                    .collect::<String>()
-                    .parse::<f64>()
-                    .is_err()
-                {
-                    self.errors.push(ParseError {
-                        message: format!("invalid float literal {text:?}"),
-                        span,
-                    });
-                }
-                self.bump_into(SyntaxKind::IEEE64_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::Char(text))), span)) => {
                 // `Char` lexer token covers both the plain char literal
@@ -3484,50 +3419,6 @@ impl<'src> Parser<'src> {
                 // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
                 // to the diagnostic phase.
                 self.bump_into(SyntaxKind::DECIMAL_LIT);
-            }
-            Some((Ok(FilteredToken::Raw(Token::Float32(text))), span)) => {
-                // Decimal/dotless single-precision floats: FCS's `evalFloat`
-                // (lex.fsl:212) strips the trailing `f`/`F` then removes
-                // underscores before `float32(...)`. Match the same prep
-                // before validating with Rust's `f32::from_str`.
-                if !float32_body_parses(text) {
-                    self.errors.push(ParseError {
-                        message: format!("invalid float32 literal {text:?}"),
-                        span,
-                    });
-                }
-                self.bump_into(SyntaxKind::IEEE32_LIT);
-            }
-            Some((Ok(FilteredToken::Raw(Token::XIEEE32(text))), span)) => {
-                // Hex-bit-pattern singles: FCS strips `lf`, removes
-                // underscores, parses as int64, range-checks `0..=0xFFFFFFFF`,
-                // and bit-casts via `BitConverter.ToSingle`
-                // (`lex.fsl`:498-504). The 32-bit-fit check is the only
-                // place this differs from XIEEE64.
-                match validate_xieee32(text) {
-                    Ok(()) => {}
-                    Err(()) => self.errors.push(ParseError {
-                        message: format!("hex float32 literal {text:?} body doesn't fit 32 bits"),
-                        span,
-                    }),
-                }
-                self.bump_into(SyntaxKind::IEEE32_LIT);
-            }
-            Some((Ok(FilteredToken::Raw(Token::XIEEE64(text))), span)) => {
-                // Hex-bit-pattern doubles: FCS strips the `LF` suffix,
-                // removes underscores, parses as `int64`, and bit-casts via
-                // `BitConverter.Int64BitsToDouble` (`lex.fsl`:506-509). Any
-                // 64-bit value is a valid bit pattern; only > 64-bit
-                // magnitudes error. We range-check here and let the
-                // normaliser do the bit-cast.
-                match validate_xieee64(text) {
-                    Ok(()) => {}
-                    Err(()) => self.errors.push(ParseError {
-                        message: format!("hex float literal {text:?} body doesn't fit 64 bits"),
-                        span,
-                    }),
-                }
-                self.bump_into(SyntaxKind::IEEE64_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::KeywordString(_))), _)) => {
                 // `__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` / `__LINE__`

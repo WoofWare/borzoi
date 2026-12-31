@@ -226,6 +226,12 @@ exists.
   coordinates. (`3c84c65`, remap follow-up)
 - **Directives are recognised in a dedicated layer**, not swallowed at the lexer
   under `Compiling | SkipTrivia` as FCS does (`#` lexes as `Hash`). (`4c10d1d`)
+- **A number out of its type's range in a directive's arguments has one error,
+  where FCS reports two.** For `#foo 129y` FCS reports the range error and a
+  syntax error, both over the number; we report the range error alone
+  (`parse_hash_directive`, `crates/cst/src/parser/decls_binding.rs`). The
+  verdict and the place agree, which is what we claim. A number exactly one
+  past its type's maximum (`128y`) has one error on both sides. (#2152)
 
 ## Assembly reader (model + owned ECMA-335 backend)
 

@@ -162,8 +162,8 @@ use escapes::{
     classify_byte_char, long_unicode_escapes,
 };
 use numeric::{
-    IntSuffixedError, classify_suffixed_int, float32_body_parses, validate_decimal_int,
-    validate_xieee32, validate_xieee64, validate_xint_int32,
+    classify_number, classify_suffixed_int, literal_value_error, validate_decimal_int,
+    validate_xint_int32,
 };
 use pat::PatCtx;
 use tree_builder::TreeBuilder;
