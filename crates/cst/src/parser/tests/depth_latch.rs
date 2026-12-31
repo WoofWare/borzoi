@@ -163,3 +163,18 @@ fn giving_a_file_up_whole_is_lossless_and_flat() {
     assert_eq!(height(&root), 2);
     assert!(parser.depth_limit_hit);
 }
+
+/// A parse that starts over keeps none of the directive numbers the first
+/// parse found, so it can't report one twice, or one it no longer reaches.
+#[test]
+fn a_restarted_parse_starts_with_no_directive_numbers() {
+    let src = "#foo 1L\n";
+    let symbols = HashSet::new();
+    let raw = lex_full_trivia(src, &symbols).tokens;
+    let filtered = filter_collect(&raw, LanguageVersion::Preview).tokens;
+    let mut parser = Parser::new(src, raw, filtered);
+    parser.parse_impl_file();
+    assert_eq!(parser.directive_numbers, [(0, 5..7)]);
+    let parser = parser.restart(TREE_HEIGHT_STOP);
+    assert!(parser.directive_numbers.is_empty());
+}
