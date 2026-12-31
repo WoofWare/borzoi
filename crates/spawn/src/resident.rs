@@ -2,14 +2,14 @@
 
 use std::fmt;
 use std::io;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::budget::{Exchange, ExchangeEvent, ExchangeStep};
 use crate::frame::{self, FrameError};
-use crate::spawn_serialised;
+use crate::tree::Tree;
 
 /// Maximum timeout for one call to [`ResidentChild::ask`].
 pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
@@ -25,9 +25,10 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 /// the child. This prevents a late response from being mistaken for the
 /// answer to a later request. Dropping the child also kills it.
 ///
-/// Make sure the child's descendants close any copies of its standard
-/// streams when it exits. Otherwise, a thread reading or writing a pipe
-/// can stay blocked and retain its buffer until the descendant closes it.
+/// The child leads a process group of its own, and we kill the group with
+/// it when an ask fails or the handle is dropped. A descendant that leaves the group, and holds a copy of
+/// the child's standard streams, can keep a thread reading or writing a
+/// pipe blocked, with its buffer, until it closes them.
 ///
 /// For example, `cat` echoes each frame back, including its length. We can
 /// send two requests to the same process and check each reply separately.
@@ -48,7 +49,7 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 /// # }
 /// ```
 pub struct ResidentChild {
-    child: Child,
+    child: Tree,
     requests: Sender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
     responses: Receiver<Result<Option<Vec<u8>>, FrameError>>,
@@ -78,11 +79,12 @@ impl ResidentChild {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = spawn_serialised(&mut cmd)?;
-        let stdin = child.stdin.take().expect("stdin piped");
-        let mut stdout = child.stdout.take().expect("stdout piped");
-        // A descendant can keep these threads blocked after the child
-        // exits by inheriting stdin or stdout (#1504).
+        let mut child = Tree::spawn(&mut cmd)?;
+        let stdin = child.take_stdin().expect("stdin piped");
+        let mut stdout = child.take_stdout().expect("stdout piped");
+        // A descendant that left the child's group can keep these threads
+        // blocked after the child is killed, by holding stdin or stdout
+        // (#1504).
         let (requests, to_write) = mpsc::channel::<Vec<u8>>();
         let (report, written) = mpsc::channel();
         let (send_response, responses) = mpsc::sync_channel(1);
@@ -100,8 +102,7 @@ impl ResidentChild {
                 })
             });
         if let Err(e) = started {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.end();
             return Err(e);
         }
         Ok(ResidentChild {
@@ -196,10 +197,9 @@ impl ResidentChild {
 }
 
 impl Drop for ResidentChild {
-    /// Kill and reap the child.
+    /// Kill the child and its process group, and reap the child.
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.end();
     }
 }
 
