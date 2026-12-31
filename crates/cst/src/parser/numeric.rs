@@ -3,7 +3,57 @@
 //! numeric token to its `*_LIT` [`SyntaxKind`]. Split out of `parser/mod.rs`;
 //! every entry is a pure function over the literal's source text.
 
+use crate::lexer::Token;
 use crate::syntax::SyntaxKind;
+
+/// The error for a number whose value its type can't hold, as F#'s lexer
+/// reports it, or `None` for a number it can and for any other token.
+///
+/// - A bare integer must fit in `i32`. A hex, octal or binary one is read in
+///   32-bit two's complement (`lex.fsl`:411-419), so `0x80000000` is
+///   `i32::MIN` and only magnitudes past `u32` fail.
+/// - A suffixed integer must fit its suffix's type, and its suffix must be one
+///   we classify.
+/// - A float is read with its suffix and underscores removed (`evalFloat`,
+///   `lex.fsl`:212 and 283-285).
+/// - A hex float is a bit pattern (`lex.fsl`:498-509), so it must fit in 32
+///   bits for `lf` and in 64 bits for `LF`.
+pub(super) fn literal_value_error(tok: &Token<'_>) -> Option<String> {
+    match *tok {
+        Token::Int(text) => validate_decimal_int(text)
+            .is_err()
+            .then(|| format!("integer literal {text:?} outside 32-bit signed range")),
+        Token::XInt(text) => validate_xint_int32(text)
+            .is_err()
+            .then(|| format!("integer literal {text:?} outside 32-bit signed range")),
+        Token::IntSuffixed(text) | Token::XIntSuffixed(text) => match classify_suffixed_int(text) {
+            Ok(_) => None,
+            Err(IntSuffixedError::UnsupportedSuffix) => Some(format!(
+                "integer suffix in {text:?} not yet supported in phase 2"
+            )),
+            Err(IntSuffixedError::OutOfRange) => {
+                Some(format!("integer literal {text:?} outside its type's range"))
+            }
+        },
+        Token::Float64(text) => text
+            .chars()
+            .filter(|c| *c != '_')
+            .collect::<String>()
+            .parse::<f64>()
+            .is_err()
+            .then(|| format!("invalid float literal {text:?}")),
+        Token::Float32(text) => {
+            (!float32_body_parses(text)).then(|| format!("invalid float32 literal {text:?}"))
+        }
+        Token::XIEEE32(text) => validate_xieee32(text)
+            .is_err()
+            .then(|| format!("hex float32 literal {text:?} body doesn't fit 32 bits")),
+        Token::XIEEE64(text) => validate_xieee64(text)
+            .is_err()
+            .then(|| format!("hex float literal {text:?} body doesn't fit 64 bits")),
+        _ => None,
+    }
+}
 
 /// `Ok(())` if the lexer's decimal-int text fits in `i32`; FCS reports
 /// `lexOutsideThirtyTwoBitSigned` for out-of-range literals such as
