@@ -826,7 +826,9 @@ diagnostic for its feature" rather than "under a `Legality` one".
   resolved SDK's own unless a replacement is visible outside the SDK; one
   hidden in an SDK-performed import a project property steers
   (`NuGetBuildTasksPackTargets`) or in a response file (`Directory.Build.rsp`)
-  is unmodelled (`sdk_language.rs`, "The boundary").
+  is unmodelled (`sdk_language.rs`, "Limits"). Where a replacement is visible,
+  the row still gives the version to parse at if the SDK's compiler knows F# 11.
+  That is a guess: no refusal is reported, and there is no floor (#2440).
 - **The facade mechanism** (#618,
   [`ast-versioning-nullness-proof.md`](completed/ast-versioning-nullness-proof.md))
   and its productionisation: astgen generates `syntax::v8` (the union minus
