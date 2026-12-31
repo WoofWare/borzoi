@@ -4680,6 +4680,7 @@ fn _doc_uses(_e: &PickledEntity, _t: &PickledType) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::existence::PickledName;
     use crate::fsharp_pickle::model::{
         CcuRef, FSharpTyparConstraint, IsType, Measure, Nullness, PickledAccess,
         PickledArgReprInfo, PickledCPath, PickledConst, PickledExnRepr, PickledHeader,
@@ -4687,8 +4688,8 @@ mod tests {
         PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
         PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
         PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
-        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
-        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
+        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVRef, PickledVal,
+        PickledValReprInfo, PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5424,6 +5425,90 @@ mod tests {
         // unlinked node cannot give, so the existence rows decline.
         let err = crate::existence::pickled_rows(&ccu).unwrap_err();
         assert!(err.contains("no declaration links"), "{err}");
+    }
+
+    /// The member `name` of the type `parent`.
+    fn member_of(name: &str, parent: PickledTcRef) -> PickledVal {
+        let mut val = ext_test_val(None, 0, Some(true));
+        val.logical_name = name.to_string();
+        val.member_info.as_mut().expect("a member").apparent_parent = parent;
+        val
+    }
+
+    /// The type `name`, which lists a member `Bar`.
+    fn type_with_a_bar(name: &str) -> PickledEntity {
+        let mut ty = make_entity(name, PickledTyconRepr::NoRepr, type_modul_typ());
+        ty.tcaug.adhoc = vec![("Bar".to_string(), PickledVRef::Local(0))];
+        ty
+    }
+
+    /// The names of what each of `types` declares, in a module that has `vals` too. In those,
+    /// `NonLocal(0)` is a type of another assembly, and `Local(2)` the first of `types`.
+    fn names_beside(types: Vec<PickledEntity>, vals: Vec<PickledVal>) -> Vec<Vec<PickledName>> {
+        let mut contents = module_modul_typ((2..types.len() + 2).map(|i| i as u32).collect());
+        contents.vals = (0..vals.len()).map(|i| i as u32).collect();
+        let mut module = make_entity("M", PickledTyconRepr::NoRepr, contents);
+        module.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+        let mut contents = empty_modul_typ();
+        contents.entities = vec![1];
+        let root = make_entity("Library", PickledTyconRepr::NoRepr, contents);
+        let entities = [vec![root, module], types].concat();
+        let mut ccu = make_ccu(entities, vals, 0);
+        ccu.header.strings = vec!["Extended".to_string()];
+        let another = CcuRef {
+            name: "Another".to_string(),
+        };
+        ccu.header.ccu_refs = vec![another];
+        ccu.header.nlerefs = vec![PickledNleRef {
+            ccu: 0,
+            path: vec![0],
+        }];
+        let (rows, _) = crate::existence::pickled_rows(&ccu).expect("rows");
+        let types = rows.into_iter().filter(|row| row.logical_name != "M");
+        types.map(|row| row.members).collect()
+    }
+
+    /// An internal member `Bar` that extends a type of another assembly.
+    fn extension_bar() -> PickledVal {
+        let mut extension = member_of("Bar", PickledTcRef::NonLocal(0));
+        extension.flags = VAL_FLAGS_IS_EXTENSION_MEMBER;
+        extension.access = vec![PickledCPath {
+            scope: PickledILScopeRef::Local,
+            path: Vec::new(),
+        }];
+        extension
+    }
+
+    /// A module can extend a type of another assembly, and declare a type of its own. What
+    /// F# calls the first is for the other assembly to say. If that is the second's name, F#
+    /// can take an extension member for the second type's own, where that has one of the
+    /// member's name.
+    #[test]
+    fn a_member_of_another_assemblys_type_may_be_any_types_beside_it() {
+        for (own, all_public) in [("Bar", false), ("Baz", true)] {
+            let mut ty = type_with_a_bar("A");
+            ty.tcaug.adhoc[0].0 = own.to_string();
+            let vals = vec![extension_bar(), member_of(own, PickledTcRef::Local(2))];
+            let expected = PickledName {
+                name: own.to_string(),
+                all_public,
+            };
+            assert_eq!(names_beside(vec![ty], vals), [[expected]]);
+        }
+    }
+
+    /// Each type asks for all the extension members beside it that have the name of one of its
+    /// own. There can be many of both.
+    #[test]
+    fn many_types_can_be_beside_many_extension_members_of_one_name() {
+        const MANY: usize = 30_000;
+        let types = (0..MANY).map(|i| type_with_a_bar(&format!("T{i}")));
+        let names = names_beside(types.collect(), vec![extension_bar(); MANY]);
+        let expected = PickledName {
+            name: "Bar".to_string(),
+            all_public: false,
+        };
+        assert_eq!(names, vec![[expected]; MANY]);
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {

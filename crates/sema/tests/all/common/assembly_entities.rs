@@ -28,7 +28,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use borzoi_oracle_harness::assembly_entities::{
-    ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind, FcsExtensionMember,
+    ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind, FcsExtensionMember, FcsName,
 };
 
 /// The oracle's answer for one request: one entry per ref, in request order.
@@ -75,6 +75,10 @@ pub struct IlEntities {
     /// Whether the assembly declares FSharpInterfaceDataVersionAttribute.
     #[serde(rename = "HasFSharpMarker")]
     pub has_fsharp_marker: bool,
+    /// Whether the assembly has types in another file, declares
+    /// TypeProviderAssemblyAttribute, or has an attribute whose type cannot be named.
+    #[serde(rename = "MayHaveUnlistedTypes")]
+    pub may_have_unlisted_types: bool,
     pub rows: Vec<IlTypeDef>,
     /// Every method that might be an extension, in method order.
     pub extension_methods: Vec<IlExtensionMethod>,
