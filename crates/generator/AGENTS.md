@@ -171,14 +171,24 @@ The workflow:
 2. runs the tests in `package.rs` on each platform, using that package;
 3. creates a tag, publishes the package to nuget.org, and creates a GitHub release.
 
-The version is `0.1.<number of the run>`. Pull requests use up numbers too, so releases skip some. To
-change the `0.1`, edit the workflow.
+The version comes from the source.
+[Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning) takes the first two numbers
+from `package/version.json`. The third is the number of commits, since those two were last changed,
+that changed something in `pathFilters`: what the package is made from. A test in `package.rs` checks
+that the list is complete. Away from `main`, versions end with the commit, as in `0.2.1-g1a2b3c4d5e`,
+and can't be released.
 
-If a job fails, use "Re-run failed jobs", or start a new run. A new run releases a new version, so
-there is never anything to clean up first. If the job `Tag` fails, only a new run will work. If the
-last job fails, the package is already on nuget.org, and only the GitHub release needs attention. If
-there is a draft release for the version, delete it and re-run the job. If the release is published
-and has the package, nothing is missing.
+Each version can only be released once:
+
+- If a job after `Tag` fails, use "Re-run failed jobs". If only the last job fails, the package is
+  already on nuget.org, and only the GitHub release needs attention. If there is a draft release for
+  the version, delete it and re-run the job. If the release is published and has the package, nothing
+  is missing.
+- If the job `Tag` fails because the tag exists, this version has already been released, or a run has
+  tried to. Go back to that run. If you can't re-run its jobs, give up on that version: increase
+  `version` in `version.json`, and release the commit that does so.
+- If `Tag` fails for another reason, or an earlier job fails, nothing has been released. Re-run the
+  job, or start a new run.
 
 Running the workflow on another branch does the first two steps and publishes nothing. So does a
 pull request that changes how the package is built.

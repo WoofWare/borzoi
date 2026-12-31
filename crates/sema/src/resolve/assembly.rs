@@ -620,15 +620,12 @@ impl<'a> Resolver<'a> {
         let mut owns_path = true;
         while i < n {
             let src = &segments[i - base];
-            // A union **case** ending the path is a case reference, not a
-            // nested-type descent: FCS reports it over the whole long
-            // identifier, and a field-carrying case's nested carrier — which the
-            // descent below would otherwise take, recording at the segment — is
-            // that same case's compiled form. Terminal-only, so a deeper path
-            // through the carrier (`U.Case.Item`) still descends.
-            if i + 1 == n
-                && let Some(case) = self.union_case_tail(parent, &names[i])
-            {
+            // In a union, F# looks for a case first (`ResolveLongIdentInTypePrim`).
+            // The rest of the path is then member access on that case, as in
+            // `Option.None.IsSome`, and FCS reports the case over the path up to
+            // it. So it mustn't be read as what the case compiles to: a getter on
+            // the union, or a nested type for a case with fields.
+            if let Some(case) = self.union_case_tail(parent, &names[i]) {
                 let whole = TextRange::new(segments[0].fcs_range().start(), src.fcs_range().end());
                 recs.push((whole, case));
                 i += 1;

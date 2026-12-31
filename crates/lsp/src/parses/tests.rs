@@ -47,11 +47,40 @@ const TEXTS: &[&str] = &[
     "let x = 1\n#line 7 \"g.fs\"\n#if X\nlet y = (\n",
 ];
 
+/// The symbol sets a lookup parses under. The texts read `X` and `Y`, so some
+/// pairs agree on every name a text reads and some don't.
+const SYMBOL_SETS: usize = 4;
+
 fn symbol_set(i: usize) -> HashSet<String> {
     match i {
         0 => HashSet::new(),
-        _ => HashSet::from(["X".to_string()]),
+        1 => HashSet::from(["X".to_string()]),
+        2 => HashSet::from(["Y".to_string()]),
+        _ => HashSet::from(["X".to_string(), "Y".to_string()]),
     }
+}
+
+/// Whether the parse of `text` under the symbol set `held` looks up only names
+/// on which `held` and `wanted` agree, so the memo may reuse it for `wanted`.
+fn agree_on_what_it_read(
+    text: &str,
+    file_kind: FileKind,
+    held: usize,
+    wanted: usize,
+    lang: LanguageVersion,
+) -> bool {
+    let (held, wanted) = (symbol_set(held), symbol_set(wanted));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the model's own parse, to see what it looks up"
+    )]
+    let parse = SourceParse::new(Arc::from(text), file_kind, &held, lang);
+    parse.parse().is_some_and(|p| {
+        p.preprocessor
+            .queried_symbols
+            .iter()
+            .all(|name| held.contains(name) == wanted.contains(name))
+    })
 }
 
 const LANGS: [LanguageVersion; 3] = [
@@ -78,7 +107,7 @@ fn lookup() -> impl Strategy<Value = Lookup> {
         0..TEXTS.len(),
         any::<bool>(),
         prop::bool::weighted(0.2),
-        0..2usize,
+        0..SYMBOL_SETS,
         0..LANGS.len(),
     )
         .prop_map(|(path, text, fresh, signature, symbols, lang)| Lookup {
@@ -147,6 +176,9 @@ struct Exercised {
     unremembered: u64,
     /// Lookups under a second set of inputs for a file.
     second_inputs: u64,
+    /// Hits on a parse held under other symbols that agree on every name it
+    /// read.
+    agreeing_hits: u64,
 }
 
 type Inputs = (bool, usize, usize);
@@ -178,7 +210,18 @@ fn run(lookups: &[Lookup], exercised: &mut Exercised) -> Result<(), TestCaseErro
             .as_ref()
             .and_then(|k| last.get(&(k.clone(), inputs)))
             .copied();
-        let expect_hit = held == Some(l.text);
+        let exact_hit = held == Some(l.text);
+        // A parse of this text held under other symbols that agree with these
+        // on every name it read.
+        let agreeing_hit = !exact_hit
+            && key.as_ref().is_some_and(|k| {
+                (0..SYMBOL_SETS).any(|other| {
+                    other != l.symbols
+                        && last.get(&(k.clone(), (l.signature, other, l.lang))) == Some(&l.text)
+                        && agree_on_what_it_read(TEXTS[l.text], file_kind, other, l.symbols, lang)
+                })
+            });
+        let expect_hit = exact_hit || agreeing_hit;
 
         let before = memo.counts;
         let got = memo.parse(path, &text, file_kind, &symbols, lang);
@@ -201,7 +244,9 @@ fn run(lookups: &[Lookup], exercised: &mut Exercised) -> Result<(), TestCaseErro
             None => exercised.unremembered += 1,
             Some(k) => {
                 let seen = ever.entry((k.clone(), inputs)).or_default();
-                if expect_hit {
+                if agreeing_hit {
+                    exercised.agreeing_hits += 1;
+                } else if expect_hit {
                     if Arc::ptr_eq(got.text(), &text) {
                         exercised.pointer_hits += 1;
                     } else {
@@ -251,8 +296,9 @@ proptest! {
 /// The property above must reach the cases it exists for: over a fixed
 /// seed's worth of generated sequences, hits on the held allocation and on a
 /// byte-equal copy, a parse replaced under the same inputs, a text looked up
-/// again after its parse was replaced, a lookup naming no file, and a file
-/// read under a second set of inputs.
+/// again after its parse was replaced, a lookup naming no file, a file read
+/// under a second set of inputs, and a hit on a parse held under other
+/// symbols that agree on every name it read.
 #[test]
 fn the_generator_reaches_every_kind_of_lookup() {
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
@@ -278,7 +324,8 @@ fn the_generator_reaches_every_kind_of_lookup() {
             && e.replaced > 0
             && e.aba > 0
             && e.unremembered > 0
-            && e.second_inputs > 0,
+            && e.second_inputs > 0
+            && e.agreeing_hits > 0,
         "{e:?}"
     );
 }
@@ -395,4 +442,46 @@ fn a_panicked_parse_reports_what_the_parse_records() {
         "some report must hold each part: errors {errors}, `#line` directives \
          {line_directives}, queried symbols {queried}"
     );
+}
+
+/// Reading a project under a second set of symbols parses again only the files
+/// that look up a name on which the two sets differ: here one file of three.
+#[test]
+fn a_second_symbol_set_parses_only_the_files_that_read_its_names() {
+    let mut memo = ParseMemo::default();
+    let files: [(&str, Arc<str>); 3] = [
+        ("/w/A.fs", Arc::from("module A\nlet a = 1\n")),
+        (
+            "/w/B.fs",
+            Arc::from("module B\n#if NET8_0_OR_GREATER\nlet b = 2\n#else\nlet b = 3\n#endif\n"),
+        ),
+        (
+            "/w/C.fs",
+            Arc::from("module C\n#if DEBUG\nlet c = 4\n#endif\n"),
+        ),
+    ];
+    let lang = LanguageVersion::DEFAULT;
+    let first = HashSet::from(["COMPILED".to_string(), "DEBUG".to_string()]);
+    let mut second = first.clone();
+    second.insert("NET8_0_OR_GREATER".to_string());
+    for symbols in [&first, &second] {
+        memo.begin_generation();
+        for (path, text) in &files {
+            let got = memo.parse(Some(Path::new(path)), text, FileKind::Impl, symbols, lang);
+            assert_eq!(
+                got.symbols(),
+                symbols,
+                "{path} reports the set it was asked for"
+            );
+        }
+        let counts = memo.end_generation();
+        let parsed = if std::ptr::eq(symbols, &first) { 3 } else { 1 };
+        assert_eq!(
+            counts,
+            ParseCounts {
+                parsed,
+                reused: 3 - parsed
+            }
+        );
+    }
 }
