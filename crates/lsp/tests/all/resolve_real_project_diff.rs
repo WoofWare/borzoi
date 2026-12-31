@@ -96,7 +96,7 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    FcsError, OracleRefScope, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    FcsError, OracleRefScope, invoke_fcs_dump_project_named, parse_fcs_uses_project,
 };
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
@@ -319,6 +319,19 @@ fn project_resolution_matches_fcs() {
     // otherwise a project with defines would diverge on `#if`.
     let symbols = workspace.symbols_for_project(&project);
 
+    // The name the evaluation gives the project's assembly, which FCS must be told:
+    // a referenced library's `InternalsVisibleTo` names the project by it, and
+    // FCS would otherwise name the assembly after the last source file.
+    let assembly_name = workspace
+        .assembly_name_for_project(&project)
+        .unwrap_or_else(|| {
+            panic!("the evaluation isn't sure of {project:?}'s assembly name; pick another project")
+        });
+    eprintln!(
+        "resolve-real-project {project:?}: FCS is told the assembly is {assembly_name:?} \
+         (the evaluated TargetName; a build that renames its output later isn't claimed)"
+    );
+
     // `parse_fcs_uses_project` matches FCS's reported files to ours by basename;
     // duplicate basenames (e.g. two `AssemblyInfo.fs` in different dirs) would
     // cross-match and yield bogus (mis)matches. Refuse such projects.
@@ -401,12 +414,13 @@ fn project_resolution_matches_fcs() {
     let fcs_refs: Vec<&Path> = ref_dlls.iter().map(PathBuf::as_path).collect();
     let path_refs: Vec<&Path> = parses.paths().iter().map(PathBuf::as_path).collect();
     let define_refs: Vec<&str> = symbols.iter().map(String::as_str).collect();
-    let json = invoke_fcs_dump_project_with_refs(
+    let json = invoke_fcs_dump_project_named(
         &path_refs,
         &fcs_refs,
         OracleRefScope::Exclusive,
         &define_refs,
         lang_version.as_deref(),
+        Some(&assembly_name),
     );
 
     let sources: Vec<(PathBuf, String)> = parses

@@ -93,6 +93,9 @@ pub struct LoadedProject {
     pub fcs_extra_refs: Vec<PathBuf>,
     pub define_constants: Vec<String>,
     pub lang_version: Option<String>,
+    /// The name the evaluation gives the project's assembly, which FCS is given
+    /// too: a referenced library's `InternalsVisibleTo` names a project by it.
+    pub assembly_name: String,
 }
 
 /// What happened when the loader looked for the results of `dotnet restore`.
@@ -204,6 +207,10 @@ pub enum LoadSkip {
     /// the project's references. A second lookup for FCS might give a
     /// different set of assemblies.
     ReferenceSetUnstable,
+    /// The evaluation can't be sure what the project's assembly is called,
+    /// so we can't tell FCS, and FCS would decide which libraries let the
+    /// project see their internals by another name.
+    AssemblyNameUncertain,
 }
 
 impl fmt::Display for LoadSkip {
@@ -226,6 +233,9 @@ impl fmt::Display for LoadSkip {
                 "a temporary C# helper failure prevented Borzoi from caching the project's \
                  references, so Borzoi and FCS could see different assemblies",
             ),
+            Self::AssemblyNameUncertain => {
+                f.write_str("the evaluation isn't sure of the project's assembly name")
+            }
         }
     }
 }
@@ -376,6 +386,9 @@ pub fn load_lsp_project_with_options(
     }
 
     let lang_version = parsed.lang_version.clone();
+    let assembly_name = workspace
+        .assembly_name_for_project(project)
+        .ok_or(LoadSkip::AssemblyNameUncertain)?;
     let (fcs_extra_refs, project_assets) =
         references_and_assets_status(project, &mut workspace, &mut semantic)?;
     let parses = semantic
@@ -417,6 +430,7 @@ pub fn load_lsp_project_with_options(
         fcs_extra_refs,
         define_constants,
         lang_version,
+        assembly_name,
     })
 }
 
@@ -848,6 +862,9 @@ impl UsesProjectOracle {
                 .filter(|d| !d.trim().is_empty())
                 .collect::<Vec<_>>(),
             "langversion": loaded.lang_version,
+            // FCS names the assembly after this, as the build does, and a
+            // referenced library's `InternalsVisibleTo` is matched against it.
+            "assemblyName": loaded.assembly_name,
             // When we have the project's references, don't let FCS add the
             // running SDK's framework. For example, FCS might then find
             // `System.IO.File` in `System.Runtime` while Borzoi finds it in

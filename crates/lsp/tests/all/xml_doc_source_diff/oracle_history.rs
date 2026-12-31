@@ -109,12 +109,20 @@ fn a_real_projects_reference_rewritten_in_place_is_read() {
         .expect("the oracle's directory")
         .join("FSharp.Core.dll");
     let check = |lib: &Path| -> Vec<i32> {
-        fcs_check_or_refusal(std::slice::from_ref(&a), &[], &[lib], false, None, true)
-            .unwrap_or_else(|err| panic!("refused: {err}"))
-            .iter()
-            .flat_map(OracleFile::errors)
-            .map(|d| d.error_number)
-            .collect()
+        fcs_check_or_refusal(
+            std::slice::from_ref(&a),
+            &[],
+            &[lib],
+            false,
+            None,
+            None,
+            true,
+        )
+        .unwrap_or_else(|err| panic!("refused: {err}"))
+        .iter()
+        .flat_map(OracleFile::errors)
+        .map(|d| d.error_number)
+        .collect()
     };
     for home in [
         root.path().join("lib"),

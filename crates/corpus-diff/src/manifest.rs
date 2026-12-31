@@ -446,6 +446,7 @@ fn skip_label(skip: &ProjectSkip) -> String {
             LoadSkip::TooManyFiles { .. } => "load too-many-files",
             LoadSkip::SemanticUnavailable => "load semantic-unavailable",
             LoadSkip::ReferenceSetUnstable => "load reference-set-unstable",
+            LoadSkip::AssemblyNameUncertain => "load assembly-name-uncertain",
         }
         .to_string(),
         ProjectSkip::FcsInvoke => "fcs-invoke-failed".to_string(),

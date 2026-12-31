@@ -73,6 +73,9 @@ pub struct Compilation {
     pub lang_version: Option<String>,
     /// Each distinct assembly identity, regardless of file path.
     pub references: BTreeSet<AssemblyIdentity>,
+    /// The name the compiler gives the assembly, from its output file.
+    /// `None` where the compiler is given no output file.
+    pub assembly_name: Option<String>,
 }
 
 /// Why we couldn't collect a project's compiler inputs.
@@ -113,6 +116,7 @@ impl Compilation {
             defines: defines(&loaded.define_constants),
             lang_version: loaded.lang_version.clone(),
             references: references(&dir, &loaded.fcs_extra_refs, identity_of)?,
+            assembly_name: Some(loaded.assembly_name.clone()),
         })
     }
 
@@ -136,6 +140,7 @@ impl Compilation {
             defines: defines(&args.defines),
             lang_version: args.lang_version.clone(),
             references: references(&dir, &referenced, identity_of)?,
+            assembly_name: args.assembly_name(),
         })
     }
 }
@@ -228,6 +233,11 @@ pub enum Difference {
     ReferenceOnlyBuilt(AssemblyIdentity),
     /// Only Borzoi references this assembly.
     ReferenceOnlyServed(AssemblyIdentity),
+    /// Borzoi and MSBuild give the assembly different names.
+    AssemblyName {
+        served: Option<String>,
+        built: Option<String>,
+    },
 }
 
 /// Return all differences in sorted order.
@@ -300,6 +310,12 @@ pub fn differences(served: &Compilation, built: &Compilation) -> Vec<Difference>
             .difference(&built.references)
             .map(|r| Difference::ReferenceOnlyServed(r.clone())),
     );
+    if served.assembly_name != built.assembly_name {
+        out.push(Difference::AssemblyName {
+            served: served.assembly_name.clone(),
+            built: built.assembly_name.clone(),
+        });
+    }
     out.sort();
     out
 }
@@ -369,6 +385,7 @@ mod tests {
             defines: defines.iter().map(|d| d.to_string()).collect(),
             lang_version: None,
             references: refs.iter().map(|r| identity(r)).collect(),
+            assembly_name: Some("P".to_string()),
         }
     }
 
@@ -383,6 +400,7 @@ mod tests {
         let served = compilation(&["B.fs", "A.fs", "S.fs"], &["MINE", "OURS"], &["Ours"]);
         let mut built = compilation(&["A.fs", "B.fs", "Gen.fs"], &["MINE", "DEBUG"], &["Theirs"]);
         built.lang_version = Some("8.0".to_string());
+        built.assembly_name = Some("Q".to_string());
         let s = |x: &str| Source(x.to_string());
         assert_eq!(
             differences(&served, &built),
@@ -401,6 +419,10 @@ mod tests {
                 },
                 Difference::ReferenceOnlyBuilt(identity("Theirs")),
                 Difference::ReferenceOnlyServed(identity("Ours")),
+                Difference::AssemblyName {
+                    served: Some("P".to_string()),
+                    built: Some("Q".to_string()),
+                },
             ]
         );
     }
