@@ -45,8 +45,9 @@ pub trait EcmaView {
     /// Apply the paths in the order returned. A later open can hide a name
     /// introduced by an earlier one. Each path is the string supplied to an
     /// assembly-level `AutoOpen` attribute. You need to resolve it to find out
-    /// whether it names a namespace or a module. Malformed attributes and
-    /// attributes without a string argument contribute no path.
+    /// whether it names a namespace or a module. An attribute without a string
+    /// argument contributes no path. It's an error if we can't decode one of the
+    /// attributes, because F# may still open what it names.
     fn assembly_auto_opens(&self) -> Result<Vec<String>, ImportError>;
 
     /// Find the destination assembly for each top-level type this assembly

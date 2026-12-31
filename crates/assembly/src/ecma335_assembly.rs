@@ -178,16 +178,17 @@ impl EcmaView for Ecma335Assembly {
             if owning.namespace != "Microsoft.FSharp.Core" || owning.name != "AutoOpenAttribute" {
                 continue;
             }
-            // FCS's `TryFindAutoOpenAttr` semantics: the single-string
-            // constructor contributes its path; the no-arg form contributes
-            // nothing; any other shape (including an undecodable blob) is
-            // warn-and-skip in FCS — mirrored here as skip, since losing an
-            // implicit open only reduces what resolves (sema defers on
-            // unbound names; it never wrongly resolves because an open is
-            // missing).
-            let Ok(decoded) = self.image.decode_attribute(raw, &widths) else {
-                continue;
-            };
+            // F# may read an attribute that we can't, such as one that also sets
+            // an enum property. What it opens can hide other names, so a list
+            // without it would lead to wrong answers.
+            let decoded = self.image.decode_attribute(raw, &widths).map_err(|error| {
+                ImportError::UnknownCustomAttribute {
+                    attribute_type: format!("{}.{}", owning.namespace, owning.name),
+                    detail: format!("{error:?}"),
+                }
+            })?;
+            // As FCS's `TryFindAutoOpenAttr`: the constructor that takes one
+            // string gives its path, and any other gives nothing.
             if let [FixedArg::String(Some(s))] = decoded.fixed_args.as_slice() {
                 out.push(s.clone());
             }

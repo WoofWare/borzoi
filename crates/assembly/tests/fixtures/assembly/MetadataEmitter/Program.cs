@@ -50,6 +50,7 @@ internal static class Program
             "cfr_wrong_arity" => EmitCfrWrongArity(),
             "cfr_unexpected_named_arg" => EmitCfrUnexpectedNamedArg(),
             "cfr_non_bool_is_optional" => EmitCfrNonBoolIsOptional(),
+            "auto_open_with_an_enum_argument" => EmitAutoOpenWithAnEnumArgument(),
             "default_member_named_args" => EmitDefaultMemberNamedArgs(),
             "default_member_null_ctor_arg" => EmitDefaultMemberNullCtorArg(),
             "type_identifier_local_type" => EmitTypeIdentifierLocalType(),
@@ -550,6 +551,28 @@ internal static class Program
         {
             b.WriteByte(1);
             b.WriteUInt16(0);
+        }));
+        return Finish(mb);
+    }
+
+    // An assembly with `[assembly: AutoOpen("Quiet.Space", Since = Version.Two)]`. How
+    // many bytes the last argument takes depends on the enum, which isn't here.
+    private static BlobBuilder EmitAutoOpenWithAnEnumArgument()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "AutoOpenFixture", "autoopen");
+        AddModuleType(mb);
+        MemberReferenceHandle ctor = AddAttrCtor(
+            mb, "Microsoft.FSharp.Core", "AutoOpenAttribute", new[] { CtorString });
+        mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, ctor, CaBlob(mb, b =>
+        {
+            b.WriteSerializedString("Quiet.Space");
+            b.WriteUInt16(1);
+            b.WriteByte(CA_PROPERTY);
+            b.WriteByte(0x55); // an enum (II.23.3)
+            b.WriteSerializedString("Microsoft.FSharp.Core.Version");
+            b.WriteSerializedString("Since");
+            b.WriteInt32(1);
         }));
         return Finish(mb);
     }

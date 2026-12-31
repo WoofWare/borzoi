@@ -80,12 +80,6 @@ struct ReferencedAssemblyProjection {
     /// on-disk cache like the flag above. Feeds the env's implicit opens —
     /// FSharp.Core's list is what makes `printfn` resolve.
     assembly_auto_opens: Vec<String>,
-    /// Whether reading this DLL's `assembly_auto_opens` **failed** (implicit opens
-    /// unknown) — feeds `AssemblyEnv::mark_extension_surface_unknowable` (global: an
-    /// unknown auto-open could bring an extension into any namespace). `#[serde(default)]`
-    /// so an old cache entry (a successful read) deserialises as `false`.
-    #[serde(default)]
-    auto_opens_unreadable: bool,
     /// [`AssemblyProjectionSkips::fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable) for this DLL —
     /// its F#-native extension-member index could not be built (absent/undecodable
     /// pickle). Folded into the env's per-assembly extension-knowability so a broken
@@ -5083,13 +5077,6 @@ fn build_env_through<'a>(
             keep
         });
     }
-    // The OV-6 gate's extension surface is **globally** unknowable when a DLL's
-    // AutoOpen list could not be read (an unknown auto-open could bring an
-    // extension into any namespace) OR a DLL's contents are unknown entirely:
-    // either forces the gate to defer wholesale. A **dropped type**, by
-    // contrast, is namespace-scoped uncertainty (below).
-    let extension_surface_unknowable =
-        identities_incomplete || indexed.iter().any(|(_, _, p)| p.auto_opens_unreadable);
     // Collect the namespaces of every dropped type across all DLLs.
     let dropped_type_namespaces: Vec<Vec<String>> = indexed
         .iter()
@@ -5134,10 +5121,10 @@ fn build_env_through<'a>(
         })
         .collect();
     let mut env = AssemblyEnv::from_assemblies_with_projection_knowability(assemblies);
-    if extension_surface_unknowable {
-        env.mark_extension_surface_unknowable();
-    }
+    // A DLL whose contents are unknown may have any extension member. (A
+    // **dropped type** makes only its own namespace uncertain.)
     if identities_incomplete {
+        env.mark_extension_surface_unknowable();
         env.mark_referenced_assemblies_incomplete();
     }
     for namespace in dropped_type_namespaces {
@@ -5369,26 +5356,12 @@ fn enumerate_view_catching<V: EcmaView>(
                     "skipped an F# signature-pickle overlay"
                 );
             }
-            // A manifest whose AutoOpen list cannot be read does not skip the DLL,
-            // but its implicit-open surface is *unknown*: record that so the OV-6
-            // extension gate defers (a trusted-empty list would let it commit an
-            // intrinsic overload past an extension this DLL auto-opens).
-            let read = catch_reader_panic(path, "assembly_auto_opens", || {
-                view.assembly_auto_opens()
-            })
-            .and_then(|r| match r {
-                Ok(paths) => Some(paths),
-                Err(err) => {
-                    tracing::warn!(
-                        dll = %path.display(),
-                        error = %err,
-                        "failed to read assembly-level AutoOpen attributes; treating implicit opens as unknowable"
-                    );
-                    None
-                }
-            });
-            let auto_opens_unreadable = read.is_none();
-            let assembly_auto_opens = read.unwrap_or_default();
+            // F# opens in every file what these attributes name, and that can hide
+            // any other name. So if we can't read them, the DLL counts as unread.
+            let assembly_auto_opens =
+                catch_reader_panic(path, "assembly_auto_opens", || view.assembly_auto_opens())
+                    .ok_or("the assembly reader panicked reading its AutoOpen attributes")?
+                    .map_err(|err| format!("its AutoOpen attributes could not be read: {err}"))?;
             // The OV-6 gate cannot see an extension on a **dropped** type (it may be
             // a C#-style `[<Extension>]` class), so record each dropped type's
             // enclosing namespace as possibly-extension-bearing (namespace-scoped,
@@ -5453,7 +5426,6 @@ fn enumerate_view_catching<V: EcmaView>(
                 entities: types,
                 fsharp_abbreviations_unknowable: skipped.fsharp_abbreviations_unknowable,
                 assembly_auto_opens,
-                auto_opens_unreadable,
                 dropped_type_namespaces,
                 unreadable_attribute_namespaces: skipped.unreadable_attribute_namespaces.clone(),
                 existence,
@@ -10216,11 +10188,12 @@ mod tests {
     }
 
     /// A fake [`EcmaView`] whose enumeration succeeds, errors, or panics on
-    /// demand. Only the enumeration is load-bearing here; the other methods
-    /// return trivial values.
+    /// demand, and which may fail to read its AutoOpen attributes. The other
+    /// methods return trivial values.
     struct FakeView {
         identity: AssemblyIdentity,
         enumerate: Enumerate,
+        reads_auto_opens: bool,
     }
 
     fn fake_identity() -> AssemblyIdentity {
@@ -10241,6 +10214,7 @@ mod tests {
             FakeView {
                 identity: fake_identity(),
                 enumerate,
+                reads_auto_opens: true,
             }
         }
     }
@@ -10274,7 +10248,13 @@ mod tests {
             }
         }
         fn assembly_auto_opens(&self) -> Result<Vec<String>, ImportError> {
-            Ok(vec![])
+            match self.reads_auto_opens {
+                true => Ok(vec![]),
+                false => Err(ImportError::UnknownCustomAttribute {
+                    attribute_type: "AutoOpenAttribute".to_string(),
+                    detail: "fake undecodable argument".to_string(),
+                }),
+            }
         }
         fn doc_id_dialect(&self) -> Result<borzoi_assembly::doc_id::DocIdDialect, ImportError> {
             Ok(borzoi_assembly::doc_id::DocIdDialect::Metadata)
@@ -10365,6 +10345,19 @@ mod tests {
             enumerate_view_catching(path, &panicked).is_err(),
             "an enumerate panic must skip the DLL, not crash"
         );
+    }
+
+    /// What F# opens in every file can hide any other name. So if we can't read what a DLL
+    /// has opened there, we answer nothing that takes the DLL for read.
+    #[test]
+    fn a_dll_whose_auto_opens_cannot_be_read_counts_as_unread() {
+        let view = FakeView {
+            reads_auto_opens: false,
+            ..FakeView::new(Enumerate::Ok(vec![minimal_entity(&["Demo"], "Thing")]))
+        };
+        let why = enumerate_view_catching(Path::new("fake.dll"), &view).err();
+        let why = why.expect("the DLL counts as unread");
+        assert!(why.contains("AutoOpen"), "{why}");
     }
 
     #[test]
