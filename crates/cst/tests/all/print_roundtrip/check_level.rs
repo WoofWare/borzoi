@@ -52,7 +52,7 @@ pub enum Currency {
     Exprs,
     /// Each member a node of the typed tree calls.
     Calls,
-    /// The doc comment of the symbol of each use, for each use whose symbol has one.
+    /// Each symbol of the text that has a doc comment, with the comment.
     Documentation,
 }
 
@@ -819,8 +819,6 @@ type U =
         printing: Printing::Text("/// two\nlet x = 1\n"),
         verdict: "differ documentation",
     },
-    // The definitions have the same two comments in both texts. Only the use
-    // of `x` in the last line tells which `x` has which.
     Pair {
         name: "the documentation comments of two values of one name exchanged",
         original: "\
@@ -1896,6 +1894,249 @@ fn a_script_is_checked_as_a_script() {
         compare(&file, &script).to_string(),
         "differ warnings(-FS0020)"
     );
+}
+
+/// What F#'s checker makes of a comment in a text of [`COMMENTED`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comment {
+    /// It documents a symbol.
+    Shown,
+    /// It documents no symbol that F# reports, and F# doesn't say so.
+    Ignored,
+    /// It documents no symbol, and F# warns of it (FS3520).
+    Misplaced,
+}
+
+/// Every place where F#'s syntax tree has a doc comment, each in a text with
+/// two such places, `<1>` and `<2>`, or one if a file can have no more. The
+/// two declarations have the same name wherever F# allows it, so that a record
+/// must say which one it is of.
+///
+/// The syntax tree's nodes that have a comment (`PreXmlDoc`, in
+/// `SyntaxTree.fsi`) are `SynBinding`, `SynField`, `SynEnumCase`,
+/// `SynUnionCase`, `SynComponentInfo`, `SynValSig`, `SynExceptionDefnRepr`,
+/// `ImplicitCtor`, `AutoProperty` and `SynModuleOrNamespace`.
+const COMMENTED: &[(Comment, &str)] = &[
+    // `SynModuleOrNamespace`.
+    (Comment::Shown, "<1>\nmodule M\nlet x = 1\n"),
+    (
+        Comment::Misplaced,
+        "<1>\nnamespace N\ntype T = { X: int }\n",
+    ),
+    // `SynComponentInfo`.
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  module A =\n    let x = 1\nmodule Q =\n  <2>\n  module A =\n    let x = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  type T = { X: int }\nmodule Q =\n  <2>\n  type T = { X: int }\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  type T = A | B\nmodule Q =\n  <2>\n  type T = A | B\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  type T = int\nmodule Q =\n  <2>\n  type T = int\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  type T() = class end\nmodule Q =\n  <2>\n  type T() = class end\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  type T = delegate of int -> int\nmodule Q =\n  <2>\n  type T = delegate of int -> int\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  [<Measure>]\n  type T\nmodule Q =\n  <2>\n  [<Measure>]\n  type T\n",
+    ),
+    (
+        Comment::Shown,
+        "<1>\ntype T = { X: int }\n<2>\nand T<'a> = { Y: int }\n",
+    ),
+    (
+        Comment::Ignored,
+        "type T = { X: int }\n<1>\ntype T with\n  member t.A = 1\n<2>\ntype T with\n  member t.B = 1\n",
+    ),
+    // `SynExceptionDefnRepr`.
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  exception E of int\nmodule Q =\n  <2>\n  exception E of int\n",
+    ),
+    // `SynField`.
+    (
+        Comment::Shown,
+        "type T =\n  {\n    <1>\n    X: int\n  }\ntype U =\n  {\n    <2>\n    X: int\n  }\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  | A of\n    <1>\n    x: int\n  | B of\n    <2>\n    x: int\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  | A of\n    <1>\n    int\n  | B of\n    <2>\n    int\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  | A of\n    <1>\n    int *\n    <2>\n    int\n",
+    ),
+    (
+        Comment::Shown,
+        "exception E of\n  <1>\n  x: int\nexception F of\n  <2>\n  x: int\n",
+    ),
+    (
+        Comment::Shown,
+        "exception E of\n  <1>\n  int\nexception F of\n  <2>\n  int\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  <1>\n  val X: int\n  new() = { X = 1 }\ntype U =\n  <2>\n  val X: int\n  new() = { X = 1 }\n",
+    ),
+    // `SynUnionCase` and `SynEnumCase`.
+    (
+        Comment::Shown,
+        "type T =\n  <1>\n  | A\ntype U =\n  <2>\n  | A\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  <1>\n  | A = 1\ntype U =\n  <2>\n  | A = 1\n",
+    ),
+    // `SynValSig`.
+    (
+        Comment::Shown,
+        "type T =\n  <1>\n  abstract M: int -> int\n  <2>\n  abstract M: string -> int\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  <1>\n  abstract P: int with get, set\ntype U =\n  <2>\n  abstract P: int with get, set\n",
+    ),
+    // `ImplicitCtor`.
+    (
+        Comment::Shown,
+        "type T\n  <1>\n  (x: int) =\n  member _.X = x\ntype U\n  <2>\n  (x: int) =\n  member _.X = x\n",
+    ),
+    // `AutoProperty`.
+    (
+        Comment::Shown,
+        "type T() =\n  <1>\n  member val P = 1\ntype U() =\n  <2>\n  member val P = 1\n",
+    ),
+    // `SynBinding`: of a module, of an expression, of a class and of its members.
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  let x = 1\nmodule Q =\n  <2>\n  let x = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  let x, y = 1, 2\nmodule Q =\n  <2>\n  let x, y = 1, 2\n",
+    ),
+    (
+        Comment::Shown,
+        "<1>\nlet rec f (x: int) : int = g x\n<2>\nand g (x: int) : int = f x\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  let (|A|) (x: int) = x\nmodule Q =\n  <2>\n  let (|A|) (x: int) = x\n",
+    ),
+    (
+        Comment::Shown,
+        "module P =\n  <1>\n  [<System.Runtime.InteropServices.DllImport \"a\">]\n  extern int f(int x)\nmodule Q =\n  <2>\n  [<System.Runtime.InteropServices.DllImport \"a\">]\n  extern int f(int x)\n",
+    ),
+    (
+        Comment::Shown,
+        "let f () =\n  <1>\n  let x = 1\n  ()\nlet g () =\n  <2>\n  let x = 1\n  ()\n",
+    ),
+    (
+        Comment::Shown,
+        "let f (d: System.IDisposable) =\n  <1>\n  use x = d\n  ()\nlet g (d: System.IDisposable) =\n  <2>\n  use x = d\n  ()\n",
+    ),
+    (
+        Comment::Shown,
+        "let f = async {\n  <1>\n  let x = 1\n  return ()\n}\nlet g = async {\n  <2>\n  let x = 1\n  return ()\n}\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <1>\n  let x = 1\n  member _.X = x\ntype U() =\n  <2>\n  let x = 1\n  member _.X = x\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <1>\n  member _.M(x: int) = 1\n  <2>\n  member _.M(x: string) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <1>\n  static member M(x: int) = 1\n  <2>\n  static member M(x: string) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T(x: int) =\n  <1>\n  new(x: string) = T 1\n  <2>\n  new(x: char) = T 1\n",
+    ),
+    (
+        Comment::Misplaced,
+        "type T() =\n  member _.P\n    <1>\n    with get () = 1\n    <2>\n    and set (x: int) = ()\n",
+    ),
+    (
+        Comment::Shown,
+        "type T = { X: int }\ntype T with\n  <1>\n  member _.M(x: int) = 1\n  <2>\n  member _.M(x: string) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type System.Int32 with\n  <1>\n  member _.M(x: int) = 1\n  <2>\n  member _.M(x: string) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <1>\n  override _.ToString() = \"\"\ntype U() =\n  <2>\n  override _.ToString() = \"\"\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  interface System.IDisposable with\n    <1>\n    member _.Dispose() = ()\ntype U() =\n  interface System.IDisposable with\n    <2>\n    member _.Dispose() = ()\n",
+    ),
+    (
+        Comment::Ignored,
+        "let x =\n  { new System.IDisposable with\n      <1>\n      member _.Dispose() = () }\nlet y =\n  { new System.IDisposable with\n      <2>\n      member _.Dispose() = () }\n",
+    ),
+];
+
+/// Dropping a comment, or moving it to the other place, is a difference in
+/// `Documentation` exactly where the comment documents a symbol.
+#[test]
+fn a_comment_on_each_kind_of_declaration_is_compared() {
+    let wrong = par_map(COMMENTED.len(), |i| {
+        let (comment, template) = COMMENTED[i];
+        // Every variant has the same lines, so that only the comments differ.
+        let text = |one: &str, two: &str| template.replace("<1>", one).replace("<2>", two);
+        let shown = |text: &str| {
+            let checked = check(text, SourceKind::File);
+            assert!(matches!(checked, Check::Clean(_)), "{checked:?}\n{text}");
+            checked
+        };
+        let on_first = text("/// one", "");
+        let Check::Clean(original) = shown(&on_first) else {
+            unreachable!()
+        };
+        let (dropped, moved) = match comment {
+            Comment::Shown => ("differ documentation", "differ documentation"),
+            Comment::Ignored => ("same", "same"),
+            Comment::Misplaced => ("differ warnings(-FS3520)", "same"),
+        };
+        let mut others = vec![("dropped", text("", ""), dropped)];
+        if template.contains("<2>") {
+            others.push(("moved", text("", "/// one"), moved));
+        }
+        others
+            .iter()
+            .map(|(how, other, wanted)| {
+                let verdict = compare(&original, &shown(other)).to_string();
+                (how, verdict, *wanted)
+            })
+            .filter(|(_, verdict, wanted)| verdict != wanted)
+            .map(|(how, verdict, wanted)| {
+                format!("{how}: `{verdict}`, not `{wanted}`:\n{on_first}")
+            })
+            .collect::<String>()
+    });
+    let wrong: String = wrong.concat();
+    assert!(wrong.is_empty(), "{wrong}");
 }
 
 /// The oracle refuses a file that holds a script's directive, and a refusal

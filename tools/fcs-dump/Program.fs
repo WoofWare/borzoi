@@ -9546,23 +9546,6 @@ let private sourceSymbolXmlDoc (s: FSharpSymbol) : FSharpXmlDoc option =
     | :? FSharpActivePatternCase as a -> Some a.XmlDoc
     | _ -> None
 
-/// The `Documentation` record of `checkCurrencies` for `u`, if its symbol has a
-/// doc comment: the comment's lines as they are in the text, without the `///`.
-/// A symbol of a referenced assembly has none here, as FCS says only where its
-/// documentation would be.
-let private currencyDocumentation (u: FSharpSymbolUse) : objnull option =
-    match sourceSymbolXmlDoc u.Symbol with
-    | Some(FSharpXmlDoc.FromXmlText doc) when doc.UnprocessedLines.Length > 0 ->
-        let symbol = currencyUse u
-        Some(
-            box
-                {| SymbolKind = symbol.SymbolKind
-                   FullName = symbol.FullName
-                   IsFromDefinition = u.IsFromDefinition
-                   Lines = doc.UnprocessedLines |}
-        )
-    | _ -> None
-
 /// The type of each of `attributes`, in FCS's order, by its full name, which
 /// does not say its assembly. What an attribute is given is not held, as no
 /// constant's value is (#1609): two fields or parameters that exchange their
@@ -9714,6 +9697,71 @@ let rec private addDeclarationCurrencies
         addExprCurrencies into body
     | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
 
+/// The symbols of the type or module `e` that can have a doc comment: `e`, its
+/// members, its fields, its union cases and their fields. FCS reports no use
+/// of a field that has no name. An abbreviation has only itself, as FCS gives
+/// it the members of the type it abbreviates.
+let private entitySymbols (e: FSharpEntity) : FSharpSymbol list =
+    [ yield e :> FSharpSymbol
+      if not e.IsFSharpAbbreviation then
+          for m in e.MembersFunctionsAndValues do
+              yield m
+          for f in e.FSharpFields do
+              yield f
+          for c in e.UnionCases do
+              yield c
+              for f in c.Fields do
+                  yield f ]
+
+/// The symbols that can have a doc comment under the declaration `d`, but for
+/// those that a body defines.
+let rec private declaredSymbols (d: FSharpImplementationFileDeclaration) : FSharpSymbol list =
+    match d with
+    | FSharpImplementationFileDeclaration.Entity(e, sub) -> entitySymbols e @ List.collect declaredSymbols sub
+    | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, _, _) -> [ v ]
+    | FSharpImplementationFileDeclaration.InitAction _ -> []
+
+/// The `Documentation` records of `checkCurrencies`, for the symbols of a file.
+/// `symbols` may have a symbol more than once.
+///
+/// A name doesn't say which symbol has a comment, as two overloads or two
+/// locals may share one. So a record has the symbol's place in the text among
+/// the symbols of its kind and name, from 0. Laying the text out differently
+/// doesn't change that.
+let private currencyDocumentation (symbols: FSharpSymbol seq) : objnull[] =
+    let described (s: FSharpSymbol) : string * string =
+        match s with
+        | :? FSharpEntity as e -> "entity", e.LogicalName
+        | :? FSharpUnionCase as c -> "unioncase", c.Name
+        | :? FSharpField as f -> "field", (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
+        | :? FSharpMemberOrFunctionOrValue as v -> "value", logicalNameOf v
+        | :? FSharpActivePatternCase as a -> "activepatterncase", a.Name
+        | _ -> "other", s.DisplayName
+    let lines (s: FSharpSymbol) : string[] =
+        match sourceSymbolXmlDoc s with
+        | Some(FSharpXmlDoc.FromXmlText doc) -> doc.UnprocessedLines
+        | _ -> [||]
+    let place (s: FSharpSymbol) : (int * int) option =
+        s.DeclarationLocation |> Option.map (fun r -> r.StartLine, r.StartColumn)
+    symbols
+    |> Seq.map (fun s -> described s, place s, lines s)
+    |> Seq.distinct
+    |> Seq.groupBy (fun (name, _, _) -> name)
+    |> Seq.collect (fun ((kind, name), found) ->
+        let places = found |> Seq.choose (fun (_, place, _) -> place) |> Seq.distinct |> Seq.sort |> Seq.toList
+        found
+        |> Seq.filter (fun (_, _, lines) -> lines.Length > 0)
+        |> Seq.map (fun (_, place, lines) ->
+            match place with
+            | Some place ->
+                box
+                    {| Kind = kind
+                       Name = name
+                       Which = List.findIndex ((=) place) places
+                       Lines = lines |}
+            | None -> failwithf "check-currencies: the %s `%s` has a doc comment and no place" kind name))
+    |> Seq.toArray
+
 /// Whether `m` is of one class of member for a use of which FCS's conversion
 /// of a typed tree does not finish: an instance member (`IsInstanceMember`)
 /// that is no extension (`IsExtensionMember`), compiles as a static method
@@ -9808,9 +9856,9 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
 ///     called (its name, documentation signature and declaring type) and the
 ///     number of arguments it is given.
-///   * `Documentation`: each use of a symbol that has a doc comment, as the
-///     symbol's kind and full name, whether the use is a definition, and the
-///     lines of the comment (`currencyDocumentation`).
+///   * `Documentation`: each symbol of the text that has a doc comment, by its
+///     kind, its name and which of the symbols of that kind and name it is,
+///     with the lines of the comment (`currencyDocumentation`).
 ///
 /// Of type parameters the records hold only this, and two texts that differ
 /// in anything else of them answer alike (#1594):
@@ -9832,7 +9880,7 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// compiler-generated are reported with the position in their own name
 /// removed (`generatedNamePosition`), where that name stands as the symbol's
 /// own: a value's name in `Uses`, `Binders` and `Calls`, the end of its full
-/// name in `Uses` and `Documentation`, its place in its documentation signature (`signatureOf`)
+/// name in `Uses`, its place in its documentation signature (`signatureOf`)
 /// in `Calls` and `Definitions`, and a field's name in `Definitions`. Every
 /// other name is reported as it stands, the name of what encloses such a
 /// value included.
@@ -9894,7 +9942,11 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
                Binders = tree.Binders.ToArray()
                Exprs = tree.Exprs.ToArray()
                Calls = tree.Calls.ToArray()
-               Documentation = uses |> Array.choose currencyDocumentation |},
+               Documentation =
+                Seq.append
+                    (uses |> Seq.filter (fun u -> u.IsFromDefinition) |> Seq.map (fun u -> u.Symbol))
+                    (List.collect declaredSymbols declarations)
+                |> currencyDocumentation |},
             options
         )
 
