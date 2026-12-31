@@ -6974,14 +6974,32 @@ impl AssemblyEnv {
     /// [`Entity::skipped_members`] — a member the reader dropped because it could not
     /// decode its signature. Such a member could hide or overload the name, so a walk
     /// that sees only the decoded `members` (where it looks absent) must defer rather
-    /// than resolve a base member. Matched on the IL name (a skipped member carries no
-    /// decoded source name); an undecodable member that *also* carries a
-    /// `[<CompiledName>]` rename is the vanishingly rare miss.
+    /// than resolve a base member. Matched on the names that the skip records: the IL
+    /// one, and for a renamed property or literal the F# one too. An undecodable
+    /// *method* that also carries a `[<CompiledName>]` is the vanishingly rare miss.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
         self.entity(level)
             .skipped_members
             .iter()
             .any(|skipped| skipped.name == name)
+    }
+
+    /// Whether `handle`, or a type that it may inherit from, lacks a member of
+    /// the name because `[<CompiledName>]` renames it. Where the base types
+    /// can't be followed, that is any type at all.
+    pub(crate) fn may_have_renamed(&self, handle: EntityHandle, name: &str) -> bool {
+        let has = |entity: &Entity| {
+            entity
+                .skipped_members
+                .iter()
+                .any(|m| m.is_renamed && m.name == name)
+        };
+        match self.base_chain(handle) {
+            BaseChain::Complete(chain) | BaseChain::ObjectCapped(chain) => {
+                chain.into_iter().any(|level| has(self.entity(level)))
+            }
+            BaseChain::Incomplete => self.nodes.iter().any(|node| has(&node.entity)),
+        }
     }
 
     /// Find one public, non-generic instance method. Returns its declaring
@@ -8149,8 +8167,14 @@ pub(crate) mod from_views_tests {
     fn a_module_named_with_its_suffix_is_found_as_written() {
         let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
         module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        module.skipped_members = vec![borzoi_assembly::SkippedMember {
+            name: "Left".to_string(),
+            reason: "the reader leaves it out".to_string(),
+            is_renamed: false,
+        }];
         let env = AssemblyEnv::from_entities(vec![module]);
         let take = |path: &[&str]| env.existence().a_module_may_take_the_path(path);
+        assert!(take(&["DemoModule", "Left"]));
         assert!(take(&["DemoModule", "Leaf"]));
         assert!(take(&["DemoModuleModule", "Leaf"]));
         assert!(!take(&["Demo", "Leaf"]));
@@ -8856,8 +8880,9 @@ pub(crate) mod from_views_tests {
 
     fn skipped(name: &str) -> borzoi_assembly::SkippedMember {
         borzoi_assembly::SkippedMember {
-            name: name.to_owned(),
-            reason: String::new(),
+            name: name.to_string(),
+            reason: "undecodable".to_string(),
+            is_renamed: false,
         }
     }
 

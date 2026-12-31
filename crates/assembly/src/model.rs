@@ -401,16 +401,35 @@ pub struct TypeParameter {
     pub fsharp_constraints: FSharpConstraints,
 }
 
-/// A member the reader couldn't decode. The rest of the type is still
-/// available. See [`Entity::skipped_members`].
+/// A member the reader couldn't decode, or a property or literal that
+/// `[<CompiledName>]` renames. The rest of the type is still available. See
+/// [`Entity::skipped_members`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SkippedMember {
-    /// The dropped member's IL name.
+    /// The dropped member's IL name. A renamed member is here under its F# name
+    /// too.
     pub name: String,
     /// A diagnostic for the user, formatted from the [`crate::ImportError`].
     /// Its wording can change.
     pub reason: String,
+    /// Whether it is left out because `[<CompiledName>]` renames it, or a
+    /// property that it shares its name with. F# may then have no member of
+    /// this name at all.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub is_renamed: bool,
+}
+
+impl SkippedMember {
+    /// One of the names, F#'s or the compiled one, of a property that
+    /// `[<CompiledName>]` renames, or that shares its name with one.
+    pub(crate) fn renamed_property(name: &str) -> Self {
+        SkippedMember {
+            name: name.to_string(),
+            reason: "a property that `[<CompiledName>]` renames has this name".to_string(),
+            is_renamed: true,
+        }
+    }
 }
 
 /// A top-level or nested type that

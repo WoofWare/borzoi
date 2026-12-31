@@ -821,6 +821,13 @@ impl<'a> Resolver<'a> {
                         {
                             return Self::owned_deferral(segments);
                         }
+                        // F# may not find a renamed member: it can be private,
+                        // or the name may be one that only the metadata has.
+                        // FCS then reads the whole path elsewhere, the parent's
+                        // own name included.
+                        if self.assemblies.may_have_renamed(parent, &names[i]) {
+                            return Self::owned_deferral(segments);
+                        }
                         recs.push((src.fcs_range(), deferred));
                         i += 1;
                         break;

@@ -28,7 +28,7 @@ use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
     RowPath, visit_rows_mut,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The `ValFlags.IsExtensionMember` bit. FCS tests it as
 /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
@@ -566,6 +566,80 @@ pub(crate) fn apply_extension_member_index(
             ecma.extension_member_names = instance;
             ecma.static_extension_member_names = statics;
         }
+    }
+    Ok(())
+}
+
+/// Drop each property whose name is the compiled name of a renamed property
+/// anywhere in the assembly, and record it as skipped.
+///
+/// Two properties that compile to one have the type and attributes of whichever
+/// comes first in the source. A reference assembly leaves out the accessors
+/// that others can't use, so the metadata doesn't show that the first was there.
+/// The signature does, except for a property that a signature file hides, or
+/// lists without its `[<CompiledName>]`: a visible property of its compiled name
+/// can still have its type or attributes.
+pub(crate) fn refuse_renamed_properties(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+) -> Result<(), ImportError> {
+    fn refuse(entity: &mut Entity, compiled: &BTreeSet<&str>) {
+        if entity.kind != EntityKind::Module {
+            let mut names = BTreeSet::new();
+            entity.members.retain(|m| match m {
+                Member::Property(p) if compiled.contains(p.name.as_str()) => {
+                    names.insert(p.name.clone());
+                    false
+                }
+                _ => true,
+            });
+            entity.skipped_members.extend(
+                names
+                    .iter()
+                    .map(|name| SkippedMember::renamed_property(name)),
+            );
+        }
+        for nested in &mut entity.nested_types {
+            refuse(nested, compiled);
+        }
+    }
+    let mut compiled = BTreeSet::new();
+    let mut path = Vec::new();
+    let mut vals = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut path,
+        &mut |_, entity, _, _, _| {
+            vals.extend(entity.module_type.vals.iter().copied());
+            Ok(())
+        },
+    )?;
+    for stamp in vals {
+        let v = pickled.tables.vals.get(stamp)?;
+        let is_property = v.member_info.as_ref().is_some_and(|info| {
+            matches!(
+                info.flags.kind,
+                PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
+            )
+        });
+        if is_property
+            && let Some(attr) = pickled_attribute(
+                pickled,
+                &v.attribs,
+                &["Microsoft", "FSharp", "Core", "CompiledNameAttribute"],
+            )
+            && let Some(Some(PickledConst::String(name))) =
+                attr.args_unnamed.first().map(pickled_attribute_const)
+        {
+            compiled.insert(name.as_str());
+        }
+    }
+    if !compiled.is_empty() {
+        entities.iter_mut().for_each(|e| refuse(e, &compiled));
     }
     Ok(())
 }
@@ -1786,28 +1860,30 @@ fn rebuild_module_member_list(
                 .iter()
                 .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
             match claimed {
-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
-                // literal cannot be surfaced under its F# name — record it as a skip
-                // (which makes the consumer conservative) rather than surface it under
-                // the wrong one.
-                Some(i)
-                    if v.compiled_name
-                        .as_deref()
-                        .is_none_or(|c| c == v.logical_name) =>
-                {
+                // A literal that `[<CompiledName>]` renames has no answer under
+                // either name. F# lets no other literal of the module have the
+                // compiled name as its own (FS0037).
+                Some(i) if v.logical_name == name => {
                     let Some(field) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
                     members.push(field);
                 }
-                _ => ecma.skipped_members.push(SkippedMember {
-                    name: name.to_string(),
-                    reason: format!(
-                        "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
-                         (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
-                        v.logical_name
-                    ),
-                }),
+                _ => {
+                    let names = BTreeSet::from([name, v.logical_name.as_str()]);
+                    let is_renamed = names.len() > 1;
+                    ecma.skipped_members
+                        .extend(names.into_iter().map(|name| SkippedMember {
+                            name: name.to_string(),
+                            reason: format!(
+                                "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
+                                 (absent, or renamed by \
+                                 `[<CompiledName>]`)",
+                                v.logical_name
+                            ),
+                            is_renamed,
+                        }));
+                }
             }
             continue;
         }
@@ -1967,6 +2043,7 @@ fn rebuild_module_member_list(
                     "pickled module val `{}` ({shape:?}) has no matching projected IL member",
                     v.logical_name
                 ),
+                is_renamed: false,
             }),
         }
     }
@@ -2024,6 +2101,7 @@ fn rebuild_module_member_list(
                 name,
                 reason: "projected IL member has no pickled module val (pickle-driven member list)"
                     .to_string(),
+                is_renamed: false,
             });
         } else {
             members.push(slot);
@@ -3893,6 +3971,7 @@ fn settle_compiled_shapes(
                 reason: "an F# member fsc compiled under another staticness than it declares, \
                      which the projection cannot attribute to its declaration"
                     .to_string(),
+                is_renamed: false,
             }
         }));
     reshaped
@@ -7338,6 +7417,7 @@ mod tests {
                             ValMember::Refused => entity.skipped_members.push(SkippedMember {
                                 name: format!("M{}", item.name),
                                 reason: "refused".to_string(),
+                                is_renamed: false,
                             }),
                             ValMember::Elided => {}
                         }
@@ -7632,6 +7712,7 @@ mod tests {
                             ValMember::Refused => entity.skipped_members.push(SkippedMember {
                                 name: format!("M{}", item.name),
                                 reason: "refused".to_string(),
+                                is_renamed: false,
                             }),
                             ValMember::Elided => {}
                         }
@@ -9391,6 +9472,7 @@ mod tests {
                     ValMember::Refused => entity.skipped_members.push(SkippedMember {
                         name: format!("M{}", item.name),
                         reason: "refused".to_string(),
+                        is_renamed: false,
                     }),
                     ValMember::Elided => {}
                 }
