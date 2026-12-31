@@ -1,8 +1,10 @@
-# Accept a type parameter's own header where F# moves it (third version)
+# Accept a type parameter's own header where F# moves it (fourth version)
 
-**The commit:** `941d6c7` on `claude/accept-renamed-type-parameters`, on top of `main` at 7ffdad0. It replaces b32ca01. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
+**The commit:** `b1e83fa` on `claude/accept-renamed-type-parameters`, on top of `main` at 7ffdad0. It replaces 941d6c7. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
 
-**New in this version:** only the grid's test. Known differences (#1857) are now excused cell by cell, not by a range. A cell must differ exactly if it holds an object expression whose member F# moves `'K` to, and nothing else may, so the test fails once #1857 is fixed. I put a difference into an augmentation cell and into the property cell, and took one away from an object cell: the test failed each time.
+**New in this version:** only the small project's test. It now asserts that the handlers are asked about the moved `'K` in the edited copy, at its new places, and it fails if the code uses the original tree there. I ran the three tests of this file, formatting and clippy again; the rest is from 941d6c7, on the same base.
+
+**In the version before:** only the grid's test. Known differences (#1857) are now excused cell by cell, not by a range. A cell must differ exactly if it holds an object expression whose member F# moves `'K` to, and nothing else may, so the test fails once #1857 is fixed. I put a difference into an augmentation cell and into the property cell, and took one away from an object cell: the test failed each time.
 
 **All 14 of these false alarms in the study are still gone**, measured again. Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
 
