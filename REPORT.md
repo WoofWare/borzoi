@@ -1,7 +1,7 @@
 # #1254 step 4: definition and hover over every symbol set
 
-Branch: `claude/definition-over-symbol-sets-1254`, one commit (f93dddd6) on
-step 3 (`claude/find-the-symbol-sets-1254`, 6ce5314f), which is on step 1.
+Branch: `claude/definition-over-symbol-sets-1254`, one commit (bcba4597) on
+step 3 (`claude/find-the-symbol-sets-1254`, b9e1aa0a), which is on step 1.
 
 ## What it does
 
@@ -32,7 +32,8 @@ it. There are three versions:
   define them agree"
 - "…; the project's files read NET8_0, TRACE, which only the build decides,
   in too many places for go-to-definition and hover to try every way it may
-  define them: they stopped after 45 parses of its files"
+  define them: they stopped after 45 parses, 7 name resolutions and 0 type
+  inferences of its files"
 - "…; the project's files read 6 such names (A, B, C, D, E, F), more than the
   5 for which go-to-definition and hover try every way the build may define
   them"
@@ -109,6 +110,44 @@ There were six findings, none a wrong definition or type:
 
 `TooDear` now carries the parses step 3 counted, rather than a file count.
 So the message names the names and the parses it stopped after.
+
+## Codex round 2
+
+Still no wrong definition or type. Five findings:
+
+1. **Parses didn't bound the work.** Now one budget covers parses, name
+   resolutions and type inferences: at most 4n + 32 of each for n files,
+   counted as they happen. The request owns it (`Effort`) and hands it to
+   step 3's search and to every set's fold. Before each set, a request
+   past it stops, answers as for a refused project, and records what it
+   had done for the message.
+
+   `folds_too_dear_stop_the_request` holds this: 41 files, the first of
+   which exports a binding of its own under each of 5 names. Each set parses
+   only that file again, but resolves every file after it again. The request
+   stops with 196 < resolutions ≤ 237 and fewer than 32 folds. Undo check:
+   without the check before each set, it answers after folding all 32.
+2. **The env was asked for again for every set.** The first set's fold gets
+   the env and puts it in the request's `Effort`, and every other set uses
+   that one. So a reference that takes long to resolve, such as a restore, is
+   resolved once. If the env is one a transient failure left uncached, the
+   request folds no more sets, as a request over one fold answers nothing
+   past such an env either. I couldn't write a test for a failing restore
+   here (it needs a real `dotnet restore` that fails), so this rests on the
+   code.
+3. **Hover said "unavailable" where definition worked.** Hover now decides
+   from the definition first (above). If the sets agree on the definition,
+   hover answers where every set's hover is the same. Otherwise, including
+   where a set has none, it says what it shows depends on the build's
+   symbols. It never says "No definition available" there. The answers test
+   holds this at every position of a refused project where definition
+   answers.
+4. **Parses left behind by a refused search:** settled by step 3's caches
+   bounded by size.
+5. **The test let any "depends" hover pass.** It now accepts one only where
+   servers told each of the 8 ways of giving the 3 undecided names values
+   give different hovers there. And it counts declines before filtering
+   anything (388 now).
 
 ## What 2, 4 and 32 sets cost
 
@@ -191,13 +230,16 @@ type with or without TRACE. So no answer over sets depends on it.
 
 ## Checks
 
-- On f93dddd6, after round 1: `symbol_sets_answers`, `symbol_sets_counts`,
-  `symbol_sets_fcs` and the unit tests of `project_deferral`, `symbol_sets`
-  and `file_folds` pass, and the undo checks above fail as they should. The
-  full gate is running again: formatting, Clippy, rustdoc,
-  `cargo test -p borzoi` and `-p borzoi-corpus-diff`, and the `lsp` sweeps.
-  I'll say here when it finishes.
-- Before round 1 (2db02a94), every one of those passed, and so did
-  `borzoi-oracle-harness`'s tests and the sweeps, where no manifest moved.
+- On bcba4597: `symbol_sets_answers` (108 answers over sets, 388 declined,
+  1 depends hover), `symbol_sets_counts` (3 tests), `symbol_sets_fcs` (254
+  uses, 107 answered, 100 across files), and the unit tests of
+  `project_deferral`, `symbol_sets`, `file_folds` and `parses` (66) pass. The
+  undo checks above fail as they should.
+- Waiting: the full gate (formatting, Clippy, rustdoc, `cargo test -p borzoi`
+  and `-p borzoi-corpus-diff`, the `lsp` sweeps) runs after the subagent you
+  suggested. It's asking which request can be made slow, or contradict
+  another. I'll say here what it finds.
+- Before round 1 (2db02a94), the full gate passed, and no sweep manifest
+  moved.
 - The two new generators have rows in `boundaries.tsv`.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
