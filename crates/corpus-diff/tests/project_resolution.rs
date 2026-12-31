@@ -3158,13 +3158,23 @@ const RESTORED_TFM: &str = "net10.0";
 /// `A.fs`. The project uses the framework and FSharp.Core from the
 /// dev shell, so it needs no separate restore.
 fn write_restored_project(dir: &Path) -> PathBuf {
-    let project = dir.join("AttrCell.fsproj");
+    write_restored_fsproj(dir, "AttrCell.fsproj", &["A.fs"])
+}
+
+/// Write `dir/name`, compiling `compiles` in order, and the assets file of
+/// [`write_restored_project`], so its references are FSharp.Core and the
+/// framework pack, both read. The caller supplies the sources.
+fn write_restored_fsproj(dir: &Path, name: &str, compiles: &[&str]) -> PathBuf {
+    let project = dir.join(name);
+    let items: String = compiles
+        .iter()
+        .map(|c| format!("    <Compile Include=\"{c}\" />\n"))
+        .collect();
     write(
         &project,
         &format!(
             "<Project>\n  <PropertyGroup>\n    <TargetFramework>{RESTORED_TFM}</TargetFramework>\n  \
-             </PropertyGroup>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n\
-             </Project>\n"
+             </PropertyGroup>\n  <ItemGroup>\n{items}  </ItemGroup>\n</Project>\n"
         ),
     );
     let packages = std::env::var_os("NUGET_PACKAGES")
@@ -3568,16 +3578,17 @@ fn qualifier_matrix() -> Vec<QualCell> {
 /// compare with the LSP's answers.
 fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Comparison) {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let project = tmp.path().join("QualCell.fsproj");
-    let mut fsproj = String::from("<Project>\n  <ItemGroup>\n");
+    // References read, as in a restored project: where none were, a library
+    // module of the path's head may take any path through a type, and every
+    // case and pattern leaf declines.
     for (name, src) in &cell.files {
-        fsproj.push_str(&format!("    <Compile Include=\"{name}\" />\n"));
         write(&tmp.path().join(name), src);
     }
-    fsproj.push_str("  </ItemGroup>\n</Project>\n");
-    write(&project, &fsproj);
+    let names: Vec<&str> = cell.files.iter().map(|(name, _)| *name).collect();
+    let project = write_restored_fsproj(tmp.path(), "QualCell.fsproj", &names);
     let loaded = load_lsp_project(&project)
         .unwrap_or_else(|e| panic!("cell {} should load: {e:?}", cell.label));
+    assert_references_resolved(&loaded, &cell.label);
     let json = fixture_uses_json(&loaded);
     let sources: Vec<_> = loaded
         .parses
@@ -4068,27 +4079,40 @@ fn a_byte_order_mark_moves_no_handler_fixture_verdict() {
     );
 }
 
-/// Check the type shown on hover for each kind of symbol across two
-/// files. A type should agree with FCS when we can compare it. If
-/// the LSP omits a type, check the reason it gives or that the symbol
-/// has no value type.
-#[test]
-#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
-fn hover_types_are_graded_per_kind() {
-    use borzoi_corpus_diff::handler_diff::{
-        Handler, HoverType, SymbolClass as C, TypeVerdict as V, ValueLabel as L, Variant,
-        Withheld as W,
-    };
+/// Hover grades by file name, line and name.
+type HoverGrades = std::collections::BTreeMap<
+    (String, usize, String),
+    Vec<(
+        borzoi_corpus_diff::handler_diff::SymbolClass,
+        borzoi_corpus_diff::handler_diff::TypeVerdict,
+    )>,
+>;
+
+/// The plain hover grades of the Kinds fixture (`KINDS_LIB_SOURCE` then
+/// `KINDS_USE_SOURCE`), by file name, line and name, from a run of the handler
+/// differential that found no divergence. `restored` gives the project
+/// FSharp.Core and the framework pack, read ([`write_restored_fsproj`]);
+/// otherwise it has no references at all. Returns the project's folder too.
+fn kinds_hover_grades(restored: bool) -> (tempfile::TempDir, HoverGrades) {
+    use borzoi_corpus_diff::handler_diff::{Handler, Variant};
     use borzoi_corpus_diff::{ProjectCandidates, ProjectCorpusRunOptions};
 
     let dir = tempfile::tempdir().expect("tempdir");
-    write(
-        &dir.path().join("Kinds.fsproj"),
-        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Lib.fs\" />\n    \
-         <Compile Include=\"Use.fs\" />\n  </ItemGroup>\n</Project>\n",
-    );
+    if restored {
+        write_restored_fsproj(dir.path(), "Kinds.fsproj", &["Lib.fs", "Use.fs"]);
+    } else {
+        write(
+            &dir.path().join("Kinds.fsproj"),
+            "<Project>\n  <ItemGroup>\n    <Compile Include=\"Lib.fs\" />\n    \
+             <Compile Include=\"Use.fs\" />\n  </ItemGroup>\n</Project>\n",
+        );
+    }
     write(&dir.path().join("Lib.fs"), KINDS_LIB_SOURCE);
     write(&dir.path().join("Use.fs"), KINDS_USE_SOURCE);
+    if restored {
+        let loaded = load_lsp_project(&dir.path().join("Kinds.fsproj")).expect("loads");
+        assert_references_resolved(&loaded, "Kinds");
+    }
     let run = run_project_corpus_diff_with_options(
         ProjectCandidates {
             discovered: 1,
@@ -4109,9 +4133,7 @@ fn hover_types_are_graded_per_kind() {
     else {
         panic!("not comparable: {:?}", run.projects[0].verdict);
     };
-    // Each plain record's grades, by file name, line and name.
-    let mut graded: std::collections::BTreeMap<(String, usize, String), BTreeSet<HoverType>> =
-        std::collections::BTreeMap::new();
+    let mut graded = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
     for probe in &handlers.probes {
         let (Variant::Plain, Handler::Hover, Some(grade)) =
             (probe.variant, probe.handler, probe.hover_type)
@@ -4130,13 +4152,33 @@ fn hover_types_are_graded_per_kind() {
             .or_default()
             .insert(grade);
     }
+    let graded = graded
+        .into_iter()
+        .map(|(key, grades)| (key, grades.iter().map(|g| (g.class, g.verdict)).collect()))
+        .collect();
+    (dir, graded)
+}
+
+/// Check the type shown on hover for each kind of symbol across two
+/// files. A type should agree with FCS when we can compare it. If
+/// the LSP omits a type, check the reason it gives or that the symbol
+/// has no value type.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn hover_types_are_graded_per_kind() {
+    use borzoi_corpus_diff::handler_diff::{
+        SymbolClass as C, TypeVerdict as V, ValueLabel as L, Withheld as W,
+    };
+
+    // No references read, so a library module `Counter` might hold `Zero`,
+    // and the resolver declines both names of `Counter.Zero` here; the
+    // restored copy below pins what they are given once it can't.
+    let (dir, graded) = kinds_hover_grades(false);
     let at = |file: &str, line: usize, name: &str| -> Vec<(C, V)> {
         graded
             .get(&(file.to_string(), line, name.to_string()))
             .unwrap_or_else(|| panic!("no hover probe of {name:?} on {file}:{line}"))
-            .iter()
-            .map(|g| (g.class, g.verdict))
-            .collect()
+            .clone()
     };
     let pins = [
         // Shown, and FCS's: a literal-bound value, a local, a generic function.
@@ -4144,8 +4186,7 @@ fn hover_types_are_graded_per_kind() {
         (("Lib.fs", 18, "y"), (C::Local, V::Agrees)),
         (("Lib.fs", 20, "unannotated"), (C::InFileValue, V::Agrees)),
         // Withheld by this file's inference: a parameter, a function whose
-        // body applies a statically resolved operator, a record construction,
-        // a static member.
+        // body applies a statically resolved operator, a record construction.
         (
             ("Lib.fs", 4, "x"),
             (C::Local, V::Withheld(W::InFile(L::Parameter))),
@@ -4157,10 +4198,6 @@ fn hover_types_are_graded_per_kind() {
         (
             ("Lib.fs", 21, "origin"),
             (C::InFileValue, V::Withheld(W::InFile(L::Value))),
-        ),
-        (
-            ("Lib.fs", 23, "Zero"),
-            (C::ProjectMember, V::Withheld(W::InFile(L::StaticMember))),
         ),
         // An earlier file's binder: typed where it is declared, and so at
         // its use; typed where it is declared but withheld at its use (an
@@ -4185,10 +4222,14 @@ fn hover_types_are_graded_per_kind() {
             ("Lib.fs", 22, "Circle"),
             (C::ProjectUnionCase, V::NotAValue),
         ),
-        (("Lib.fs", 23, "Counter"), (C::ProjectEntity, V::NotAValue)),
         // The resolver names nothing: a record field's access, and — with no
-        // referenced assemblies — a constructor.
+        // referenced assemblies — a static member through its type and a
+        // constructor.
         (("Lib.fs", 21, "X"), (C::ProjectField, V::ResolverDeclined)),
+        (
+            ("Lib.fs", 23, "Zero"),
+            (C::ProjectMember, V::ResolverDeclined),
+        ),
         (
             ("Lib.fs", 24, "StringBuilder"),
             (C::Constructor, V::ResolverDeclined),
@@ -4197,6 +4238,26 @@ fn hover_types_are_graded_per_kind() {
     for ((file, line, name), expected) in pins {
         assert_eq!(at(file, line, name), [expected], "{name} on {file}:{line}");
     }
+
+    // With FSharp.Core and the framework pack read, no library module
+    // `Counter` holds `Zero`, so the resolver answers the path: `Counter` has
+    // no value type, and the hover withholds `Zero`'s, which this file's
+    // inference doesn't reach.
+    let (_restored_dir, restored) = kinds_hover_grades(true);
+    let restored_at = |name: &str| restored.get(&("Lib.fs".to_string(), 23, name.to_string()));
+    assert_eq!(
+        restored_at("Counter"),
+        Some(&vec![(C::ProjectEntity, V::NotAValue)]),
+        "Counter on Lib.fs:23 in the restored copy"
+    );
+    assert_eq!(
+        restored_at("Zero"),
+        Some(&vec![(
+            C::ProjectMember,
+            V::Withheld(W::InFile(L::StaticMember))
+        )]),
+        "Zero on Lib.fs:23 in the restored copy"
+    );
 
     // The premises the `Agrees` pins rest on, asked of FCS rather than assumed:
     // it does type these, and as the hover shows them.

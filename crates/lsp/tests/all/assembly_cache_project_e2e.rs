@@ -31,8 +31,9 @@
 //! each DLL alone, a build into an empty cache directory opens one file per
 //! DLL and writes one entry per DLL. A second build that shares only that
 //! directory then opens no file through its observer, rewrites no entry, and
-//! keeps the DLLs, builds the entities and implicit opens, and records the
-//! reads that a cacheless build does. "Opens" counts what the build's
+//! keeps the DLLs, builds the entities, implicit opens and existence set
+//! (with the string tables of F# signature data), and records the reads
+//! that a cacheless build does. "Opens" counts what the build's
 //! observer sees, which is every read of a DLL's bytes; the reads and writes
 //! of the entries are outside it.
 //! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
@@ -413,11 +414,20 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
     (env, kept, counts.opens, reads.into_reads())
 }
 
+/// Whether an assembly the env read declares a module `List` that mentions
+/// `isEmpty`, and one that mentions a name FSharp.Core doesn't.
+fn knows_list_strings(env: &AssemblyEnv) -> (bool, bool) {
+    (
+        env.a_read_module_may_take_the_path(&["List", "isEmpty"]),
+        env.a_read_module_may_take_the_path(&["List", "zzNoSuchNameInFSharpCore"]),
+    )
+}
+
 /// For the pair of fixture DLLs and for each alone: a build into an empty
 /// cache directory opens one file per DLL and writes one entry per DLL; a
 /// second build that shares only that directory opens no file, rewrites no
-/// entry, and keeps the DLLs and builds the entities and implicit opens a
-/// cacheless build does. FSharp.Core declares implicit opens, so that
+/// entry, and keeps the DLLs and builds the entities, implicit opens and
+/// existence set a cacheless build does. FSharp.Core declares implicit opens, so that
 /// comparison is not between two empty lists.
 #[test]
 fn a_warm_cache_serves_each_dll_alone_and_together() {
@@ -449,6 +459,16 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
                 reference.0.implicit_open_namespace_paths()
             );
         }
+        // FSharp.Core's module `List` declares `isEmpty`, which only its
+        // signature data's string table tells the env. It doesn't mention
+        // the made-up name, so the env must have read the table rather than
+        // given up on the assembly, which would make both paths count.
+        assert_eq!(
+            knows_list_strings(&reference.0),
+            (set.contains(&dlls[1]), false),
+            "precondition: a cacheless build of {set:?} knows what FSharp.Core's module \
+             List mentions"
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         // Absent until the cold build's first write creates it.
@@ -467,6 +487,10 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
             contents(&cold.0) == contents(&reference.0),
             "a cold build of {set:?} built other entities or implicit opens"
         );
+        assert!(
+            cold.0.same_existence_set(&reference.0),
+            "a cold build of {set:?} built another existence set"
+        );
         let cached = entries(&dir);
         assert_eq!(
             cached.len(),
@@ -484,6 +508,17 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
         assert!(
             contents(&warm.0) == contents(&reference.0),
             "a warm build of {set:?} built other entities or implicit opens"
+        );
+        // Everything the existence questions read, the string tables of F#
+        // signature data included, comes back from the cache.
+        assert!(
+            warm.0.same_existence_set(&reference.0),
+            "a warm build of {set:?} built another existence set"
+        );
+        assert_eq!(
+            knows_list_strings(&warm.0),
+            (set.contains(&dlls[1]), false),
+            "a warm build of {set:?} lost FSharp.Core's string table"
         );
         // A hit stands for the bytes the cold build read, so it records the
         // read a cacheless build records: their stamp, and what was read.

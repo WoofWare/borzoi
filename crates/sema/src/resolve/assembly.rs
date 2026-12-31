@@ -1,10 +1,12 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
 
+use crate::assembly_env::existence::ModuleTake;
 use crate::assembly_env::{AheadOfType, EntityHandle, StaticLookup};
 
 use super::model::{ContributorKind, DeclineCause, DeclineSite, DeferredReason, Resolution};
@@ -193,6 +195,33 @@ impl<'a> Resolver<'a> {
                     .collect()
             }),
             owns_path: false,
+        }
+    }
+
+    /// Why a referenced assembly may declare a **module** that F# would use
+    /// for this path instead of a type of the file (#1996). In an
+    /// expression, F# looks for modules of the head's name before types.
+    /// We answer from the existence index alone
+    /// ([`ExistenceSet::a_module_may_take_the_path`](crate::assembly_env::existence::ExistenceSet)),
+    /// without checking scope. The cause is
+    /// [`DeclineCause::AssemblyModuleHeadContends`] where an assembly we read
+    /// declares such a module, and [`DeclineCause::IncompleteAssemblies`]
+    /// where only an assembly we didn't read may: `None` where no assembly
+    /// may.
+    pub(super) fn assembly_module_head_cause(
+        &self,
+        segments: &[SyntaxToken],
+    ) -> Option<DeclineCause> {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        match self
+            .assemblies
+            .existence()
+            .a_module_may_take_the_path(&written, &mut self.module_head_memo.borrow_mut())
+        {
+            ModuleTake::No => None,
+            ModuleTake::ReadModule => Some(DeclineCause::AssemblyModuleHeadContends),
+            ModuleTake::UnreadAssembly => Some(DeclineCause::IncompleteAssemblies),
         }
     }
 

@@ -3867,6 +3867,15 @@ impl<'a> Resolver<'a> {
                 _ => head_is_value,
             };
             if !value_takes_qualifier {
+                let module_cause = self.assembly_module_head_cause(segments);
+                if module_cause == Some(DeclineCause::AssemblyModuleHeadContends) {
+                    self.defer_with_cause(
+                        first.fcs_range(),
+                        segments,
+                        DeclineSite::pre_walk(DeclineCause::AssemblyModuleHeadContends),
+                    );
+                    return;
+                }
                 let type_pos = Self::reached_type_slot_pos(
                     reach,
                     u32::from(self.out.defs[type_id].range.start()),
@@ -3892,6 +3901,16 @@ impl<'a> Resolver<'a> {
                         first.fcs_range(),
                         segments,
                         DeclineSite::pre_walk(DeclineCause::QualifierArityNamesake),
+                    );
+                    return;
+                }
+                // A reference we didn't read declines only what we would
+                // otherwise answer, so a guard above keeps its own reason.
+                if let Some(cause) = module_cause {
+                    self.defer_with_cause(
+                        first.fcs_range(),
+                        segments,
+                        DeclineSite::pre_walk(cause),
                     );
                     return;
                 }
@@ -3950,15 +3969,21 @@ impl<'a> Resolver<'a> {
             // ([`Self::reached_type_contested`]) and no namesake of lower
             // arity is in scope, whichever way it took the qualifier.
             let takes = takes.map(|takes| {
-                takes.and_then(
-                    |()| match self.reached_type_contested(head, reach, type_pos) {
+                takes.and_then(|()| {
+                    let module_cause = self.assembly_module_head_cause(segments);
+                    if module_cause == Some(DeclineCause::AssemblyModuleHeadContends) {
+                        return Err(DeclineCause::AssemblyModuleHeadContends);
+                    }
+                    match self.reached_type_contested(head, reach, type_pos) {
                         Some(cause) => Err(cause),
                         None if self.lower_arity_namesake_possible(head, type_id, None) => {
                             Err(DeclineCause::QualifierArityNamesake)
                         }
-                        None => Ok(()),
-                    },
-                )
+                        // A reference we didn't read declines only what we
+                        // would otherwise answer.
+                        None => module_cause.map_or(Ok(()), Err),
+                    }
+                })
             });
             match takes {
                 None => {}
@@ -4038,7 +4063,15 @@ impl<'a> Resolver<'a> {
                     .collect::<Vec<_>>(),
             )
         {
-            self.record_qualified_item(segments, id);
+            if let Some(cause) = self.assembly_module_head_cause(segments) {
+                self.defer_with_cause(
+                    segments[0].fcs_range(),
+                    segments,
+                    DeclineSite::pre_walk(cause),
+                );
+            } else {
+                self.record_qualified_item(segments, id);
+            }
             return;
         }
         if (!head_is_definite_value || matches!(head_slot, HeadSlot::Evicted))
@@ -4220,6 +4253,17 @@ impl<'a> Resolver<'a> {
                 && let found @ (CrossFileCase::Hit(..) | CrossFileCase::Declined(_)) =
                     self.cross_file_type_case(&written_path, false)
             {
+                // We ask this for module aliases too, because an `open` after
+                // the alias can bring in a module with the alias's name, and F#
+                // tries that module first (#2195).
+                let contest = match found {
+                    CrossFileCase::Hit(..) => self.assembly_module_head_cause(segments),
+                    _ => None,
+                };
+                let found = match contest {
+                    Some(cause) => CrossFileCase::Declined(cause),
+                    None => found,
+                };
                 let CrossFileCase::Hit(_, id) = found else {
                     if let CrossFileCase::Declined(cause) = found {
                         self.defer_with_cause(
@@ -5910,6 +5954,18 @@ impl<'a> Resolver<'a> {
                 let [qualifier @ .., type_seg, case_seg] = segments else {
                     return false;
                 };
+                // In an expression, F# may use a referenced module with the name
+                // of a qualifier or of the type instead (#1996). In a pattern,
+                // F# looks for the type first (`ResolvePatternLongIdentPrim`),
+                // so we don't ask there.
+                if !in_pattern && let Some(cause) = self.assembly_module_head_cause(segments) {
+                    self.defer_with_cause(
+                        segments[0].fcs_range(),
+                        segments,
+                        DeclineSite::pre_walk(cause),
+                    );
+                    return true;
+                }
                 let Some(head_seg) = qualifier.first() else {
                     return false;
                 };
@@ -5969,6 +6025,16 @@ impl<'a> Resolver<'a> {
     /// ([`Self::namesake_declined_case_head_binds`]); `false` whenever it
     /// commits one, as the caller reads that from the resolutions.
     pub(super) fn record_qualified_case_pattern(&mut self, segs: &[SyntaxToken]) -> bool {
+        // If we couldn't tell what the enclosing pattern head is, this may be
+        // an active pattern's argument. F# reads that as an expression
+        // (`TcPatLongIdentActivePatternCase`), so it looks for modules first
+        // (#1996).
+        if self.index.undecided_pattern_depth > 0
+            && let Some(cause) = self.assembly_module_head_cause(segs)
+        {
+            self.record_path_decline(segs, DeclineSite::pre_walk(cause));
+            return false;
+        }
         if self.scope.opacity.any() {
             // Enumerable project-module opens are checked against the head
             // instead (a pattern head is never a value, so no value test).
@@ -7496,8 +7562,10 @@ impl<'a> Resolver<'a> {
     /// and other shapes defer through the shadow indexes exactly as before
     /// the emits existed. The conflated name-shadow set is consulted
     /// deliberately — any project-introduced name at a reachable completion
-    /// counts as contested. (Assembly modules are NOT consulted: the
-    /// pre-existing pin has the same-file type shadowing an assembly path.)
+    /// counts as contested. We check referenced assemblies' modules with the
+    /// head's name separately, in [`Self::assembly_module_head_cause`]. That
+    /// check declines rather than stands down, because we can't trust the
+    /// fall-through to bind such a module (#1996).
     ///
     /// Standing down is **not** free, though: the fall-through can commit an
     /// earlier file's same-written-path case, so a same-file module that

@@ -15,8 +15,9 @@
 //! real cause is a DLL that would not load.
 
 use borzoi::handlers::definition_availability::{
-    Analysis, UnavailableReason, classify, explanation_range,
+    Analysis, DefinitionUnavailable, UnavailableReason, classify, explanation_range,
 };
+use borzoi::semantic::ReferenceShortfall;
 use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxNode};
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
@@ -120,4 +121,44 @@ fn without_the_side_table_the_same_cursor_is_explained_wrongly() {
         with, without,
         "if these agree the side-table is doing nothing and this group is vacuous"
     );
+}
+
+/// A file's own `Shape.Foo`, with a reference unbuilt (#1996). A module
+/// `Shape` that the reference declares would take the path, so we give no
+/// answer, but we still tell the user that building the reference may bring
+/// one back: at the case, which the whole path names, and at the head.
+#[test]
+fn a_type_path_an_unread_module_may_take_asks_for_the_reference() {
+    let (complete, incomplete) = complete_and_incomplete();
+    let src = "module M\ntype Shape =\n    | Foo of int\n    | Bar\nlet x = Shape.Foo 1\n";
+    let not_built = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesNotBuilt,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    for needle in ["Foo 1", "Shape.Foo"] {
+        let byte = byte_of(src, needle);
+        let (resolved, inferred, root) = analyse(src, &complete);
+        assert_eq!(
+            classify(&resolved, Some(&inferred), &root, byte, Analysis::Project),
+            None,
+            "{needle:?} is answered with every reference read, else the unread half proves \
+             nothing"
+        );
+        let (resolved, inferred, root) = analyse(src, &incomplete);
+        let unavailable = classify(&resolved, Some(&inferred), &root, byte, Analysis::Project)
+            .expect("no answer with a reference unread");
+        assert_eq!(
+            unavailable.reason,
+            UnavailableReason::IncompleteAssemblies,
+            "at {needle:?}"
+        );
+        assert_eq!(
+            unavailable
+                .in_env(Some(ReferenceShortfall::NotBuilt))
+                .explain(),
+            not_built,
+            "at {needle:?}, the user is told to build the reference"
+        );
+    }
 }

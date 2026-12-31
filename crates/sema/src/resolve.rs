@@ -2323,6 +2323,7 @@ impl<'a> Resolver<'a> {
             index: indexes::Indexes::default(),
             labels: labels::LabelTable::default(),
             out: output::Output::default(),
+            module_head_memo: std::cell::RefCell::default(),
         }
     }
 
@@ -2683,7 +2684,23 @@ impl<'a> Resolver<'a> {
         segs: &[SyntaxToken],
         site: model::DeclineSite,
     ) {
-        self.record(range, Resolution::Deferred(DeferredReason::QualifiedAccess));
+        if site.cause == DeclineCause::IncompleteAssemblies {
+            // A guard that fired only because some reference went unread
+            // says so, over the head and over the whole path, as a use
+            // [`Self::withheld`] declines does: building the reference is
+            // what brings the answer back, and the editor tells the user so
+            // from this reason.
+            let reason = Resolution::Deferred(DeferredReason::IncompleteAssemblies);
+            self.record(range, reason);
+            if let (Some(first), Some(last)) = (segs.first(), segs.last()) {
+                self.record(
+                    TextRange::new(first.fcs_range().start(), last.fcs_range().end()),
+                    reason,
+                );
+            }
+        } else {
+            self.record(range, Resolution::Deferred(DeferredReason::QualifiedAccess));
+        }
         self.record_path_decline(segs, site);
     }
 

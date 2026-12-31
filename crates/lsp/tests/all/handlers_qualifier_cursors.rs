@@ -20,10 +20,6 @@
 //! - and, so none of that passes by answering nothing anywhere, go-to-definition
 //!   on the leaf still lands on its binder.
 
-use borzoi::uri::UriExt as _;
-use std::fs;
-use std::path::Path;
-
 use borzoi::handlers::definition::{self, DefinitionOutcome};
 use borzoi::handlers::{hover, references};
 use borzoi::position::{offset_to_position, position_to_offset};
@@ -34,13 +30,6 @@ use lsp_types::{
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
 };
 use tempfile::TempDir;
-
-fn write(path: &Path, content: &str) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    fs::write(path, content).unwrap();
-}
 
 fn position_params(uri: &Uri, src: &str, byte: usize) -> TextDocumentPositionParams {
     TextDocumentPositionParams {
@@ -262,25 +251,15 @@ fn a_qualifier_cursor_is_never_served_the_leaf() {
     let mut navigated = std::collections::BTreeSet::new();
     let mut undefined = Vec::new();
     for cell in &cells {
+        // A project whose references were read: where none were, a library
+        // module of the path's head may take any path through a type, so
+        // every case and pattern leaf declines.
         let tmp = TempDir::new().unwrap();
-        let lib_path = tmp.path().join("Lib.fs");
-        let use_path = tmp.path().join("Use.fs");
-        write(
-            &tmp.path().join("P.fsproj"),
-            r#"<Project>
-  <ItemGroup>
-    <Compile Include="Lib.fs" />
-    <Compile Include="Use.fs" />
-  </ItemGroup>
-</Project>"#,
+        let (mut state, uris) = crate::common::runtime_project_state_in(
+            tmp.path(),
+            &[("Lib.fs", &cell.lib), ("Use.fs", &cell.using)],
         );
-        write(&lib_path, &cell.lib);
-        write(&use_path, &cell.using);
-        let lib_uri = Uri::from_file_path(&lib_path).unwrap();
-        let use_uri = Uri::from_file_path(&use_path).unwrap();
-        let mut state = crate::common::state();
-        state.docs.insert(lib_uri.clone(), cell.lib.clone());
-        state.docs.insert(use_uri.clone(), cell.using.clone());
+        let [lib_uri, use_uri]: [Uri; 2] = uris.try_into().expect("two files");
 
         let (binder_uri, binder) = leaf_binder(cell, &lib_uri, &use_uri);
         let binder_src = if binder_uri == lib_uri {
