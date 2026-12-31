@@ -1,6 +1,6 @@
 # #108: how many parameters a library's active pattern takes
 
-Branch `claude/library-active-patterns-108`, one commit on `39acbb9`: `9c20ac5b01b6a1502c9453e44deb67c1ab3fde7b`.
+Branch `claude/library-active-patterns-108`, one commit on `39acbb9`: `3cf7d9aaca33d11ce64a1a9a5e2462d892589627`.
 
 ## What had already landed
 
@@ -84,10 +84,10 @@ says what a real F# module says, and the manifest is unchanged.
 
 ## Checks
 
-- `cargo fmt --check` on this commit: clean.
-- Clippy (workspace, and `assembly` and `sema` without features) and strict
-  rustdoc: clean, but run before the last edits, which were all in `sema`'s test
-  files. Being rerun.
+The last amendment changed only the project manifest, described below.
+
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
+  features) and strict rustdoc: clean on the final code.
 - `borzoi-assembly`: 595 library, 500 other and 7 doctests pass.
 - `borzoi-sema`: 374 library tests pass. Of the others, 1,931 passed and one
   failed: a test in `resolve_fsharp_core.rs` that expected no answer for `KeyValue`
@@ -96,14 +96,14 @@ says what a real F# module says, and the manifest is unchanged.
   too much at once; these figures are from a run alone.
 - `borzoi`: 1,262 and 823 pass. `borzoi-corpus-diff` (105 and 47) and
   `borzoi-oracle-harness` pass.
-- The `sema` and `lsp` sweeps pass on this commit, and no manifest moved.
-- **The whole-project gate's first step (`resolution`) failed on this commit.**
-  There are no divergences, but two manifest lines moved, both a `KeyValue` with
+- The `sema` and `lsp` sweeps pass on the final code, and none of their manifests moved.
+- **The whole-project gate's first step (`resolution`) failed at first.** There
+  were no divergences, but two manifest lines moved, both a `KeyValue` with
   no `open` (`DotUserInfo.fs:85` in WoofWare.Incremental and
   `TypeConcretisation.fs:901` in WoofWare.PawPrint). borzoi declined them
   without a reason. It now finds the pattern and declines with the reason that
-  it gives after an `open` (`assembly_case_untargeted`). No answer changed. I'm
-  regenerating the manifest now, and I'll push it and update this report.
+  it gives after an `open` (`assembly_case_untargeted`). No answer changed. The
+  manifest is regenerated, and those two lines are its whole diff.
 - **Left to CI:** the gate's other steps. I stopped the run after the first.
 
 ## Not checked
