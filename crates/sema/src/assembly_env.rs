@@ -1078,6 +1078,8 @@ pub struct AssemblyEnv {
     /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
     /// like [`Self::bare_value_index`], and invalidated with it.
     implicit_union_cases: std::sync::OnceLock<Vec<ImplicitUnionCase>>,
+    /// Lazily-built [`Self::self_opened_pattern_cases`], invalidated with it.
+    self_opened_pattern_cases: std::sync::OnceLock<HashSet<String>>,
     /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
@@ -3469,6 +3471,61 @@ impl AssemblyEnv {
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
+    /// Whether `case` is a case of an active pattern in a module that some
+    /// library opens itself: with `[<assembly: AutoOpen("Library.Patterns")>]`,
+    /// or as an `[<AutoOpen>]` module of a namespace that it opens (FSharp.Core's
+    /// `KeyValue`), of no namespace, or of another such module.
+    ///
+    /// F# may find that pattern with no `open`. This doesn't say that it does:
+    /// a nearer pattern can have the name, and a namespace that one library
+    /// opens can have another library's module in it, which F# doesn't open.
+    pub(crate) fn is_self_opened_pattern_case(&self, case: &str) -> bool {
+        self.self_opened_pattern_cases
+            .get_or_init(|| self.build_self_opened_pattern_cases())
+            .contains(case)
+    }
+
+    fn build_self_opened_pattern_cases(&self) -> HashSet<String> {
+        let mut modules: Vec<EntityHandle> = self
+            .effective_implicit_open_namespace_paths()
+            .into_iter()
+            .chain(self.contested_auto_opens.iter().map(|(_, ns)| ns.clone()))
+            .chain(std::iter::once(Vec::new()))
+            .flat_map(|ns| self.auto_open_modules_in_namespace(&ns).to_vec())
+            .collect();
+        let mut named: Vec<EntityHandle> = self
+            .auto_open_module_handles
+            .iter()
+            .filter(|(_, effectively_public)| *effectively_public)
+            .map(|&(h, _)| h)
+            .collect();
+        while let Some(h) = named.pop() {
+            modules.push(h);
+            named.extend(self.children(h).iter().copied().filter(|&child| {
+                let e = self.entity(child);
+                self.is_public(child) && e.kind == EntityKind::Module && e.is_auto_open
+            }));
+        }
+        let mut cases = HashSet::default();
+        for h in modules {
+            let read = self
+                .open_static_entries(h)
+                .into_iter()
+                .map(|(name, _)| name);
+            let unread = self
+                .entity(h)
+                .skipped_members
+                .iter()
+                .map(|m| m.name.as_str());
+            for name in read.chain(unread) {
+                if let Some((tags, _)) = active_pattern_banana(name) {
+                    cases.extend(tags.into_iter().map(str::to_string));
+                }
+            }
+        }
+        cases
+    }
+
     /// Build [`Self::implicit_union_cases`].
     fn build_implicit_union_cases(&self) -> Vec<ImplicitUnionCase> {
         // Every surface visible without an `open`, each with whether its own
@@ -5093,6 +5150,7 @@ impl AssemblyEnv {
     fn invalidate_bare_value_index(&mut self) {
         self.bare_value_index = std::sync::OnceLock::new();
         self.implicit_union_cases = std::sync::OnceLock::new();
+        self.self_opened_pattern_cases = std::sync::OnceLock::new();
         self.contested_child_namespace_heads = std::sync::OnceLock::new();
         self.contested_surface_members = std::sync::OnceLock::new();
     }

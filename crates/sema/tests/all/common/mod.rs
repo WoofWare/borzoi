@@ -2825,6 +2825,29 @@ pub fn ensure_library_active_patterns_built(fsharp: &str) -> &'static Path {
         .as_path()
 }
 
+/// Build the second library of active patterns
+/// (`tests/fixtures/library_active_patterns_sibling_env`,
+/// `LibraryActivePatternsSibling.dll`) once per test binary and return the path
+/// of its `.dll`.
+pub fn ensure_library_active_patterns_sibling_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/library_active_patterns_sibling_env");
+            lock_fixture_builds().dotnet_build(
+                &project,
+                "dotnet build the second library of active patterns",
+            );
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("LibraryActivePatternsSibling.dll")
+        })
+        .as_path()
+}
+
 /// Build the **union-case shadow** fixture
 /// (`tests/fixtures/union_case_shadow_env`, `SemaUnionCaseShadowFixture.dll`)
 /// once per test binary and return its `.dll` path: the referenced-assembly

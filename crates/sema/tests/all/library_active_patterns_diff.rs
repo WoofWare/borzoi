@@ -25,7 +25,8 @@ use crate::common::use_grade::{
     FcsVerdict, FileBuilder, OurVerdict, Site, grade_project_with_refs, is_wrong,
 };
 use crate::common::{
-    ensure_fsharp_core_dll, ensure_library_active_patterns_built, fixture_file, fsharp_core_bytes,
+    ensure_fsharp_core_dll, ensure_library_active_patterns_built,
+    ensure_library_active_patterns_sibling_built, fixture_file, fsharp_core_bytes,
     try_fcs_library_members,
 };
 
@@ -352,6 +353,8 @@ enum Route {
     Open,
     /// `open Pats.Auto`, whose `[<AutoOpen>]` module holds it.
     AutoOpen,
+    /// The library's `[<assembly: AutoOpen("Pats.Always")>]`.
+    SelfOpened,
     /// `Pats.Plain.Case`.
     Qualified,
     /// `open Pats`, then `Plain.Case`.
@@ -366,9 +369,10 @@ enum Route {
 }
 
 impl Route {
-    const ALL: [Route; 7] = [
+    const ALL: [Route; 8] = [
         Route::Open,
         Route::AutoOpen,
+        Route::SelfOpened,
         Route::Qualified,
         Route::PartlyQualified,
         Route::ModuleAbbreviation,
@@ -382,7 +386,7 @@ impl Route {
         match self {
             Route::Open => ("open Pats.Plain", ""),
             Route::AutoOpen => ("open Pats.Auto", ""),
-            Route::Enclosing => ("", ""),
+            Route::SelfOpened | Route::Enclosing => ("", ""),
             Route::MaybeHidden => ("open Pats.Plain\nopen Pats.Unlisted", ""),
             Route::Qualified => ("", "Pats.Plain."),
             Route::PartlyQualified => ("open Pats", "Plain."),
@@ -395,7 +399,8 @@ impl Route {
     fn is_followed(self) -> bool {
         !matches!(
             self,
-            Route::Qualified
+            Route::SelfOpened
+                | Route::Qualified
                 | Route::PartlyQualified
                 | Route::ModuleAbbreviation
                 | Route::MaybeHidden
@@ -405,6 +410,7 @@ impl Route {
     fn case(self, index: usize) -> String {
         match self {
             Route::AutoOpen | Route::Enclosing => format!("Auto{index}"),
+            Route::SelfOpened => format!("Always{index}"),
             _ => format!("Plain{index}"),
         }
     }
@@ -412,9 +418,14 @@ impl Route {
 
 fn library_source(definitions: &[Definition]) -> String {
     let mut out = String::from("namespace Pats\n");
+    out.push_str("[<assembly: AutoOpen(\"Pats.Always\")>]\n");
+    out.push_str("[<assembly: AutoOpen(\"Pats.Twice\")>]\n");
+    out.push_str("[<assembly: AutoOpen(\"Helpers\")>]\n");
+    out.push_str("[<assembly: AutoOpen(\"PatsSpace\")>]\ndo ()\n");
     out.push_str(ABBREVIATIONS);
     for (route, header) in [
         (Route::Open, "module Plain ="),
+        (Route::SelfOpened, "module Always ="),
         (
             Route::AutoOpen,
             "namespace Pats.Auto\nopen Pats\n[<AutoOpen>]\nmodule Contents =",
@@ -430,19 +441,51 @@ fn library_source(definitions: &[Definition]) -> String {
     }
     out.push_str("namespace Pats\n");
     out.push_str(&attributed_source());
-    out.push_str(UNLISTED);
+    out.push_str(MORE);
     out
 }
 
-/// A module with a type whose contents an `open` brings in and borzoi doesn't
-/// list.
-const UNLISTED: &str = "\
+/// Modules that aren't made of [`definitions`]:
+///
+/// - one that the library opens itself, with patterns whose names something
+///   else that F# opens has too;
+/// - one with a type whose contents an `open` brings in and borzoi doesn't list;
+/// - one for each other way that a library can open a module itself
+///   ([`SELF_OPENED`]). Another library (`library_active_patterns_sibling_env`)
+///   has a pattern in `Helpers` too.
+const MORE: &str = "\
 namespace Pats
+module Twice =
+    [<AutoOpen>]
+    module Named =
+        let (|InNamed|_|) (p: int) (n: int) = if n > p then Option.Some n else None
+    let (|Always0|_|) (p: int) = fun (n: int) -> if n > p then Option.Some n else None
+    let (|Some|_|) (p: int) = fun (n: int) -> if n > p then Option.Some n else None
 module Unlisted =
     [<AutoOpen>]
     type Marker() =
         static member Marked = 1
+namespace Helpers
+[<AutoOpen>]
+module Shared =
+    let (|InShared|_|) (p: int) (n: int) = if n > p then Some n else None
+namespace PatsSpace
+[<AutoOpen>]
+module InSpace =
+    let (|InSpace|_|) (p: int) (n: int) = if n > p then Some n else None
+    [<AutoOpen>]
+    module Deeper =
+        let (|InDeeper|_|) (p: int) (n: int) = if n > p then Some n else None
+namespace global
+[<AutoOpen>]
+module PatsRoot =
+    let (|InRoot|_|) (p: int) (n: int) = if n > p then Some n else None
 ";
+
+/// Patterns that take one parameter, in modules that the library opens itself:
+/// of a namespace that another library has too, of one of its own, of another
+/// such module, of no namespace, and in a module that the attribute names.
+const SELF_OPENED: [&str; 5] = ["InShared", "InSpace", "InDeeper", "InRoot", "InNamed"];
 
 fn library(definitions: &[Definition]) -> &'static Path {
     ensure_library_active_patterns_built(&library_source(definitions))
@@ -710,6 +753,42 @@ fn add_match(file: &mut FileBuilder, sites: &mut Vec<Site>, tag: &str, case: &st
     file.line("    | _ -> ()");
 }
 
+/// Add `before`, or a function if that is empty, and in it a match on `case`
+/// with `args`, with a site for each argument there and in the clause's body.
+fn add_nested(
+    file: &mut FileBuilder,
+    sites: &mut Vec<Site>,
+    tag: &str,
+    before: &[&str],
+    case: &str,
+    args: &[&str],
+) {
+    for line in if before.is_empty() {
+        &["let _ ="]
+    } else {
+        before
+    } {
+        file.line(line);
+    }
+    file.line("    match 1 with");
+    let mut line = format!("    | {case}");
+    for arg in args {
+        line.push(' ');
+        line.push_str(arg);
+        sites.push(file.site_in_next(&line, arg, format!("{tag} pattern {arg}")));
+    }
+    line.push_str(" -> show [");
+    for arg in args {
+        line.push_str(" box ");
+        line.push_str(arg);
+        sites.push(file.site_in_next(&line, arg, format!("{tag} body {arg}")));
+        line.push(';');
+    }
+    line.push_str(" ]");
+    file.line(&line);
+    file.line("    | _ -> ()");
+}
+
 /// Add a module that binds `case` with `args` in a `let`, which makes the new
 /// names values of the module, and a site for each name in it.
 fn add_let(file: &mut FileBuilder, sites: &mut Vec<Site>, tag: &str, case: &str, args: &[&str]) {
@@ -750,20 +829,28 @@ fn start(index: usize, module: &str, open: &str) -> FileBuilder {
     file
 }
 
-/// The names that borzoi gets wrong. An `open` may hide the pattern, so borzoi
-/// can't tell whether `a` is a parameter, and it has no way to say so of a name
+/// The names that borzoi gets wrong. An `open` may hide the pattern, or a
+/// library opens the pattern itself, so borzoi can't tell whether `a` is a parameter, and it has no way to say so of a name
 /// that a `let` might make a value of its module (`Resolver::prepare_binding`).
 /// It reads each as a new value.
-const KNOWN_WRONG: &[&str] = &["Hidden let a", "Hidden after let a"];
+const KNOWN_WRONG: &[&str] = &[
+    "Hidden let a",
+    "Hidden after let a",
+    "SelfOpened let a",
+    "SelfOpened after let a",
+];
 
 #[test]
 fn a_use_splits_its_arguments_as_fsharp_does() {
     let definitions = definitions();
     let dll = library(&definitions);
     let bytes = std::fs::read(dll).expect("read the library");
+    let sibling = ensure_library_active_patterns_sibling_built();
+    let sibling_bytes = std::fs::read(sibling).expect("read the second library");
     let views = [
         Ecma335Assembly::parse(fsharp_core_bytes()).expect("parse FSharp.Core"),
         Ecma335Assembly::parse(&bytes).expect("parse the library"),
+        Ecma335Assembly::parse(&sibling_bytes).expect("parse the second library"),
     ];
     let env = AssemblyEnv::from_views(&views).expect("read the libraries");
 
@@ -781,6 +868,10 @@ fn a_use_splits_its_arguments_as_fsharp_does() {
                 let mut args: Vec<&str> = d.parameters.clone();
                 args.push("result");
                 let args = &args[..count];
+                // `Pats.Twice` has a pattern of this name too.
+                if route == Route::SelfOpened && i == 0 {
+                    continue;
+                }
                 let tag = format!("{route:?} {} {count}", d.tag);
                 let first = sites.len();
                 add_match(
@@ -906,6 +997,64 @@ fn a_use_splits_its_arguments_as_fsharp_does() {
     }
     file.line("    | Test a -> show [ box a ]");
     files.push(("UseNotAPattern.fs".into(), file.text));
+    let mut file = start(files.len(), "UseUnsettled", "");
+    // Two things that F# opens by itself have each of these names.
+    for case in ["Always0", "Some"] {
+        let tag = format!("Twice {case}");
+        add_match(&mut file, &mut sites, &tag, case, &["a", "result"]);
+    }
+    for case in SELF_OPENED {
+        add_match(&mut file, &mut sites, "Itself", case, &["a", "result"]);
+    }
+    let case = Route::SelfOpened.case(takes_one);
+    add_let(&mut file, &mut sites, "SelfOpened", &case, &["a", "result"]);
+    // F# doesn't see this one, and reads the name under it as new.
+    add_nested(&mut file, &mut sites, "Sibling", &[], "OnlySibling", &["a"]);
+    files.push(("UseUnsettled.fs".into(), file.text));
+    // The project can have a nearer pattern of the name, which wins.
+    let mut file = start(files.len(), "UseNearer", "");
+    let parameter = format!("let viaParameter (|{case}|) =");
+    add_nested(
+        &mut file,
+        &mut sites,
+        "Parameter",
+        &[&parameter],
+        &case,
+        &["a"],
+    );
+    let first = sites.len();
+    let local = format!("    let (|{case}|) (n: int) = n");
+    add_nested(
+        &mut file,
+        &mut sites,
+        "Local",
+        &["let viaLocal () =", &local],
+        &case,
+        &["a"],
+    );
+    let own = format!("let (|{case}|) (n: int) = n");
+    add_nested(
+        &mut file,
+        &mut sites,
+        "Own",
+        &[&own, "let viaOwn () ="],
+        &case,
+        &["a"],
+    );
+    must_answer.extend(sites[first..].iter().map(|s| s.label.clone()));
+    files.push(("UseNearer.fs".into(), file.text));
+    let mut file = start(files.len(), "UseOpened", "open Pats.Always");
+    let first = sites.len();
+    add_nested(
+        &mut file,
+        &mut sites,
+        "Opened",
+        &["let viaOpen () ="],
+        &case,
+        &["a", "result"],
+    );
+    must_answer.extend(sites[first..].iter().map(|s| s.label.clone()));
+    files.push(("UseOpened.fs".into(), file.text));
     // A function can have the name of a pattern's case, and its arguments are
     // new names however many parameters the pattern takes.
     let mut file = start(files.len(), "DefineFunctions", "open Pats.Plain");
@@ -928,9 +1077,22 @@ fn a_use_splits_its_arguments_as_fsharp_does() {
     files.push(("DefineFunctions.fs".into(), file.text));
 
     let files: Vec<(&str, String)> = files.iter().map(|(n, s)| (n.as_str(), s.clone())).collect();
-    let graded =
-        grade_project_with_refs("library_active_patterns", &files, &sites, &[], &env, &[dll]);
-    let (mut failures, mut declined) = (graded.completeness_failures, BTreeMap::new());
+    let graded = grade_project_with_refs(
+        "library_active_patterns",
+        &files,
+        &sites,
+        &[],
+        &env,
+        &[dll, sibling],
+    );
+    // borzoi doesn't know a parameter that is written as a pattern's name.
+    let parameter = format!("FCS binds \"(|{case}|)\"");
+    let (unknown, mut failures): (Vec<String>, Vec<String>) = graded
+        .completeness_failures
+        .into_iter()
+        .partition(|f| f.contains(&parameter));
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    let mut declined = BTreeMap::new();
     let mut known_wrong = Vec::new();
     for g in &graded.sites {
         // The case's own name is the library's, which has no place in these
@@ -939,6 +1101,15 @@ fn a_use_splits_its_arguments_as_fsharp_does() {
         let rejects = ["Miscounted ", "Rejected "]
             .iter()
             .any(|tag| g.label.starts_with(tag));
+        // What each of these rows is for, whatever borzoi says.
+        let outer = g.label.starts_with("Itself ") && g.label.ends_with(" a");
+        let new =
+            g.label.starts_with("Sibling pattern") || g.label.starts_with("Parameter pattern");
+        if outer && !matches!(g.fcs, FcsVerdict::Resolved(..))
+            || new && !matches!(g.fcs, FcsVerdict::FreshBinder(..))
+        {
+            failures.push(format!("{}: F# {:?}", g.label, g.fcs));
+        }
         if is_head {
             // F# reports the module's own attribute at the `open`.
             let reported = !g.errors.is_empty() || g.label.contains("InGone");

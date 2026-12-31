@@ -3920,6 +3920,12 @@ impl<'a> Resolver<'a> {
                 // it resolves to a case whose attributes FCS may reject, or to an
                 // active pattern whose arguments the walk cannot split.
                 let mut undecided = false;
+                // Set when the walk finds the head in the project's own
+                // declarations, or in a library's active pattern that an `open`
+                // brings in. Both come after everything that a library opens
+                // itself. The walk doesn't find every one: that costs an answer
+                // where a self-opened pattern has the name too.
+                let mut settled_by_the_project = false;
                 if let Some(head) = p.head().filter(|_| !head_names_active_pat) {
                     let segs: Vec<SyntaxToken> = head.idents().collect();
                     let applied = p.args().next().is_some() || p.name_pat_pairs().is_some();
@@ -3983,6 +3989,8 @@ impl<'a> Resolver<'a> {
                         // Project recognizers (`opened_shape` absent) need no guard: on
                         // a clean program the case reading is the only legal one.
                         let opened_tag = opened_shape != OpenedApShape::NotATag;
+                        settled_by_the_project =
+                            opened_tag || matches!(res, Resolution::Local(_) | Resolution::Item(_));
                         let shadowed =
                             opened_tag && self.case_reference(&id_text(single)).is_none();
                         let shape = self
@@ -4061,6 +4069,17 @@ impl<'a> Resolver<'a> {
                         && !self.out.resolutions.contains_key(&single.fcs_range())
                         && self
                             .hidden_active_pattern_may_not_bind(&id_text(single), p.args().count())
+                    {
+                        undecided = true;
+                    }
+                    // F# may take a head for a pattern that a library opens
+                    // itself, unless an `open` or the project settles it.
+                    if applied
+                        && let [single] = segs.as_slice()
+                        && !settled_by_the_project
+                        && self
+                            .assemblies
+                            .is_self_opened_pattern_case(&id_text(single))
                     {
                         undecided = true;
                     }
@@ -4151,16 +4170,19 @@ impl<'a> Resolver<'a> {
     /// walk cannot tell from its result ([`ApArgs::Unknown`], or an opened
     /// tag whose shape is [withheld](OpenedApShape::Withheld), shadowed by a
     /// same-named value or
-    /// [hidden](Self::hidden_active_pattern_may_not_bind), or a library's
-    /// pattern that [FCS rejects or may](LibraryPattern::split)), so FCS may
-    /// read any name argument as a use of an outer value.
+    /// [hidden](Self::hidden_active_pattern_may_not_bind), a library's pattern
+    /// that [FCS rejects or may](LibraryPattern::split), or the name of a
+    /// pattern that
+    /// [a library opens itself](crate::AssemblyEnv::is_self_opened_pattern_case)),
+    /// so FCS may read any name argument as a use of an outer value.
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the
     /// head. A qualified head it cannot resolve is an error that abandons the
     /// whole sub-pattern, so nothing under it binds (`Q.R(x) as y` binds `y`
     /// alone). A *single-segment* head it cannot resolve is a new definition
     /// instead (`TcPatLongIdentNewDef`), which reports FS0039 and still binds
-    /// the arguments, so that form is not marked. Whether a qualified head the
+    /// the arguments, so that form is not marked, unless a library's own
+    /// pattern may have the name. Whether a qualified head the
     /// walk declines would resolve is otherwise unknown, so the binders under
     /// it are declined rather than committed.
     ///
