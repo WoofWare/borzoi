@@ -15,9 +15,9 @@ use borzoi_oracle_harness::par_map::par_map;
 use crate::common::env_usize_or;
 use crate::common::name_tables::{Item, NameTables, Place};
 use crate::name_env::compare::{Compared, Project, compare, compare_tables, whole_text};
-use crate::name_env::declared::{Cause, Entity, Hides, Kind, Mark, Name, Value};
+use crate::name_env::declared::{Cause, Entity, Hides, Kind, Mark, Name, Named, Value};
 use crate::name_env::environment::Environment;
-use crate::name_env::projects::project;
+use crate::name_env::projects::{Forms, project};
 
 /// Programs, each of one or more files, that the model follows in full.
 const FOLLOWED: &[(&str, &[&str])] = &[
@@ -431,7 +431,10 @@ fn the_comparison_sees_each_table() {
         name: Some("Z".into()),
     });
     let record = Entity {
-        labels: vec!["Y".into()],
+        labels: vec![Named {
+            name: "Y".into(),
+            place: place(2),
+        }],
         ..entity("X", 1, Kind::Plain, 4)
     };
     ours.add_type(&Rc::new(record));
@@ -530,9 +533,9 @@ struct Sum {
 }
 
 /// Compare random projects, side by side, and fail at any difference.
-fn compare_projects(label: &str, seeds: usize, unfollowed: bool) -> Sum {
+fn compare_projects(label: &str, seeds: usize, forms: Forms) -> Sum {
     let outcomes = par_map(seeds, |seed| {
-        let files = project(u64::try_from(seed).unwrap(), unfollowed);
+        let files = project(u64::try_from(seed).unwrap(), forms);
         let outcome = compare(&format!("{label}_{seed}"), &files)?;
         Some((seed, whole_text(&files), outcome))
     });
@@ -575,7 +578,7 @@ fn compare_projects(label: &str, seeds: usize, unfollowed: bool) -> Sum {
 #[test]
 fn the_tables_are_f_sharp_s_over_random_projects() {
     let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 200);
-    let sum = compare_projects("name_env", seeds, false);
+    let sum = compare_projects("name_env", seeds, Forms::default());
     assert_eq!(
         sum.unknown_at_probes, 0,
         "nothing in these projects should be unknown"
@@ -592,7 +595,11 @@ fn the_tables_are_f_sharp_s_over_random_projects() {
 #[test]
 fn a_declaration_that_is_not_followed_hides_what_it_may_add() {
     let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 100);
-    let sum = compare_projects("name_env_forms", seeds, true);
+    let forms = Forms {
+        unfollowed: true,
+        paths: false,
+    };
+    let sum = compare_projects("name_env_forms", seeds, forms);
     assert!(
         sum.unknown > 0 && sum.compared > 0,
         "some of it is known, and some isn't"

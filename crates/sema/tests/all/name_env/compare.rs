@@ -12,9 +12,8 @@ use super::walk::{Site, walk_project};
 use crate::common::fixture_tree;
 use crate::common::name_tables::{FileTables, Item, NameTables, Place, Wanted, name_tables};
 
-/// The names that the projects are about. The last two are of namespaces above
-/// all.
-const NAMES: [&str; 5] = ["X", "Y", "Z", "N", "M"];
+/// The names that are contested. The last two are of namespaces above all.
+pub const NAMES: [&str; 5] = ["X", "Y", "Z", "N", "M"];
 
 /// Each file's text, and the lines of it whose errors are expected.
 pub type Project = Vec<(String, BTreeSet<u32>)>;
@@ -22,16 +21,16 @@ pub type Project = Vec<(String, BTreeSet<u32>)>;
 // ---- both sides -------------------------------------------------------------------
 
 /// A file of a project as F# has it and as the model does.
-struct Checked {
-    path: PathBuf,
-    text: String,
-    theirs: FileTables,
+pub struct Checked {
+    pub path: PathBuf,
+    pub text: String,
+    pub theirs: FileTables,
     ours: Vec<Site>,
 }
 
 impl Checked {
     /// The model's environment at a place of the file.
-    fn environment(&self, at: usize) -> &Environment {
+    pub fn environment(&self, at: usize) -> &Environment {
         let at = u32::try_from(at).unwrap();
         let around = self.ours.iter().filter(|s| s.range.contains(at.into()));
         // The innermost one, and the last if there are two of one place.
@@ -40,8 +39,9 @@ impl Checked {
     }
 }
 
-/// Both sides of `files`, or `None` if F# rejects something that it should accept.
-fn check(label: &str, files: &Project) -> Option<Vec<Checked>> {
+/// Both sides of `files`, with F#'s tables for `names`, or with none. `None` if
+/// F# rejects something that it should accept.
+pub fn check(label: &str, files: &Project, names: Option<&[&str]>) -> Option<Vec<Checked>> {
     let named: Vec<(String, &str)> = files
         .iter()
         .enumerate()
@@ -53,8 +53,8 @@ fn check(label: &str, files: &Project) -> Option<Vec<Checked>> {
         .collect();
     let sources = fixture_tree(label, &tree).1;
     let wanted = Wanted {
-        names: Some(&NAMES),
-        uses_per_file: None,
+        names: names.or(Some(&[])),
+        uses_per_file: names.is_none().then_some(1),
     };
     let theirs = name_tables(&sources, &[], wanted);
     let expected = |file: &FileTables, may_fail: &BTreeSet<u32>| {
@@ -83,7 +83,11 @@ fn check(label: &str, files: &Project) -> Option<Vec<Checked>> {
             )
         })
         .collect();
-    let ours = walk_project(&parsed, &NAMES);
+    // Those and the names of modules that [`project`](super::projects::project) makes.
+    let ours = walk_project(
+        &parsed,
+        &["X", "Y", "Z", "N", "M", "File0", "File1", "File2", "File3"],
+    );
     let files = sources.into_iter().zip(theirs).zip(ours);
     let file = |(((path, text), theirs), ours)| Checked {
         path,
@@ -264,7 +268,7 @@ fn compare_item(out: &mut Compared, what: &str, ours: &Entries, theirs: Option<&
 /// Compare the two sides at each name that F# looks up in `files`, or `None` if
 /// F# rejects them.
 pub fn compare(label: &str, files: &Project) -> Option<Compared> {
-    let checked = check(label, files)?;
+    let checked = check(label, files, Some(&NAMES))?;
     let mut outcome = Compared::default();
 
     for file in &checked {

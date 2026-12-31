@@ -29,6 +29,8 @@ pub enum Hides {
     Items,
     /// What is named in expressions alone, like a local value.
     Expressions,
+    /// Members of a type, extensions included.
+    Members,
 }
 
 /// Something that isn't known. It stands where what it hides would, so whoever
@@ -71,7 +73,7 @@ pub enum Kind {
     AbbreviatesTuple {
         is_struct: bool,
     },
-    /// Another name for a function, or for a type parameter.
+    /// Another name for a function.
     AbbreviatesNoClass,
     /// Another name for something that isn't known.
     AbbreviatesUnknown(Mark),
@@ -88,12 +90,25 @@ pub struct Entity {
     pub kind: RefCell<Kind>,
     pub auto_open: bool,
     pub require_qualified_access: bool,
+    /// Who may see a union's cases, whose representation may be private.
+    pub inner_access: Access,
+    /// Whether an expression may stand for a constructor of it, if that's known.
+    pub constructor: Option<bool>,
     /// A union's.
-    pub cases: RefCell<Vec<Name>>,
+    pub cases: RefCell<Vec<Named>>,
     /// A record's.
-    pub labels: Vec<Name>,
-    /// What a module or namespace holds.
+    pub labels: Vec<Named>,
+    /// An enum's cases, or an exception's fields.
+    pub other_fields: Vec<Named>,
+    /// What a module or namespace holds. A type has only marks, for members.
     pub contents: RefCell<Contents>,
+}
+
+/// Part of a type's definition.
+#[derive(Debug, Clone)]
+pub struct Named {
+    pub name: Name,
+    pub place: Place,
 }
 
 /// A value, function or active pattern of a module.
@@ -121,8 +136,23 @@ impl Entity {
         matches!(*self.kind.borrow(), Kind::Module | Kind::Namespace)
     }
 
+    /// What has a value under the type's name.
+    pub fn fields(&self) -> impl Iterator<Item = &Named> {
+        self.labels.iter().chain(&self.other_fields)
+    }
+
     pub fn is_exception(&self) -> bool {
         matches!(*self.kind.borrow(), Kind::Exception)
+    }
+
+    /// The type that this is another name for, or itself if it's none: also one that
+    /// stands for a tuple or a function, which no entity here is.
+    pub fn abbreviated(self: &Rc<Self>) -> Result<Rc<Entity>, Mark> {
+        match &*self.kind.borrow() {
+            Kind::Abbreviation(of) => of.abbreviated(),
+            Kind::AbbreviatesUnknown(mark) => Err(mark.clone()),
+            _ => Ok(self.clone()),
+        }
     }
 
     pub fn is_abbreviation(&self) -> bool {
@@ -216,7 +246,10 @@ impl Entity {
             kind: RefCell::new(kind),
             auto_open: false,
             require_qualified_access: false,
+            inner_access: Rc::from([]),
+            constructor: Some(false),
             cases: RefCell::default(),
+            other_fields: Vec::new(),
             labels: Vec::new(),
             contents: RefCell::default(),
         }

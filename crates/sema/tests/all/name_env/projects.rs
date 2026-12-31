@@ -6,6 +6,19 @@ use std::fmt::Write as _;
 
 use super::compare::Project;
 
+/// What a project has beside the declarations that the model follows.
+#[derive(Clone, Copy, Default)]
+pub struct Forms {
+    /// Some of the forms that it doesn't follow.
+    pub unfollowed: bool,
+    /// Paths of names, each on a line of its own ([`PROBES`]).
+    pub paths: bool,
+}
+
+/// What a line that reads a path begins with, for an expression, a pattern and a
+/// type.
+pub const PROBES: [&str; 3] = ["let e", "let m", "let t"];
+
 struct Rng(u64);
 
 impl Rng {
@@ -35,8 +48,11 @@ struct Writer {
     /// The lines whose errors are expected: an `open` of nothing opens nothing.
     may_fail: BTreeSet<u32>,
     probes: usize,
-    /// Whether to write some of the forms that the model doesn't follow.
-    unfollowed: bool,
+    forms: Forms,
+    /// The path of the module or namespace that is being written.
+    inside: Vec<String>,
+    /// The paths of what was declared, in any file.
+    declared: Vec<Vec<String>>,
 }
 
 /// Names that a module or namespace has already: its types, by their number of
@@ -148,12 +164,74 @@ impl Writer {
             depth + 1
         };
         self.line(depth, &format!("let p{} () = id", self.probes));
+        if self.forms.paths {
+            for _ in 0..self.rng.below(4) + 2 {
+                self.read_path(depth);
+            }
+        }
+    }
+
+    /// Mostly the end of the path of something that was declared, and otherwise
+    /// any one to four names. It may begin at the root.
+    fn path_to_read(&mut self) -> String {
+        let declared = self.declared.len();
+        let path = if declared > 0 && !self.rng.one_in(4) {
+            let whole = &self.declared[self.rng.below(declared)];
+            let from = self.rng.below(whole.len());
+            whole[from..].join(".")
+        } else {
+            let more = self.rng.below(4);
+            let names: Vec<&str> = (0..=more).map(|_| self.name()).collect();
+            names.join(".")
+        };
+        if self.rng.one_in(8) {
+            return format!("global.{path}");
+        }
+        path
+    }
+
+    fn declare(&mut self, name: &str, parts: &[&str]) {
+        let path: Vec<String> = self
+            .inside
+            .iter()
+            .map(String::as_str)
+            .chain([name])
+            .map(str::to_owned)
+            .collect();
+        for part in parts {
+            // By the type's name, and without it.
+            let of_type = path.iter().cloned().chain([(*part).to_owned()]).collect();
+            let of_module = self
+                .inside
+                .iter()
+                .cloned()
+                .chain([(*part).to_owned()])
+                .collect();
+            self.declared.extend([of_type, of_module]);
+        }
+        self.declared.push(path);
+    }
+
+    /// A line that reads a path.
+    fn read_path(&mut self, depth: usize) {
+        self.probes += 1;
+        let number = self.probes;
+        let path = self.path_to_read();
+        let line = match self.rng.below(3) {
+            0 => format!("let e{number} () = ignore ({path})"),
+            1 => format!("let m{number} q = match q with {path} -> 0 | _ -> 1"),
+            _ => {
+                let arguments = self.rng.pick(&["", "", "<int>", "<int, int>"]);
+                format!("let t{number} (q: {path}{arguments}) = 0")
+            }
+        };
+        self.may_fail(depth, &line);
     }
 
     fn declarations(&mut self, depth: usize, in_module: bool, taken: &mut Taken) {
         for _ in 0..self.rng.below(5) + 1 {
-            if self.unfollowed && self.rng.one_in(8) {
-                self.unfollowed_form(depth, in_module, taken);
+            if self.forms.unfollowed && self.rng.one_in(8) {
+                self.unfollowed(depth, in_module, taken);
             }
             match self.rng.below(if in_module { 24 } else { 17 }) {
                 0..6 => self.types(depth, taken),
@@ -164,6 +242,7 @@ impl Writer {
                         taken.types.extend((0..3).map(|n| (name.to_owned(), n)));
                         let private = self.private();
                         self.line(depth, &format!("exception {private}{name}"));
+                        self.declare(name, &[]);
                     }
                 }
                 7..12 if depth < 3 => {
@@ -175,7 +254,9 @@ impl Writer {
                         }
                         let private = self.private();
                         self.line(depth, &format!("module {private}{name} ="));
+                        self.inside.push(name.to_owned());
                         self.declarations(depth + 1, true, &mut Taken::default());
+                        self.inside.pop();
                     }
                 }
                 7..14 => {
@@ -210,6 +291,7 @@ impl Writer {
                         .collect();
                     let line = format!("{keyword} {private}(|{name}|) q = {others}{last}");
                     self.line(depth, &line);
+                    self.declare(last, &[]);
                     keyword = "and";
                 }
             } else {
@@ -222,6 +304,7 @@ impl Writer {
                     };
                     let line = format!("{keyword} {literal}{private}{name} = 1");
                     self.line(depth, &line);
+                    self.declare(name, &[]);
                     keyword = "and";
                 }
             }
@@ -229,7 +312,7 @@ impl Writer {
     }
 
     /// One of the forms that the model doesn't follow yet.
-    fn unfollowed_form(&mut self, depth: usize, in_module: bool, taken: &mut Taken) {
+    fn unfollowed(&mut self, depth: usize, in_module: bool, taken: &mut Taken) {
         let name = self.name();
         match self.rng.below(if in_module { 6 } else { 4 }) {
             0 => {
@@ -346,16 +429,18 @@ impl Writer {
                 }
                 self.line(depth, &format!("type {private}{name}{parameters}{body}"));
             }
+            self.declare(name, &several);
             keyword = "and";
         }
     }
 }
 
 /// A project's files, and the lines of each whose errors are expected.
-pub fn project(seed: u64, unfollowed: bool) -> Project {
+pub fn project(seed: u64, forms: Forms) -> Project {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut namespaces = Namespaces::default();
     let mut files = Vec::new();
+    let mut declared = Vec::new();
     for number in 0..rng.below(3) + 2 {
         // The names of the modules that hold the probes differ between files.
         let probes = number * 100;
@@ -364,7 +449,9 @@ pub fn project(seed: u64, unfollowed: bool) -> Project {
             text: String::new(),
             may_fail: BTreeSet::new(),
             probes,
-            unfollowed,
+            forms,
+            inside: Vec::new(),
+            declared: std::mem::take(&mut declared),
         };
         if w.rng.below(5) < 2 {
             if w.rng.one_in(4) {
@@ -383,6 +470,8 @@ pub fn project(seed: u64, unfollowed: bool) -> Project {
             around.reserve(&name);
             let dot = if inside.is_empty() { "" } else { "." };
             w.line(0, &format!("module {inside}{dot}{name}"));
+            let whole = format!("{inside}{dot}{name}");
+            w.inside = whole.split('.').map(str::to_owned).collect();
             w.declarations(0, true, &mut Taken::default());
         } else {
             for _ in 0..w.rng.below(2) + 1 {
@@ -394,10 +483,16 @@ pub fn project(seed: u64, unfollowed: bool) -> Project {
                 let taken = namespaces.0.entry(key.to_owned()).or_default();
                 taken.next_part();
                 w.line(0, &format!("namespace {path}"));
+                w.inside = key
+                    .split('.')
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 w.declarations(0, false, taken);
             }
         }
         rng = w.rng;
+        declared = w.declared;
         files.push((w.text, w.may_fail));
     }
     files

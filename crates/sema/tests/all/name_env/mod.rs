@@ -13,6 +13,7 @@
 //!
 //! - [`declared`]: what each file declares, as F#'s tree of entities;
 //! - [`environment`]: the environment as a list of additions, and its tables;
+//! - [`lookup`]: how F# reads a path of names in them;
 //! - [`walk`]: a file's syntax in the order that F# checks it, which builds the
 //!   first and adds to the second.
 //!
@@ -27,5 +28,6 @@
 pub mod compare;
 pub mod declared;
 pub mod environment;
+pub mod lookup;
 pub mod projects;
 pub mod walk;

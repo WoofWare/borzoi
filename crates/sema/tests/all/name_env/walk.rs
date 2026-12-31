@@ -78,6 +78,13 @@ pub fn walk_project(files: &[(PathBuf, ImplFile)], in_no_library: &[&str]) -> Ve
     sites
 }
 
+/// A type has members, which aren't followed.
+const UNKNOWN_MEMBERS: Mark = Mark {
+    cause: Cause::NotCopied,
+    hides: Hides::Members,
+    name: None,
+};
+
 /// The keyword `global` as a name, which a quoted one isn't (`MangledGlobalName`).
 pub const GLOBAL: &str = "`global`";
 
@@ -400,10 +407,33 @@ impl Walk<'_> {
         if exception.abbrev_path().is_some() {
             return self.not_copied(into, exception.syntax(), Some(text(&token)));
         }
+        let mut other_fields = Vec::new();
+        for (i, field) in exception
+            .union_case()
+            .iter()
+            .flat_map(|c| c.fields())
+            .enumerate()
+        {
+            // F# numbers one without a name.
+            other_fields.push(match field.ident() {
+                Some(token) => Named {
+                    name: text(&token),
+                    place: self.place(&token),
+                },
+                None => Named {
+                    name: format!("Data{i}").into(),
+                    place: self.place_at(field.syntax().text_range()),
+                },
+            });
+        }
         let entity = Rc::new(Entity {
             access: self.access(&into.access, is_private(exception.access())),
+            other_fields,
             ..Entity::new(&text(&token), self.place(&token), Kind::Exception)
         });
+        if exception.members().next().is_some() {
+            entity.contents.borrow_mut().marks.push(UNKNOWN_MEMBERS);
+        }
         into.contents.borrow_mut().entities.push(entity.clone());
         self.environment.add_type(&entity);
         for member in exception.members() {
@@ -531,6 +561,7 @@ impl Walk<'_> {
     fn types(&mut self, into: &Rc<Entity>, declaration: &TypeDefnsDecl) {
         let definitions: Vec<TypeDefn> = declaration.defns().collect();
         let mut group = Vec::new();
+        let mut extensions = Vec::new();
         for definition in &definitions {
             let name = definition.long_id().and_then(|l| names(&l).pop());
             let names_attribute = |name: &Name| {
@@ -554,6 +585,7 @@ impl Walk<'_> {
             );
             if is_augmentation {
                 // It adds no name to these tables.
+                extensions.push(definition);
                 self.unknown_site(definition.syntax());
                 continue;
             }
@@ -625,9 +657,38 @@ impl Walk<'_> {
             contents.entities.push(entity.clone());
             self.environment.add_type(entity);
         }
+        marks.extend((!extensions.is_empty()).then_some(UNKNOWN_MEMBERS));
         for mark in marks {
             contents.marks.push(mark.clone());
             self.environment.add_unknown(mark);
+        }
+        drop(contents);
+        for extension in extensions {
+            self.extend(extension);
+        }
+    }
+
+    /// `type X with ...`: the members are `X`'s own if it's of the same module, and
+    /// an extension's otherwise. Which it is isn't told here, so whatever `X` may be
+    /// has members that aren't known.
+    fn extend(&self, extension: &TypeDefn) {
+        let path = extension.long_id().map(|l| names(&l)).unwrap_or_default();
+        let Some((name, on)) = path.split_last() else {
+            return;
+        };
+        let mut types: Vec<Rc<Entity>> = Vec::new();
+        for entry in self.environment.entries(Table::Types, name).known {
+            types.extend(match entry {
+                Entry::Entity(entity) => Some(entity),
+                _ => None,
+            });
+        }
+        for module in self.environment.modules_at(on).0 {
+            types.extend(module.contents.borrow().entities.iter().cloned());
+        }
+        for of in types.iter().filter(|e| e.name == *name) {
+            let of = of.abbreviated().unwrap_or_else(|_| of.clone());
+            of.contents.borrow_mut().marks.push(UNKNOWN_MEMBERS);
         }
     }
 
@@ -654,9 +715,17 @@ impl Walk<'_> {
         };
         let mut cases = Vec::new();
         let mut labels = Vec::new();
+        let mut other_fields = Vec::new();
+        let mut private = false;
+        let mut constructor = Some(false);
+        let named = |token: SyntaxToken| Named {
+            name: text(&token),
+            place: self.place(&token),
+        };
         let kind = match &representation {
             TypeDefnRepr::Union(union) => {
-                cases.extend(union.cases().filter_map(|c| c.ident()).map(|t| text(&t)));
+                cases.extend(union.cases().filter_map(|c| c.ident()).map(named));
+                private = is_private(union.access());
                 of_struct(attributes.is_struct)
             }
             TypeDefnRepr::Record(record) => {
@@ -664,28 +733,58 @@ impl Walk<'_> {
                     // `{ ...Other }` takes the other's labels.
                     return None;
                 }
-                labels.extend(record.fields().filter_map(|f| f.ident()).map(|t| text(&t)));
+                labels.extend(record.fields().filter_map(|f| f.ident()).map(named));
+                private = is_private(record.access());
                 of_struct(attributes.is_struct)
             }
-            TypeDefnRepr::Enum(_) | TypeDefnRepr::Delegate(_) => Kind::Constructed,
-            TypeDefnRepr::Abbrev(_) => Kind::AbbreviatesNoClass,
-            TypeDefnRepr::ObjectModel(object) if object.is_struct() || object.is_class() => {
+            TypeDefnRepr::Enum(cases) => {
+                other_fields.extend(cases.cases().filter_map(|c| c.ident()).map(named));
+                constructor = Some(true);
                 Kind::Constructed
             }
-            TypeDefnRepr::ObjectModel(object) if object.is_interface() => Kind::Plain,
+            TypeDefnRepr::Delegate(_) => {
+                constructor = Some(true);
+                Kind::Constructed
+            }
+            TypeDefnRepr::Abbrev(_) => Kind::AbbreviatesNoClass,
+            TypeDefnRepr::ObjectModel(object) if object.is_struct() || object.is_class() => {
+                let none = object.members().next().is_none();
+                let known = object.is_struct() || definition.implicit_ctor().is_some();
+                // Without those it may have a `new` among its members.
+                constructor = (known || none).then_some(known);
+                Kind::Constructed
+            }
+            TypeDefnRepr::ObjectModel(object) if object.is_interface() => {
+                constructor = Some(true);
+                Kind::Plain
+            }
             // One that says neither is told by its members (`InferTyconKind`,
             // 2613): with a constructor it's a class.
             TypeDefnRepr::ObjectModel(_) if definition.implicit_ctor().is_some() => {
+                constructor = Some(true);
                 Kind::Constructed
             }
             TypeDefnRepr::ObjectModel(_) | TypeDefnRepr::InlineIl(_) => return None,
         };
+        let of_object = match &representation {
+            TypeDefnRepr::ObjectModel(object) => object.members().next(),
+            _ => None,
+        };
+        let mut contents = Contents::default();
+        if of_object.or_else(|| definition.members().next()).is_some() {
+            contents.marks.push(UNKNOWN_MEMBERS);
+        }
+        let access = self.access(&into.access, is_private(definition.access()));
         Some(Rc::new(Entity {
             arity: definition.typar_decls().map_or(0, |t| t.typars().count()),
-            access: self.access(&into.access, is_private(definition.access())),
+            inner_access: self.access(&access, private),
+            access,
+            constructor,
             require_qualified_access: attributes.require_qualified_access,
             cases: cases.into(),
             labels,
+            other_fields,
+            contents: contents.into(),
             ..Entity::new(&text(&token), self.place(&token), kind)
         }))
     }
@@ -717,6 +816,7 @@ impl Walk<'_> {
             }
             _ => (None, 0),
         };
+        let token = path.as_ref().and_then(|p| p.idents().next());
         let path = path.map(|p| names(&p)).unwrap_or_default();
         let [name] = path.as_slice() else {
             // A path, or a form of type that isn't followed.
@@ -747,7 +847,10 @@ impl Walk<'_> {
                 Kind::Abbreviation(found.clone())
             }
             (_, mark) if may_be_a_case && (of_itself || mark.is_none()) => {
-                entity.cases.borrow_mut().push(name.clone());
+                entity.cases.borrow_mut().push(Named {
+                    name: name.clone(),
+                    place: self.place(&token.expect("one name has a token")),
+                });
                 if is_struct {
                     Kind::Constructed
                 } else {
