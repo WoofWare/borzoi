@@ -43,6 +43,9 @@ pub enum PrecedingGap {
     RejectedUse,
     /// The declaration is a case or active pattern rather than a `let` binding.
     NotAValue,
+    /// The value's type depends on whether F# checked some code, and we can't
+    /// tell whether it did.
+    Disputed,
 }
 
 /// What one file publishes for a top-level binder, before the export boundary
@@ -54,6 +57,11 @@ pub(crate) enum ModuleValue {
     Typed(Ty),
     /// No certain type, and why.
     Declined(PrecedingGap),
+    /// The type that a [trusting](crate::infer::Assumption::Trusting) inference
+    /// gives the binder and a cautious one does not. We don't publish it. A
+    /// later file's trusting inference still needs it: without it, that
+    /// inference would know less than it should.
+    Disputed(Ty),
 }
 
 /// Types available from earlier files, indexed by [`ItemId`]. Use
@@ -87,6 +95,7 @@ impl ModuleValue {
         match self {
             ModuleValue::Typed(ty) => ModuleValue::Typed(ty.rekey(from, to)),
             ModuleValue::Declined(gap) => ModuleValue::Declined(*gap),
+            ModuleValue::Disputed(ty) => ModuleValue::Disputed(ty.rekey(from, to)),
         }
     }
 }
@@ -127,7 +136,16 @@ impl PrecedingTypes {
         match self.items.get(&id) {
             Some(ModuleValue::Typed(ty)) => Ok(ty),
             Some(ModuleValue::Declined(gap)) => Err(*gap),
+            Some(ModuleValue::Disputed(_)) => Err(PrecedingGap::Disputed),
             None => Err(PrecedingGap::NotInferred),
+        }
+    }
+
+    /// The type of `id` if it is [disputed](ModuleValue::Disputed).
+    pub(crate) fn disputed(&self, id: ItemId) -> Option<Ty> {
+        match self.items.get(&id) {
+            Some(ModuleValue::Disputed(ty)) => Some(*ty),
+            _ => None,
         }
     }
 

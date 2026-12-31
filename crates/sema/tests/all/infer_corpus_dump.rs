@@ -182,7 +182,11 @@ pub fn dump_file(
 /// the type a later file's use instantiates, or why there is none. Hover and
 /// completion read it across files, and a change to it shows in a later
 /// file's dump only where some later file happens to use the value.
-fn dump_exports(env: &AssemblyEnv, resolved: &ResolvedFile, inferred: &InferredProject) -> String {
+pub fn dump_exports(
+    env: &AssemblyEnv,
+    resolved: &ResolvedFile,
+    inferred: &InferredProject,
+) -> String {
     use std::fmt::Write;
     let mut out = "exports\n".to_string();
     // Named by path, not by binder: a screened implementation's export may
@@ -247,7 +251,7 @@ impl Dumped {
 
 /// `path`'s text without a leading byte-order mark, which FCS strips, or
 /// `None` when it is not UTF-8.
-fn read_source(path: &Path) -> Option<String> {
+pub fn read_source(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let raw = String::from_utf8(bytes).ok()?;
     Some(raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string())
@@ -258,7 +262,7 @@ fn symbols() -> std::collections::HashSet<String> {
 }
 
 /// Parse `src` as the file at `path` says: a signature for `.fsi`.
-fn parse_source(path: &Path, src: &str) -> (SourceFile, SyntaxRecovery) {
+pub fn parse_source(path: &Path, src: &str) -> (SourceFile, SyntaxRecovery) {
     let parsed = if path.extension().is_some_and(|e| e == "fsi") {
         borzoi_cst::parser::parse_sig_with_symbols(src, &symbols())
     } else {
@@ -363,7 +367,7 @@ fn dump_directory(env: &'static AssemblyEnv, paths: Vec<PathBuf>) -> Vec<(PathBu
 
 /// A directory's sources in the order the dump folds them: by path, a
 /// signature before the implementation of the same name.
-fn directory_order(paths: &mut [PathBuf]) {
+pub fn directory_order(paths: &mut [PathBuf]) {
     paths.sort_by(|a, b| {
         let key = |p: &PathBuf| {
             (
@@ -377,7 +381,7 @@ fn directory_order(paths: &mut [PathBuf]) {
 
 /// Every `.fs` and `.fsi` under `dir`, by directory, skipping build and VCS
 /// output and symlinks, as the corpus sweeps do.
-fn collect_sources(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<PathBuf>>) {
+pub fn collect_sources(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<PathBuf>>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

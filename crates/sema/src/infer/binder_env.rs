@@ -47,6 +47,10 @@ pub(super) struct BinderEnv {
     /// ([`super::Incomplete::RigidTypeVariable`]): never published, and a use of one
     /// is not typed.
     withheld_defs: HashSet<DefId>,
+    /// Functions that F# may have dropped because of a parameter's pattern
+    /// ([`super::is_checked_past`]). A cautious inference doesn't type a use of
+    /// one.
+    dropped_defs: HashSet<DefId>,
     /// Every binder a module-level `let` binds ([`super::Gen::own_binders`]): the
     /// binders [`super::Gen::finish`] decides a [`super::ModuleValue`] for.
     module_binders: HashMap<DefId, ModuleBinder>,
@@ -64,6 +68,7 @@ impl BinderEnv {
             param_defs: HashSet::default(),
             param_annotations: HashMap::default(),
             withheld_defs: HashSet::default(),
+            dropped_defs: HashSet::default(),
             module_binders: HashMap::default(),
             walked_binders: HashSet::default(),
         }
@@ -137,6 +142,16 @@ impl BinderEnv {
     /// Withhold every binder of `defs`.
     pub(super) fn withhold(&mut self, defs: impl IntoIterator<Item = DefId>) {
         self.withheld_defs.extend(defs);
+    }
+
+    /// Record that F# may have dropped the functions `defs`.
+    pub(super) fn drop_functions(&mut self, defs: impl IntoIterator<Item = DefId>) {
+        self.dropped_defs.extend(defs);
+    }
+
+    /// Whether F# may have dropped the function `def`.
+    pub(super) fn is_dropped(&self, def: DefId) -> bool {
+        self.dropped_defs.contains(&def)
     }
 
     /// Whether `def` is withheld.
