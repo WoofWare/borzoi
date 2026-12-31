@@ -510,12 +510,14 @@ impl<'src> Parser<'src> {
         // augmentation on a delegate (`parsAugmentationsIllegalOnDelegateType`), so
         // a trailing bare-member / `with` run below is flagged rather than accepted.
         let mut is_delegate = false;
+        // Whether a member may follow the repr behind a separator
+        // (`admits_bare_members` in `parse_type_defn_repr`).
+        let mut admits_bare_members = false;
         if self.peek_is_record_repr_start() {
             self.parse_record_repr();
+            admits_bare_members = true;
         } else if self.peek_is_union_or_enum_repr_start() {
-            // Returns whether bare trailing members are admitted; the sig side
-            // skips any trailing member sigs uniformly below, so it is unused.
-            let _ = self.parse_union_or_enum_repr();
+            admits_bare_members = self.parse_union_or_enum_repr();
         } else if self.peek_is_inline_il_repr_start() {
             // FSharp.Core's inline-IL type body — `( # "instr" # )`
             // (`SynTypeDefnSimpleRepr.LibraryOnlyILAssembly`). Appears in
@@ -529,9 +531,7 @@ impl<'src> Parser<'src> {
             && !self.peek_is_object_model_start()
             && self.peek_starts_type()
         {
-            self.builder.start_node(SyntaxKind::TYPE_ABBREV);
-            self.parse_type();
-            self.builder.finish_node(); // TYPE_ABBREV
+            admits_bare_members = !self.parse_type_abbrev();
         } else if opened_block && self.peek_is_sig_member_block_start() {
             // An object-model body of member signatures — `member`/`abstract`/
             // `static member` (slice 3a) plus `inherit T` / `interface I` /
@@ -638,6 +638,17 @@ impl<'src> Parser<'src> {
         if at_sep_then_item {
             self.builder.token(SyntaxKind::ERROR, ""); // the OBLOCKSEP
             self.filtered.advance();
+            if !admits_bare_members
+                && !is_delegate
+                && let Some((_, span)) = self.peek().cloned()
+            {
+                // `type T = A`⏎`    member …`: `A` could be a union's first case, and
+                // FCS's grammar then has no place for the member.
+                self.errors.push(ParseError {
+                    message: format!("unexpected `{}`", &self.source[span.clone()]),
+                    span,
+                });
+            }
         }
         let parsed_bare_members =
             at_sep_then_item || (opened_block && self.peek_is_sig_member_block_start());
@@ -657,6 +668,8 @@ impl<'src> Parser<'src> {
                 });
             }
         }
+
+        let skipped_separator = opened_block && self.skip_separator_before_with();
 
         // Whether the body's offside block opened and closed — the `and`-chain
         // gate (an inline `type A = int and B = …` leaves the block open, so the
@@ -724,7 +737,11 @@ impl<'src> Parser<'src> {
                     });
                 }
                 self.bump_into(SyntaxKind::WITH_TOK);
-                self.parse_with_augmentation_members(WithHolder::SignatureType);
+                let ended = self.parse_with_augmentation_members(WithHolder::SignatureType);
+                // As in an implementation file (`classSpfnBlock declEnd`).
+                if skipped_separator && !ended {
+                    self.report_next(WITH_NOT_ENDED);
+                }
                 closed_block = true;
             }
             Some((Ok(FilteredToken::Virtual(Virtual::With)), sp)) => {

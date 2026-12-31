@@ -12,9 +12,10 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WithHolder {
     /// A type or an exception: `classDefnBlock declEnd`. We don't check that the end is
-    /// there (WoofWare/borzoi#2538).
+    /// there (WoofWare/borzoi#2538), but for one behind a separator
+    /// ([`Parser::skip_separator_before_with`]).
     Type,
-    /// One in a signature file: `classSpfnBlock declEnd`. Unchecked as well.
+    /// One in a signature file: `classSpfnBlock declEnd`. Checked as above.
     SignatureType,
     /// An interface in a class: `objectImplementationBlock declEnd`. Another interface can
     /// follow one that hasn't ended, as the lex filter closes the member block for it.
@@ -1438,6 +1439,40 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Parse a type into a [`SyntaxKind::TYPE_ABBREV`]. Returns whether it is a lone
+    /// identifier, quoted or not. That could still be a bar-less union's first case,
+    /// so it alone declines a member behind a separator.
+    pub(super) fn parse_type_abbrev(&mut self) -> bool {
+        let start = self.filtered.pos();
+        self.builder.start_node(SyntaxKind::TYPE_ABBREV);
+        self.parse_type();
+        self.builder.finish_node();
+        self.filtered.pos() == start + 1
+            && matches!(
+                self.filtered.tokens().get(start),
+                Some((
+                    Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
+                    _
+                ))
+            )
+    }
+
+    /// Skip an `OBLOCKSEP` that has nothing between it and the `OBLOCKEND` of a
+    /// type's body, zero-width, if a `with` follows: the grammar's `opt_OBLOCKSEP`
+    /// with no member after it. Returns whether it did.
+    ///
+    /// Before anything else the separator stays for the module loop, which wants one
+    /// between declarations.
+    pub(super) fn skip_separator_before_with(&mut self) -> bool {
+        let at = |ahead| self.filtered.tokens().get(self.filtered.pos() + ahead);
+        matches!(
+            at(1),
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+        ) && matches!(at(2), Some((Ok(FilteredToken::Raw(Token::With)), _)))
+            && self.next_non_trivia_raw_at_pos() == Some(Token::With)
+            && self.eat_zero_width_virtual(Virtual::BlockSep)
+    }
+
     /// Parse `= OBLOCKBEGIN <repr> OBLOCKEND` after a type definition's name —
     /// the `SynTypeDefnSimpleRepr`. Dispatches on the body's first token:
     /// * `{` → a record (`SynTypeDefnSimpleRepr.Record`, phase 9.4), via
@@ -1590,22 +1625,7 @@ impl<'src> Parser<'src> {
             // `parse_type`. Object-model bodies are a later phase-9 slice, so any
             // other non-type body produces the clean "expected type" error below
             // (never a panic); `parse_type` self-guards and self-drains.
-            let start = self.filtered.pos();
-            self.builder.start_node(SyntaxKind::TYPE_ABBREV);
-            self.parse_type();
-            self.builder.finish_node();
-            // A lone identifier, quoted or not, could still be a bar-less
-            // union's first case, so only it declines a member behind the
-            // separator.
-            let lone_ident = self.filtered.pos() == start + 1
-                && matches!(
-                    self.filtered.tokens().get(start),
-                    Some((
-                        Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
-                        _
-                    ))
-                );
-            admits_bare_members = !lone_ident;
+            admits_bare_members = !self.parse_type_abbrev();
         } else {
             let span = self
                 .peek()
@@ -1701,6 +1721,10 @@ impl<'src> Parser<'src> {
             self.builder.token(SyntaxKind::ERROR, "");
             self.filtered.advance();
         }
+        // Any other body gets one when a `with` at its own column closes it, as under a
+        // record's field (`type R = {⏎    Q : int }⏎    with …`).
+        let skipped_separator =
+            opened_block && !explicit_end_form && self.skip_separator_before_with();
 
         // Closing `OBLOCKEND` — consume as a zero-width ERROR advancing only
         // `pos` (the `parse_nested_module_body` / `parse_if_body` discipline):
@@ -1752,6 +1776,11 @@ impl<'src> Parser<'src> {
             // closed-block result is what precedes a potential `and`
             // continuation, so it replaces the repr's.
             let aug_closed = self.parse_with_augmentation_members(WithHolder::Type);
+            // FCS's grammar wants the end everywhere (`classDefnBlock declEnd`), and we
+            // check it only behind this separator (WoofWare/borzoi#2538).
+            if skipped_separator && !aug_closed {
+                self.report_next(WITH_NOT_ENDED);
+            }
             return TypeDefnReprOutcome {
                 closed_block: aug_closed,
                 is_object_model,
@@ -1989,9 +2018,7 @@ impl<'src> Parser<'src> {
         // `interface`'s own column gets a separator, which FCS rejects (FS0058). In an
         // object expression there must be some (`objectImplementationBlock`).
         let message = match holder {
-            WithHolder::ClassInterface if !ended && had_members => {
-                Some("expected the `with` to end after its members")
-            }
+            WithHolder::ClassInterface if !ended && had_members => Some(WITH_NOT_ENDED),
             WithHolder::ClassInterface
                 if !ended
                     && matches!(
@@ -2006,15 +2033,20 @@ impl<'src> Parser<'src> {
             }
             _ => None,
         };
-        if let Some(message) = message
-            && let Some((_, span)) = self.peek().cloned()
-        {
+        if let Some(message) = message {
+            self.report_next(message);
+        }
+        closed_block && ended
+    }
+
+    /// Report what comes next, if anything does.
+    pub(super) fn report_next(&mut self, message: &str) {
+        if let Some((_, span)) = self.peek().cloned() {
             self.errors.push(ParseError {
                 message: message.to_string(),
                 span,
             });
         }
-        closed_block && ended
     }
 
     /// Parse the value-binding block of an object expression —

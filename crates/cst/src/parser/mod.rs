@@ -45,6 +45,9 @@ use filtered_cursor::FilteredCursor;
 const DELEGATE_AUGMENTATION_ERROR: &str =
     "Augmentations are not permitted on delegate type moduleDefns";
 
+/// Reported on what follows a `with` with no end, where FCS's grammar wants one.
+const WITH_NOT_ENDED: &str = "expected the `with` to end after its members";
+
 /// Report a member specification we can't parse, such as an attributed
 /// `inherit`. Skip its body so nested declarations don't end up at file scope.
 const TYPE_SIG_UNSUPPORTED_BODY_ERROR: &str = "this signature type-definition body form is not yet supported (later \

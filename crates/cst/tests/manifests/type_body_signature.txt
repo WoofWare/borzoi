@@ -1,0 +1,227 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_type_body_with_grid::
+module M =⏎  type T = (int⏎      * int)	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎          val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎        val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎       val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎      val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎     val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎    val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  #r "a"	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] exception F	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] exception F⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] type U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] type U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  and U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  exception F	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  exception F⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  module N = P	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  module N = P⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  module N =⏎      val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  module N =⏎      val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  open S	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  open S⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  type U = int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  type U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  val y : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T = (int⏎      * int)⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     #r "a"	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     and U = int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎     val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    #r "a"	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    and U = int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎    val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  #r "a"	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  #r "a"⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] exception F	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] exception F⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] type U = int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] type U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  [<A>] val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  and U = int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  and U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  exception F	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  exception F⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  module N = P	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  module N = P⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  module N =⏎      val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  module N =⏎      val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  open S	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  open S⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  type U = int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  type U = int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  val y : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  val y : int⏎  val z : int	FCS accepts, we reject
+module M =⏎  type T =⏎      (⏎      int⏎      )⏎  val z : int	FCS accepts, we reject
+type T = (int⏎    * int)	FCS accepts, we reject
+type T = (int⏎    * int)⏎        #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎        #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎        val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎      #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎      val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎     #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎     val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎    #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎    val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎   #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎   val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  #r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎  #r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  [<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎  val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎#r "a"	FCS accepts, we reject
+type T = (int⏎    * int)⏎#r "a"⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] exception F	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] exception F⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] type U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] type U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎[<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎and U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎and U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎exception F	FCS accepts, we reject
+type T = (int⏎    * int)⏎exception F⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎module N = P	FCS accepts, we reject
+type T = (int⏎    * int)⏎module N = P⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎module N =⏎    val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎module N =⏎    val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎open S	FCS accepts, we reject
+type T = (int⏎    * int)⏎open S⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎type U = int	FCS accepts, we reject
+type T = (int⏎    * int)⏎type U = int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎val y : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎val y : int⏎val z : int	FCS accepts, we reject
+type T = (int⏎    * int)⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   #r "a"	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   #r "a"⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   [<A>] val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   and U = int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   and U = int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎   val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  #r "a"	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  #r "a"⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  [<A>] val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  [<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  and U = int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  and U = int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎  val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎#r "a"	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎#r "a"⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] exception F	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] exception F⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] type U = int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] type U = int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎[<A>] val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎and U = int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎and U = int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎exception F	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎exception F⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎module N = P	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎module N = P⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎module N =⏎    val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎module N =⏎    val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎open S	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎open S⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎type U = int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎type U = int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎val y : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎val y : int⏎val z : int	FCS accepts, we reject
+type T =⏎    (⏎    int⏎    )⏎val z : int	FCS accepts, we reject
