@@ -12,7 +12,7 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
 use crate::vfs::Vfs;
 use borzoi_cst::parser::FileKind;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -66,6 +66,7 @@ mod package_swap_tests;
 mod project_id_tests;
 #[cfg(all(test, unix))]
 mod stale_build_tests;
+mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -340,6 +341,9 @@ struct CachedParse {
     /// The allocation of `parse`'s text the `Vfs` last handed out, so that the
     /// next comparison with it is a pointer test.
     text: Arc<str>,
+    /// When a build last used this variant ([`SemanticState::parse_uses`]):
+    /// past [`MOST_VARIANTS`](crate::parses::MOST_VARIANTS) of a file, the one used longest ago goes.
+    last_use: u64,
     /// The reusable parsed file — impl or signature, per the path's extension
     /// (a syntax handle onto `parse`'s tree; a hit clones it — an `Arc` bump,
     /// not a re-parse).
@@ -479,6 +483,18 @@ pub struct SemanticState {
     /// table holds one variant per path and distinct settings tuple the
     /// session has folded.
     file_parses: HashMap<PathBuf, Vec<CachedParse>>,
+    /// What stamps a use of a [`CachedParse`], counted up by each.
+    parse_uses: u64,
+    /// When each fold under a symbol set other than the served one was last
+    /// used ([`Self::use_fold`]): a project keeps at most
+    /// [`symbol_sets::MOST_SETS`] of them, the one used longest ago going
+    /// first.
+    fold_uses: HashMap<FoldKey, u64>,
+    /// What stamps a use of a fold, counted up by each.
+    fold_clock: u64,
+    /// The undecided names the last search over each project's symbol sets
+    /// found ([`Self::symbol_sets`]), where the next one starts.
+    names_found: HashMap<ProjectId, BTreeSet<String>>,
     /// Per-project flattened name index over referenced-assembly entities,
     /// keyed by the **full value-input set** `build_assembly_env` reads: the
     /// [`ProjectId`] *and* the canonicalised `dotnet_root` it was
@@ -1799,6 +1815,7 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
         let key = FoldKey::new(project, symbols);
+        self.use_fold(&key);
         let project = key.as_path();
         let lookup_span = tracing::info_span!(
             "semantic.project_lookup",
@@ -2058,6 +2075,41 @@ impl SemanticState {
         }))
     }
 
+    /// Stamp the fold under `key` as used now, and drop the folds of its
+    /// project under the sets used longest ago, past
+    /// [`symbol_sets::MOST_SETS`] of them. The fold under the served set is
+    /// neither counted nor dropped. A dropped fold costs only its folding
+    /// again, and its parses stay in the per-file caches, bounded by
+    /// [`MOST_VARIANTS`](crate::parses::MOST_VARIANTS) apart.
+    fn use_fold(&mut self, key: &FoldKey) {
+        if key.symbols == SymbolSet::served() {
+            return;
+        }
+        self.fold_clock += 1;
+        self.fold_uses.insert(key.clone(), self.fold_clock);
+        loop {
+            let mut of_project = self
+                .fold_uses
+                .iter()
+                .filter(|(other, _)| other.project == key.project);
+            if of_project.clone().count() <= symbol_sets::MOST_SETS {
+                break;
+            }
+            let oldest = of_project
+                .by_ref()
+                .min_by_key(|(_, used)| **used)
+                .map(|(oldest, _)| oldest.clone())
+                .expect("a project past its bound has folds");
+            self.project_parses.remove(&oldest);
+            self.resolved_projects.remove(&oldest);
+            self.inferred_projects.remove(&oldest);
+            self.prev_resolved.remove(&oldest);
+            self.observed_fold_refusals.remove(&oldest);
+            self.superseded.remove(&oldest);
+            self.fold_uses.remove(&oldest);
+        }
+    }
+
     /// Drop `env`, and every fold against it, once its tables are past
     /// [`Self::name_table_cap`]. The next request then builds a fresh env,
     /// whose fold is cold through the existing [`Arc::ptr_eq`] checks.
@@ -2281,6 +2333,7 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<&'a ProjectParses>, Superseded> {
         let key = FoldKey::new(project, symbols);
+        self.use_fold(&key);
         self.validate_cached_fold(&key, workspace, docs);
         if !self.project_parses.contains_key(&key) {
             let stale = self.superseded.remove(&key);
@@ -2486,6 +2539,7 @@ impl SemanticState {
                 docs,
                 &mut self.parses,
                 &mut self.file_parses,
+                &mut self.parse_uses,
                 watch,
             )?
             .map(|parses| (parses, inputs)),
@@ -2739,6 +2793,7 @@ fn build_parses(
     docs: &Vfs,
     parses: &mut ParseMemo,
     file_parses: &mut HashMap<PathBuf, Vec<CachedParse>>,
+    uses: &mut u64,
     watch: &Watch,
 ) -> Result<Result<ProjectParses, FoldRefusal>, Superseded> {
     let _span = tracing::info_span!("build_parses", project = %project.display()).entered();
@@ -2814,6 +2869,8 @@ fn build_parses(
                         && (Arc::ptr_eq(&c.text, &text) || *c.text == *text)
                 })
                 .map(|c| {
+                    *uses += 1;
+                    c.last_use = *uses;
                     c.text = Arc::clone(&text);
                     (c.file.clone(), c.recovery.clone(), Arc::clone(&c.parse))
                 })
@@ -2978,11 +3035,13 @@ fn build_parses(
         // if present (a new text after an edit — no growth on repeated edits),
         // else append (a linked file under another project's settings — kept
         // alongside so neither project's build thrashes the other's).
+        *uses += 1;
         let variant = CachedParse {
             parse: Arc::clone(&source),
             guessed_from,
             off_ladder: off_ladder.is_some(),
             text: Arc::clone(&text),
+            last_use: *uses,
             file: source_file.clone(),
             recovery: recovery.clone(),
         };
@@ -2997,6 +3056,7 @@ fn build_parses(
             *slot = variant;
         } else {
             variants.push(variant);
+            crate::parses::evict_oldest(variants, |variant| variant.last_use);
         }
         files.push(source_file);
         paths.push(include);
