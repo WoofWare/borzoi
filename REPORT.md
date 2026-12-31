@@ -1,87 +1,67 @@
-# #2106: report FS1171 for a directive that ends in a lone carriage return
+# #2106: report FS1171 for `#nowarn`, `#warnon` and `#:` too
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `f3d37bf44`, on `main` at `a8db99dea`.
+**Rebuilt, and ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `e6992d794`. It sits on `claude/directives-after-code-1335` (`e75a4a5ee`), which sits on #2453. You asked for #2453 as the base, but the mid-line branch changes the same lines.
 
-## What changes
+## What it does
 
 F# rejects this file, and `main` accepts it:
 
 ```
-#if !U\rlet a = 1\n#endif\n
+#nowarn "40"\rlet a = 1\n
 ```
 
-F# wants a newline or the end of the file after a directive. A carriage return without a line feed is neither. We now report the error at the carriage return, as F# does. I asked F# about each directive:
+F# wants a newline after a directive, and a carriage return without a line feed isn't one. #2453 reports that after `#if`, `#elif`, `#else` and `#endif`. This adds the last three: `#nowarn`, `#warnon` and `#:`. The error is at the carriage return, after code on the line too, and only in active code, as in F#.
 
-| directive | F# at the carriage return | now |
-|---|---|---|
-| `#if`, `#elif`, `#else`, `#endif`, in active and inactive code | FS1171 | the same |
-| `#nowarn`, `#warnon`, in active code, also after code on the same line | FS1171 | the same |
-| `#nowarn`, `#warnon`, in inactive code | nothing | nothing |
-| `#line`, `#light`, `#r`, `#I`, `#load`, `#help` | error 10 | nothing (see below) |
+**With #2453 and this, #2106 is done.** After `#line`, `#light`, `#r` and the like, F# doesn't report FS1171. It reports the carriage return as an unexpected character, as anywhere in code. We accept a lone carriage return in code, and I still know of no issue for that.
 
-F# doesn't report FS1171 if the directive already has an error that stops it reading the line: `#if` or `#elif` with no space after it, extra text after `#else` or `#endif`, an `#endif`, `#else` or `#elif` with no `#if`, or an `#else` or `#elif` after an `#else`. Neither do we.
+## How I know
 
-The change is in `crates/cst/src/directives/driver.rs`, in two parts:
+**The new test,** `we_want_a_newline_after_warning_and_package_directives_as_fcs_does`, compares the places of FS1171 in 2,800 files: ten directives, 14 places and ten line ends. The parent is wrong in 1,490 of the 2,400 that it had at first.
 
-1. **The error itself.**
-2. **In an inactive branch, we now skip a directive that comes after a lone carriage return,** as F# does. We used to apply it, so we could take inactive code for active code, and then report the new error in a valid file. This is more than an error in the directive's own code, which is what you asked for. It's one condition, and without it the change rejects valid files.
+The random test from #2453 now also ends `#nowarn` lines with a carriage return, and puts one after code.
 
-## Tests
+**31,303 more files,** made for this: no valid file changes, and 889 invalid ones go from accepted to rejected.
 
-- **New: `a_directive_that_ends_in_a_lone_carriage_return_is_an_error`.** 30 directives, well-formed and malformed, in 15 places and with six line ends, and `#nowarn` and `#warnon` after code: 2,712 sources. We report the error exactly where F# does, and nowhere else. With `main`'s code, 495 are wrong.
-- **`directive_run_grid`'s list:** ten lines go, and 27 list fewer differences. Two of these 37 files are ones that `main` wrongly accepts. The line that #2275's review asked about is one of the ten: `main` rejects that file for another reason, and #2275 takes that reason away.
-- **One unit test covers less.** `check_no_errors_on_balanced_sources` turns every line end of a balanced file into a lone carriage return, and says that there's no error. F# does report errors in those files, so the check now leaves them out. The other checks still run on them, against a reference that follows F#'s rule.
+**Each part undone by itself:**
 
-## The search for wrong answers
+| undone | what fails |
+|---|---|
+| the check after `#nowarn` and `#warnon` | the new test and the random test |
+| the check after `#:` | the new test |
+| no check in `a#:` | the new test |
 
-One subagent got the code and the issue, without my reasoning. It wrote its own generator and ran about 275,000 sources through F#, `main` and the commit. It found two real faults, and both are fixed:
+## The subagent
 
-- **Valid files that we newly rejected,** 82 of them. The smallest: `#if U\na\r#else\n#nowarn 1\ra\n#endif\n`. I had already met one case and fixed only that. The second part above is the fix for the cause.
-- **Errors out of order:** in `let a = 1 #nowarn "1"\rlet b = 2`, we listed the later error first.
+It had the code and the issue, and compared about 650,000 files, of which F# accepts about 185,000. They cover `.fs`, `.fsi` and `.fsx`, and every language version.
 
-It found no new panic, and no consumer of these errors that goes wrong.
+- **No valid file changes in any way.** None of 6,772 real files has a carriage return like this.
+- **One wrong error was new, and I fixed it.** F# reads `a#` in `a#:` as one token, so there's no directive. The rule for `#nowarn` knew that already.
+- No panic is new, and no error comes out of order.
 
-**I ran its search again on the corrected commit,** with new seeds: 224,738 sources.
+**It also found these, which I left:**
 
-| F# | `main` | now | sources |
-|---|---|---|---|
-| accepts | rejects | **accepts** | 2,120 |
-| accepts | accepts | **rejects** | 12 |
-| rejects | accepts | **rejects** | 23,050 |
-| rejects | rejects | **accepts** | 149 |
-
-- **The 12 valid files that we newly reject** all have text glued to an `#else` or `#endif` in an inactive branch, such as `#endif!`. F# skips those as text, and we read them as directives. So `main` rejects even `#if U\n#endif!\n#endif\n`. In these 12, two of `main`'s mistakes cancelled out, and I've fixed one of them. The smallest is `#if U\n"""\r#if !U\r\r\n#endif!\n#else\n\n#endif\n`.
-- **The 149 invalid files that we newly accept:** in 134 of them, `main` has no error at the place of F#'s first. In the other 15 it has one, but a different and wrong one: it says that an `#if` or `#endif` has no partner, as it had applied a directive that F# skips. The commonest kinds are extra text after an `#endif` in a nested inactive branch (`#if U\n#if U\n#endif X\n#endif\n`), and a directive after a lone carriage return in active code (`#if !U\na\r#endif\n`). `main` accepts both of these smaller files. I didn't reduce every one of the 149.
-
-## Overlap with #2440
-
-None. #2440 is already on `main` (#2443), and this branch is on top of it. That change is about which language version the server picks for a project (`crates/lsp/src/sdk_language.rs`), and touches nothing in `borzoi-cst`. The open pull request #1343 also changes `driver.rs`, for a `#` that is glued to an identifier. The two changes are in different functions.
-
-## Found on the way, and not fixed
-
-I found no issue for any of these.
-
-- **F# rejects a lone carriage return in ordinary code,** with error 10: `let a = 1\r`, for example. `main` accepts that file. It's also the reason for error 10 after `#line` and `#r` in the table.
-- **Text glued to `#else` or `#endif` in an inactive branch.** `#if U\n#endif!\n#endif\n` is valid, and `main` rejects it. A fix would also clear up the 12 files above.
-- **Extra text after `#else` or `#endif` in a nested inactive branch** is FS1171 in F#, and we report nothing.
-- **After FS1171, F# reads the next line as active code,** even in an inactive branch. We don't, so we may differ on later errors, and on which code we show as inactive.
-- **A directive after other code on its line,** such as `x #if U\r`: F# also reports FS1171 there. Both reject the file.
-- **`#: package x\r`:** F# reports FS1171 there too, and we accept it.
-- **A panic, on `main` too,** in a build with debug assertions: `let s = $"""{1\n(\n# a\n}"""\n` ("bump_into stamped HASH_TOK onto the layout virtual BlockSep").
+1. **The server can lose an error.** `let x =⏎#:\r` shows only the carriage return error, and no longer the missing expression. The server drops every parser error that touches one of the preprocessor's (`parser_diagnostics` in `crates/lsp/src/diagnostics.rs`). That filter isn't new, but it now has one more reason to act: 375 of 19,897 random files lose a message. **Worth an issue.**
+2. After the carriage return, F# also says that a second directive on that line should come first: `#nowarn 1\r#nowarn 2`. We don't, for any directive. The mid-line report has it.
+3. `else\r#nowarn\rif` panics, in this branch and its parent, in a check that only the test feature `walk-reference` turns on. **Worth an issue.**
+4. `a!//#:\r` gets an FS1171 that F# doesn't report. We read `!//` as an operator, and F# reads a comment. Both reject the file.
+5. After a condition that doesn't parse, F# can read the next line as active code where we skip it (in #2453's report).
 
 ## Checks
 
-On this code, at `main` 97e0ca74c:
+| check | result |
+|---|---|
+| `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
+| `borzoi-cst`: unit tests | 1,377 pass |
+| `borzoi-cst`: all other tests | 4,351 pass, 3 failed |
+| the directive tests and those three again | 86 pass |
 
-- `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,374 unit tests and all 4,343 integration tests
-- `borzoi-oracle-harness`: 307 tests
-- every `cst` sweep in `tools/ci/corpus-sweeps.sh`, and no other manifest moves
+The first, second and last row are on the pushed commit. The full run was on the version before the fix for `a#:`. Its three failures were my doing: they're memory and stack tests that start a copy of their own program, and I was rebuilding that program at the time ("No such file or directory").
 
-Then I rebased. `main` had changed nothing in `borzoi-cst`, so I reran only `fmt`, the directive tests and `borzoi-oracle-harness`.
+`directive_run_grid`'s manifest doesn't move, and neither does any other.
 
-## What I didn't check
+## Left to CI
 
-- The whole-project gate (`project-corpus-gate.sh`), the tests of `borzoi-sema` and `borzoi`, and anything on macOS.
+- The tests of `borzoi-sema`, the server, the generator and the printer.
+- The corpus sweeps, the project gate, and macOS.
