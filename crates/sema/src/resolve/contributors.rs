@@ -24,11 +24,12 @@
 //! declares but does not in fact bring into bare scope costs a decline.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
     ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    SyntaxKind, SyntaxNode, TextSize, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
 };
 
 use super::lexical::Lexical;
@@ -40,7 +41,7 @@ use super::{Resolver, abbrev_target_single_ident, attrs_auto_open, is_type_augme
 use crate::assembly_env::{AssemblyEnv, CoreAttributeAliases, CustomOperationNames};
 use crate::binders::{BinderRole, PatternName, pattern_names};
 use crate::def::{DefKind, id_text};
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::names::NameTable;
 
 /// The bare names one contributor may add to the environment: a closed
@@ -82,6 +83,37 @@ impl Contribution {
 pub(super) struct RecBlock {
     pub(super) all: Contribution,
     pub(super) modules: Contribution,
+    /// Where the last module or module abbreviation of each name starts, at any
+    /// depth of the outermost `rec` block.
+    last_modules: Rc<HashMap<String, TextSize>>,
+}
+
+impl RecBlock {
+    /// Whether a module or a module abbreviation called `name` comes after `at`.
+    pub(super) fn has_a_later_module(&self, name: &str, at: TextSize) -> bool {
+        self.last_modules.get(name).is_some_and(|start| *start > at)
+    }
+}
+
+/// Add to `last` where each module and module abbreviation of `decls`, and of
+/// the modules there, starts.
+fn add_module_starts(
+    decls: impl Iterator<Item = ModuleDecl>,
+    last: &mut HashMap<String, TextSize>,
+) {
+    for decl in decls {
+        let (name, node) = match &decl {
+            ModuleDecl::NestedModule(module) => (module.long_id(), module.syntax()),
+            ModuleDecl::ModuleAbbrev(abbreviation) => (abbreviation.ident(), abbreviation.syntax()),
+            _ => continue,
+        };
+        if let Some(name) = name.and_then(|name| name.idents().last()) {
+            last.insert(id_text(&name).to_string(), node.text_range().start());
+        }
+        if let ModuleDecl::NestedModule(module) = &decl {
+            add_module_starts(module.decls(), last);
+        }
+    }
 }
 
 /// What one file's declarations contribute to later files through routes the
@@ -914,18 +946,37 @@ impl Resolver<'_> {
     /// from here (`TcMutRecDefns_Phase1` adds the block's binders before
     /// checking any of it), its augmentations' extension members included
     /// ([`OpenScope::rec_augmentation_heads`]).
+    ///
+    /// So is what its `open`s bring. F# reports one that comes after another
+    /// declaration, but has it open for the whole module. The walk doesn't know
+    /// yet what it brings, so names decline from the start.
     pub(super) fn enter_rec_block(&mut self, decls: impl Iterator<Item = ModuleDecl>, pos: u32) {
         let decls: Vec<ModuleDecl> = decls.collect();
+        let may_precede_an_open =
+            |d: &&ModuleDecl| matches!(d, ModuleDecl::Open(_) | ModuleDecl::HashDirective(_));
+        let mut rest = decls.iter().skip_while(may_precede_an_open);
+        if rest.any(|d| matches!(d, ModuleDecl::Open(_))) {
+            self.scope.raise_unknown_open();
+        }
         self.scope.rec_augmentation_heads =
             std::rc::Rc::new(self.rec_module_augmentation_heads(&decls));
         let all = self.decls_contribution(decls.iter().cloned());
         let modules = self.decls_contribution(
             decls
-                .into_iter()
-                .filter(|d| matches!(d, ModuleDecl::NestedModule(_))),
+                .iter()
+                .filter(|d| matches!(d, ModuleDecl::NestedModule(_)))
+                .cloned(),
         );
         self.push_contribution(&all, pos);
-        let mut active = self.scope.rec_block.take().unwrap_or_default();
+        let active = self.scope.rec_block.take();
+        let mut active = active.unwrap_or_else(|| {
+            let mut last_modules = HashMap::default();
+            add_module_starts(decls.iter().cloned(), &mut last_modules);
+            RecBlock {
+                last_modules: Rc::new(last_modules),
+                ..RecBlock::default()
+            }
+        });
         active.all.merge(&all);
         active.modules.merge(&modules);
         self.scope.rec_block = Some(active);

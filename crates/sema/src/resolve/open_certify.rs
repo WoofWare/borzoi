@@ -56,7 +56,8 @@ pub(super) struct OpenFacts<'a> {
     pub(super) interpretations: Vec<Interpretation<'a>>,
     /// The walk declined to read the path with certainty (an incomplete
     /// prefix, a dropped type the path names, a module only an auto-open
-    /// lends a short name, an unmodelled assembly type).
+    /// lends a short name, a module that comes later in a `rec` block, an
+    /// unmodelled assembly type).
     pub(super) walk_uncertain: bool,
     /// The path was written `global.`-rooted, so F# reads it at the root
     /// alone.

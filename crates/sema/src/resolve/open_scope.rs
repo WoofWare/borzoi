@@ -325,6 +325,14 @@ impl OpenScope {
         }
     }
 
+    /// Something is open that the walk can't tell: whatever it has read so far may
+    /// be hidden, and any name may be one that the `open` brings.
+    pub(super) fn raise_unknown_open(&mut self) {
+        self.opacity.raise_value();
+        self.open_generation += 1;
+        self.opacity.raise_unmodelled();
+    }
+
     /// The scope after a nested module whose body ended in `inner`, `self`
     /// being the scope at the module's entry. `inner` is left with nothing
     /// worth reading.

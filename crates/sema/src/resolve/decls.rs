@@ -543,6 +543,11 @@ impl<'a> Resolver<'a> {
                             read.iter().map(|t| id_text(t).to_string()).collect();
                         self.resolved_project_module(&rhs, rooting == Rooting::Rooted)
                     });
+                    // In a `rec` block F# finds the target after it has added all the
+                    // modules and `open`s of the block, and no `open` beside the
+                    // abbreviation can use it. The walk hasn't read all of those, so it
+                    // doesn't follow the abbreviation.
+                    let target = target.filter(|_| self.scope.rec_block.is_none());
                     // The alias is cross-file-resolvable only with a real root (an
                     // anonymous-root alias is not in `nested_module_exports`, so an
                     // `open X` of it falls to the conservative path regardless).
@@ -1283,10 +1288,16 @@ impl<'a> Resolver<'a> {
                     // this open brings could replace anything in scope.
                     let names_unlent_module =
                         !rooted && self.may_name_unlent_module(&path, &interps);
-                    if names_unlent_module {
-                        self.scope.opacity.raise_value();
-                        self.scope.open_generation += 1;
-                        self.scope.opacity.raise_unmodelled();
+                    // In a `rec` block F# can open a module that comes later in the
+                    // block, or find what it opens through one. The walk hasn't read
+                    // one yet, so the same holds. (A name of the path may still be an
+                    // earlier module's, if two modules of the block have it.)
+                    let at = open.syntax().text_range().start();
+                    let names_later_module = self.scope.rec_block.as_ref().is_some_and(|block| {
+                        path.iter().any(|name| block.has_a_later_module(name, at))
+                    });
+                    if names_unlent_module || names_later_module {
+                        self.scope.raise_unknown_open();
                     }
                     let project_resolved = interps.iter().any(|i| match i {
                         OpenInterpretation::Module(_) => true,
@@ -1502,6 +1513,7 @@ impl<'a> Resolver<'a> {
                             walk_uncertain: vetoed_by_incomplete_prefix
                                 || names_uncovered_dropped_path
                                 || names_unlent_module
+                                || names_later_module
                                 || unmodelled,
                             rooted,
                             head_is_alias: self.lexical_alias_target(&path[0]).is_some(),
