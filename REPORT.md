@@ -108,15 +108,14 @@ update them. I'll do it when I rebase #2171.
 
 ## Checks
 
-All on this commit, but where it says otherwise:
+All on this commit:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
 - `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
 - The new tests and the sweep over packages: pass.
-- `borzoi-sema`: the whole suite passed on the version before the subagent's findings (374
-  library, 1,932 others, 4 doctests). I'm running it again on this one, with the project gate's
-  first step, and will update this report.
+- `borzoi-sema`: all pass (377 library, 1,936 others, 4 doctests).
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
   `sema` and `lsp` sweeps, and the gate's other steps.
 
