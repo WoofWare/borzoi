@@ -7,63 +7,6 @@ pull request's text is the first section. This restarts
 rounds, as round 1, following the independent review's verdict (definition
 alone).
 
-## What it does
-
-It's the verdict's sketch, checked:
-
-- **Definition** (`handlers/definition.rs`, `definition_over_symbol_sets`).
-  Where the project's own fold is refused and its refusal records that every
-  set is tried, each set is located and folded in turn. The loop stops with no
-  answer at the first set that can't be folded, has the cursor in code its
-  `#if` skips (`LocatedFile::reads`), had references fail for a moment, or
-  declines or differs.
-- **Hover** answers nothing over the sets. Where the sets are tried, it no
-  longer says "No definition available". It reads the refusal the project's own
-  fold recorded, without folding again.
-- **The message** gets one sentence: hover and find-references don't see other
-  files, and go-to-definition does only where every way the build may define
-  the `#if` names gives the same answer.
-- **Gone from the parked version:** `handlers/symbol_sets.rs`, hover over the
-  sets and "Depends on the build's `#if` symbols", `RequestEnv`, and the
-  verdict's phrases and `version_doubted`.
-- About 357 added product lines in `crates/lsp/src` (including unit tests in
-  those files), against about 720 before.
-
-## What I checked in the sketch, and changed
-
-1. **The transient-failure rule had no test.** Now it does, with a test-only
-   switch in `semantic.rs` (`fail_next_resolutions`) that marks the next
-   reference resolution retryable, as a timed-out restore does.
-   `a_set_whose_references_failed_transiently_answers_on_the_next_request`:
-   the first request answers nothing and the next answers `A.a`. Undo check:
-   without the rule the first request answers, and the test fails.
-2. **The skipped-code check.** The split path (`A.` then `a` in both branches)
-   didn't need it to pass "equals the told server". At the `a` that
-   `NET8_0 = false` skips, the server told `false` also answers: its definition
-   range for the path `A.a` covers the skipped lines and the directives. (The
-   hunt saw the same for a tuple's hover.) So it can't catch an answer in
-   skipped code. The fixed cases now also assert, directly, that no definition
-   is given on a line one assignment skips. Undo check: without the check,
-   `a_path_split_by_an_if_is_answered_where_every_set_reads_it` fails at 4:0.
-   The told server's own answer there is an older quirk, not this step's.
-3. **The fixed cases** (`symbol_sets_answers`). Both are held at every
-   character, end of line included, against servers told each value of
-   `NET8_0`:
-   - the split path, in both forms (`A.` / `a`, and `A` / `.a`);
-   - round 5's repeated module (`module B` in two files), and a twin module.
-   
-   Hover is also held never to say "No definition available" where definition
-   answers. Undo check: with hover's silence off, the repeated module fails.
-4. **The generated test** is held to the claim alone: a definition given is
-   the told server's, and hover never says there is none where definition
-   answers. It no longer compares hovers. 31 projects refused, 48 definitions
-   given over the sets, 170 declines.
-5. The `expect(dead_code)` in `semantic/symbol_sets.rs` is gone, and one call
-   in the eviction test was fixed to the sketch's `resolved_prefix_in(&FoldKey, …)`.
-6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
-   after the grading step 4b: "the hover every world gives, or none", with
-   "found, but nothing to describe" as a case of its own.
-
 ## Text for the pull request
 
 > **Answer go-to-definition over every symbol set (#1254)**
@@ -127,7 +70,64 @@ It's the verdict's sketch, checked:
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> took 4 rounds. Hover over the sets is its own later step (4c in the plan).
+> has had 3 rounds so far; this is the fourth. Hover over the sets is its own later step (4c in the plan).
+
+## What it does
+
+It's the verdict's sketch, checked:
+
+- **Definition** (`handlers/definition.rs`, `definition_over_symbol_sets`).
+  Where the project's own fold is refused and its refusal records that every
+  set is tried, each set is located and folded in turn. The loop stops with no
+  answer at the first set that can't be folded, has the cursor in code its
+  `#if` skips (`LocatedFile::reads`), had references fail for a moment, or
+  declines or differs.
+- **Hover** answers nothing over the sets. Where the sets are tried, it no
+  longer says "No definition available". It reads the refusal the project's own
+  fold recorded, without folding again.
+- **The message** gets one sentence: hover and find-references don't see other
+  files, and go-to-definition does only where every way the build may define
+  the `#if` names gives the same answer.
+- **Gone from the parked version:** `handlers/symbol_sets.rs`, hover over the
+  sets and "Depends on the build's `#if` symbols", `RequestEnv`, and the
+  verdict's phrases and `version_doubted`.
+- About 357 added product lines in `crates/lsp/src` (including unit tests in
+  those files), against about 720 before.
+
+## What I checked in the sketch, and changed
+
+1. **The transient-failure rule had no test.** Now it does, with a test-only
+   switch in `semantic.rs` (`fail_next_resolutions`) that marks the next
+   reference resolution retryable, as a timed-out restore does.
+   `a_set_whose_references_failed_transiently_answers_on_the_next_request`:
+   the first request answers nothing and the next answers `A.a`. Undo check:
+   without the rule the first request answers, and the test fails.
+2. **The skipped-code check.** The split path (`A.` then `a` in both branches)
+   didn't need it to pass "equals the told server". At the `a` that
+   `NET8_0 = false` skips, the server told `false` also answers: its definition
+   range for the path `A.a` covers the skipped lines and the directives. (The
+   hunt saw the same for a tuple's hover.) So it can't catch an answer in
+   skipped code. The fixed cases now also assert, directly, that no definition
+   is given on a line one assignment skips. Undo check: without the check,
+   `a_path_split_by_an_if_is_answered_where_every_set_reads_it` fails at 4:0.
+   The told server's own answer there is an older quirk, not this step's.
+3. **The fixed cases** (`symbol_sets_answers`). Both are held at every
+   character, end of line included, against servers told each value of
+   `NET8_0`:
+   - the split path, in both forms (`A.` / `a`, and `A` / `.a`);
+   - round 5's repeated module (`module B` in two files), and a twin module.
+   
+   Hover is also held never to say "No definition available" where definition
+   answers. Undo check: with hover's silence off, the repeated module fails.
+4. **The generated test** is held to the claim alone: a definition given is
+   the told server's, and hover never says there is none where definition
+   answers. It no longer compares hovers. 31 projects refused, 48 definitions
+   given over the sets, 170 declines.
+5. The `expect(dead_code)` in `semantic/symbol_sets.rs` is gone, and one call
+   in the eviction test was fixed to the sketch's `resolved_prefix_in(&FoldKey, …)`.
+6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
+   after the grading step 4b: "the hover every world gives, or none", with
+   "found, but nothing to describe" as a case of its own.
 
 ## Codex round 3
 
