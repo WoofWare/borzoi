@@ -1,8 +1,13 @@
 # Name a library's module only where it has the rest of the path (#2475)
 
-**The commit:** `3056c2c` on `claude/type-before-its-module-2475`, on top of `main` at ce1e07c.
+**The commit:** `058618c` on `claude/type-before-its-module-2475`, on top of `main` at d722e38.
 
-**Rebased over #2478.** The two conflicts were additions side by side, and I kept both. After it I ran `library_type_and_module_grid`, `dotted_head_order_grid`, `companion_head_diff`, `opened_module_head_grid` and three neighbours again, and Clippy on `borzoi-sema`: all pass, and no manifest moves.
+## Since Codex's round 1
+
+1. **A position that gives up now stops the whole path.** The finding was right: we gave 16 wrong answers in the new table that `main` doesn't give. `main` gave 22 others there, and those go too: 16 where the shorter position is an alias beside a module, and 6 where the path ends at the other library's module, and F# takes an extension on the type. I asked the same question of the other early returns: every one of them ends at this one place, so one rule covers them, whether the other position is longer or shorter.
+2. **The grid now asks for `Leaf` at its own name too.** 9 of the 1,056 lines turn from "no answer" into an answer, all 9 right.
+3. **The failures start with `unmodelled_project_binder_failures`.** It finds nothing.
+4. **The second library** is a table of its own, `library_type_and_module_rooting_grid`: 1,800 paths, with the references in both orders. Against `main`, 72 lines there lose a right answer that was the other library's, and 16 one that was the module's.
 
 **The 84 wrong answers of #2475: 77 go, 2 were gone already, and 5 stay for another reason.** 7 more go in FsToolkit.ErrorHandling. The cost is 23 right answers, all in FSharp.Data's tests, and none on the 23 projects.
 
@@ -18,7 +23,7 @@ let a = D.Parse "x"         // D is the type. We said the module.
 - **#2206 goes away too**, as you hoped. A path that goes on past a module's generic type (`Parser.State.Length`) gets no answer, and neither does one that ends at a static class.
 - **If the path writes the namespace** (`L.D.Parse`), F# looks at the type first, extension members included. We don't know what an extension extends, so we give no answer if any library has an extension member of that name.
 
-**Only answers are taken away.** In both grids that moved, and in all 26 projects, every change is from a name to no name.
+**Only answers are taken away.** In every grid that moved, and in all 26 projects, every change is from a name to no name. After the rework I measured the projects again: the figures below are the same.
 
 **I didn't need the facts from #2478.** That change asks whether some module may take a path from a type. Here we've already read the module, and know what it has.
 
@@ -49,12 +54,12 @@ By name only, with the study's harness on `main` at 8b51c73, with and without th
 |---|---|
 | formatting | passes |
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
-| all tests of `borzoi-sema` | 2,309 pass, none fails |
+| all tests of `borzoi-sema` | 2,317 pass, none fails |
 | the sema sweeps that have a manifest | all 5 pass, and no manifest moves |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of the manifest moves |
-| undoing 9 parts, one at a time | a test fails each time. A tenth made no difference, so I took it out |
+| undoing 12 parts, one at a time | a test fails each time |
 
-The full tests ran before I took out that tenth part, and on `main` at 8b51c73. After it I ran 127 of them again at 066dfe0, with the sweeps and the gate. Since the rebase to ce1e07c, only the seven groups named at the top and Clippy have run.
+These ran on `main` at 272198a. Clippy then found one type in the new test too complex, so I gave it a name, and rebased. After that I ran the new grids, formatting and the whole Clippy again: all pass.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, a subagent and codex.
 
