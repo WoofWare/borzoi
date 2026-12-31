@@ -1,3 +1,60 @@
+# 2502-oracle, round 2: Codex round 1's findings
+
+**Commit:** `65dae5eef` on `claude/fcs-dump-assembly-name-2502` (replaces `e419c20b9`).
+
+## Finding 2 (`OtherFlags`): fixed
+
+An argument of `OtherFlags` now counts if, with every quote taken out, it starts with `-o`, `--out`, `/o`, `/out` or `@`.
+- Case matters, so `-O` passes.
+- `-optimize` counts too, which costs only a name.
+
+A new unit test covers both directions. The old check fails it on `"--out":Friend.dll` and on `-O`.
+
+## Finding 1 (`compiled_assembly_name`): not done, because it would skip the whole corpus
+
+I tried it: `Workspace::assembly_name_for_project` called `compiled_assembly_name`, with the evaluation's environment, its globals (the served TFM seeded), the default item files and the assets file's packages and content files. What it says:
+
+| Project | Verdict |
+|---|---|
+| All 6 projects of the pinned corpus | `Unknown(BuildCode)` (a file outside the SDK defines a target) |
+| The issue's `App`, which has a `ProjectReference` to `Lib` | `Unknown(ItemType("projectreference"))` |
+| A plain SDK fixture with `DefineConstants=$(DefineConstants);MINE` | `Unknown(Expansion(..))` |
+| The `TargetExt` fixture | `Unknown(Property("targetext"))` |
+| An SDK-less fixture | `Unknown(HiddenContent("no SDK resolved"))` |
+
+Skipping where it gives no name skips all 6 corpus projects: the `resolution` step says "6 skipped, 100.00%". It would also skip every test project that references its library, which is exactly the friend case, and the issue's program among them. Its domain is the one its own grader covers, and real projects fall outside it.
+
+So the branch keeps `$(TargetName)` with the `TargetExt` and `OtherFlags` conditions. The served-compilation fixtures hold that name to fsc's own `-o:`.
+
+What it doesn't catch: a target that replaces `@(IntermediateAssembly)` at build time. The evaluation can't see one. `compiled_assembly_name` catches it only by refusing any project whose files define a target, which is every corpus project.
+
+**This one is your call.** The options:
+- (a) Keep this as it is.
+- (b) Skip a project whose own files (outside the SDK) define a target that names `IntermediateAssembly`. This needs the evaluator to expose the targets' text; it doesn't today.
+- (c) Widen `compiled_assembly_name`'s domain to `ProjectReference` and to targets defined in `Directory.Build.*`, with its grader.
+
+## Real friend test projects for `2502` (asked)
+
+The corpus's repositories hold three. None is among the six projects the corpus checks:
+- `WoofWare.Expect.Test`: `WoofWare.Expect` says `InternalsVisibleTo("WoofWare.Expect.Test")`;
+- `WoofWare.Incremental.Test`: from `WoofWare.Incremental`;
+- `WoofWare.PawPrint.Test`: from `WoofWare.PawPrint` and `WoofWare.PawPrint.App`. PawPrint's tests even test friend assemblies (`TestFriendAssemblies.fs`).
+
+I'll measure `2502`'s cost on them.
+
+## Checks for this round
+
+All pass:
+- fmt, and workspace clippy;
+- `cargo clippy -p borzoi --lib`;
+- strict rustdoc for `borzoi`;
+- `cargo test -p borzoi-corpus-diff --features surface-reference`: 105, 49 and 6;
+- the new unit test.
+
+I didn't rerun the full `cargo test -p borzoi`, because only that private function and its test changed.
+
+---
+
 # 2502-oracle: tell FCS the project's assembly name
 
 **Commit:** `e419c20b9` on `claude/fcs-dump-assembly-name-2502`. It's one commit on `origin/main` `ba7d25dde`.
