@@ -826,6 +826,21 @@ impl Ecma335Assembly {
             il,
             pickle,
             extensions,
+            may_have_a_type_provider: self.may_have_a_type_provider(),
+        })
+    }
+
+    /// Whether the assembly carries `TypeProviderAssemblyAttribute`, or an
+    /// attribute that the reader can't identify.
+    fn may_have_a_type_provider(&self) -> bool {
+        self.image.assembly_attributes.iter().any(|raw| {
+            match self.image.attribute_owning_type(raw) {
+                Ok(owner) => {
+                    owner.namespace == "Microsoft.FSharp.Core.CompilerServices"
+                        && owner.name == "TypeProviderAssemblyAttribute"
+                }
+                Err(_) => true,
+            }
         })
     }
 

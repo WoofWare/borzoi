@@ -58,6 +58,21 @@ pub struct FcsEntity {
     pub auto_open: bool,
     /// Carries `System.Runtime.CompilerServices.ExtensionAttribute`.
     pub extension: bool,
+    /// Its union cases. Empty, as `members` is, if the assembly isn't F#'s.
+    pub union_cases: Vec<FcsName>,
+    /// The values, members and fields that it declares itself. An accessor is
+    /// here by its own name and by its property's, and an active pattern by its
+    /// function's. No extension member is here.
+    pub members: Vec<FcsName>,
+}
+
+/// A name by which F# finds something in an entity. If a public thing and a
+/// hidden one share a name, each has one of these.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct FcsName {
+    pub name: String,
+    pub public: bool,
 }
 
 /// FCS classifies an entity as a module, abbreviation, exception or

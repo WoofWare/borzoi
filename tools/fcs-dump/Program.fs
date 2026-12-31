@@ -9869,6 +9869,32 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
+/// The property `name` of `o`, a value of FCS's own types, whatever the
+/// property's accessibility. Fails if there is none.
+let private internalProperty (o: obj) (name: string) : objnull =
+    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    match o.GetType().GetProperty(name, flags) with
+    | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
+    | p ->
+        try
+            p.GetValue o
+        with :? TargetInvocationException as ex ->
+            match ex.InnerException with
+            | null -> reraise ()
+            | inner -> raise inner
+
+/// [`internalProperty`] of a property that is never null.
+let private internalValue (o: obj) (name: string) : obj =
+    match internalProperty o name with
+    | null -> failwithf "%s.%s is null" (o.GetType().FullName) name
+    | v -> v
+
+/// [`internalProperty`] of a property that is a collection.
+let private internalItems (o: obj) (name: string) : obj[] =
+    match internalProperty o name with
+    | :? System.Collections.IEnumerable as items -> items |> Seq.cast<obj> |> Seq.toArray
+    | _ -> failwithf "%s.%s is not a collection" (o.GetType().FullName) name
+
 /// The namespace segments of `e`, as FCS holds them: the names of its
 /// compilation path (`CompilationPath.AccessPath`, read by reflection from the
 /// internal `FSharpEntity.Entity`) when every one is a namespace, and none
@@ -9877,32 +9903,10 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 /// `Namespace` joins them with dots, so it cannot tell that segment from two.
 /// Fails if FCS's internals are not shaped so.
 let private namespaceSegments (e: FSharpEntity) : string[] =
-    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
-    let property (o: obj) (name: string) : objnull =
-        match o.GetType().GetProperty(name, flags) with
-        | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
-        | p ->
-            try
-                p.GetValue o
-            with :? TargetInvocationException as ex ->
-                match ex.InnerException with
-                | null -> reraise ()
-                | inner -> raise inner
-    let entity =
-        match property e "Entity" with
-        | null -> failwith "FSharpEntity.Entity is null"
-        | v -> v
-    match property entity "CompilationPathOpt" with
+    match internalProperty (internalValue e "Entity") "CompilationPathOpt" with
     | null -> [||]
     | some ->
-        let path =
-            match property some "Value" with
-            | null -> failwith "CompilationPathOpt holds null"
-            | v -> v
-        let entries =
-            match property path "AccessPath" with
-            | :? System.Collections.IEnumerable as l -> l |> Seq.cast<obj> |> Seq.toArray
-            | _ -> failwith "CompilationPath.AccessPath is not a list"
+        let entries = internalItems (internalValue some "Value") "AccessPath"
         let read (entry: obj) : string * string =
             let t = entry.GetType()
             let kindType =
@@ -9910,13 +9914,10 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
                 | [| _; k |] -> k
                 | _ -> failwithf "an AccessPath entry is %s, not a pair" t.FullName
             let name =
-                match property entry "Item1" with
+                match internalProperty entry "Item1" with
                 | :? string as n -> n
                 | _ -> failwith "an AccessPath entry's name is not a string"
-            let kind =
-                match property entry "Item2" with
-                | null -> failwith "an AccessPath entry's kind is null"
-                | k -> k
+            let kind = internalValue entry "Item2"
             let case, _ = FSharpValue.GetUnionFields(kind, kindType, true)
             name, case.Name
         let entries = Array.map read entries
@@ -9925,8 +9926,13 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
         else
             [||]
 
+/// A name by which F# finds something in an entity, and whether that thing is
+/// public. If a public thing and a hidden one share a name, each has a row.
+type private EntityNameRow = { Name: string; Public: bool }
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
-/// entity of a referenced assembly, at every accessibility.
+/// entity of a referenced assembly, at every accessibility. `UnionCases` and
+/// `Members` are empty for an entity of an assembly that is not F#'s.
 type private AssemblyEntityRow =
     { Namespace: string[]
       Enclosing: string[]
@@ -9935,7 +9941,9 @@ type private AssemblyEntityRow =
       Kind: string
       Access: string
       AutoOpen: bool
-      Extension: bool }
+      Extension: bool
+      UnionCases: EntityNameRow[]
+      Members: EntityNameRow[] }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -9968,6 +9976,42 @@ let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
     |> Seq.exists (fun a ->
         let t = a.AttributeType
         t.AccessPath + "." + t.LogicalName = logicalPath)
+
+/// The names of `e`'s union cases.
+let private unionCaseNames (e: FSharpEntity) : EntityNameRow[] =
+    [| for case in e.UnionCases -> { Name = case.Name; Public = case.Accessibility.IsPublic } |]
+    |> Array.distinct
+    |> Array.sort
+
+/// The names by which F# finds a value, a member or a field that `e` declares
+/// itself. The values and the members come from the tables that F# looks names
+/// up in, which only FCS's internals show: FCS's public list of members leaves
+/// out some that F# finds, such as the `Equals` that F# adds to a record. An
+/// active pattern is there by its function's name, and not by its cases'.
+let private memberNames (e: FSharpEntity) : EntityNameRow[] =
+    let entity = internalValue e "Entity"
+    let row (nameOf: string) (v: obj) : EntityNameRow =
+        match internalProperty v nameOf, internalValue (internalValue v "Accessibility") "IsPublic" with
+        | (:? string as name), (:? bool as isPublic) -> { Name = name; Public = isPublic }
+        | _ -> failwithf "%s has no %s or no accessibility" (v.GetType().FullName) nameOf
+    [| for field in e.FSharpFields do
+           if not field.IsCompilerGenerated then
+               { Name = field.Name; Public = field.Accessibility.IsPublic }
+       for entry in internalItems (internalValue entity "ModuleOrNamespaceType") "AllValsByLogicalName" do
+           row "LogicalName" (internalValue entry "Value")
+       for overloads in internalItems entity "MembersOfFSharpTyconByName" do
+           for v in internalItems overloads "Value" do
+               row "LogicalName" v
+               let info = internalValue (internalValue v "MemberInfo") "Value"
+               match internalValue info "MemberFlags" with
+               | :? SynMemberFlags as flags when
+                   flags.MemberKind = SynMemberKind.PropertyGet
+                   || flags.MemberKind = SynMemberKind.PropertySet
+                   ->
+                   row "PropertyName" v
+               | _ -> () |]
+    |> Array.distinct
+    |> Array.sort
 
 /// One FCS row of the `assembly-entities` extension universe: a member that
 /// might be an extension, whatever its container and its accessibility.
@@ -10139,8 +10183,12 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext ->
+                let names (field: string) (f: FSharpEntity -> EntityNameRow[]) =
+                    read field (fun () -> if e.IsFSharp then f e else [||])
+                let unionCases = names "UnionCases" unionCaseNames
+                let members = names "Members" memberNames
+                match ownNs, name, compiledName, kind, access, autoOpen, extension, unionCases, members with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext, Some cs, Some ms ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10149,7 +10197,9 @@ let rec private collectAssemblyEntityRows
                           Kind = k
                           Access = a
                           AutoOpen = ao
-                          Extension = ext }
+                          Extension = ext
+                          UnionCases = cs
+                          Members = ms }
                 | _ -> ()
                 match ownNs, name, read "IsFSharpAbbreviation" (fun () -> e.IsFSharpAbbreviation) with
                 | Some namespc, Some n, Some false ->
@@ -10317,10 +10367,19 @@ let private ilExtensionMethodRows (md: System.Reflection.Metadata.MetadataReader
                      UnreadableAttribute = unreadable }
            | false, _ -> () |]
 
+/// What an assembly's own attributes say of it: whether it carries
+/// `FSharpInterfaceDataVersionAttribute`, and whether it carries
+/// `TypeProviderAssemblyAttribute` or an attribute whose type has no name
+/// ([`ilAttributeTypeName`]).
+type private IlAssemblyMarks =
+    { FSharp: bool
+      MayHaveATypeProvider: bool }
+
 /// Every `TypeDefinition` row of the assembly at `path`, `<Module>` and nested
-/// types included, and its extension universe ([`ilExtensionMethodRows`]),
-/// read with `System.Reflection.Metadata`: a reader independent of FCS's.
-let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * bool =
+/// types included, its extension universe ([`ilExtensionMethodRows`]) and its
+/// marks, read with `System.Reflection.Metadata`: a reader independent of
+/// FCS's.
+let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * IlAssemblyMarks =
     use stream = File.OpenRead path
     use pe = new System.Reflection.PortableExecutable.PEReader(stream)
     let md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader pe
@@ -10337,11 +10396,15 @@ let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow
                AutoOpen = has "Microsoft.FSharp.Core" "AutoOpenAttribute"
                Extension = has "System.Runtime.CompilerServices" "ExtensionAttribute"
                UnreadableAttribute = names |> List.exists Option.isNone } |]
-    let hasFSharpMarker =
-        md.GetAssemblyDefinition().GetCustomAttributes()
-        |> Seq.exists (fun ca ->
-            ilAttributeTypeName md ca = Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
-    rows, ilExtensionMethodRows md, hasFSharpMarker
+    let attributes =
+        [ for ca in md.GetAssemblyDefinition().GetCustomAttributes() -> ilAttributeTypeName md ca ]
+    let provider = "Microsoft.FSharp.Core.CompilerServices", "TypeProviderAssemblyAttribute"
+    let marks =
+        { FSharp =
+            attributes
+            |> List.contains (Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
+          MayHaveATypeProvider = attributes |> List.exists (Option.forall ((=) provider)) }
+    rows, ilExtensionMethodRows md, marks
 
 /// FCS's view of `asm` for the `assembly-entities` kind: every entity at
 /// every accessibility and every member that might be an extension
@@ -10386,13 +10449,18 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
                ReadErrors = [||] |}
     let il =
         try
-            let rows, extensionMethods, hasFSharpMarker = ilTypeDefRows absolute
+            let rows, extensionMethods, marks = ilTypeDefRows absolute
             {| Error = (null: string | null)
                Rows = rows
-               HasFSharpMarker = hasFSharpMarker
+               HasFSharpMarker = marks.FSharp
+               MayHaveATypeProvider = marks.MayHaveATypeProvider
                ExtensionMethods = extensionMethods |}
         with ex ->
-            {| Error = ex.Message; Rows = [||]; HasFSharpMarker = false; ExtensionMethods = [||] |}
+            {| Error = ex.Message
+               Rows = [||]
+               HasFSharpMarker = false
+               MayHaveATypeProvider = false
+               ExtensionMethods = [||] |}
     {| File = absolute; Fcs = fcs; Il = il |}
 
 /// A `referenced` request's answer: `{ op, projects, check, target }`, where
