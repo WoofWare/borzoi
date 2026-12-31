@@ -255,6 +255,65 @@ pub(crate) fn apply_entity_overlay(
     Ok(())
 }
 
+/// Whether an F# declaration carries the two attributes that decide which of
+/// its names an `open` brings into scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpenAttributes {
+    auto_open: bool,
+    require_qualified_access: bool,
+}
+
+impl OpenAttributes {
+    /// Read them as F#'s `EntityHasWellKnownAttribute` does: only FSharp.Core's
+    /// own attributes count, and not a library's class of the same name.
+    fn read(fslib: &FslibAttributes<'_>, entity: &PickledEntity) -> Self {
+        let has = |name| fslib.find(&entity.attribs, name).is_some();
+        OpenAttributes {
+            auto_open: has("AutoOpenAttribute"),
+            require_qualified_access: has("RequireQualifiedAccessAttribute"),
+        }
+    }
+}
+
+/// Take `[<AutoOpen>]` and `[<RequireQualifiedAccess>]` from the signature.
+///
+/// F# goes by the signature. The IL also has an attribute that only the `.fs`
+/// file writes, and it has none of an exception's.
+///
+/// Every declaration that [`PickleJoin`] finds a row for gets the signature's
+/// answer, even in an assembly that another library is linked into
+/// (`--staticlink`). A row without a declaration keeps the IL's.
+pub(crate) fn apply_open_attributes(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+    join: &PickleJoin,
+) -> Result<(), ImportError> {
+    let fslib = FslibAttributes::new(pickled)?;
+    let mut targets = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |stamp, entity, is_root, _namespace, _type_chain| {
+            if !is_root {
+                targets.push((stamp, OpenAttributes::read(&fslib, entity)));
+            }
+            Ok(())
+        },
+    )?;
+    let rows = join.rows(entities);
+    for (stamp, attributes) in targets {
+        if let Some(ecma) = rows.entity_mut(entities, stamp) {
+            ecma.is_auto_open = attributes.auto_open;
+            ecma.is_require_qualified_access = attributes.require_qualified_access;
+        }
+    }
+    Ok(())
+}
+
 /// One entity's F#-constraint readings, and how its row is found.
 struct TyparConstraintTarget {
     /// The entity's stamp: [`PickleJoin`] finds a real type's row by it, and
@@ -2228,16 +2287,10 @@ fn apply_permutation(items: &mut [Entity], order: &[usize]) {
 // Abbreviation shadow markers
 // ---------------------------------------------------------------------------
 
-/// Whether a pickled attribute list carries
-/// `Microsoft.FSharp.Core.AutoOpenAttribute`, resolved through the header's
-/// non-local-entity table (the attribute class lives in FSharp.Core, so its
-/// tcref is always non-local for a user assembly). FCS's
-/// `EntityHasWellKnownAttribute` match, on the pickle's encoding.
 /// The pickled attribute whose class is `path`, if the declaration carries one.
 ///
-/// Keyed exactly like [`has_auto_open_attribute`]'s test — by the non-local
-/// entity reference's path — because that is the only spelling of an attribute
-/// class the pickle holds. A `Local` tcref is an attribute *declared in this
+/// Keyed by the non-local entity reference's path, because that is the only
+/// spelling of an attribute class the pickle holds. A `Local` tcref is an attribute *declared in this
 /// same assembly*, which neither of the classes read here ever is.
 fn pickled_attribute<'a>(
     pickled: &PickledCcu,
@@ -2359,14 +2412,6 @@ fn decode_compiler_message(attr: &PickledAttribute) -> CompilerMessage {
     }
 }
 
-fn has_auto_open_attribute(pickled: &PickledCcu, attribs: &[PickledAttribute]) -> bool {
-    has_pickled_attribute(
-        pickled,
-        attribs,
-        &["Microsoft", "FSharp", "Core", "AutoOpenAttribute"],
-    )
-}
-
 /// Whether `attribs` carries `System.Runtime.CompilerServices.ExtensionAttribute`.
 /// On a type abbreviation it makes the abbreviated type's C#-style extension
 /// members join method groups wherever the abbreviation is in scope: FCS reads
@@ -2433,11 +2478,11 @@ struct AbbrevMarkerSite {
     /// value and pattern scope (codex round 22). A plain type abbreviation is
     /// `false` and keeps [`EntityKind::Abbreviation`].
     is_exception: bool,
-    /// The pickled `[<AutoOpen>]` attribute, carried onto the marker: FCS
-    /// auto-opens an `[<AutoOpen>] type Alias = Target`'s static content, so a
-    /// marker without the flag would read as a complete, static-less surface
-    /// (codex round 22).
-    is_auto_open: bool,
+    /// The pickled `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`, carried
+    /// onto the marker: FCS auto-opens an `[<AutoOpen>] type Alias = Target`'s
+    /// static content, so a marker without the flag would read as a complete,
+    /// static-less surface (codex round 22).
+    open_attributes: OpenAttributes,
     /// The pickled `[<Extension>]` attribute, carried onto the marker's
     /// [`Entity::is_extension_container`]: FCS lists an `[<Extension>]` type
     /// abbreviation's target's C#-style extension members wherever the
@@ -2760,6 +2805,7 @@ pub(crate) fn apply_abbreviation_markers(
     // tycon walked *after* the abbreviation's own site, so the whole stamp→FQN
     // map must exist before any target is decoded.
     let local_fqns = local_tycon_fqns(pickled)?;
+    let fslib = FslibAttributes::new(pickled)?;
     let mut targets: Vec<AbbrevMarkerSite> = Vec::new();
     let mut path = Vec::new();
     walk_entity_tree(
@@ -2789,7 +2835,7 @@ pub(crate) fn apply_abbreviation_markers(
                     source_name: None,
                     typar_names: Vec::new(),
                     is_exception: true,
-                    is_auto_open: false,
+                    open_attributes: OpenAttributes::read(&fslib, entity),
                     is_extension_container: false,
                     obsolete: pickled_obsolete(pickled, &entity.attribs),
                     compiler_message: pickled_compiler_message(pickled, &entity.attribs),
@@ -2843,7 +2889,7 @@ pub(crate) fn apply_abbreviation_markers(
                 source_name,
                 typar_names,
                 is_exception: false,
-                is_auto_open: has_auto_open_attribute(pickled, &entity.attribs),
+                open_attributes: OpenAttributes::read(&fslib, entity),
                 is_extension_container: has_extension_attribute(pickled, &entity.attribs),
                 obsolete: pickled_obsolete(pickled, &entity.attribs),
                 compiler_message: pickled_compiler_message(pickled, &entity.attribs),
@@ -2946,8 +2992,8 @@ fn abbreviation_marker(
         is_readonly: false,
         is_byref_like: false,
         is_struct: false,
-        is_auto_open: target.is_auto_open,
-        is_require_qualified_access: false,
+        is_auto_open: target.open_attributes.auto_open,
+        is_require_qualified_access: target.open_attributes.require_qualified_access,
         metadata_name: None,
         marker_compiled_name: Some(target.compiled_name.clone()),
         is_no_equality: false,
@@ -3314,7 +3360,7 @@ const COMPILATION_REPRESENTATION_USE_NULL_AS_TRUE_VALUE: i32 = 0x08;
 /// or — only in FSharp.Core's own pickle, where those classes are local — a
 /// local type at that path. A same-named class anywhere else is not the
 /// well-known attribute, and FCS does not treat it as one.
-struct FslibAttributes<'a> {
+pub(crate) struct FslibAttributes<'a> {
     pickled: &'a PickledCcu,
     /// Every local type's logical path, when the host CCU is FSharp.Core.
     local_paths: Option<HashMap<u32, Vec<String>>>,
@@ -3323,7 +3369,7 @@ struct FslibAttributes<'a> {
 impl<'a> FslibAttributes<'a> {
     const FSLIB: &'static str = "FSharp.Core";
 
-    fn new(pickled: &'a PickledCcu) -> Result<Self, ImportError> {
+    pub(crate) fn new(pickled: &'a PickledCcu) -> Result<Self, ImportError> {
         // The walker links the root before recording its stamp, so a root
         // that does not read is a malformed pickle.
         let is_fslib = pickled.tables.tycons.get(pickled.root_entity)?.logical_name == Self::FSLIB;
@@ -3339,7 +3385,7 @@ impl<'a> FslibAttributes<'a> {
 
     /// The first attribute in `attribs` whose class is
     /// `Microsoft.FSharp.Core.<name>`.
-    fn find<'b>(
+    pub(crate) fn find<'b>(
         &self,
         attribs: &'b [PickledAttribute],
         name: &str,

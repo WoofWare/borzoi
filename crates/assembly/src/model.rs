@@ -689,6 +689,11 @@ pub struct Entity {
     /// [`EntityKind::Module`] before using this flag. Opening a namespace also
     /// opens its modules marked `[<AutoOpen>]`.
     ///
+    /// F# goes by the library's signature, and so do this flag and
+    /// [`Self::is_require_qualified_access`] wherever the reader can match the
+    /// declaration to its `TypeDef`. The IL can say otherwise, as the compiler
+    /// also writes there an attribute that only the `.fs` file has.
+    ///
     /// For attributes on the assembly itself, see
     /// [`EcmaView::assembly_auto_opens`](crate::EcmaView::assembly_auto_opens).
     pub is_auto_open: bool,

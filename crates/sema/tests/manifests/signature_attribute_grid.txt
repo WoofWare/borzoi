@@ -1,0 +1,108 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all signature_attribute_grid::
+Class / Both / FSharpCore / value | library | no answer
+Class / Both / SameName / value | file | answered
+Class / Neither / FSharpCore / value | file | answered
+Class / Signature / FSharpCore / value | library | no answer
+Class / Signature / SameName / value | file | answered
+Class / Source / FSharpCore / value | file | answered
+Class / Source / SameName / value | file | answered
+Exception / Both / FSharpCore / value | library | no answer
+Exception / Both / SameName / value | file | answered
+Exception / Neither / FSharpCore / value | file | answered
+Exception / Signature / FSharpCore / value | library | no answer
+Exception / Signature / SameName / value | file | answered
+Exception / Source / FSharpCore / value | file | answered
+Exception / Source / SameName / value | file | answered
+ExceptionAbbreviation / Both / FSharpCore / value | file | answered
+ExceptionAbbreviation / Both / SameName / value | file | answered
+ExceptionAbbreviation / Neither / FSharpCore / value | file | answered
+ExceptionAbbreviation / Signature / FSharpCore / value | file | answered
+ExceptionAbbreviation / Signature / SameName / value | file | answered
+ExceptionAbbreviation / Source / FSharpCore / value | file | answered
+ExceptionAbbreviation / Source / SameName / value | file | answered
+HiddenUnion / Both / FSharpCore / expression | file | answered
+HiddenUnion / Both / FSharpCore / pattern | file | answered
+HiddenUnion / Both / SameName / expression | file | answered
+HiddenUnion / Both / SameName / pattern | file | answered
+HiddenUnion / Neither / FSharpCore / expression | file | answered
+HiddenUnion / Neither / FSharpCore / pattern | file | answered
+HiddenUnion / Signature / FSharpCore / expression | file | answered
+HiddenUnion / Signature / FSharpCore / pattern | file | answered
+HiddenUnion / Signature / SameName / expression | file | answered
+HiddenUnion / Signature / SameName / pattern | file | answered
+HiddenUnion / Source / FSharpCore / expression | file | answered
+HiddenUnion / Source / FSharpCore / pattern | file | answered
+HiddenUnion / Source / SameName / expression | file | answered
+HiddenUnion / Source / SameName / pattern | file | answered
+Module / Both / FSharpCore / type | library | no answer
+Module / Both / FSharpCore / value | library | answered
+Module / Both / SameName / type | file | no answer
+Module / Both / SameName / value | file | answered
+Module / Neither / FSharpCore / type | file | no answer
+Module / Neither / FSharpCore / value | file | answered
+Module / Signature / FSharpCore / type | library | no answer
+Module / Signature / FSharpCore / value | library | answered
+Module / Signature / SameName / type | file | no answer
+Module / Signature / SameName / value | file | answered
+Module / Source / FSharpCore / type | file | no answer
+Module / Source / FSharpCore / value | file | answered
+Module / Source / SameName / type | file | no answer
+Module / Source / SameName / value | file | answered
+NestedModule / Both / FSharpCore / type | library | no answer
+NestedModule / Both / FSharpCore / value | library | answered
+NestedModule / Both / SameName / type | file | no answer
+NestedModule / Both / SameName / value | file | answered
+NestedModule / Neither / FSharpCore / type | file | no answer
+NestedModule / Neither / FSharpCore / value | file | answered
+NestedModule / Signature / FSharpCore / type | library | no answer
+NestedModule / Signature / FSharpCore / value | library | answered
+NestedModule / Signature / SameName / type | file | no answer
+NestedModule / Signature / SameName / value | file | answered
+NestedModule / Source / FSharpCore / type | file | no answer
+NestedModule / Source / FSharpCore / value | file | answered
+NestedModule / Source / SameName / type | file | no answer
+NestedModule / Source / SameName / value | file | answered
+NestedUnion / Both / FSharpCore / expression | file | answered
+NestedUnion / Both / FSharpCore / pattern | file | answered
+NestedUnion / Both / SameName / expression | library | answered
+NestedUnion / Both / SameName / pattern | library | answered
+NestedUnion / Neither / FSharpCore / expression | library | answered
+NestedUnion / Neither / FSharpCore / pattern | library | answered
+NestedUnion / Signature / FSharpCore / expression | file | answered
+NestedUnion / Signature / FSharpCore / pattern | file | answered
+NestedUnion / Signature / SameName / expression | library | answered
+NestedUnion / Signature / SameName / pattern | library | answered
+NestedUnion / Source / FSharpCore / expression | library | answered
+NestedUnion / Source / FSharpCore / pattern | library | answered
+NestedUnion / Source / SameName / expression | library | answered
+NestedUnion / Source / SameName / pattern | library | answered
+SuffixedModule / Both / FSharpCore / type | library | no answer
+SuffixedModule / Both / FSharpCore / value | library | answered
+SuffixedModule / Both / SameName / type | file | no answer
+SuffixedModule / Both / SameName / value | file | answered
+SuffixedModule / Neither / FSharpCore / type | file | no answer
+SuffixedModule / Neither / FSharpCore / value | file | answered
+SuffixedModule / Signature / FSharpCore / type | library | no answer
+SuffixedModule / Signature / FSharpCore / value | library | answered
+SuffixedModule / Signature / SameName / type | file | no answer
+SuffixedModule / Signature / SameName / value | file | answered
+SuffixedModule / Source / FSharpCore / type | file | no answer
+SuffixedModule / Source / FSharpCore / value | file | answered
+SuffixedModule / Source / SameName / type | file | no answer
+SuffixedModule / Source / SameName / value | file | answered
+Union / Both / FSharpCore / expression | file | answered
+Union / Both / FSharpCore / pattern | file | answered
+Union / Both / SameName / expression | library | answered
+Union / Both / SameName / pattern | library | answered
+Union / Neither / FSharpCore / expression | library | answered
+Union / Neither / FSharpCore / pattern | library | answered
+Union / Signature / FSharpCore / expression | file | answered
+Union / Signature / FSharpCore / pattern | file | answered
+Union / Signature / SameName / expression | library | answered
+Union / Signature / SameName / pattern | library | answered
+Union / Source / FSharpCore / expression | library | answered
+Union / Source / FSharpCore / pattern | library | answered
+Union / Source / SameName / expression | library | answered
+Union / Source / SameName / pattern | library | answered

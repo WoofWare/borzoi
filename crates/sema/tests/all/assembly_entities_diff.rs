@@ -15,6 +15,10 @@
 //! well: their names and order, whether another assembly can use them, and
 //! whether the signature hides that the type is a union.
 //!
+//! The same comparison holds the projection's `[<AutoOpen>]` and
+//! `[<RequireQualifiedAccess>]` ([`open_attribute_failures`]) to FCS, which
+//! reads both from the signature.
+//!
 //! Both comparisons are exact multisets: a row either side lacks is a
 //! failure, whichever side lacks it. An F# assembly whose pickle the index
 //! cannot read fails too, for the assemblies here, whose pickles are all
@@ -24,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, Entity, EntityKind, ExistenceIndex, IndexLayer, PickleLayer,
+    Access, Ecma335Assembly, EcmaView, Entity, EntityKind, ExistenceIndex, IndexLayer, PickleLayer,
     PickledEntityKind, UnionCase, UnionCases,
 };
 
@@ -232,6 +236,70 @@ pub(crate) fn pickle_extension_failures(
     failures
 }
 
+/// Where a declaration is: its namespace, then the compiled names of what it's
+/// in and its own, and whether it's an abbreviation. An abbreviation isn't in
+/// the IL, so its compiled name can be another declaration's. No other two
+/// declarations have one place.
+type Place = (Vec<String>, Vec<String>, bool);
+
+/// The rows of the projection `ours`, by where they are.
+fn projected_rows(ours: &[Entity]) -> BTreeMap<Place, Vec<&Entity>> {
+    fn walk<'a>(
+        namespace: &[String],
+        chain: &[String],
+        rows: &'a [Entity],
+        out: &mut BTreeMap<Place, Vec<&'a Entity>>,
+    ) {
+        for row in rows {
+            let namespace = match chain.is_empty() {
+                true => &row.namespace,
+                false => namespace,
+            };
+            let mut chain = chain.to_vec();
+            chain.push(row.compiled_name().unwrap_or(&row.name).to_owned());
+            walk(namespace, &chain, &row.nested_types, out);
+            let abbreviation = row.kind == EntityKind::Abbreviation;
+            out.entry((namespace.to_vec(), chain, abbreviation))
+                .or_default()
+                .push(row);
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(&[], &[], ours, &mut out);
+    out
+}
+
+/// Each of FCS's declarations as what it's in, outermost first, and then
+/// itself, with its [`Place`]. FCS names what a declaration is in by logical
+/// names, and the projection by compiled ones.
+fn placed(theirs: &[FcsEntity]) -> Vec<(Place, Vec<&FcsEntity>)> {
+    let by_name: BTreeMap<(&[String], Vec<&str>), &FcsEntity> = theirs
+        .iter()
+        .map(|e| {
+            let chain = e.enclosing.iter().chain([&e.logical_name]);
+            (
+                (e.namespace.as_slice(), chain.map(String::as_str).collect()),
+                e,
+            )
+        })
+        .collect();
+    theirs
+        .iter()
+        .map(|e| {
+            let mut chain: Vec<&FcsEntity> = (1..=e.enclosing.len())
+                .map(|n| {
+                    let enclosing = e.enclosing[..n].iter().map(String::as_str).collect();
+                    by_name[&(e.namespace.as_slice(), enclosing)]
+                })
+                .collect();
+            chain.push(e);
+            let names = chain.iter().map(|e| e.compiled_name.clone()).collect();
+            let abbreviation = e.kind == FcsEntityKind::Abbreviation;
+            ((e.namespace.clone(), names, abbreviation), chain)
+        })
+        .collect()
+}
+
 /// How [`union_case_failures`] graded the unions of an assembly.
 #[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct UnionCensus {
@@ -263,56 +331,11 @@ impl UnionCensus {
 /// every union of `ours` that FCS doesn't list and the reader claims to know
 /// the cases of: nothing confirms such a claim.
 fn union_case_failures(ours: &[Entity], theirs: &[FcsEntity]) -> (Vec<String>, UnionCensus) {
-    // An abbreviation isn't in the IL, so its compiled name can be another
-    // declaration's. No other two declarations have one place.
-    type Place = (Vec<String>, Vec<String>, bool);
-    fn walk<'a>(
-        namespace: &[String],
-        chain: &[String],
-        rows: &'a [Entity],
-        out: &mut BTreeMap<Place, Vec<&'a Entity>>,
-    ) {
-        for row in rows {
-            let namespace = match chain.is_empty() {
-                true => &row.namespace,
-                false => namespace,
-            };
-            let mut chain = chain.to_vec();
-            chain.push(row.compiled_name().unwrap_or(&row.name).to_owned());
-            walk(namespace, &chain, &row.nested_types, out);
-            let abbreviation = row.kind == EntityKind::Abbreviation;
-            out.entry((namespace.to_vec(), chain, abbreviation))
-                .or_default()
-                .push(row);
-        }
-    }
-    let mut projected = BTreeMap::new();
-    walk(&[], &[], ours, &mut projected);
-    // FCS places a declaration by its enclosers' logical names, and the
-    // projection by their compiled ones.
-    let compiled: BTreeMap<(&[String], Vec<&str>), &str> = theirs
-        .iter()
-        .map(|e| {
-            let chain = e.enclosing.iter().chain([&e.logical_name]);
-            let place = (
-                e.namespace.as_slice(),
-                chain.map(String::as_str).collect::<Vec<_>>(),
-            );
-            (place, e.compiled_name.as_str())
-        })
-        .collect();
+    let mut projected = projected_rows(ours);
     let mut failures = Vec::new();
     let mut census = UnionCensus::default();
-    for e in theirs {
-        let mut chain: Vec<String> = (1..=e.enclosing.len())
-            .map(|n| {
-                let enclosing = e.enclosing[..n].iter().map(String::as_str).collect();
-                compiled[&(e.namespace.as_slice(), enclosing)].to_owned()
-            })
-            .collect();
-        chain.push(e.compiled_name.clone());
-        let abbreviation = e.kind == FcsEntityKind::Abbreviation;
-        let place = (e.namespace.clone(), chain, abbreviation);
+    for (place, chain) in placed(theirs) {
+        let e = chain.last().expect("the declaration itself");
         let rows = projected.remove(&place).unwrap_or_default();
         let theirs: Option<Vec<(&str, bool)>> = e
             .union_cases
@@ -383,6 +406,71 @@ fn union_case_failures(ours: &[Entity], theirs: &[FcsEntity]) -> (Vec<String>, U
     (failures, census)
 }
 
+/// Every declaration whose `[<AutoOpen>]` or `[<RequireQualifiedAccess>]` the
+/// projection `ours` and FCS disagree about, and how many they were compared
+/// on. A declaration that the projection leaves out can't be compared, and
+/// `left_out` counts them by kind. Most have a representation that the reader
+/// doesn't know, such as ``float`1`` with its unit of measure (#2201). The
+/// projection leaves out no module, which would be a failure. A public row that
+/// FCS doesn't list mustn't have either attribute, as nothing confirms it.
+fn open_attribute_failures(
+    ours: &[Entity],
+    theirs: &[FcsEntity],
+    left_out: &mut BTreeMap<String, usize>,
+) -> (Vec<String>, usize) {
+    let flags = |row: &Entity| (row.is_auto_open, row.is_require_qualified_access);
+    let mut failures = Vec::new();
+    let all = projected_rows(ours);
+    let mut projected = all.clone();
+    let mut compared = 0;
+    for (place, chain) in placed(theirs) {
+        let e = chain.last().expect("the declaration itself");
+        let theirs = (e.auto_open, e.require_qualified_access);
+        let rows = projected.remove(&place).unwrap_or_default();
+        if rows.is_empty() {
+            if e.kind == FcsEntityKind::Module {
+                failures.push(format!("  the projection has no module {place:?}"));
+            }
+            let public = chain.iter().all(|e| e.access == FcsAccess::Public);
+            let access = if public { "public" } else { "hidden" };
+            *left_out
+                .entry(format!("{access} {:?}", e.kind))
+                .or_default() += 1;
+            continue;
+        }
+        compared += 1;
+        for ours in rows.into_iter().map(flags).filter(|ours| *ours != theirs) {
+            failures.push(format!(
+                "  {:?} {place:?}: (auto-open, qualified access) is {theirs:?} to FCS and \
+                 {ours:?} to the projection",
+                e.kind
+            ));
+        }
+    }
+    // The compiler writes what a signature leaves out as internal, and an `open`
+    // in another assembly doesn't look at that.
+    let public = |(namespace, chain, abbreviation): &Place| {
+        (1..=chain.len()).all(|n| {
+            let itself = *abbreviation && n == chain.len();
+            let encloser = (namespace.clone(), chain[..n].to_vec(), itself);
+            all[&encloser].iter().any(|e| e.access == Access::Public)
+        })
+    };
+    for (place, rows) in projected.iter().filter(|(place, _)| public(place)) {
+        for claimed in rows
+            .iter()
+            .map(|row| flags(row))
+            .filter(|f| *f != (false, false))
+        {
+            failures.push(format!(
+                "  {place:?} isn't one of FCS's declarations, and its (auto-open, qualified \
+                 access) is {claimed:?} to the projection"
+            ));
+        }
+    }
+    (failures, compared)
+}
+
 /// The lines one side has more often than the other, each with how many
 /// more, at most `limit` of them.
 fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
@@ -414,6 +502,10 @@ struct Compared {
     pickle_rows: usize,
     extension_rows: usize,
     unions: UnionCensus,
+    /// How many declarations [`open_attribute_failures`] compared.
+    attributes: usize,
+    /// The declarations it couldn't compare, by accessibility and kind.
+    left_out: BTreeMap<String, usize>,
 }
 
 /// Compare `graded` and `fsharp_fixtures` with the oracle and count the rows
@@ -435,6 +527,7 @@ fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf])
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
     let mut unions = UnionCensus::default();
+    let (mut attributes, mut left_out) = (0, BTreeMap::new());
     for (i, entities) in report.assemblies[..graded.len() + fsharp_fixtures.len()]
         .iter()
         .enumerate()
@@ -538,6 +631,19 @@ fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf])
                         moved.join("\n")
                     ));
                 }
+                let projected = assembly
+                    .enumerate_type_defs()
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                let (mut moved, compared) =
+                    open_attribute_failures(&projected, &entities.fcs.entities, &mut left_out);
+                attributes += compared;
+                moved.truncate(20);
+                if !moved.is_empty() {
+                    failures.push(format!(
+                        "{file}: the projection's attributes differ\n{}",
+                        moved.join("\n")
+                    ));
+                }
             }
         }
     }
@@ -547,6 +653,8 @@ fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf])
         pickle_rows,
         extension_rows,
         unions,
+        attributes,
+        left_out,
     }
 }
 
@@ -581,6 +689,7 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
         crate::private_case_open_grid::fixture(),
+        crate::signature_attribute_grid::fixture(),
     ] {
         fsharp.push(fixture.to_path_buf());
     }
@@ -590,6 +699,8 @@ fn the_existence_index_is_what_both_readers_report() {
         pickle_rows,
         extension_rows,
         unions,
+        attributes,
+        left_out,
     } = compare(&dlls, &fsharp, &[]);
     eprintln!(
         "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
@@ -617,13 +728,19 @@ fn the_existence_index_is_what_both_readers_report() {
     assert_eq!(
         unions,
         UnionCensus {
-            public: 182,
+            public: 196,
             private: 167,
-            hidden: 37,
+            hidden: 44,
             unread: 3,
             missing: Vec::new(),
             unlisted: 15,
         }
+    );
+    // What the projection can't show, so that a change to it is noticed.
+    assert_eq!(
+        format!("{left_out:?}"),
+        r#"{"hidden Abbreviation": 7, "hidden Exception": 1, "public Abbreviation": 46, "public Type": 51}"#,
+        "{attributes} declarations compared"
     );
 }
 
@@ -632,7 +749,7 @@ fn the_existence_index_is_what_both_readers_report() {
 /// cases of that library's unions and says that it doesn't know the other's,
 /// though some of those are at a name that the first library uses too.
 #[test]
-fn a_statically_linked_librarys_unions_are_not_read_as_the_hosts() {
+fn a_statically_linked_librarys_declarations_are_not_read_as_the_hosts() {
     let dll = ensure_static_link_fixture_built();
     let anchor = fixture_file("static_link_anchor", "module Anchor\nlet x = 1\n");
     let report = invoke_fcs_dump_assembly_entities(&anchor, &[dll]);
@@ -656,6 +773,18 @@ fn a_statically_linked_librarys_unions_are_not_read_as_the_hosts() {
             missing: Vec::new(),
             unlisted: 9,
         }
+    );
+    // The attributes of the other library's declarations come from the IL, where
+    // the two files' are together. No answer rests on them: after an `open` of a
+    // namespace in such a DLL, a name that it may bring in has none.
+    let (claims, _) =
+        open_attribute_failures(&projected, &entities.fcs.entities, &mut BTreeMap::new());
+    assert_eq!(
+        claims,
+        [
+            "  ([\"Linked\"], [\"Silent\"], false) isn't one of FCS's declarations, and its (auto-open, \
+             qualified access) is (true, false) to the projection"
+        ]
     );
 }
 
@@ -719,6 +848,8 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     let mut failures = Vec::new();
     let (mut compared, mut il_rows, mut pickle_rows) = (0, 0, 0);
     let mut unions = UnionCensus::default();
+    let mut attributes = 0;
+    let mut left_out: BTreeMap<String, usize> = BTreeMap::new();
     for dll in &dlls {
         let bytes = std::fs::read(dll).expect("read");
         let Ok(assembly) = Ecma335Assembly::parse(&bytes) else {
@@ -740,10 +871,15 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
         il_rows += one.il_rows;
         pickle_rows += one.pickle_rows;
         unions.add(one.unions);
+        attributes += one.attributes;
+        for (kind, n) in one.left_out {
+            *left_out.entry(kind).or_default() += n;
+        }
     }
     eprintln!(
         "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities \
-         compared; {unions:?}"
+         compared; {unions:?}; [<AutoOpen>] and [<RequireQualifiedAccess>] on {attributes} \
+         declarations, with {left_out:?} left out"
     );
     assert!(
         compared >= min,

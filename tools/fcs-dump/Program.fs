@@ -9995,6 +9995,7 @@ type private AssemblyEntityRow =
       Kind: string
       Access: string
       AutoOpen: bool
+      RequireQualifiedAccess: bool
       Extension: bool
       /// The signature doesn't say what the type is.
       Opaque: bool
@@ -10023,16 +10024,25 @@ let private assemblyEntityAccess (a: FSharpAccessibility) : string =
     else failwith "FSharpAccessibility is none of Public/Internal/Private/Protected"
 
 /// Whether `e` carries an attribute whose type's *logical* path, its access
-/// path and logical name (`Microsoft.FSharp.Core.AutoOpenAttribute`), is
+/// path and logical name (`System.ObsoleteAttribute`), is
 /// `logicalPath`. The logical path, not `TryFullName`'s compiled one: an F#
-/// attribute `OtherAttribute` with `[<CompiledName("AutoOpenAttribute")>]` in
-/// `Microsoft.FSharp.Core` compiles to the name FSharp.Core's attribute has, and
-/// is not that attribute.
+/// attribute `OtherAttribute` with `[<CompiledName("ObsoleteAttribute")>]` in
+/// `System` compiles to the name .NET's attribute has, and is not that attribute.
 let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
     e.Attributes
     |> Seq.exists (fun a ->
         let t = a.AttributeType
         t.AccessPath + "." + t.LogicalName = logicalPath)
+
+/// Whether `e` carries FSharp.Core's own attribute `name`. A library can declare
+/// a class with the same full name, which F# ignores
+/// (`EntityHasWellKnownAttribute`, by way of `resolveAttribPath`).
+let private entityHasCoreAttribute (name: string) (e: FSharpEntity) : bool =
+    let path = "Microsoft.FSharp.Core." + name
+    e.Attributes
+    |> Seq.exists (fun a ->
+        let t = a.AttributeType
+        t.AccessPath + "." + t.LogicalName = path && t.Assembly.SimpleName = "FSharp.Core")
 
 /// One FCS row of the `assembly-entities` extension universe: a member that
 /// might be an extension, whatever its container and its accessibility.
@@ -10200,7 +10210,10 @@ let rec private collectAssemblyEntityRows
                 let kind = read "Kind" (fun () -> assemblyEntityKind e)
                 let access = read "Accessibility" (fun () -> assemblyEntityAccess e.Accessibility)
                 let autoOpen =
-                    read "AutoOpen" (fun () -> entityHasAttribute "Microsoft.FSharp.Core.AutoOpenAttribute" e)
+                    read "AutoOpen" (fun () -> entityHasCoreAttribute "AutoOpenAttribute" e)
+                let requireQualifiedAccess =
+                    read "RequireQualifiedAccess" (fun () ->
+                        entityHasCoreAttribute "RequireQualifiedAccessAttribute" e)
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
@@ -10211,8 +10224,8 @@ let rec private collectAssemblyEntityRows
                             [| for c in e.UnionCases -> { Name = c.Name; Public = c.Accessibility.IsPublic } |]
                         else
                             null)
-                match ownNs, name, compiledName, kind, access, autoOpen, extension, opaque, unionCases with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext, Some hidden, Some cases ->
+                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension, opaque, unionCases with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext, Some hidden, Some cases ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10221,6 +10234,7 @@ let rec private collectAssemblyEntityRows
                           Kind = k
                           Access = a
                           AutoOpen = ao
+                          RequireQualifiedAccess = rqa
                           Extension = ext
                           Opaque = hidden
                           UnionCases = cases }

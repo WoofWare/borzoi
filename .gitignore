@@ -49,6 +49,8 @@ crates/sema/tests/fixtures/case_attr_env/Generated.fs
 crates/sema/tests/fixtures/case_beside_pattern_env/*/Generated.fs
 crates/sema/tests/fixtures/private_cases_env/Generated.fs
 crates/sema/tests/fixtures/private_cases_env/Generated.fsi
+crates/sema/tests/fixtures/signature_attrs_env/Generated.fs
+crates/sema/tests/fixtures/signature_attrs_env/Generated.fsi
 crates/sema/tests/fixtures/ext_assembly_grid_env/Generated*.fs
 crates/sema/tests/fixtures/ext_assembly_grid_internal_env/Generated*.fs
 crates/sema/tests/fixtures/ext_assembly_grid_auto_env/Generated*.fs

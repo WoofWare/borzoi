@@ -27,3 +27,7 @@ module Both =
     type InnerHidden = | GuestInnerHidden
 
     let one = 1
+
+[<AutoOpen>]
+module Silent =
+    let shown = 1

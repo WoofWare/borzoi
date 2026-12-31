@@ -33,3 +33,7 @@ module Both =
     type InnerHidden
 
     val one: int
+
+/// Only the `.fs` file marks it `[<AutoOpen>]`, so F# doesn't open it.
+module Silent =
+    val shown: int

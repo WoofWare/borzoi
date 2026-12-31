@@ -4672,7 +4672,15 @@ impl AssemblyEnv {
                     }
                 }
             }
-            if c.is_auto_open && c.kind != EntityKind::Module && c.generic_parameters.is_empty() {
+            // An exception abbreviation (`exception A = B`) has no static
+            // content, and F# doesn't look at `B`'s.
+            let exception_abbreviation =
+                c.kind == EntityKind::Exception && c.marker_compiled_name.is_some();
+            if c.is_auto_open
+                && c.kind != EntityKind::Module
+                && c.generic_parameters.is_empty()
+                && !exception_abbreviation
+            {
                 // An `[<AutoOpen>]` *type*: FCS adds its static content at the
                 // tycon tier when `CanAutoOpenTyconRef` admits it (review round
                 // 14). We cannot enumerate that content: the projection
