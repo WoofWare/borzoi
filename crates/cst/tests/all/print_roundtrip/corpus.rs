@@ -474,12 +474,18 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         ),
         (
             "module M\n/// on f\nlet f () =\n  /// local\n  let y = 1\n  y\n",
-            " docs=1 docs lost: 1 on a `let` in an expression",
+            " docs=1 docs lost: 1 on a `let` or `use` in an expression",
             &[("f", &[" on f"])],
         ),
         (
+            "module M\nlet f =\n  async {\n    /// local\n    use a = new System.IO.MemoryStream()\n    \
+             return a.Length\n  }\n",
+            " docs=0 docs lost: 1 on a `let` or `use` in an expression",
+            &[],
+        ),
+        (
             "module M\nlet f =\n  fun a ->\n    fun b ->\n      /// local\n      let y = a + b\n      y\n",
-            " docs=0 docs lost: 1 on a `let` in an expression",
+            " docs=0 docs lost: 1 on a `let` or `use` in an expression",
             &[],
         ),
         (
@@ -565,7 +571,10 @@ fn a_doc_comment_in_an_attribute_is_counted() {
         match sweep_source(&text) {
             Outcome::RoundTripped { dropped, docs, .. } => assert_eq!(
                 (dropped, docs.to_string().as_str()),
-                (vec![], " docs=0 docs lost: 1 on a `let` in an expression"),
+                (
+                    vec![],
+                    " docs=0 docs lost: 1 on a `let` or `use` in an expression"
+                ),
                 "{text}"
             ),
             Outcome::Skipped(why) => panic!("{text}  skipped: {why}"),
