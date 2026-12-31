@@ -107,7 +107,7 @@ The first: the losses above, in the first design. The second, on this design:
 On the newest `main` (`066dfe0`):
 - `cargo fmt --check`, and Clippy on `cst` and the server: passed.
 - The new grid, the panic sweep's tests, `lexfilter_diff` and the new `fsyacc_*`
-  tests: still running when I wrote this. I'll change this report if one fails.
+  tests: 254 passed, none failed.
 - The `parser-corpus-diff` sweep, which wrote the manifest: passed, 4 of 4, and moved
   only the three lines above.
 
