@@ -83,9 +83,11 @@ pub(super) enum OpenedApShape {
     NotATag,
     /// An opened assembly tag whose recognizer shape the fold trusts.
     Known(ActivePatternShape),
-    /// An opened assembly tag whose shape the fold withheld: it demoted the
-    /// tag because which constructor holds the name is unknown, so how an
-    /// applied use splits its arguments is unknown too.
+    /// Nothing is known about an applied use's arguments, nor about what is
+    /// nested in them: which are parameters, and so expressions, and which are
+    /// patterns. Either the fold can't tell which of the entries of the name FCS
+    /// finds, and one of them is a tag, or the entry is a private case, which a
+    /// program that is right never uses.
     Withheld,
 }
 
@@ -147,8 +149,10 @@ pub(super) struct ScopeEntry {
     pub(super) opened_case: bool,
     /// For an opened **assembly active-pattern tag**
     /// ([`OpenFoldName::ap_shape`](crate::OpenFoldName::ap_shape)), the recognizer
-    /// [`ActivePatternShape`] demangled from its `|A|B|` IL name, or that the
-    /// shape was withheld; [`OpenedApShape::NotATag`] for every other entry. An
+    /// [`ActivePatternShape`] demangled from its `|A|B|` IL name. A private case,
+    /// and any entry that competes with such a tag by an order that isn't known,
+    /// is [`OpenedApShape::Withheld`], and every other one
+    /// [`OpenedApShape::NotATag`]. An
     /// assembly AP tag resolves to [`Resolution::Deferred`], which carries no
     /// identity to key a shape on, so the applied-head split
     /// ([`applied_active_pattern_case`](Resolver::applied_active_pattern_case))

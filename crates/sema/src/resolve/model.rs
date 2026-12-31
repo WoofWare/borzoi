@@ -3325,6 +3325,9 @@ pub enum DeclineCause {
     /// An `open` introduced a union case or active pattern case from an
     /// assembly, but the resolver has no corresponding declaration to return.
     AssemblyCaseUntargeted,
+    /// An `open` introduced a union case that only its own assembly can use.
+    /// In a program without errors the name means something else.
+    AssemblyCaseInaccessible,
     /// An `open` introduced a type name that can hide an earlier binding. The
     /// resolver can't identify the constructor to use.
     OpenedTypeName,
@@ -3439,6 +3442,7 @@ impl DeclineCause {
         DeclineCause::IncompleteAssemblies,
         DeclineCause::OpenBarrierStaled,
         DeclineCause::AssemblyCaseUntargeted,
+        DeclineCause::AssemblyCaseInaccessible,
         DeclineCause::OpenedTypeName,
         DeclineCause::OpenedOverloadSet,
         DeclineCause::OpenedExceptionShadowed,
@@ -3512,6 +3516,7 @@ impl DeclineCause {
             DeclineCause::IncompleteAssemblies => "incomplete_assemblies",
             DeclineCause::OpenBarrierStaled => "open_barrier_staled",
             DeclineCause::AssemblyCaseUntargeted => "assembly_case_untargeted",
+            DeclineCause::AssemblyCaseInaccessible => "assembly_case_inaccessible",
             DeclineCause::OpenedTypeName => "opened_type_name",
             DeclineCause::OpenedOverloadSet => "opened_overload_set",
             DeclineCause::OpenedExceptionShadowed => "opened_exception_shadowed",

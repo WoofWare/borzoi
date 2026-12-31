@@ -3430,6 +3430,79 @@ pub fn ensure_static_overload_corpus_built() -> (&'static Path, &'static Path) {
     (cs.as_path(), fs.as_path())
 }
 
+/// Build the library behind `private_case_open_grid`
+/// (`tests/fixtures/private_cases_env`, `SemaPrivateCasesFixture.dll`) once per
+/// test binary and return its `.dll` path. The grid writes its signature file
+/// and its source file.
+pub fn ensure_private_cases_fixture_built(signature: &str, source: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private_cases_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fsi"), signature).expect("write Generated.fsi");
+            std::fs::write(project.join("Generated.fs"), source).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build private cases fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaPrivateCasesFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the two libraries of `case_beside_pattern_grid`
+/// (`tests/fixtures/case_beside_pattern_env/first` and `second`) once per test
+/// binary and return their `.dll` paths. The grid writes the source of each.
+pub fn ensure_case_beside_pattern_fixtures_built(
+    first: &str,
+    second: &str,
+) -> (&'static Path, &'static Path) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    let (first, second) = BUILT.get_or_init(|| {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/case_beside_pattern_env");
+        let mut builds = lock_fixture_builds();
+        let mut build = |name: &str, assembly: &str, source: &str| {
+            let project = root.join(name);
+            std::fs::write(project.join("Generated.fs"), source).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build case beside pattern fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join(format!("{assembly}.dll"))
+        };
+        (
+            build("first", "SemaCaseBesidePatternFirst", first),
+            build("second", "SemaCaseBesidePatternSecond", second),
+        )
+    });
+    (first.as_path(), second.as_path())
+}
+
+/// Build a library that has another one linked into it (`--staticlink`,
+/// `tests/fixtures/static_link_env/host` and `guest`) once per test binary and
+/// return its `.dll` path. The DLL holds the types of both.
+pub fn ensure_static_link_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/static_link_env/host");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build static link fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaStaticLinkHost.dll")
+        })
+        .as_path()
+}
+
 /// Build the **tier-order** corpus (`tests/fixtures/tier_env` and
 /// `tests/fixtures/tier_decoy_env`) once per test binary and return both
 /// `.dll` paths, contributor first.

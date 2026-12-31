@@ -4812,49 +4812,49 @@ fn an_opened_exception_constructor_is_a_definite_target() {
     );
 }
 
-/// Codex round 21: a union with a PRIVATE representation (`type U = private | Hidden`)
-/// knowably contributes no case to a cross-assembly `open` — FCS resolves an earlier
-/// same-named binding, so the knowably-empty case list (`Some([])`) must be neither
-/// residue nor a shadow.
+/// A union that the library's signature hides (`type U` in the `.fsi`) has no
+/// cases to another assembly, so an `open` of its module hides nothing. A
+/// union whose cases are private does hide an earlier binding: F# finds the
+/// private case and reports that it isn't accessible
+/// (`private_case_open_grid` holds both to F#).
 #[test]
-fn a_private_representation_union_shadows_nothing() {
+fn a_hidden_union_shadows_nothing_and_a_private_case_does() {
     let template = fixture_entities()
         .into_iter()
         .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
         .expect("Demo.Calc");
+    let resolved = |cases: UnionCases| {
+        let mut union = template.clone();
+        union.namespace = vec![];
+        union.name = "Concealed".to_string();
+        union.kind = EntityKind::Union;
+        union.members = vec![];
+        union.nested_types = vec![];
+        union.union_cases = cases;
+        let mut m = template.clone();
+        m.namespace = vec!["Tycon".to_string()];
+        m.name = "M".to_string();
+        m.kind = EntityKind::Module;
+        m.members = vec![];
+        m.nested_types = vec![union];
+        let env = AssemblyEnv::from_entities(vec![m]);
 
-    let mut union = template.clone();
-    union.namespace = vec![];
-    union.name = "Concealed".to_string();
-    union.kind = EntityKind::Union;
-    union.members = vec![];
-    union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(Vec::new());
-    let mut m = template.clone();
-    m.namespace = vec!["Tycon".to_string()];
-    m.name = "M".to_string();
-    m.kind = EntityKind::Module;
-    m.members = vec![];
-    m.nested_types = vec![union];
-    let env = AssemblyEnv::from_entities(vec![m]);
-
-    // The earlier open's `Hidden` value keeps resolving: the private case is
-    // inaccessible cross-assembly, so FCS binds the earlier name.
-    let file0 = impl_file("module P\n\nlet Hidden = 1\n");
-    let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n");
-    let proj = resolve_project(&[file0, file1], &env);
-
-    let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n";
-    let i = src1.rfind("Hidden").expect("use");
-    let use_range = span(i, "Hidden".len());
+        let file0 = impl_file("module P\n\nlet Hidden = 1\n");
+        let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n";
+        let proj = resolve_project(&[file0, impl_file(src1)], &env);
+        let i = src1.rfind("Hidden").expect("use");
+        proj.file(1).resolution_at(span(i, "Hidden".len()))
+    };
     assert!(
-        matches!(
-            proj.file(1).resolution_at(use_range),
-            Some(Resolution::Item(_))
-        ),
-        "a private-representation union contributes no case: the earlier open's \
-         `Hidden` resolves — got {:?}",
-        proj.file(1).resolution_at(use_range)
+        matches!(resolved(UnionCases::Hidden), Some(Resolution::Item(_))),
+        "the earlier open's `Hidden`: {:?}",
+        resolved(UnionCases::Hidden)
+    );
+    let private = UnionCases::Private(vec![UnionCase::unread("Hidden", 0)]);
+    assert!(
+        matches!(resolved(private.clone()), Some(Resolution::Deferred(_))),
+        "the private case hides it: {:?}",
+        resolved(private)
     );
 }
 
@@ -6664,7 +6664,7 @@ fn an_unenumerable_union_never_cedes_its_tail_to_a_lower_reading() {
     let mut holder = unenumerable_union(vec!["High".to_string()]);
     holder.name = "H".to_string();
     holder.kind = EntityKind::Module;
-    holder.union_cases = UnionCases::Known(Vec::new());
+    holder.union_cases = UnionCases::Unknowable;
     holder.nested_types = vec![unenumerable_union(vec![])];
 
     let mut root_holder = holder.clone();
