@@ -58,9 +58,8 @@ pub struct FcsEntities {
     /// An exception the walk raised as a whole; `entities` is then empty.
     pub error: Option<String>,
     pub entities: Vec<FcsEntity>,
-    /// Every member of every entity in `entities` (abbreviations aside) that
-    /// might be an extension. Identical rows are merged, so overloads of one
-    /// name are one row.
+    /// Every value in an F# assembly's signature that might be an extension, one
+    /// row for each.
     pub extension_members: Vec<FcsExtensionMember>,
     /// A property read that threw for one entity or member: that entity or
     /// member has no row, and this names it and the property.

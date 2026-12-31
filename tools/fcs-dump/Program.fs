@@ -9917,6 +9917,32 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
+/// The property `name` of `o`, a value of FCS's own types, whatever the
+/// property's accessibility. Fails if there is none.
+let private internalProperty (o: obj) (name: string) : objnull =
+    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    match o.GetType().GetProperty(name, flags) with
+    | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
+    | p ->
+        try
+            p.GetValue o
+        with :? TargetInvocationException as ex ->
+            match ex.InnerException with
+            | null -> reraise ()
+            | inner -> raise inner
+
+/// [`internalProperty`] of a property that is never null.
+let private internalValue (o: obj) (name: string) : obj =
+    match internalProperty o name with
+    | null -> failwithf "%s.%s is null" (o.GetType().FullName) name
+    | v -> v
+
+/// [`internalProperty`] of a property that is a collection.
+let private internalItems (o: obj) (name: string) : obj[] =
+    match internalProperty o name with
+    | :? System.Collections.IEnumerable as items -> items |> Seq.cast<obj> |> Seq.toArray
+    | _ -> failwithf "%s.%s is not a collection" (o.GetType().FullName) name
+
 /// The namespace segments of `e`, as FCS holds them: the names of its
 /// compilation path (`CompilationPath.AccessPath`, read by reflection from the
 /// internal `FSharpEntity.Entity`) when every one is a namespace, and none
@@ -9925,32 +9951,10 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 /// `Namespace` joins them with dots, so it cannot tell that segment from two.
 /// Fails if FCS's internals are not shaped so.
 let private namespaceSegments (e: FSharpEntity) : string[] =
-    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
-    let property (o: obj) (name: string) : objnull =
-        match o.GetType().GetProperty(name, flags) with
-        | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
-        | p ->
-            try
-                p.GetValue o
-            with :? TargetInvocationException as ex ->
-                match ex.InnerException with
-                | null -> reraise ()
-                | inner -> raise inner
-    let entity =
-        match property e "Entity" with
-        | null -> failwith "FSharpEntity.Entity is null"
-        | v -> v
-    match property entity "CompilationPathOpt" with
+    match internalProperty (internalValue e "Entity") "CompilationPathOpt" with
     | null -> [||]
     | some ->
-        let path =
-            match property some "Value" with
-            | null -> failwith "CompilationPathOpt holds null"
-            | v -> v
-        let entries =
-            match property path "AccessPath" with
-            | :? System.Collections.IEnumerable as l -> l |> Seq.cast<obj> |> Seq.toArray
-            | _ -> failwith "CompilationPath.AccessPath is not a list"
+        let entries = internalItems (internalValue some "Value") "AccessPath"
         let read (entry: obj) : string * string =
             let t = entry.GetType()
             let kindType =
@@ -9958,13 +9962,10 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
                 | [| _; k |] -> k
                 | _ -> failwithf "an AccessPath entry is %s, not a pair" t.FullName
             let name =
-                match property entry "Item1" with
+                match internalProperty entry "Item1" with
                 | :? string as n -> n
                 | _ -> failwith "an AccessPath entry's name is not a string"
-            let kind =
-                match property entry "Item2" with
-                | null -> failwith "an AccessPath entry's kind is null"
-                | k -> k
+            let kind = internalValue entry "Item2"
             let case, _ = FSharpValue.GetUnionFields(kind, kindType, true)
             name, case.Name
         let entries = Array.map read entries
@@ -10017,113 +10018,83 @@ let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
         let t = a.AttributeType
         t.AccessPath + "." + t.LogicalName = logicalPath)
 
-/// One FCS row of the `assembly-entities` extension universe: a member that
-/// might be an extension, whatever its container and its accessibility.
+/// One FCS row of the `assembly-entities` extension universe: a value in an F#
+/// assembly's signature that might be an extension, whatever its accessibility.
+/// Each value has one row. `PropertyName` is null unless the value is a
+/// property's accessor.
 type private ExtensionMemberRow =
     { Namespace: string[]
       Enclosing: string[]
       LogicalName: string
       CompiledName: string
+      PropertyName: string | null
       IsInstance: bool
       Style: string }
 
-/// Whether `m` carries `System.Runtime.CompilerServices.ExtensionAttribute`,
-/// identified by its logical path, as [`entityHasAttribute`] identifies it.
-let private memberHasExtensionAttribute (m: FSharpMemberOrFunctionOrValue) : bool =
-    m.Attributes
-    |> Seq.exists (fun a ->
-        let t = a.AttributeType
-        t.AccessPath + "." + t.LogicalName = "System.Runtime.CompilerServices.ExtensionAttribute")
+/// Whether `attribute`, an attribute as FCS holds it, is
+/// `System.Runtime.CompilerServices.ExtensionAttribute`, by its type's logical
+/// path, as [`entityHasAttribute`] identifies one.
+let private isExtensionAttribute (attribute: obj) : bool =
+    let t = internalValue attribute "TyconRef"
+    let around =
+        match internalProperty t "CompilationPathOpt" with
+        | null -> [||]
+        | path -> internalItems (internalValue path "Value") "MangledPath"
+    [| yield! around; internalValue t "LogicalName" |] = [| "System"; "Runtime"; "CompilerServices"; "ExtensionAttribute" |]
 
-/// Append `m`'s extension-universe row, of `style`, to `out`; a read that
-/// throws is recorded in `readErrors` instead.
-let private addExtensionMemberRow
-    (namespc: string[])
-    (enclosing: string[])
-    (style: string)
-    (out: System.Collections.Generic.List<ExtensionMemberRow>)
-    (readErrors: System.Collections.Generic.List<string>)
-    (m: FSharpMemberOrFunctionOrValue)
-    : unit =
-    let name =
-        try m.LogicalName
-        with _ -> "?"
-    try
-        out.Add
-            { Namespace = namespc
-              Enclosing = enclosing
-              LogicalName = m.LogicalName
-              CompiledName = m.CompiledName
-              IsInstance = m.IsInstanceMember
-              Style = style }
-    with ex ->
-        readErrors.Add(
-            sprintf "%s.%s (namespace %s): %s extension row: %s" (String.Join("/", enclosing)) name (String.Join("/", namespc)) style ex.Message)
-
-/// The accessors of `m`, a property or an event carrying `[<Extension>]`:
-/// getter and setter, or add and remove. A read that throws is recorded.
-let private extensionAccessors
-    (where: string)
-    (readErrors: System.Collections.Generic.List<string>)
-    (m: FSharpMemberOrFunctionOrValue)
-    : FSharpMemberOrFunctionOrValue list =
-    let read (field: string) (f: unit -> FSharpMemberOrFunctionOrValue option) =
-        try f ()
-        with ex ->
-            readErrors.Add(sprintf "%s: %s: %s" where field ex.Message)
-            None
-    if m.IsProperty then
-        [ read "GetterMethod" (fun () -> if m.HasGetterMethod then Some m.GetterMethod else None)
-          read "SetterMethod" (fun () -> if m.HasSetterMethod then Some m.SetterMethod else None) ]
-        |> List.choose id
-    else
-        [ read "EventAddMethod" (fun () -> Some m.EventAddMethod)
-          read "EventRemoveMethod" (fun () -> Some m.EventRemoveMethod) ]
-        |> List.choose id
-
-/// Append to `out` every member of `e` that might be an extension: one
-/// FCS reads as an F# extension member (`IsExtensionMember`, style
-/// `fsharp`), and every method or accessor carrying `[<Extension>]` (style
-/// `csharp`), whatever its container, a property's or event's accessors when
-/// the property or event carries it. `enclosing` names the enclosing entities,
-/// `e` included, outermost first.
+/// Append to `out` a row for each value that `holder` or something nested in it
+/// holds and that might be an extension: one that FCS marks as an F# extension
+/// member (style `fsharp`), or any other that carries `[<Extension>]` (style
+/// `csharp`). `holder` is a namespace, a module or a type as FCS holds it, and
+/// `namespc` and `enclosing` are its place, itself included, innermost first.
 ///
-/// An abbreviation declares no members, and FCS answers its
-/// `MembersFunctionsAndValues` with its target's properties and events, so
-/// the caller does not ask for one.
-let private collectEntityExtensionMembers
-    (namespc: string[])
-    (enclosing: string[])
-    (e: FSharpEntity)
+/// This reads the signature's own table of values. FCS's public list of a type's
+/// members (`MembersFunctionsAndValues`) can't say which extensions there are: it
+/// leaves out a `let` in a class, and where another type of the same name is
+/// extended beside a type, it can give that extension in place of the type's
+/// own member.
+let rec private collectExtensionRows
+    (namespc: string list)
+    (enclosing: string list)
+    (holder: obj)
     (out: System.Collections.Generic.List<ExtensionMemberRow>)
-    (readErrors: System.Collections.Generic.List<string>)
     : unit =
-    let where (name: string) =
-        sprintf "%s.%s (namespace %s)" (String.Join("/", enclosing)) name (String.Join("/", namespc))
-    let add style = addExtensionMemberRow namespc enclosing style out readErrors
-    let members =
-        try Ok e.MembersFunctionsAndValues
-        with ex -> Error ex.Message
-    match members with
-    | Error msg -> readErrors.Add(sprintf "%s: MembersFunctionsAndValues: %s" (where "") msg)
-    | Ok ms ->
-        for m in ms do
-            let name =
-                try m.LogicalName
-                with _ -> "?"
-            let read (field: string) (f: unit -> 'T) : 'T option =
-                try Some(f ())
-                with ex ->
-                    readErrors.Add(sprintf "%s: %s: %s" (where name) field ex.Message)
-                    None
-            if read "IsExtensionMember" (fun () -> m.IsExtensionMember) = Some true then
-                add "fsharp" m
-            let marked = read "ExtensionAttribute" (fun () -> memberHasExtensionAttribute m)
-            let shape = read "IsProperty/IsEvent" (fun () -> m.IsProperty || m.IsEvent)
-            match marked, shape with
-            | Some true, Some true -> extensionAccessors (where name) readErrors m |> List.iter (add "csharp")
-            | Some true, Some false -> add "csharp" m
-            | _ -> ()
+    let nameOf (o: obj) = string (internalValue o "LogicalName")
+    let contents = internalValue holder "ModuleOrNamespaceType"
+    for v in internalItems contents "AllValsAndMembers" do
+        let isExtension = internalValue v "IsExtensionMember" :?> bool
+        if isExtension || internalItems v "Attribs" |> Array.exists isExtensionAttribute then
+            let info = internalProperty v "MemberInfo" |> Option.ofObj |> Option.map (fun some -> internalValue some "Value")
+            let flags = info |> Option.map (fun info -> internalValue info "MemberFlags" :?> SynMemberFlags)
+            // The value of a type's own member is in what is around the type.
+            let declaring =
+                match info with
+                | Some info when not isExtension -> nameOf (internalValue info "ApparentEnclosingEntity") :: enclosing
+                | _ -> enclosing
+            let compiledName =
+                match v.GetType().GetMethod("CompiledName", BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic) with
+                | null -> failwithf "%s has no method CompiledName" (v.GetType().FullName)
+                | m -> string (m.Invoke(v, [| null |]))
+            out.Add
+                { Namespace = List.toArray (List.rev namespc)
+                  Enclosing = List.toArray (List.rev declaring)
+                  LogicalName = nameOf v
+                  CompiledName = compiledName
+                  PropertyName =
+                    match flags with
+                    | Some flags when
+                        flags.MemberKind = SynMemberKind.PropertyGet
+                        || flags.MemberKind = SynMemberKind.PropertySet
+                        ->
+                        string (internalValue v "PropertyName")
+                    | _ -> null
+                  IsInstance = flags |> Option.exists (fun flags -> flags.IsInstance)
+                  Style = if isExtension then "fsharp" else "csharp" }
+    for nested in internalItems contents "AllEntities" do
+        if internalValue nested "IsNamespace" :?> bool then
+            collectExtensionRows (nameOf nested :: namespc) enclosing nested out
+        else
+            collectExtensionRows namespc (nameOf nested :: enclosing) nested out
 
 /// Walk `entities` (an assembly's `Contents.Entities`, or a `NestedEntities`
 /// list) depth first, appending one row per non-namespace entity FCS
@@ -10133,9 +10104,6 @@ let private collectEntityExtensionMembers
 /// when there is none to inherit. `FSharpAssemblySignature.Entities` flattens
 /// namespaces away, so a top-level entity reads its own `Namespace`, and a
 /// nested one inherits it.
-///
-/// Each placed entity's possible extension members go to `extRows`
-/// ([`collectEntityExtensionMembers`]).
 ///
 /// A property read that throws drops that entity's row and records why in
 /// `readErrors`, naming the entity; its nested entities are still walked when
@@ -10150,7 +10118,6 @@ let rec private collectAssemblyEntityRows
     (enclosing: string list)
     (entities: System.Collections.Generic.IList<FSharpEntity>)
     (rows: System.Collections.Generic.List<AssemblyEntityRow>)
-    (extRows: System.Collections.Generic.List<ExtensionMemberRow>)
     (readErrors: System.Collections.Generic.List<string>)
     : unit =
     let where (name: string) =
@@ -10199,11 +10166,6 @@ let rec private collectAssemblyEntityRows
                           AutoOpen = ao
                           Extension = ext }
                 | _ -> ()
-                match ownNs, name, read "IsFSharpAbbreviation" (fun () -> e.IsFSharpAbbreviation) with
-                | Some namespc, Some n, Some false ->
-                    let self = List.rev (n :: enclosing) |> List.toArray
-                    collectEntityExtensionMembers namespc self e extRows readErrors
-                | _ -> ()
             let nested =
                 try Ok e.NestedEntities
                 with ex -> Error ex.Message
@@ -10211,10 +10173,10 @@ let rec private collectAssemblyEntityRows
             | Error msg -> readErrors.Add(sprintf "%s: NestedEntities: %s" (where shown) msg)
             | Ok children ->
                 if isNs then
-                    collectAssemblyEntityRows None enclosing children rows extRows readErrors
+                    collectAssemblyEntityRows None enclosing children rows readErrors
                 else
                     match ownNs, name with
-                    | Some _, Some n -> collectAssemblyEntityRows ownNs (n :: enclosing) children rows extRows readErrors
+                    | Some _, Some n -> collectAssemblyEntityRows ownNs (n :: enclosing) children rows readErrors
                     // The namespace or name read failed, and is recorded: the
                     // children cannot be placed, so each is recorded as dropped.
                     | _ ->
@@ -10392,17 +10354,20 @@ let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow
     rows, ilExtensionMethodRows md, hasFSharpMarker
 
 /// FCS's view of `asm` for the `assembly-entities` kind: every entity at
-/// every accessibility and every member that might be an extension
-/// ([`collectAssemblyEntityRows`]).
+/// every accessibility ([`collectAssemblyEntityRows`]) and, of an F# assembly,
+/// every value that might be an extension ([`collectExtensionRows`]).
 let private fcsAssemblyEntities (asm: FSharpAssembly) =
     let rows = System.Collections.Generic.List<AssemblyEntityRow>()
     let extRows = System.Collections.Generic.List<ExtensionMemberRow>()
     let readErrors = System.Collections.Generic.List<string>()
-    collectAssemblyEntityRows None [] asm.Contents.Entities rows extRows readErrors
+    collectAssemblyEntityRows None [] asm.Contents.Entities rows readErrors
+    let ccu = internalValue asm "RawCcuThunk"
+    if internalValue ccu "IsFSharp" :?> bool then
+        collectExtensionRows [] [] (internalValue ccu "Contents") extRows
     {| Seen = true
        Error = (null: string | null)
        Entities = rows.ToArray()
-       ExtensionMembers = extRows.ToArray() |> Array.distinct
+       ExtensionMembers = extRows.ToArray()
        ReadErrors = readErrors.ToArray() |}
 
 /// The `assembly-entities` report for one referenced file: FCS's entities (when
