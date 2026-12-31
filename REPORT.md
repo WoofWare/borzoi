@@ -1,4 +1,4 @@
-# #1254: answer only where every possible symbol set agrees (first report: points 1, 2, 3 and the prototype)
+# #1254: answer only where every possible symbol set agrees (points 1 to 5, the prototype, and the follow-ups)
 
 The prototype is on `claude/answers-under-every-symbol-set-1254`, at `6837349` on `origin/main` `9dddaa8`. It's for measuring, not for merging: four commits, which I'll squash before any review.
 
@@ -7,6 +7,8 @@ The prototype is on `claude/answers-under-every-symbol-set-1254`, at `6837349` o
 - **The argument holds, for the claim we need:** an answer that every world gives is the answer we'd give if we were told the real symbols. Our server reads the symbols only when it parses, and the closure over what the parses read covers the real build's world.
 - **It doesn't make our answers F#'s where they weren't already.** The subagent found that F# reads the symbols outside `#if` too, through `[<Conditional("X")>]`, which changes a call's type to `unit` when X is undefined. Sema doesn't model that. It's a latent gap today, for every project; worth an issue.
 - **The cost is small for real projects:** 71 of 807 open-source projects read a name we can't decide, with at most 5 names (32 worlds), and 56 of them need at most 4 worlds.
+- **Point 4 found no wrong answer over 32 real projects**, and kept 98.5% of the right ones.
+- **Follow-ups:** shared parses and the SDK's own names are branches of their own, and the plan is a document. Shared assemblies come with the plan's first step, not as a branch.
 - **The prototype runs, and found nothing wrong on its fixtures.** Every answer that all worlds agree on is the real world's. The losses are where answers really differ by framework, or where the worlds include impossible ones (both `NET8_0_OR_GREATER` and `NETSTANDARD2_0` off).
 
 ## Point 1: is the argument sound?
@@ -74,17 +76,22 @@ Two costs, not soundness problems (from the subagent):
   - `NET11_0_OR_GREATER` 33, `NETSTANDARD2_0` 22, `NET9_0_OR_GREATER` 20, `NET6_0_OR_GREATER` 18, `NET10_0_OR_GREATER` 15, `NET5_0_OR_GREATER` 14;
   - `NULLABLE` 12, `NET8_0_OR_GREATER` 11, `NET` 11, `NETCOREAPP` 10;
   - and a tail.
-  - One is `TEST_NET6_0_OR_GREATER`, a project's own name that our rule (`*_OR_GREATER`) counts as one the SDK may add. That costs answers, not soundness.
+  - One is `TEST_NET6_0_OR_GREATER`, a project's own name that our rule counted as one the SDK may add (now `1254-names`).
 - **Few files change between worlds.** The 71 projects have 2,222 files, and at most 228 of them read an undecided name. (The script counts `#if` lines in skipped regions too, so that's an upper bound.)
 
 **The cost model.** A world costs a parse of every file and a fold of the project.
-- **The prototype loads each world from scratch**, so its time and memory are about W times today's for that project. That's the upper bound, and what the `worlds` command measures (`load_seconds` per world, resident memory before and after).
+- **The prototype loads each world from scratch**, so its time and memory are about W times today's for that project. That's the upper bound the `worlds` command measures.
 - **Two kinds of sharing would bring it close to one load.** Measured on fixtures so far; the corpus run is next.
-  - **Parses:** a file whose `#if`s read no undecided name parses the same in every world. A parse cache keyed by the text and the values of the names that the file actually read (not the whole symbol set) would share it, so about 90% of these projects' files would parse once.
+  - **Parses:** a file whose `#if`s read no undecided name parses the same in every world, so about 90% of these projects' files would parse once (now `1254-parses`).
   - **Resolution:** a world is an edit of another world, made only in the files that read an undecided name. `resolve_project_files_incremental` already reuses every file before the first changed one, and every later file whose view of the earlier ones hasn't changed. So a world costs about the files from its first `#if` onwards.
 - **After an edit:** a world-aware server re-folds each world, each incrementally, so an edit costs about W times today's incremental fold. With W ≤ 4 for most of these projects, that's acceptable. With 32 it may not be, which is where tying names together comes in (below).
 
-**Tying names together (asked about if the plain way is too slow):** two names read only inside one expression, such as `#if A || B`, need only the values of the expression, not of each name, so one bit instead of two. That's sound without modelling the SDK: the closure works on what each directive reads, and a directive's outcome is all the parse depends on. Grouping names by the set of directives that read them, and enumerating the distinct outcomes of those directives, gives the same answers with fewer worlds. I haven't built it, because the counts say the plain way stays at 32 worlds or fewer.
+**Tying names together** (asked about only if the plain way is too slow): names read only inside one directive need only that directive's outcome, which is sound without modelling the SDK. Not built: the plain way stays at 32 worlds or fewer.
+
+## Point 5: smaller first steps
+
+- **Single-file answers for a file whose regions declare nothing other files see.** Cheap and safe, but most of these `#if`s wrap declarations.
+- **Names the SDK can't write**: below. Impossible worlds: dropped (below).
 
 ## The prototype
 
@@ -99,10 +106,8 @@ BORZOI_PROJECT_CORPUS=/path/to/projects BORZOI_PROJECT_EXHAUSTIVE=1 \
   nix develop -c cargo run --release -p borzoi-corpus-diff --bin worlds > worlds.jsonl
 ```
 
-- It writes one JSON line per project, and a summary to standard error.
-- `BORZOI_WORLDS_LIMIT` caps the worlds (16 by default; set 32 for these projects).
+- One JSON line per project, a summary to standard error. `BORZOI_WORLDS_LIMIT` caps the worlds (16 by default; set 32 for these projects).
 - **The real symbols** come from MSBuild: the build's own targets up to the compiler step, with the compiler not run, read from `FscCommandLineArgs`, for the target framework we serve. That writes what a build writes under `obj/` before it compiles. To pass them instead, set `BORZOI_WORLDS_DEFINES` to a JSON file that maps each project's absolute path to its list.
-- **Projects with no undecided name** are reported as `NoUnknownNames` and cost one evaluation.
 
 **On two fixtures** (debug build, SDK 10): two frameworks, `#if NETSTANDARD2_0 … #else`, and `#if NET8_0_OR_GREATER` around an `open`, a member, a whole module, a parameter list, and a nested `#if`.
 
@@ -115,23 +120,32 @@ Every lost answer is one of two kinds (the command lists them):
 - a use inside a region that some world skips;
 - a name whose definition differs between worlds (`describe`, defined differently under `NETSTANDARD2_0`; the parameter `a` of the two parameter lists).
 
-Two of the four worlds can't happen for these frameworks. Pruning them would win most of these back, but needs the framework ladder (#2285's model).
+Two of the four worlds can't happen for these frameworks, but point 4 lost no name to such worlds.
 
 **Memory:** about 190 MB more per world in a debug build, mostly because each world loads its own copy of the referenced assemblies, which don't depend on the symbols. Sharing them is the first thing a real implementation needs.
 
-## Point 5: smaller first steps
+## Which worlds can't happen
 
-- **Single-file answers for a file whose regions declare nothing that other files see.** The cross-file answers are then the same in every world, and only the file's own answers need comparing. This is the cheapest and safest first step, but it saves few of these projects: most of their `#if`s wrap declarations.
-- **Sharing parses and the assembly environment across worlds** (point 3). That's the cost, and it's independent of how worlds are exposed.
+**Dropped, because point 4 lost no name to them.** Three constraints would hold on every SDK (one family; the `_OR_GREATER` ladder over the SDK's own versions; one exact version), used only over undecided names and only when the SDK is the only source of them. On the counts they cut 352 worlds to 208 (`count/prune.py`). They'd save time for projects with many names, nothing else.
+
+**Something much smaller that is certain:** names the SDK can't write at all. `TEST_NET6_0_OR_GREATER` isn't of the SDK's form, so it's simply undefined. That's `claude/only-the-sdks-own-names-1254` (report `1254-names`).
+
+## Point 4, from the other-authors session
+
+Over 32 real projects: of 131,458 names right with the real symbols, 129,438 (98.5%) were right in every world, and **none was right in every world but wrong with the real symbols**. The losses are uses inside an `#if` (1,847) or of a name an `#if` declares (173). A world cost 0.5 s to 5 s to load and about 290 MB.
+
+## The follow-ups (each its own branch)
+
+- **The plan for the real thing:** `docs/symbol-sets-plan.md` on `claude/symbol-sets-plan-1254` (report `1254-plan`).
+- **Parses shared between worlds:** `claude/parse-cache-by-symbols-read-1254` (report `1254-parses`), merged as #2477. A parse is reused under any symbols that agree on every name the file read.
+- **Assemblies shared between worlds: no branch yet.** The env cache (`assembly_envs`) is already keyed without the symbols, so worlds in one `SemanticState` share the assemblies for free. What keeps them out of one state is that the folds are keyed by the project alone. Keying them by project and symbols is the plan's step 1. It changes no answer, but with one symbol set per project it shares nothing either, so it saves memory only once step 4 adds worlds. I'd build it once the plan is agreed. The prototype's 290 MB a world comes from building a server per world.
+- **Only the SDK's own names:** `claude/only-the-sdks-own-names-1254` (report `1254-names`). This one changes answers: it decides more names. Formatting, Clippy and the tests of the crates it touches pass; its sweeps were still running when I pushed it.
 
 ## Not done yet
 
-- **Point 4 on the corpus:** the command above, run by the other-authors session.
-- **Requests other than name resolution:** the prototype grades the resolution comparison only, not hover, references or the handlers. The handler comparison can be made world-aware the same way, with one server per world.
-- **Projects whose defines are unknown** (`DecidedSymbols::Only`): not covered by the hook yet.
-- **No tests in the suite yet.** The checks are the fixture runs above. Clippy is clean on `borzoi` and `borzoi-corpus-diff`.
+- **Requests other than name resolution:** the prototype grades the resolution comparison only. The handler comparison can be made world-aware the same way.
+- **No tests in the suite for the prototype.** The checks are the fixture runs above.
 
 ## Worth an issue
 
-- **`[<Conditional("X")>]`:** F# types a call to such a member as `unit` when X is undefined (reproduced; with no `#if`). Sema doesn't model it.
-- **`TEST_NET6_0_OR_GREATER`:** a project's own symbol, which our `*_OR_GREATER` rule counts as one the SDK may add.
+- **`[<Conditional("X")>]`:** F# types a call to such a member as `unit` when X is undefined (reproduced; no `#if` needed). Sema doesn't model it. (The coordinator files it.)
