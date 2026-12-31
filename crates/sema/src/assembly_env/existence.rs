@@ -39,7 +39,7 @@ pub enum ExistenceInput {
 }
 
 /// One entity directly inside a namespace or another entity.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Child {
     /// The canonical name.
     name: String,
@@ -54,7 +54,7 @@ struct Child {
 
 /// Everything the referenced assemblies declare, at every accessibility, as
 /// the extension gate's existence questions read it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExistenceSet {
     /// Every prefix of every namespace and of every entity's path.
     prefixes: HashSet<Vec<String>>,
@@ -80,10 +80,89 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// For each F# assembly whose signature data we read (and each synthetic
+    /// one), the modules it declares and the names it mentions. Used by
+    /// [`Self::a_module_may_take_the_path`].
+    module_owners: Vec<ModuleOwner>,
+}
+
+/// One assembly's modules and names, for
+/// [`ExistenceSet::a_module_may_take_the_path`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ModuleOwner {
+    /// Every name that source could use for a module the assembly declares,
+    /// at any depth and any accessibility ([`module_spellings`]).
+    modules: HashSet<String>,
+    /// Every name the assembly mentions: its signature data's string table
+    /// (shared with the index), or, for a synthetic assembly, the names of
+    /// its entities, members and union cases.
+    strings: std::sync::Arc<[String]>,
+    /// The pieces of [`Self::strings`], built the first time we're asked.
+    pieces: Pieces,
+}
+
+/// Every run of one to four bytes in some string of a table, so that we can
+/// tell that a name occurs in no string without reading the table
+/// ([`Pieces::may_hold`]). Built when first asked for, and shared by the
+/// clones of a set; two are equal whatever they hold, because they are made
+/// from the strings beside them.
+#[derive(Debug, Clone, Default)]
+struct Pieces(std::sync::Arc<std::sync::OnceLock<HashSet<u64>>>);
+
+impl PartialEq for Pieces {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Pieces {}
+
+/// A run of one to four bytes as one number: the bytes, then the length
+/// above them, so that runs of different lengths never meet.
+fn piece(bytes: &[u8]) -> u64 {
+    debug_assert!((1..=4).contains(&bytes.len()));
+    let mut out = 0u64;
+    for &b in bytes {
+        out = (out << 8) | u64::from(b);
+    }
+    out | ((bytes.len() as u64) << 32)
+}
+
+impl Pieces {
+    /// The pieces of `strings`, built on the first call.
+    fn of(&self, strings: &[String]) -> &HashSet<u64> {
+        self.0.get_or_init(|| {
+            let mut out = HashSet::default();
+            for s in strings {
+                let b = s.as_bytes();
+                for start in 0..b.len() {
+                    for len in 1..=4.min(b.len() - start) {
+                        out.insert(piece(&b[start..start + len]));
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Whether one of `strings` may contain `name`. If this says no, none of
+    /// them does: each run of up to four bytes in a name that a string
+    /// contains is a run of that string. It can say yes when none does, if the
+    /// name is longer than four bytes and its runs come from different places.
+    /// It costs a few lookups per letter of the name, whatever the size of the
+    /// table.
+    fn may_hold(&self, strings: &[String], name: &str) -> bool {
+        let b = name.as_bytes();
+        let pieces = self.of(strings);
+        if b.len() < 4 {
+            return b.is_empty() || pieces.contains(&piece(b));
+        }
+        b.windows(4).all(|run| pieces.contains(&piece(run)))
+    }
 }
 
 /// Where one possible extension is declared.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ExtensionSite {
     /// The declaring entity's namespace, canonical.
     namespace: Vec<String>,
@@ -92,6 +171,59 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+}
+
+/// A synthetic assembly's [`ModuleOwner`], while we add its entities.
+#[derive(Default)]
+struct SyntheticOwner {
+    modules: HashSet<String>,
+    strings: Vec<String>,
+}
+
+impl SyntheticOwner {
+    /// `entity`, and everything under it.
+    fn add_entity(&mut self, entity: &Entity) {
+        if entity.kind == EntityKind::Module {
+            self.modules.extend(module_spellings(&entity.name));
+            if let Some(source) = &entity.source_name {
+                self.modules.extend(module_spellings(source));
+            }
+        }
+        self.strings.push(entity.name.clone());
+        self.strings.extend(entity.source_name.clone());
+        for member in &entity.members {
+            self.strings.push(match member {
+                borzoi_assembly::Member::Method(m) => {
+                    m.source_name.clone().unwrap_or_else(|| m.name.clone())
+                }
+                borzoi_assembly::Member::Field(f) => f.name.clone(),
+                borzoi_assembly::Member::Property(p) => p.name.clone(),
+                borzoi_assembly::Member::Event(e) => e.name.clone(),
+            });
+            if let borzoi_assembly::Member::Method(m) = member {
+                self.strings.push(m.name.clone());
+            }
+        }
+        if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+            self.strings.extend(cases.iter().map(|c| c.name.clone()));
+        }
+        for nested in &entity.nested_types {
+            self.add_entity(nested);
+        }
+    }
+}
+
+/// The names that source could use for a module whose logical or compiled
+/// name is `name`: the name itself, and the name without one `Module`
+/// suffix. (F# adds that suffix for `[<CompilationRepresentation(ModuleSuffix)>]`,
+/// or when a type has the module's name.) We look up a path's segment
+/// exactly as the user wrote it.
+fn module_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(name.to_string()).chain(
+        name.strip_suffix("Module")
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_string),
+    )
 }
 
 /// The accessor spellings an F# property or event compiles to.
@@ -118,10 +250,17 @@ impl ExistenceSet {
             ExistenceInput::Unread => self.unknowable = true,
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
+                let mut owner = SyntheticOwner::default();
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
                     self.add_entity(&namespace, &namespace, root);
+                    owner.add_entity(root);
                 }
+                self.module_owners.push(ModuleOwner {
+                    modules: owner.modules,
+                    strings: owner.strings.into(),
+                    pieces: Pieces::default(),
+                });
             }
         }
     }
@@ -142,6 +281,34 @@ impl ExistenceSet {
     /// Every assembly-level auto-open path ([`Self::add_auto_open_base`]).
     pub(crate) fn auto_open_bases(&self) -> &[Vec<String>] {
         &self.auto_open_bases
+    }
+
+    /// Whether a referenced F# assembly may declare a **module** that F# would
+    /// use for the dotted path `path` instead of a type of the file (#1996).
+    ///
+    /// In an expression, F# looks for modules of the head's name before
+    /// types of it (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`). We can't always tell which modules are in scope
+    /// (#2223), so we don't check scope at all. The answer is yes if, for any
+    /// segment but the last, some assembly declares a module that source
+    /// could call by that segment as written ([`module_spellings`]), at any
+    /// depth and any accessibility, and that assembly's string table may
+    /// contain the next segment's name ([`Pieces::may_hold`]). We look for it
+    /// as part of an entry, because an active pattern is one entry
+    /// (`|Even|Odd|`) and compiled names have prefixes. Now and then the answer
+    /// is yes for a name that no entry contains, which only costs an answer.
+    ///
+    /// Only assemblies whose signature data we read count. If we didn't
+    /// read an assembly, or couldn't read its index or its signature data,
+    /// we don't know which modules it declares, and we still answer with the
+    /// file's own type, as we did before this check (#2460).
+    pub(crate) fn a_module_may_take_the_path(&self, path: &[&str]) -> bool {
+        path.windows(2).any(|pair| {
+            let (module, next) = (pair[0], pair[1]);
+            self.module_owners.iter().any(|owner| {
+                owner.modules.contains(module) && owner.pieces.may_hold(&owner.strings, next)
+            })
+        })
     }
 
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
@@ -191,7 +358,19 @@ impl ExistenceSet {
         match &index.pickle {
             PickleLayer::NotFSharp => {}
             PickleLayer::Unreadable(_) => self.unknowable = true,
-            PickleLayer::Read(rows) => {
+            PickleLayer::Read { rows, strings } => {
+                self.module_owners.push(ModuleOwner {
+                    modules: rows
+                        .iter()
+                        .filter(|row| row.kind == PickledEntityKind::Module)
+                        .flat_map(|row| {
+                            module_spellings(&row.logical_name)
+                                .chain(module_spellings(&row.compiled_name))
+                        })
+                        .collect(),
+                    strings: std::sync::Arc::clone(strings),
+                    pieces: Pieces::default(),
+                });
                 for row in rows {
                     let namespace = canonical_path(&row.namespace);
                     if row.kind == PickledEntityKind::Namespace {
@@ -392,7 +571,7 @@ impl ExistenceSet {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExistenceInput, ExistenceSet};
+    use super::{ExistenceInput, ExistenceSet, Pieces};
     use borzoi_assembly::{
         ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
     };
@@ -442,11 +621,14 @@ mod tests {
                 il("A", &["MModule", "Inner"], "Hidden", false),
                 il("A.N", &[], "Only`1", false),
             ],
-            pickle: PickleLayer::Read(vec![
-                pickled("", "B", PickledEntityKind::Namespace),
-                alias,
-                nested,
-            ]),
+            pickle: PickleLayer::Read {
+                rows: vec![
+                    pickled("", "B", PickledEntityKind::Namespace),
+                    alias,
+                    nested,
+                ],
+                strings: Default::default(),
+            },
             extensions: Vec::new(),
         };
         let mut set = ExistenceSet::default();
@@ -525,5 +707,23 @@ mod tests {
         assert!(!set.names_namespaces_only(&segs("A.N")));
         assert!(set.lends_a_short_name_under(&segs("A"), "Anything"));
         assert!(set.lends_extensions_through_an_abbreviation(&segs("A")));
+    }
+
+    proptest::proptest! {
+        /// The pieces agree with a search of the strings: they never say that
+        /// a name that some string contains is absent, and they are exact for
+        /// a name of up to four bytes. The alphabet is small so that names
+        /// often occur.
+        #[test]
+        fn the_pieces_never_miss_a_name_the_search_finds(
+            strings in proptest::collection::vec("[abcé|`_]{0,9}", 0..6),
+            name in "[abcé|`_]{1,7}",
+        ) {
+            let pieces = Pieces::default();
+            let found = strings.iter().any(|s| s.contains(name.as_str()));
+            let may = pieces.may_hold(&strings, &name);
+            proptest::prop_assert!(may || !found);
+            proptest::prop_assert!(!may || found || name.len() > 4);
+        }
     }
 }

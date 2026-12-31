@@ -85,8 +85,19 @@ pub enum PickleLayer {
     /// explains why. For example, an assembly built with `fsc --standalone`
     /// can include signatures from other assemblies.
     Unreadable(String),
-    /// All declarations in this assembly's own F# signature.
-    Read(Vec<PickledEntityRow>),
+    /// We read this assembly's own F# signature.
+    Read {
+        /// All declarations in the signature.
+        rows: Vec<PickledEntityRow>,
+        /// The signature data's string table. F# writes there the name of
+        /// every value, member, type and union case that the assembly
+        /// declares. It isn't a row of the index, and no oracle checks it:
+        /// we only ask whether a name occurs in it. It is part of this
+        /// variant, so an index can't say that it read the signature and
+        /// have lost these strings, for example on a trip through the
+        /// LSP's on-disk cache.
+        strings: std::sync::Arc<[String]>,
+    },
 }
 
 /// How .NET restricts access to a type. The names match the values

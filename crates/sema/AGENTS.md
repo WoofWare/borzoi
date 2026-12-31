@@ -73,6 +73,16 @@ tests the oracle itself: an inventory of producers with each verdict
 pinned, a trigger and a near miss for each way a producer goes ungraded,
 a probe that a cache planted across requests is caught, and one that a
 compile refused a file leaves the earlier DLL alone.
+In an expression F# looks for a module of a path's head before a type of
+it, so where a file's own type would answer `A.B`, sema declines if a
+referenced F# assembly whose signature data it read declares a module that
+source could call `A` and seems to mention `B`
+(`ExistenceSet::a_module_may_take_the_path`, #1996). It looks only at
+assemblies it read. An assembly it didn't read at all, or whose index or
+signature data it couldn't read, may declare such a module too, and sema
+still answers with the file's own type there, as it did before the check.
+That is #2460, a known limit and not a review finding: declining there
+cost 835 right answers in the project corpus with one reference unread.
 
 ## Working here
 

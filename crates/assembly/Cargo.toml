@@ -14,7 +14,7 @@ sha1.workspace = true
 # SHA-256, the algorithm a portable PDB records each source's checksum under
 # by default (`SourceChecksum::is_checksum_of`).
 sha2.workspace = true
-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["rc"] }
 serde_json = { workspace = true, optional = true }
 
 [features]
