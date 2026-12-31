@@ -4,6 +4,7 @@
 //! signature declarations in [`super::decls_sig`], and `let` / attribute
 //! productions in [`super::decls_binding`].
 
+use super::decls_binding::DirectiveNumbers;
 use super::*;
 use crate::lexer::InterpKind;
 
@@ -546,7 +547,7 @@ impl<'src> Parser<'src> {
             // `namespace` without tripping FS0222; the file loop drops such a
             // hash-only prefix from the projected module list.
             if matches!(&res, Ok(FilteredToken::Raw(Token::Hash))) {
-                self.parse_hash_directive();
+                self.parse_hash_directive(DirectiveNumbers::LeaveToCaller);
                 seen_decl = true;
                 continue;
             }
@@ -1094,7 +1095,7 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::ERROR);
                     continue;
                 }
-                self.parse_hash_directive();
+                self.parse_hash_directive(DirectiveNumbers::Report);
                 // A `#`-directive's args have a natural end, so FCS lets the next
                 // declaration follow *without* a separator (`#I "/tmp" let x = 1`,
                 // `#I "/tmp" #load "a.fs"`). Leave `needs_sep = false` so the loop
