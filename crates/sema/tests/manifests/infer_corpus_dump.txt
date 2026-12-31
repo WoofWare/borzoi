@@ -5399,11 +5399,11 @@ vsintegration/src/FSharp.Editor/Common/Constants.fs	alone 4fa55ac9fc1050e2/20 di
 vsintegration/src/FSharp.Editor/Common/DebugHelpers.fs	alone 99903fb9a226fda9/2 dir 7eaf5481730f6b95/2
 vsintegration/src/FSharp.Editor/Common/DocumentCache.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 vsintegration/src/FSharp.Editor/Common/Error.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-vsintegration/src/FSharp.Editor/Common/Extensions.fs	alone 8926774bafd2f9ef/18 dir aa0bbbcb9a7a0cd5/18
+vsintegration/src/FSharp.Editor/Common/Extensions.fs	alone 43f86adb45af5e8c/18 dir 716979cb083b5cd5/18
 vsintegration/src/FSharp.Editor/Common/FSharpCodeAnalysisExtensions.fs	alone 92f38ec6e217e152/0 dir b7da35c52ae761e9/0
 vsintegration/src/FSharp.Editor/Common/Logger.fs	alone 1f223b622f70c085/0 dir 51ca919986d04b8b/0
-vsintegration/src/FSharp.Editor/Common/Pervasive.fs	alone ec11ad39b66faad3/9 dir cb2f5e308cbb90f7/9
-vsintegration/src/FSharp.Editor/Common/RoslynHelpers.fs	alone ce29e2a8b2cccae4/3 dir 8190bd66f17d53ff/2
+vsintegration/src/FSharp.Editor/Common/Pervasive.fs	alone a71f2096c86af17e/9 dir b8055f4ebfe77251/9
+vsintegration/src/FSharp.Editor/Common/RoslynHelpers.fs	alone ce29e2a8b2cccae4/3 dir 027e6bea8292a6c1/2
 vsintegration/src/FSharp.Editor/Common/Vs.fs	alone 9cbfce90b784024e/2 dir 47f337053d2e8854/2
 vsintegration/src/FSharp.Editor/Completion/CompletionProvider.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 vsintegration/src/FSharp.Editor/Completion/CompletionService.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0

@@ -14,7 +14,7 @@ use borzoi_cst::syntax::{
     NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
 };
 
-use super::contributors;
+use super::contributors::{self, LentModules};
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
 use super::model::ProjectItems;
 use super::{
@@ -77,6 +77,9 @@ pub(super) struct Prescan {
     /// remaining direction (a module in an unrelated container counts too) —
     /// sound, since a spurious match only defers.
     pub(super) own_module_simple_names: HashSet<String>,
+    /// The file's modules that sit directly in a module that may open itself
+    /// ([`LentModules`]), whole-file like the rest.
+    pub(super) lent_modules: LentModules,
     /// Every **value binder** simple name introduced anywhere in the file —
     /// pre-scanned file-globally (like [`Self::own_type_simple_names`]) from the
     /// resolution-independent [`binders`](crate::binders) walk over every pattern,
@@ -160,6 +163,7 @@ impl Prescan {
             dropped_decls: dropped_in_namespace(file),
             own_type_simple_names: HashSet::default(),
             own_module_simple_names: HashSet::default(),
+            lent_modules: LentModules::of(file.syntax()),
             own_binder_simple_names: HashSet::default(),
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),

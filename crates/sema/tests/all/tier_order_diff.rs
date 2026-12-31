@@ -133,10 +133,10 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
     // namespace held an auto-open module. Keying it on `project_type_named` is
     // what took Domain's cost from 618 to the 32 above, and it is the shape the
     // rest should follow: bound what a risk can be hiding before ranking it.
-    // Its dotted twin (`project_module_named`) is keyed the same way, and what
-    // is left over there is a *rank* error with the operands swapped — the
-    // `VExQ`/`VNsQ` rows below, where the risk is asked per prefix and so is
-    // under-ranked rather than over-ranked.
+    // Its dotted twin (`project_module_named`) is keyed the same way. A
+    // dotted head is asked once more before any tier, whether a module that a
+    // self-opening project module lends has its name
+    // (`auto_open_may_lend_module`), which is keyed on the name too.
     //
     // So the fix is to give each remaining shadow risk an explicit rank instead
     // of inheriting the prefix's position, and only then move the tier. Until
@@ -293,50 +293,6 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
         "NsAuto",
         "Hidden@Root",
         "as SNsYRo, reached as a dotted head",
-    ),
-    // The project `[<AutoOpen>]` channel reached as a *dotted head*, at the two
-    // tiers our walk visits **before** the namespace the risk lives in.
-    //
-    // `project_shadow_at` answers per walk prefix, and a project auto-open
-    // module in the probe's own namespace is found only at the
-    // enclosing-namespace prefix. So a plant at the explicit or implicit open
-    // tier is committed before the channel is ever consulted, while the same
-    // plant at the enclosing or root tier declines correctly (the `VEnQ`/`VRoQ`
-    // rows of `KNOWN_DEFERRALS`).
-    //
-    // That is the rank/keying conflation with the operands swapped: here it is
-    // the *risk* that is under-ranked, not over-ranked. Whether a project
-    // `[<AutoOpen>]` module is in scope is a fact about the **file**, not about
-    // any assembly prefix — the walk's prefix loop is simply the wrong place to
-    // ask it. Hoisting the question out of the loop is not a reorder either: a
-    // preemptive veto asked once, before any tier, fires for every file holding
-    // such a module, which is the cost the rank work exists to bound. So these
-    // four wait on it.
-    (
-        "VExQ/contributor-first",
-        "Explicit",
-        "Hidden@Project",
-        "a project [<AutoOpen>] module owns this dotted head, but it lives in the enclosing \
-         namespace and the plant sits at the explicit open, which our walk commits first",
-    ),
-    (
-        "VExQ/decoy-first",
-        "Explicit",
-        "Hidden@Project",
-        "a project [<AutoOpen>] module owns this dotted head, but it lives in the enclosing \
-         namespace and the plant sits at the explicit open, which our walk commits first",
-    ),
-    (
-        "VNsQ/contributor-first",
-        "NsAuto",
-        "Hidden@Project",
-        "as VExQ, with the plant at the implicit open",
-    ),
-    (
-        "VNsQ/decoy-first",
-        "NsAuto",
-        "Hidden@Project",
-        "as VExQ, with the plant at the implicit open",
     ),
 ];
 
@@ -740,30 +696,53 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
     ),
     // The hazard cell of the project channel: the project module holds the name,
     // FCS binds it, and no assembly tier gets a look in — so the plant's own
-    // tier does not appear here at all. 16 cases: every bare one, and the two
-    // dotted tiers our walk reaches the risk's namespace before committing
-    // (the other two dotted tiers are the `V…Q` rows of `KNOWN_DIVERGENCES`).
+    // tier does not appear here at all. Every bare one, and every dotted one,
+    // which the lent-module check declines before the first tier.
+    (
+        "VExQ/contributor-first",
+        "deferred:project_auto_open_shadow@explicit_open",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
+    (
+        "VExQ/decoy-first",
+        "deferred:project_auto_open_shadow@explicit_open",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
+    (
+        "VNsQ/contributor-first",
+        "deferred:project_auto_open_shadow@explicit_open",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
+    (
+        "VNsQ/decoy-first",
+        "deferred:project_auto_open_shadow@explicit_open",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
     (
         "VEnQ/contributor-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::PROJECT_HIDDEN_WINS,
     ),
     (
         "VEnQ/decoy-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::PROJECT_HIDDEN_WINS,
     ),
     (
         "VRoQ/contributor-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::PROJECT_HIDDEN_WINS,
     ),
     (
         "VRoQ/decoy-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::PROJECT_HIDDEN_WINS,
     ),
@@ -839,30 +818,29 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
         "Hidden@Project",
         decline::PROJECT_HIDDEN_WINS,
     ),
-    // The two dotted `Q` cells that do *not* wrong-target: their own channel
-    // declines before the project one would have been consulted, so they say
-    // nothing about it either way.
+    // The two dotted `Q` cells that a channel of their own (a contested or a
+    // retained manifest auto-open) would decline too.
     (
         "VCoQ/contributor-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::CONTESTED_DROPPED,
     ),
     (
         "VCoQ/decoy-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::CONTESTED_DROPPED,
     ),
     (
         "VMoQ/contributor-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::MANIFEST_SURFACE,
     ),
     (
         "VMoQ/decoy-first",
-        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "deferred:project_auto_open_shadow@explicit_open",
         "Hidden@Project",
         decline::MANIFEST_SURFACE,
     ),

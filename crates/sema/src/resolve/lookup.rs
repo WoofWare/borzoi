@@ -662,61 +662,10 @@ impl<'a> Resolver<'a> {
         let Some(head) = path.first() else {
             return false;
         };
-        let spellings_trusted = self.attribute_spellings_trusted(["AutoOpen"].into_iter());
-        let parent_may_auto_open = |parent: &[String]| {
-            if spellings_trusted {
-                self.index
-                    .auto_open_module_paths
-                    .iter()
-                    .any(|(p, _)| p == parent)
-                    || self
-                        .preceding
-                        .auto_open_module_paths
-                        .iter()
-                        .any(|(p, _)| p == parent)
-            } else {
-                self.is_project_module_path(parent)
-            }
-        };
         let names = self.assemblies.names();
-        // The declared modules: the shadow sets' members by id, spelled only
-        // where the last segment is the head, and this file's module
-        // declarations by their paths.
-        let sets = [
-            &self.index.module_paths,
-            &self.index.nested_module_exports,
-            &self.preceding.nested_module_paths,
-            &self.preceding.real_nested_modules,
-        ];
-        let declared_decls: Vec<&super::DeclPath> = self
-            .out
-            .export_decls
-            .iter()
-            .filter(|d| {
-                matches!(
-                    d.kind,
-                    super::model::ExportDeclKind::Module { .. }
-                        | super::model::ExportDeclKind::ModuleAbbrev
-                )
-            })
-            .map(|d| &d.path)
-            .collect();
-        let headed: Vec<Vec<String>> = sets
-            .iter()
-            .flat_map(|set| set.iter())
-            .filter(|&id| {
-                names
-                    .split(id)
-                    .is_some_and(|(_, last)| names.text(last) == head)
-            })
-            .map(|id| names.segments(id).into_iter().map(str::to_string).collect())
-            .chain(
-                declared_decls
-                    .iter()
-                    .filter(|p| p.last(names) == Some(head))
-                    .map(|p| p.spell(names)),
-            )
-            .collect();
+        let sets = self.declared_module_sets();
+        let declared_decls = self.declared_module_decls();
+        let headed = self.project_modules_named(head);
         let declared = |full: &[String]| {
             sets.iter().any(|set| set.contains_path(names, full))
                 || declared_decls.iter().any(|p| p.spells(names, full))
@@ -730,13 +679,127 @@ impl<'a> Resolver<'a> {
             let Some((_, parent)) = p.split_last() else {
                 return false;
             };
-            if !parent_may_auto_open(parent) {
+            if !self.parent_may_auto_open(parent) {
                 return false;
             }
             let mut full = parent.to_vec();
             full.extend_from_slice(path);
             !opened(&full) && declared(&full)
         })
+    }
+
+    /// Whether a project module named `head` sits directly in a project
+    /// module that is, or may be, `[<AutoOpen>]`, so that wherever its parent
+    /// is open, `head` names it ahead of a library's module or type.
+    ///
+    /// F# tries every module of the name in scope, newest first, and takes the
+    /// first that has the rest of the path, before it tries types
+    /// (`ResolveExprLongIdentPrim`). A library's answer for a path headed by
+    /// such a name is therefore not certain.
+    ///
+    /// Read from each file's syntax ([`LentModules`](super::contributors::LentModules)),
+    /// so blind to position and scope, which can only over-decline. A module
+    /// that only its signature makes `[<AutoOpen>]` is found among the
+    /// declared auto-open modules instead.
+    pub(super) fn auto_open_may_lend_module(&self, head: &str) -> bool {
+        let trusted = self.attribute_spellings_trusted(["AutoOpen"].into_iter());
+        self.prescan.lent_modules.lends(head, trusted)
+            || self.preceding.lent_modules.lends(head, trusted)
+            || self.real_project_modules_named(head).iter().any(|p| {
+                p.split_last().is_some_and(|(_, parent)| {
+                    !parent.is_empty() && self.parent_may_auto_open(parent)
+                })
+            })
+    }
+
+    /// The full paths of the project's module definitions whose last name is
+    /// `head`: earlier files' real nested modules and this file's module
+    /// declarations, but no type, exception or module abbreviation, which
+    /// can't hold the rest of a dotted path.
+    fn real_project_modules_named(&self, head: &str) -> Vec<Vec<String>> {
+        let names = self.assemblies.names();
+        let earlier = self.preceding.real_nested_modules.iter().filter(|&id| {
+            names
+                .split(id)
+                .is_some_and(|(_, last)| names.text(last) == head)
+        });
+        earlier
+            .map(|id| names.segments(id).into_iter().map(str::to_string).collect())
+            .chain(
+                self.out
+                    .export_decls
+                    .iter()
+                    .filter(|d| matches!(d.kind, super::model::ExportDeclKind::Module { .. }))
+                    .filter(|d| d.path.last(names) == Some(head))
+                    .map(|d| d.path.spell(names)),
+            )
+            .collect()
+    }
+
+    /// Whether the project module at `parent` is, or may be, `[<AutoOpen>]`:
+    /// every project module, when written attribute names can't be trusted.
+    fn parent_may_auto_open(&self, parent: &[String]) -> bool {
+        if self.attribute_spellings_trusted(["AutoOpen"].into_iter()) {
+            self.index
+                .auto_open_module_paths
+                .iter()
+                .any(|(p, _)| p == parent)
+                || self
+                    .preceding
+                    .auto_open_module_paths
+                    .iter()
+                    .any(|(p, _)| p == parent)
+        } else {
+            self.is_project_module_path(parent)
+        }
+    }
+
+    /// The shadow sets that hold the project's declared modules by id.
+    fn declared_module_sets(&self) -> [&super::path_set::PathSet; 4] {
+        [
+            &self.index.module_paths,
+            &self.index.nested_module_exports,
+            &self.preceding.nested_module_paths,
+            &self.preceding.real_nested_modules,
+        ]
+    }
+
+    /// This file's module declarations, by their paths.
+    fn declared_module_decls(&self) -> Vec<&super::DeclPath> {
+        self.out
+            .export_decls
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    super::model::ExportDeclKind::Module { .. }
+                        | super::model::ExportDeclKind::ModuleAbbrev
+                )
+            })
+            .map(|d| &d.path)
+            .collect()
+    }
+
+    /// The full paths of the project's declared modules whose last name is
+    /// `head`.
+    fn project_modules_named(&self, head: &str) -> Vec<Vec<String>> {
+        let names = self.assemblies.names();
+        self.declared_module_sets()
+            .iter()
+            .flat_map(|set| set.iter())
+            .filter(|&id| {
+                names
+                    .split(id)
+                    .is_some_and(|(_, last)| names.text(last) == head)
+            })
+            .map(|id| names.segments(id).into_iter().map(str::to_string).collect())
+            .chain(
+                self.declared_module_decls()
+                    .iter()
+                    .filter(|p| p.last(names) == Some(head))
+                    .map(|p| p.spell(names)),
+            )
+            .collect()
     }
 
     /// Apply one [`AssemblyFoldGroup`]: the Stage-1 signature screen, then the

@@ -118,6 +118,83 @@ pub(super) struct FileContributions {
     /// ([`crate::assembly_env::SLOT_ATTRIBUTE_NAMES`]), after which any
     /// attribute may be one ([`Resolver::type_slot_class`]).
     pub(super) declares_slot_attribute_alias: bool,
+    /// The simple names of the file's modules that sit directly in a module
+    /// that may open itself ([`LentModules`]).
+    pub(super) lent_modules: LentModules,
+}
+
+/// The simple names of modules declared directly in a module (nested, or a
+/// file's top-level `module` header) that may open itself, so that F# reads
+/// them by their short name wherever that module is open. From the syntax of
+/// the whole file, so a private module, a file with no header and a
+/// declaration after its use all count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct LentModules {
+    /// Those whose parent has an attribute spelled `AutoOpen`.
+    pub(super) under_auto_open: BTreeSet<String>,
+    /// Those whose parent has any attribute: where written attribute names
+    /// can't be trusted, any of them may be `AutoOpen`.
+    pub(super) under_attributed: BTreeSet<String>,
+}
+
+impl LentModules {
+    pub(super) fn merge(&mut self, other: &LentModules) {
+        self.under_auto_open
+            .extend(other.under_auto_open.iter().cloned());
+        self.under_attributed
+            .extend(other.under_attributed.iter().cloned());
+    }
+
+    /// Whether `name` is lent: by a module spelled `AutoOpen`, or by any
+    /// attributed module where `spellings_trusted` is false.
+    pub(super) fn lends(&self, name: &str, spellings_trusted: bool) -> bool {
+        if spellings_trusted {
+            self.under_auto_open.contains(name)
+        } else {
+            self.under_attributed.contains(name)
+        }
+    }
+
+    /// Those of the modules declared in `file`.
+    pub(super) fn of(file: &SyntaxNode) -> LentModules {
+        let mut out = LentModules::default();
+        for nm in file.descendants_of::<NestedModuleDecl>() {
+            let Some(name) = nm.long_id().and_then(|li| li.idents().last()) else {
+                continue;
+            };
+            // The module it sits directly in: a nested module, or the file's
+            // `module` header. A namespace lends nothing.
+            let Some(parent) = nm.syntax().ancestors().skip(1).find(|n| {
+                NestedModuleDecl::cast(n.clone()).is_some()
+                    || ModuleOrNamespace::cast(n.clone()).is_some()
+            }) else {
+                continue;
+            };
+            let (auto_open, attributed) = if let Some(p) = NestedModuleDecl::cast(parent.clone()) {
+                (
+                    attrs_auto_open(p.attributes()),
+                    p.attributes().next().is_some(),
+                )
+            } else if let Some(m) = ModuleOrNamespace::cast(parent)
+                && m.kind() == ModuleOrNamespaceKind::NamedModule
+            {
+                (
+                    attrs_auto_open(m.attributes()),
+                    m.attributes().next().is_some(),
+                )
+            } else {
+                (false, false)
+            };
+            let name = id_text(&name).to_string();
+            if auto_open {
+                out.under_auto_open.insert(name.clone());
+            }
+            if attributed {
+                out.under_attributed.insert(name);
+            }
+        }
+        out
+    }
 }
 
 /// The part of [`FileContributions`] the walk records as it passes each
