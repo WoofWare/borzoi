@@ -24,12 +24,12 @@ impl<'src> Parser<'src> {
     /// error FCS reports, rather than a divergent `STATIC_OPTIMIZATION_EXPR`.
     ///
     /// Returns whether the `=` opened an offside RHS block (an `OBLOCKBEGIN` was
-    /// consumed). LexFilter opens one for almost every binding RHS, but *not*,
-    /// e.g., for an unparenthesised explicit constructor (`new a = …`); a caller
-    /// whose terminator handling turns on "did the item leave an RHS-close
-    /// `OBLOCKEND`" (see [`Self::consume_object_model_item_terminator`]) must use
-    /// this rather than assume a block. Callers that always open a block (regular
-    /// members, `let` bindings) ignore it.
+    /// consumed). LexFilter opens one for almost every binding RHS, but *not* for
+    /// an unparenthesised explicit constructor (`new a = …`) or a member that
+    /// follows another on its line; a caller whose terminator handling turns on
+    /// "did the item leave an RHS-close `OBLOCKEND`" (see
+    /// [`Self::consume_object_model_item_terminator`]) must use this rather than
+    /// assume a block. Callers that always open a block (`let` bindings) ignore it.
     pub(super) fn parse_let_equals_rhs(&mut self, allow_static_optimization: bool) -> bool {
         // Expect `=`.
         match self.peek().cloned() {
@@ -74,7 +74,13 @@ impl<'src> Parser<'src> {
         // wrap the main expression and its `when` clauses in one node.
         let rhs_cp = self.builder.checkpoint();
         let rhs_start = self.filtered.pos();
-        self.parse_seq_block_body("expected expression after `=`");
+        if opened_block {
+            self.parse_seq_block_body("expected expression after `=`");
+        } else {
+            // With no `OBLOCKEND` of its own the body ends at its first `seps`,
+            // and another is the enclosing list's.
+            self.parse_bare_seq_body("expected expression after `=`");
+        }
 
         // FSharp.Core static-optimization clauses — `mainExpr when 'T : ty =
         // branch …` (`typedExprWithStaticOptimizations`, `pars.fsy:3391`). The
