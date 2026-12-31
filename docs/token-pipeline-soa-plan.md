@@ -470,8 +470,9 @@ several) into a `Sink`. The iterators (`Queued`, behind both `Driver` and
 hands the state machine a `TableWriter`, which turns each item into a kind
 and a start as it is produced. Monomorphised over the writer, a token's
 `TriviaToken` and `Result` wrappers are built and taken apart in place
-rather than queued. `apply_directive` returns the error it reports instead
-of pushing it onto a queue, so the test-only reference walkers need no sink.
+rather than queued. The state of the `#if`s returns the error it reports
+instead of pushing it onto a queue, so the test-only reference walkers need no
+sink.
 logos still produces a `Token`, whose kind the writer takes.
 
 Under `token-reference`, `lex_full_trivia` also runs the iterator and asserts
