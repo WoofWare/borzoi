@@ -1,6 +1,6 @@
 # #1254 step 3: find the symbol sets
 
-Branch: `claude/find-the-symbol-sets-1254`, one commit (6ce5314f) on step 1
+Branch: `claude/find-the-symbol-sets-1254`, one commit (b9e1aa0a) on step 1
 (`claude/folds-by-symbols-1254`, 5ad9a25a). It needs step 1 first.
 
 ## What it does
@@ -56,8 +56,10 @@ test and two of the fixed ones.
   name away. A target-added Compile item is refused today only as the fold
   refuses it, through `items_uncertain`.
 - **Too many** (`TooMany`): more than 5 names.
-- **Too dear** (`TooDear`, with the names found and the parses counted):
-  the sets found so far hold more than 4 parses per file, plus 32. Step 4's report says why. A set parses again every file that reads
+- **Too dear** (`TooDear`, with the names found and the parses done): the
+  request has parsed more than 4 times the project's files, plus 32. The
+  request owns the count (`Effort`) and hands it to every set's fold
+  (step 4), which counts resolutions and inferences in it too. Step 4's report says why. A set parses again every file that reads
   a name it changes, so counting the sets doesn't bound the cost.
 
 ## Codex round 1
@@ -83,6 +85,56 @@ Nothing against the claim. Three findings, all addressed:
 3. **The comparison zipped.** The generated test now first asserts that the
    parsed paths are the generated ones, in order.
 
+## Codex round 2
+
+The search itself was right. All three findings were about dropping old
+sets: a refused search left parses behind, so did an interrupted one, and a
+drop could take away a parse another project still used. As you asked, the
+drop is gone, and the caches are bounded by size instead:
+
+- **Folds:** a project keeps those of the served set and at most 32 others
+  (`MOST_SETS`, the most one search can find). Past that, the set used
+  longest ago goes, with its parses, resolution, inference, previous fold
+  and refusal (`SemanticState::use_fold`).
+- **Parses:** each file keeps at most 33 variants (`MOST_VARIANTS`), in the
+  memo and in the per-file fold cache alike, across projects and language
+  versions. Past that, the one used longest ago goes.
+
+So memory is bounded however a search ends and whoever shares a file, and
+an evicted entry costs only a parse or a fold.
+
+**The bound must not be smaller than the work.** A search starts from the
+names the last search found. Without that, a repeat search would touch its
+earlier rounds' sets first, and those would push the last round's 32 out,
+to be folded again. If a starting name is no longer read under any set, the
+search starts again from none, so the sets still halve when an edit removes
+the last read of a name.
+
+**The parse count now belongs to the request** (step 4's round 2). It
+counts parses as they happen (`Effort`). Before, it counted the distinct
+parses the sets hold. So a project past the budget does at most 4n + 32
+parses per request. What it parsed stays cached within the bounds, and a
+later request can finish where it stopped and then answer.
+
+Tests, each with an undo check:
+
+- `twenty_names_stay_within_the_bounds` types twenty names one after
+  another, with searches ending each way: found, too many, too dear and
+  interrupted (a search stopped at its first checkpoint; the bound is
+  enforced wherever an entry is inserted, so where a search stops can't
+  matter). Every fold cache stays within 32 sets per project, and both parse
+  caches within 33 per file. It fails without the fold bound or the per-file
+  bound. Without the memo's bound it fails too, as does
+  `a_file_holds_at_most_its_bound_of_parses`.
+- `a_repeated_search_parses_nothing` runs a search that finds 32 sets, and
+  repeats it. The repeat parses nothing and folds none of the 32 again (their
+  parses are the same build). Its file reads its names through one `&&`
+  chain, so each round finds one more name. Without the seeded start, the
+  sets are folded again. Nesting doesn't work for this: the preprocessor
+  evaluates the conditions of `#if`s inside an inactive region too.
+- `removing_the_last_read_of_a_name_halves_the_sets` goes from 4 sets to 2.
+  Without the restart it stays at 4.
+
 ## The adversarial subagent
 
 I gave a fresh subagent the code and the issue, but not my reasoning. It
@@ -103,7 +155,12 @@ It raised two minor points:
 
 ## Checks
 
-- On 6ce5314f, after round 1: the `symbol_sets` and `parses::` unit tests pass, and the undo checks above fail as they should. The full gate is running again: formatting, Clippy, rustdoc, `cargo test -p borzoi` and `-p borzoi-oracle-harness`, and the `lsp` sweeps. I'll say here when it finishes.
-- Before round 1 (674adfdb), every one of those passed, and no sweep manifest moved.
+- On b9e1aa0a: the `symbol_sets` and `parses::` unit tests pass (14), and
+  the undo checks above fail as they should. The full gate is running:
+  formatting, Clippy, rustdoc, `cargo test -p borzoi` and
+  `-p borzoi-oracle-harness`, and the `lsp` sweeps. I'll say here when it
+  finishes.
+- Before round 1 (674adfdb), every one of those passed, and no sweep
+  manifest moved.
 - The new generator has a row in `crates/oracle-harness/src/hostile/boundaries.tsv`.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
