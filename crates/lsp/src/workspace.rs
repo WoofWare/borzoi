@@ -1444,8 +1444,9 @@ impl Workspace {
 
     /// Treat each name in `values` as defined (`true`) or undefined (`false`),
     /// where the project's evaluation leaves it undecided: the project doesn't
-    /// define it, and the build may add it. Names that the evaluation decides
-    /// keep their values, and so does every project whose defines are unknown.
+    /// define it, and the build may add it; or, if we don't know the project's
+    /// defines at all, any name but `COMPILED`. Names that the evaluation
+    /// decides keep their values, and so does a project that doesn't evaluate.
     ///
     /// This is for measuring #1254, which reads a project once under each
     /// possible set of symbols. The language server never sets it.
@@ -2322,8 +2323,22 @@ impl Workspace {
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Unknown(_),
                 ..
+            } => {
+                // We don't know the project's own symbols, so an assumption may
+                // set any name but `COMPILED`.
+                let mut decided = implicit_symbols(false);
+                for (name, defined) in &self.assumed_symbols {
+                    if decided.contains(name) {
+                        continue;
+                    }
+                    decided.insert(name.clone());
+                    if *defined {
+                        symbols.insert(name.clone());
+                    }
+                }
+                DecidedSymbols::Only(decided)
             }
-            | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
+            ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
         FileSymbols { symbols, decided }
     }
