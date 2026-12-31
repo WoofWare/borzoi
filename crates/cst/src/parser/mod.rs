@@ -572,8 +572,8 @@ fn parse_tree(
     // orphan `#else`/`#elif`/`#endif`, bad chains, and `#if` unclosed at EOF —
     // are dropped from the raw stream but re-attached to `Parse::errors` below.
     // Dropping them from the raw stream is load-bearing: their bytes are already
-    // covered by the directive's trivia token (so keeping them would double-count
-    // in the lossless drain), and a raw `Err` acts as a phantom stopper in the
+    // covered by another token, such as the directive's trivia token (so keeping
+    // them would double-count in the lossless drain), and a raw `Err` acts as a phantom stopper in the
     // productions' raw lookahead (which treats any `Err` as a hard stop).
     // Surfacing them in the error list mirrors FCS, which treats a malformed
     // directive as a compile error. The LSP's parser-diagnostics producer dedups
