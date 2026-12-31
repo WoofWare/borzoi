@@ -5,9 +5,11 @@
 //! The .NET 10 SDK in the Nix development shell builds `tools/fcs-dump`.
 //! We read the copy of `FSharp.Core.dll` in its output directory.
 
-use borzoi_assembly::{Ecma335Assembly, EcmaView};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, ImportError};
 
-use crate::common::{ensure_fsharp_core_dll, ensure_minilib_built, ensure_minilib_fs_built};
+use crate::common::{
+    emit_metadata_fixture, ensure_fsharp_core_dll, ensure_minilib_built, ensure_minilib_fs_built,
+};
 
 fn view_of(path: &std::path::Path) -> Ecma335Assembly {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
@@ -62,4 +64,18 @@ fn csharp_assembly_has_no_auto_opens() {
 fn fsharp_module_level_auto_open_does_not_leak_into_assembly_list() {
     let view = view_of(ensure_minilib_fs_built());
     assert_eq!(view.assembly_auto_opens().unwrap(), Vec::<String>::new());
+}
+
+/// F# opens what an attribute names even if the attribute also sets an enum property,
+/// whose size we don't know. That can hide other names, so the list has to say that it
+/// isn't complete.
+#[test]
+fn an_auto_open_that_cannot_be_decoded_is_an_error() {
+    let bytes = emit_metadata_fixture("auto_open_with_an_enum_argument");
+    let view = Ecma335Assembly::parse(&bytes).expect("parse the image");
+    let auto_opens = view.assembly_auto_opens();
+    assert!(
+        matches!(auto_opens, Err(ImportError::UnknownCustomAttribute { .. })),
+        "{auto_opens:?}"
+    );
 }
