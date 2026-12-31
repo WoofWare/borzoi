@@ -331,9 +331,9 @@ impl Present {
             // its parent. Otherwise a subsequent --check would fail.
             let names = disk.names(parent).map_err(read_error(parent))?;
             match kind {
-                // Any directories inside this one are missing too. If another run
-                // creates them before we do, it gives them the same permissions
-                // and spelling, so there's nothing more to check.
+                // Any directories inside this one are missing too. Another run may
+                // create them before we do, but `docs/generator-manifest.md`
+                // requires it to use the same spelling, so we don't check again.
                 None => return Ok(present),
                 Some(Kind::Directory) => {}
                 Some(Kind::File | Kind::Other) => return Err(Error::NoDirectory(child.clone())),

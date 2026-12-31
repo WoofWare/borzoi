@@ -183,7 +183,13 @@ cannot be generated. Any other step tells the first thing that it finds.
   the rest. Some or all of the parts of `directory` may have been made, and that is not said.
 - **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
   may fail, and so may a run whose other makes a part of `directory` with a umask that keeps it from
-  its own owner. Nothing else is to move, remove or replace the project's directories during a run.
+  its own owner. Two manifests can share the first parts of `directory`, as `obj/A` and `obj/B` do,
+  and be run at once, if they spell those parts in the same way. If they don't, and neither run finds
+  the shared directory there when it starts, then both can succeed on macOS, and a later check of one
+  of them fails.
+- **Nothing else is to interfere with the project's directories during a run.** Other programs
+  mustn't move, remove or replace them. They can make a directory that is a part of `directory`, as a
+  build does with `obj`, but only if they spell it as the manifest does.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.

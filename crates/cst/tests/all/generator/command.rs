@@ -769,6 +769,42 @@ fn another_run_at_any_moment_is_no_error() {
     assert!(most > 20, "{most}");
 }
 
+/// Two manifests can share the directories that lead to their outputs. A run of the other one at any
+/// moment is no error, and both are up to date afterwards.
+#[test]
+fn a_run_of_another_manifest_can_share_directories() {
+    let mut most = 0;
+    for before in ["", "obj"] {
+        for at in 0.. {
+            let on_disk = OnDisk::new(&one_output_in("obj/Mid/Gen"));
+            let other_manifest = on_disk.path("Q.fsproj.doggerel.toml");
+            fs::write(&other_manifest, one_output_in("obj/Mid/Other")).unwrap();
+            fs::create_dir_all(on_disk.path(before)).unwrap();
+            let run_other = |check| {
+                let manifest = other_manifest.clone();
+                execute(&Run { check, manifest })
+            };
+            let times = Cell::new(0);
+            let other = || {
+                if times.replace(times.get() + 1) == at {
+                    assert_eq!(run_other(false).errors, "");
+                }
+            };
+            let manifest = on_disk.manifest.clone();
+            let check = false;
+            let done = execute_among_others(&Run { check, manifest }, &other);
+            assert_eq!(done.errors, "", "at {at} from {before:?}");
+            if times.get() <= at {
+                most = most.max(at);
+                break;
+            }
+            on_disk.is_done();
+            assert_eq!(run_other(true), Done::default());
+        }
+    }
+    assert!(most > 10, "{most}");
+}
+
 /// A disk that fails at any moment leaves each output whole, old or new; those said to be
 /// written are; and running again writes the rest.
 #[test]
