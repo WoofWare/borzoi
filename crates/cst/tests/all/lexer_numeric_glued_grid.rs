@@ -14,11 +14,9 @@
 //! verdict and every diagnostic, by span and severity (never by message, which
 //! FCS localises).
 //!
-//! A non-ASCII `\Nd` digit is a `digit` to FCS, so it continues a numeric
-//! literal there, where ours take ASCII digits alone and read it as an
-//! identifier character: one malformed lexeme over the same span (#1346).
-//! Those lines and cells are told apart by FCS's own reading and pinned to
-//! ours, and must keep diverging.
+//! Both lexers treat a non-ASCII decimal digit as a digit, so it starts and
+//! continues a numeric literal (#1346). The alphabet and the literals include
+//! one, U+0663.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -30,8 +28,8 @@ use tempfile::NamedTempFile;
 
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_diagnostic_spans,
-    fcs_parse_had_errors, fcs_tokens_parser_stream_batch, fcs_tokens_raw_batch, fmt_token,
-    is_trivia, normalised_ast, parse_fcs_dump, rust_kind_name,
+    fcs_parse_had_errors, fcs_tokens_parser_stream_batch, fcs_tokens_raw_batch, is_trivia,
+    normalised_ast, parse_fcs_dump, rust_kind_name,
 };
 use crate::lexer_ident_class_grid::CATEGORY_CHARS;
 
@@ -150,15 +148,6 @@ impl SweepLine {
             && self.fcs.malformed.is_empty()
             && self.fcs.failures.is_empty()
     }
-
-    /// Our reading of a line FCS continues with a digit, while #1346 stands:
-    /// the same one token, read as one malformed lexeme, as we read the digit
-    /// as an identifier character.
-    fn ours_is_the_pinned_digit_reading(&self) -> bool {
-        self.ours.tokens == self.fcs.tokens
-            && self.ours.malformed == [self.whole()]
-            && self.ours.failures.is_empty()
-    }
 }
 
 /// Lex one source holding `texts` a line each, from both sides, and split each
@@ -211,35 +200,20 @@ fn sweep_lines(texts: &[String]) -> Vec<SweepLine> {
 }
 
 /// Sweep `texts` in sources of a bounded size, graded in parallel across the
-/// oracle pool. Returns the lines that fail and the count of pinned lines.
-/// Where `pin_digits`, a line FCS continues with a digit (#1346) is pinned:
-/// it fails unless ours is the pinned reading, even where ours agrees with
-/// FCS. Every other line fails where it diverges from FCS.
-fn sweep(texts: &[String], pin_digits: bool) -> (Vec<SweepLine>, Vec<String>, usize) {
+/// oracle pool. Returns the lines and those that diverge from FCS.
+fn sweep(texts: &[String]) -> (Vec<SweepLine>, Vec<String>) {
     let chunks: Vec<&[String]> = texts.chunks(2048).collect();
     let lines: Vec<SweepLine> = crate::common::par_map(chunks.len(), |i| sweep_lines(chunks[i]))
         .into_iter()
         .flatten()
         .collect();
     assert_eq!(lines.len(), texts.len(), "every text is swept once");
-    let mut divergent = Vec::new();
-    let mut known = 0;
-    for l in &lines {
-        if pin_digits && l.fcs_continues_with_a_digit() {
-            if l.ours_is_the_pinned_digit_reading() {
-                known += 1;
-            } else {
-                divergent.push(format!(
-                    "{}\n  (FCS continues the literal with a non-ASCII digit, #1346: pinned to \
-                     our one malformed lexeme over the line)",
-                    l.show()
-                ));
-            }
-        } else if l.ours != l.fcs {
-            divergent.push(l.show());
-        }
-    }
-    (lines, divergent, known)
+    let divergent = lines
+        .iter()
+        .filter(|l| l.ours != l.fcs)
+        .map(SweepLine::show)
+        .collect();
+    (lines, divergent)
 }
 
 fn assert_no_divergence(what: &str, total: usize, divergent: &[String]) {
@@ -254,13 +228,13 @@ fn assert_no_divergence(what: &str, total: usize, divergent: &[String]) {
 /// The characters `lex.fsl`'s numeric rules are spelled in, one of each class
 /// they distinguish: binary, octal-only and decimal-only digits, a hex-only
 /// digit, the separator, `.`, an exponent's sign, the exponent and radix
-/// letters, every suffix letter, and an identifier character of each other
-/// kind (an ASCII letter no rule names, `'`, a non-ASCII letter and a
-/// combining mark).
+/// letters, every suffix letter, a non-ASCII decimal digit, and an
+/// identifier character of each other kind (an ASCII letter no rule names,
+/// `'`, a non-ASCII letter and a combining mark).
 const ALPHABET: &[&str] = &[
     "0", "1", "7", "9", "a", "_", ".", "+", "-", "e", "E", "x", "X", "o", "O", "b", "B", "y", "u",
     "s", "l", "n", "L", "U", "f", "F", "m", "M", "I", "N", "Z", "Q", "R", "G", "z", "'", "\u{e9}",
-    "\u{301}",
+    "\u{301}", "\u{663}",
 ];
 
 /// Numeric literals of each shape the rules build a longer match on: a
@@ -290,13 +264,13 @@ fn strings_upto(n: usize) -> Vec<String> {
 #[test]
 fn diff_numeric_lexemes_exhaustive_short() {
     let mut texts: Vec<String> = Vec::new();
-    for d in ["0", "1"] {
+    for d in ["0", "1", "\u{663}"] {
         texts.extend(strings_upto(3).into_iter().map(|s| format!("{d}{s}")));
     }
     for p in LONG_PREFIXES {
         texts.extend(strings_upto(2).into_iter().map(|s| format!("{p}{s}")));
     }
-    let (lines, divergent, _) = sweep(&texts, false);
+    let (lines, divergent) = sweep(&texts);
     assert_no_divergence("short numeric lines", lines.len(), &divergent);
     let malformed = lines.iter().filter(|l| !l.fcs.malformed.is_empty()).count();
     let failed = lines.iter().filter(|l| !l.fcs.failures.is_empty()).count();
@@ -309,16 +283,19 @@ fn diff_numeric_lexemes_exhaustive_short() {
 }
 
 /// Every non-ASCII BMP character glued to the literal `1` continues it, as a
-/// malformed literal, or ends it, exactly where FCS's lexer does. A
-/// non-ASCII `\Nd` digit continues it as a well-formed literal to FCS
-/// (#1346); such a line is pinned to our malformed reading of it.
+/// malformed literal, or ends it, exactly where F#'s lexer does. A non-ASCII
+/// decimal digit continues it as a well-formed literal (#1346).
 #[test]
 fn diff_numeric_glued_every_bmp_character() {
     let texts: Vec<String> = (0x80u32..=0xFFFF)
         .filter_map(char::from_u32)
         .map(|c| format!("1{c}"))
         .collect();
-    let (lines, divergent, known) = sweep(&texts, true);
+    let (lines, divergent) = sweep(&texts);
+    let digits = lines
+        .iter()
+        .filter(|l| l.fcs_continues_with_a_digit())
+        .count();
     assert_no_divergence(
         "lines of `1` and a non-ASCII BMP character",
         lines.len(),
@@ -326,18 +303,56 @@ fn diff_numeric_glued_every_bmp_character() {
     );
     let malformed = lines.iter().filter(|l| !l.fcs.malformed.is_empty()).count();
     assert!(
-        malformed > 0 && malformed < lines.len() && known > 0,
+        malformed > 0 && malformed < lines.len() && digits > 0,
         "the sweep should meet characters FCS glues to the literal and ones it does not, and \
-         its non-ASCII digits, but of {} lines {malformed} were malformed and {known} digits",
+         its non-ASCII digits, but of {} lines {malformed} were malformed and {digits} digits",
         lines.len(),
     );
 }
 
 /// One literal of each of `lex.fsl`'s numeric rules.
 const LITERALS: &[&str] = &[
-    "1", "0x1", "0o1", "0b1", "1y", "0x1y", "1uy", "1s", "1us", "1l", "1u", "1ul", "1n", "1un",
-    "1L", "1UL", "1uL", "1f", "1.0f", "1.0", "1.", "1e5", "1.0e-5", "1m", "1.0m", "0x1lf", "0x1LF",
-    "1I", "1N",
+    "1",
+    "0x1",
+    "0o1",
+    "0b1",
+    "1y",
+    "0x1y",
+    "1uy",
+    "1s",
+    "1us",
+    "1l",
+    "1u",
+    "1ul",
+    "1n",
+    "1un",
+    "1L",
+    "1UL",
+    "1uL",
+    "1f",
+    "1.0f",
+    "1.0",
+    "1.",
+    "1e5",
+    "1.0e-5",
+    "1m",
+    "1.0m",
+    "0x1lf",
+    "0x1LF",
+    "1I",
+    "1N",
+    "\u{663}",
+    "1\u{663}",
+    "\u{663}y",
+    "\u{663}.0",
+    "1e\u{663}",
+    "\u{663}f",
+    "\u{663}m",
+    "\u{663}I",
+    "\u{966}",
+    "1\u{966}",
+    "1.\u{ff13}",
+    "\u{966}I",
 ];
 
 /// The glued shapes: a character of each general category ([`CATEGORY_CHARS`],
@@ -363,13 +378,11 @@ fn glued_shapes() -> Vec<(String, String)> {
     shapes
 }
 
-/// What grading one grid cell established.
-enum CellGrade {
-    /// The cell is held to FCS.
-    Graded { malformed: bool, fcs_rejects: bool },
-    /// FCS continues the literal with the shape's non-ASCII digit (#1346), and
-    /// the cell is held to the reading it is pinned to.
-    Pinned,
+/// What grading one grid cell established: FCS read a malformed literal in
+/// it, and FCS rejects it.
+struct CellGrade {
+    malformed: bool,
+    fcs_rejects: bool,
 }
 
 /// Hold one cell to FCS: its reading ([`Lexed`]), its parse verdict, every
@@ -378,21 +391,10 @@ enum CellGrade {
 /// recovered tree included, in which that literal is FCS's `INT32` 0. A tree
 /// FCS recovers from another error (a character no token takes after a
 /// well-formed literal) is the parser's recovery to grade, not this claim's.
-///
-/// `digit_shape` is the span of the literal and its glued shape where that
-/// shape opens with a non-ASCII `\Nd` digit. A cell where FCS's own reading
-/// takes that span as one well-formed token is pinned instead
-/// ([`pinned_digit_reading`]), whatever ours is.
-fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGrade, String> {
+fn grade_cell(source: &str) -> Result<CellGrade, String> {
     let tmp = temp_source(source);
     let (theirs, json) = fcs(tmp.path(), source);
     let mine = ours(source);
-    if let Some(at) = digit_shape
-        && theirs.malformed.is_empty()
-        && theirs.tokens.iter().any(|t| (t.start..t.end) == at)
-    {
-        return pinned_digit_reading(source, &mine, &theirs, at).map(|()| CellGrade::Pinned);
-    }
     if mine != theirs {
         return Err(format!(
             "{source:?}: readings differ\n  rust: {}\n  fcs:  {}",
@@ -409,7 +411,47 @@ fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGra
             parse.errors,
         ));
     }
-    let mut fcs_diags: Vec<(Range<usize>, String)> = fcs_all_diagnostics(&json, source)
+    diagnostics_agree(source, &json, &parse)?;
+    if !fcs_rejects || !theirs.malformed.is_empty() {
+        let fcs = normalised_ast::normalise_fcs_dump(&json);
+        let rust = normalised_ast::normalise_parse(&parse);
+        if rust != fcs {
+            return Err(format!(
+                "{source:?}: tree differs\n  rust: {rust:?}\n  fcs:  {fcs:?}"
+            ));
+        }
+    }
+    Ok(CellGrade {
+        malformed: !theirs.malformed.is_empty(),
+        fcs_rejects,
+    })
+}
+
+/// Whether our parse of `source` reports FCS's diagnostics (in `json`): the
+/// same spans with the same severities, warnings included.
+fn diagnostics_agree(
+    source: &str,
+    json: &str,
+    parse: &borzoi_cst::parser::Parse,
+) -> Result<(), String> {
+    let (our_diags, fcs_diags) = diagnostic_lists(source, json, parse);
+    if our_diags != fcs_diags {
+        return Err(format!(
+            "{source:?}: diagnostics differ (span, severity)\n  rust: {our_diags:?}\n  fcs:  \
+             {fcs_diags:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Our diagnostics and F#'s for `source`, as (span, severity), sorted.
+#[expect(clippy::type_complexity, reason = "two lists of the same pairs")]
+fn diagnostic_lists(
+    source: &str,
+    json: &str,
+    parse: &borzoi_cst::parser::Parse,
+) -> (Vec<(Range<usize>, String)>, Vec<(Range<usize>, String)>) {
+    let mut fcs_diags: Vec<(Range<usize>, String)> = fcs_all_diagnostics(json, source)
         .into_iter()
         .map(|(span, _, severity)| (span, severity))
         .collect();
@@ -427,56 +469,70 @@ fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGra
     for d in [&mut fcs_diags, &mut our_diags] {
         d.sort_by(|a, b| (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1)));
     }
-    if our_diags != fcs_diags {
-        return Err(format!(
-            "{source:?}: diagnostics differ (span, severity)\n  rust: {our_diags:?}\n  fcs:  \
-             {fcs_diags:?}"
-        ));
-    }
-    if !fcs_rejects || !theirs.malformed.is_empty() {
-        let fcs = normalised_ast::normalise_fcs_dump(&json);
-        let rust = normalised_ast::normalise_parse(&parse);
-        if rust != fcs {
-            return Err(format!(
-                "{source:?}: tree differs\n  rust: {rust:?}\n  fcs:  {fcs:?}"
-            ));
-        }
-    }
-    Ok(CellGrade::Graded {
-        malformed: !theirs.malformed.is_empty(),
-        fcs_rejects,
-    })
+    (our_diags, fcs_diags)
 }
 
-/// Hold a cell in which FCS reads the literal and its glued shape, `at`, as
-/// one well-formed token taking the shape's non-ASCII `\Nd` digit, to what our
-/// side owes while #1346 stands: FCS's tokens but for the kind of the one over
-/// `at`, which we read as one malformed lexeme, as we read the digit as an
-/// identifier character.
-fn pinned_digit_reading(
-    source: &str,
-    mine: &Lexed,
-    theirs: &Lexed,
-    at: Range<usize>,
-) -> Result<(), String> {
-    let same_but_kind = mine.tokens.len() == theirs.tokens.len()
-        && mine.tokens.iter().zip(&theirs.tokens).all(|(a, b)| {
-            a.start == b.start && a.end == b.end && (a.kind == b.kind || (a.start..a.end) == at)
-        });
-    if same_but_kind && mine.failures == theirs.failures && mine.malformed == [at.clone()] {
-        Ok(())
-    } else {
-        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
-        Err(format!(
-            "{source:?}: a non-ASCII digit FCS continues the literal with should be our one \
-             malformed lexeme over {at:?}\n  rust: {} (malformed {:?})\n  fcs:  {} (FS1156 \
-             {:?})",
-            show(&mine.tokens),
-            mine.malformed,
-            show(&theirs.tokens),
-            theirs.malformed,
-        ))
+/// Every way our reading of `source` differs from F#'s, each with what both
+/// sides gave: the verdict, the diagnostics (span and severity), the
+/// declarations kept, and the tree (as a hash of each side's normalised
+/// tree). Empty if they agree. Each part is compared on its own, so one known
+/// difference can't hide another.
+fn differences(source: &str) -> Vec<String> {
+    use crate::common::recovery::{fcs_units, our_units};
+    let tmp = temp_source(source);
+    let json = fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse(source);
+    let mut out = Vec::new();
+    let verdict = |rejects: bool| if rejects { "rejects" } else { "accepts" };
+    let (ours, fcs) = (!parse.errors.is_empty(), fcs_parse_had_errors(&json));
+    if ours != fcs {
+        out.push(format!(
+            "verdict: we {}, F# {}",
+            verdict(ours),
+            verdict(fcs)
+        ));
     }
+    let show = |d: &[(Range<usize>, String)]| {
+        d.iter()
+            .map(|(span, severity)| format!("{}..{} {severity}", span.start, span.end))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (ours, fcs) = diagnostic_lists(source, &json, &parse);
+    if ours != fcs {
+        out.push(format!(
+            "diagnostics: we [{}], F# [{}]",
+            show(&ours),
+            show(&fcs)
+        ));
+    }
+    let keys = |units: Vec<crate::common::recovery::Unit>| {
+        let mut keys: Vec<String> = units.iter().map(|u| u.key.to_string()).collect();
+        keys.sort();
+        keys.join(" ")
+    };
+    let (ours, fcs) = (keys(our_units(&parse)), keys(fcs_units(&json, source)));
+    if ours != fcs {
+        out.push(format!("declarations: we [{ours}], F# [{fcs}]"));
+    }
+    // FNV-1a, so that the hash is the same on every run and every machine.
+    let hash = |tree: &str| {
+        tree.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    let fcs = format!(
+        "{:016x}",
+        hash(&format!("{:?}", normalised_ast::normalise_fcs_dump(&json)))
+    );
+    let ours = crate::common::catch_unwind_silent(|| normalised_ast::normalise_parse(&parse))
+        .map_or("unnormalisable".to_string(), |tree| {
+            format!("{:016x}", hash(&format!("{tree:?}")))
+        });
+    if ours != fcs {
+        out.push(format!("tree: we {ours}, F# {fcs}"));
+    }
+    out
 }
 
 /// One literal of each numeric rule × a glued identifier of each shape, after
@@ -492,26 +548,20 @@ fn diff_numeric_glued_identifier_grid() {
                 .map(move |(name, shape)| (lit, name, format!("{PREFIX}{lit}{shape}\n")))
         })
         .collect();
-    let graded = crate::common::par_map(cells.len(), |i| {
-        let (_, name, source) = &cells[i];
-        let digit_shape = name
-            .starts_with("Nd")
-            .then(|| PREFIX.len()..source.len() - 1);
-        grade_cell(source, digit_shape)
-    });
-    let (mut malformed, mut rejected, mut accepted, mut known) = (0, 0, 0, 0);
+    let graded = crate::common::par_map(cells.len(), |i| grade_cell(&cells[i].2));
+    let (mut malformed, mut rejected, mut accepted, mut digits) = (0, 0, 0, 0);
     let mut failures = Vec::new();
     for ((lit, name, _), result) in cells.iter().zip(graded) {
         match result {
-            Ok(CellGrade::Graded {
+            Ok(CellGrade {
                 malformed: m,
                 fcs_rejects,
             }) => {
                 malformed += usize::from(m);
                 rejected += usize::from(fcs_rejects);
                 accepted += usize::from(!fcs_rejects);
+                digits += usize::from(!m && (!lit.is_ascii() || name.starts_with("Nd")));
             }
-            Ok(CellGrade::Pinned) => known += 1,
             Err(e) => failures.push(format!("{lit} + {name}: {e}")),
         }
     }
@@ -523,10 +573,10 @@ fn diff_numeric_glued_identifier_grid() {
         failures.join("\n"),
     );
     assert!(
-        malformed > 0 && rejected > malformed && accepted > 0 && known > 0,
+        malformed > 0 && rejected > malformed && accepted > 0 && digits > 0,
         "the grid should meet malformed literals, other rejections, accepted cells and \
          non-ASCII digits, but of {} cells {malformed} were malformed, {rejected} rejected, \
-         {accepted} accepted and {known} digit continuations",
+         {accepted} accepted and {digits} with a non-ASCII digit and no malformed literal",
         cells.len(),
     );
 }
@@ -550,11 +600,11 @@ fn diff_malformed_literal_values() {
         sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^{s}>\n"));
         sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^-{s}>\n"));
     }
-    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i], None));
+    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i]));
     let mut failures = Vec::new();
     for (source, result) in sources.iter().zip(graded) {
         match result {
-            Ok(CellGrade::Graded {
+            Ok(CellGrade {
                 malformed: true, ..
             }) => {}
             Ok(_) => failures.push(format!("{source:?}: FCS reads no malformed literal here")),
@@ -567,5 +617,461 @@ fn diff_malformed_literal_values() {
         failures.len(),
         sources.len(),
         failures.join("\n"),
+    );
+}
+
+/// Compare with F# the diagnostics for literals with a non-ASCII digit
+/// (U+0663, two bytes in UTF-8; U+0966 and U+FF13, three bytes). We put them:
+///
+/// - as a constant of each kind, with and without a sign;
+/// - as the bounds of a range, both apart from `..` and next to it;
+/// - as a cons-cell field number;
+/// - in each place in a unit of measure: an integer exponent (also negated
+///   and with an `l` suffix), a rational exponent's numerator and
+///   denominator, and the dimensionless `1`.
+///
+/// For every kind but big integers, F# reports a value error over the
+/// literal, because .NET's parsers fail on a digit outside ASCII (#1346). F#
+/// keeps a big integer's digits as text. The test
+/// [`non_ascii_digits_in_every_numeric_production`] compares the trees for
+/// the same places.
+#[test]
+fn diff_non_ascii_digit_literal_values() {
+    const D: &str = "\u{663}";
+    let literals = [
+        D.to_string(),
+        format!("1{D}"),
+        format!("{D}_{D}"),
+        format!("{D}y"),
+        format!("{D}uy"),
+        format!("{D}L"),
+        format!("{D}UL"),
+        format!("{D}un"),
+        format!("{D}.0"),
+        format!("1.{D}"),
+        format!("1e-{D}"),
+        format!("{D}f"),
+        format!("{D}.0m"),
+        format!("{D}I"),
+        format!("{D}_{D}N"),
+        "\u{966}".to_string(),
+        "1\u{966}\u{966}".to_string(),
+        "1.\u{ff13}".to_string(),
+        "1e\u{966}".to_string(),
+        "\u{966}y".to_string(),
+        "\u{966}m".to_string(),
+        "\u{966}\u{ff13}I".to_string(),
+    ];
+    let mut sources: Vec<String> = literals
+        .iter()
+        .map(|lit| format!("let x = {lit}\n"))
+        .collect();
+    sources.extend([
+        format!("let x = [1..{D}]\n"),
+        format!("let x = [{D} .. 2]\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^{D}>\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^-{D}>\n"),
+        format!("let x = -{D}\n"),
+        format!("let x = +1{D}\n"),
+        format!("let x = [{D}..2]\n"),
+        format!("let f c = c.( :: ).{D}\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^(1/{D})>\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^({D}/2)>\n"),
+        format!("let x = 1.0<{D}>\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^{D}l>\n"),
+    ]);
+    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i]));
+    let (mut rejected, mut accepted) = (0, 0);
+    let mut failures = Vec::new();
+    for (source, result) in sources.iter().zip(graded) {
+        match result {
+            Ok(CellGrade {
+                malformed: false,
+                fcs_rejects,
+            }) => {
+                rejected += usize::from(fcs_rejects);
+                accepted += usize::from(!fcs_rejects);
+            }
+            Ok(_) => failures.push(format!("{source:?}: FCS reads a malformed literal here")),
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} non-ASCII digit sources diverge from FCS:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        rejected > 0 && accepted > 0,
+        "FCS should reject the value errors and accept the big-number literals, but of {} \
+         sources it rejected {rejected} and accepted {accepted}",
+        sources.len(),
+    );
+}
+
+/// The non-ASCII digits that the value grids write literals with: U+0663, two
+/// bytes in UTF-8, and U+0966 and U+FF13, three bytes.
+const NON_ASCII_DIGITS: &[char] = &['\u{663}', '\u{966}', '\u{ff13}'];
+
+/// A literal of every numeric kind that can contain a decimal digit, with `D`
+/// at each digit position. That is the integer, each integer suffix, each
+/// form of float (fraction, exponent, both), the single-precision and decimal
+/// suffixes on each, and each big-integer suffix. It also includes a
+/// hexadecimal literal, which a non-ASCII digit can't continue, and a run with
+/// separators, which it can.
+const DIGIT_TEMPLATES: &[&str] = &[
+    "D", "1D", "D1", "D_1", "1_D", "Dy", "Duy", "Ds", "Dus", "Dl", "Du", "Dul", "Dn", "Dun", "DL",
+    "DUL", "DuL", "D.0", "1.D", "D.", "De5", "1eD", "1e-D", "1e+D", "1.0eD", "1.De1", "Df", "DF",
+    "D.0f", "1.Df", "1eDf", "Dm", "DM", "D.0m", "1.Dm", "D.m", "1eDm", "1e-Dm", "De2m", "1.0e-Dm",
+    "DI", "DN", "DZ", "DQ", "DR", "DG", "D_DI", "0xD", "0x1D",
+];
+
+/// How a source fails [`grade_tree`], each with its description.
+enum TreeFailure {
+    /// FCS rejects it and we do not, or the reverse.
+    Verdict(String),
+    /// The verdicts agree, but not the diagnostics' spans and severities.
+    Diagnostics(String),
+    /// The diagnostics agree, but our tree does not normalise.
+    Unnormalisable(String),
+    /// Both trees normalise, to different trees.
+    Differs(String),
+}
+
+impl std::fmt::Display for TreeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Verdict(s) | Self::Diagnostics(s) | Self::Unnormalisable(s) | Self::Differs(s)) =
+            self;
+        f.write_str(s)
+    }
+}
+
+/// Check that we accept or reject `source` as F# does, with the same
+/// diagnostics and the same tree, including a tree that F# recovers. Where F#
+/// can't read a literal's value, it keeps the constant with the value 0 (or
+/// `-0.0` after a folded `-`), and our tree must too. Returns `Ok(true)` if F#
+/// rejects `source`.
+fn grade_tree(source: &str) -> Result<bool, TreeFailure> {
+    let tmp = temp_source(source);
+    let json = fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse(source);
+    let fcs_rejects = fcs_parse_had_errors(&json);
+    if parse.errors.is_empty() == fcs_rejects {
+        return Err(TreeFailure::Verdict(format!(
+            "{source:?}: FCS {}, we do not; our errors: {:?}",
+            if fcs_rejects { "rejects" } else { "accepts" },
+            parse.errors,
+        )));
+    }
+    diagnostics_agree(source, &json, &parse).map_err(TreeFailure::Diagnostics)?;
+    let fcs = normalised_ast::normalise_fcs_dump(&json);
+    let rust = crate::common::catch_unwind_silent(|| normalised_ast::normalise_parse(&parse))
+        .map_err(|_| {
+            TreeFailure::Unnormalisable(format!("{source:?}: our tree does not normalise"))
+        })?;
+    if rust != fcs {
+        return Err(TreeFailure::Differs(format!(
+            "{source:?}: tree differs\n  rust: {rust:?}\n  fcs:  {fcs:?}"
+        )));
+    }
+    Ok(fcs_rejects)
+}
+
+/// Check literals of each kind with a non-ASCII digit in each digit position
+/// ([`DIGIT_TEMPLATES`] with each of [`NON_ASCII_DIGITS`]), as constants with
+/// no sign, with `-` and with `+`. We must accept or reject each as F# does,
+/// and give the same tree, recovered or not.
+#[test]
+fn non_ascii_digit_literals_recover_fcs_trees() {
+    let sources: Vec<String> = NON_ASCII_DIGITS
+        .iter()
+        .flat_map(|d| DIGIT_TEMPLATES.iter().map(move |t| (*d, *t)))
+        .flat_map(|(d, t)| {
+            ["", "-", "+"].map(|sign| format!("let x = {sign}{}\n", t.replace('D', &d.to_string())))
+        })
+        .collect();
+    let graded = crate::common::par_map(sources.len(), |i| {
+        grade_tree(&sources[i]).map_err(|e| e.to_string())
+    });
+    let (mut rejected, mut accepted) = (0, 0);
+    let mut failures = Vec::new();
+    for result in graded {
+        match result {
+            Ok(rejects) => {
+                rejected += usize::from(rejects);
+                accepted += usize::from(!rejects);
+            }
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} non-ASCII digit literals recover a tree other than FCS's:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        rejected > 0 && accepted > 0,
+        "FCS should reject the value errors and accept the big-number literals, but of {} \
+         sources it rejected {rejected} and accepted {accepted}",
+        sources.len(),
+    );
+}
+
+/// Every grammar rule that takes a numeric token, with `N` where the token
+/// goes, and the literals to put there. F#'s lexer reports a value error over
+/// the literal, whichever rule then uses it, so we must report it there too.
+/// Where the rule reads the value (the measure `1`, an exponent, a
+/// denominator, a cons field), it must read 0. Rules that read a constant
+/// (`parse_const_payload`) come first. The others read the token themselves
+/// and take only an `INT32`, because any other kind is a syntax error there,
+/// which this grid doesn't test.
+const NUMERIC_PRODUCTIONS: &[(&str, &[&str])] = &[
+    // A constant expression, a constant pattern and an argument.
+    ("let x = N\n", CONSTANTS),
+    (
+        "let f x =\n    match x with\n    | N -> 0\n    | _ -> 1\n",
+        CONSTANTS,
+    ),
+    ("let x = id N\n", CONSTANTS),
+    // An attribute argument, an enum case's value and a static type argument.
+    ("[<A(N)>]\nlet x = 0\n", CONSTANTS),
+    ("type E =\n    | A = N\n", CONSTANTS),
+    ("let x : T<N> = 0\n", CONSTANTS),
+    // A range bound, glued to `..` and not.
+    ("let x = [N..2]\n", CONSTANTS),
+    ("let x = [N .. 2]\n", CONSTANTS),
+    ("let x = [1..N]\n", CONSTANTS),
+    // A measure-annotated constant.
+    ("[<Measure>] type m\nlet x = N<m>\n", CONSTANTS),
+    // The dimensionless measure `1`, in an expression and in a type.
+    ("let x = 1.0<N>\n", INT32S),
+    ("let x : float<N> = 1.0\n", INT32S),
+    // A measure's exponent, negated, and a rational exponent's numerator and
+    // denominator, in an expression and in a type.
+    ("[<Measure>] type m\nlet x = 1.0<m^N>\n", INT32S),
+    ("[<Measure>] type m\nlet x = 1.0<m^-N>\n", INT32S),
+    ("[<Measure>] type m\nlet x = 1.0<m^(N/2)>\n", INT32S),
+    ("[<Measure>] type m\nlet x = 1.0<m^(1/N)>\n", INT32S),
+    ("[<Measure>] type m\nlet x = 1.0<m^(-1/N)>\n", INT32S),
+    ("[<Measure>] type m\nlet x : float<m^(1/N)> = 1.0\n", INT32S),
+    // FSharp.Core's cons-cell field, read and set.
+    ("let f c = c.( :: ).N\n", INT32S),
+    ("let f c = c.( :: ).N <- 1\n", INT32S),
+];
+
+/// Integers with a non-ASCII digit: alone and after an ASCII one, as zero, as
+/// one, as a fullwidth one, and with the `INT32` suffix `l`.
+const INT32S: &[&str] = &[
+    "\u{663}", "1\u{663}", "\u{660}", "\u{661}", "\u{ff11}", "\u{663}l",
+];
+
+/// [`INT32S`], a `uint32`, a float, and a big integer (whose value F# keeps).
+const CONSTANTS: &[&str] = &[
+    "\u{663}",
+    "1\u{663}",
+    "\u{660}",
+    "\u{661}",
+    "\u{ff11}",
+    "\u{663}l",
+    "\u{663}u",
+    "1.\u{663}",
+    "\u{663}I",
+];
+
+/// Put a non-ASCII digit in every grammar rule that takes a number
+/// ([`NUMERIC_PRODUCTIONS`]), and check that we accept or reject it as F#
+/// does, with the same diagnostics (span and severity) and the same tree.
+#[test]
+fn non_ascii_digits_in_every_numeric_production() {
+    let sources: Vec<String> = NUMERIC_PRODUCTIONS
+        .iter()
+        .flat_map(|&(p, lits)| lits.iter().map(move |lit| p.replace('N', lit)))
+        .collect();
+    let graded = crate::common::par_map(sources.len(), |i| {
+        grade_tree(&sources[i]).map_err(|e| e.to_string())
+    });
+    let mut rejected = 0;
+    let mut failures = Vec::new();
+    for result in graded {
+        match result {
+            Ok(rejects) => rejected += usize::from(rejects),
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} productions with a non-ASCII digit diverge from FCS:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        rejected > 0,
+        "FCS should reject the value errors, but of {} sources rejected none",
+        sources.len(),
+    );
+}
+
+/// Put a literal of each kind ([`DIGIT_TEMPLATES`]), written with an ASCII
+/// digit and with `٣`, on a line with a `#`: after a flexible type
+/// (`#seq<int>`), as a directive's argument, before a string argument, and
+/// before `;` or `;;` with a declaration after it. A `#` doesn't change how
+/// the lexer reads a number, so each cell must match F#'s verdict, diagnostics
+/// and tree, as on any other line.
+///
+/// Directive arguments are issue #2152. There F# rejects a literal of any
+/// kind but `int32`, and reports a value error twice, while we still read
+/// them as before. So the directive cells that differ from F# are listed in
+/// `tests/manifests/hash_line_numeral_grid.txt`, each with every way it
+/// differs ([`differences`]) and the issue. Any change in how a cell differs
+/// moves its line. Every flexible-type cell must match F#.
+#[test]
+fn numbers_on_the_line_of_a_hash_read_as_fcs_reads_them() {
+    use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV};
+    const FLEXIBLE: &str = "let f (x: #seq<int>) = N\n";
+    const DIRECTIVES: &[&str] = &[
+        "#foo N\nlet x = 0\n",
+        "#foo N \"hi\"\nlet x = 0\n",
+        "#foo N ; let y = 1\n",
+        "#foo N ;; let y = 1\n",
+    ];
+    let cells: Vec<(bool, String)> = ['1', '\u{663}']
+        .iter()
+        .flat_map(|d| {
+            DIGIT_TEMPLATES
+                .iter()
+                .map(move |t| t.replace('D', &d.to_string()))
+        })
+        .flat_map(|lit| {
+            std::iter::once((false, FLEXIBLE.replace('N', &lit))).chain(
+                DIRECTIVES
+                    .iter()
+                    .map(move |shape| (true, shape.replace('N', &lit))),
+            )
+        })
+        .collect();
+    let graded = crate::common::par_map(cells.len(), |i| differences(&cells[i].1));
+    let mut flexible = Vec::new();
+    let mut directive = Vec::new();
+    for ((is_directive, source), differs) in cells.iter().zip(graded) {
+        if differs.is_empty() {
+            continue;
+        }
+        let line = format!("{source:?} | {} | #2152", differs.join(" | "));
+        if *is_directive {
+            directive.push(line);
+        } else {
+            flexible.push(line);
+        }
+    }
+    let actual = Manifest::from_entries(directive).expect("one line per cell");
+    crate::common::corpus_manifest::check_manifest(
+        "hash_line_numeral_grid",
+        &actual,
+        &format!(
+            "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all lexer_numeric_glued_grid::numbers_on_the_line_of_a_hash"
+        ),
+    );
+    assert!(
+        flexible.is_empty(),
+        "{} literals after a flexible type diverge from FCS:\n{}",
+        flexible.len(),
+        flexible.join("\n"),
+    );
+}
+
+/// Check that we keep the declarations around a numeric literal with a
+/// non-ASCII digit, as F# does. We write the literal whole and cut short at
+/// each character after `let x = `. Each such line goes before a binding, a
+/// stray `;` line or `do ()`, and after a binding or first in the file. Every
+/// declaration F# keeps (except the implicit module's header), we must keep
+/// too. If F# accepts the source, we must accept it with the same tree.
+#[test]
+fn non_ascii_digit_literals_keep_the_declarations_around_them() {
+    use crate::common::recovery::{fcs_units, our_units};
+    const HEAD: &str = "let x = ";
+    let mut lines = std::collections::BTreeSet::new();
+    for lit in [
+        "\u{663}",
+        "1\u{663}",
+        "\u{663}y",
+        "1.\u{663}",
+        "1e\u{663}",
+        "\u{663}f",
+        "1e\u{663}m",
+        "\u{663}I",
+        "\u{663}x",
+        "\u{966}.0m",
+    ] {
+        let whole = format!("{HEAD}-{lit}");
+        for (cut, _) in whole.char_indices().filter(|&(i, _)| i > HEAD.len()) {
+            lines.insert(whole[..cut].to_string());
+        }
+        lines.insert(whole.clone());
+        lines.insert(format!("{HEAD}{lit}"));
+    }
+    let mut cells = Vec::new();
+    for line in &lines {
+        for (before, after) in [
+            ("let a = 0\n", "let z = 2\n"),
+            ("", ";\nlet z = 2\n"),
+            ("let a = 0\n", ";\ndo ()\n"),
+            ("", "do ()\nlet z = 2\n"),
+        ] {
+            let key = format!("{before}{line}\n{after}").replace('\n', "⏎");
+            cells.push((key, format!("{before}{line}\n{after}")));
+        }
+    }
+    let graded = crate::common::par_map(cells.len(), |i| {
+        let (key, src) = &cells[i];
+        let tmp = temp_source(src);
+        let json = fcs_ast_batch(tmp.path());
+        let parse = borzoi_cst::parser::parse(src);
+        let clean = if fcs_parse_had_errors(&json) {
+            None
+        } else {
+            grade_tree(src).err().map(|e| e.to_string())
+        };
+        let mut lost = Vec::new();
+        let ours = our_units(&parse);
+        let fcs = fcs_units(&json, src);
+        let decls: Vec<_> = fcs.iter().filter(|u| !u.key.scope.is_empty()).collect();
+        let kept = decls.len();
+        for unit in decls {
+            if !ours.iter().any(|o| o.key == unit.key) {
+                let name = src[unit.key.start..].lines().next().unwrap_or("");
+                lost.push(format!("{key} | loses `{name}`"));
+            }
+        }
+        (lost, clean, kept)
+    });
+    let graded_cells = graded.iter().filter(|(_, _, kept)| *kept >= 2).count();
+    let (lost, clean): (Vec<Vec<String>>, Vec<Option<String>>) = graded
+        .into_iter()
+        .map(|(lost, clean, _)| (lost, clean))
+        .unzip();
+    let divergent: Vec<String> = lost.into_iter().flatten().collect();
+    assert!(
+        graded_cells * 2 > cells.len(),
+        "FCS should keep the declarations around most cells, but kept two or more in only \
+         {graded_cells} of {}",
+        cells.len(),
+    );
+    assert!(
+        divergent.is_empty(),
+        "{} declarations FCS keeps are lost:\n{}",
+        divergent.len(),
+        divergent.join("\n"),
+    );
+    let clean: Vec<String> = clean.into_iter().flatten().collect();
+    assert!(
+        clean.is_empty(),
+        "{} cells FCS accepts diverge from its verdict or tree:\n{}",
+        clean.len(),
+        clean.join("\n"),
     );
 }
