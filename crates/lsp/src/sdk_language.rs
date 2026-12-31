@@ -42,7 +42,10 @@
 use std::collections::HashMap;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_msbuild::{InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause};
+use borzoi_msbuild::fsc::{FSC_PARAMETERS, Feed};
+use borzoi_msbuild::{
+    AutoResponseFile, InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause,
+};
 
 /// The language versions an SDK's F# compiler accepts and the defaults it uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,22 +542,10 @@ pub fn project_compiler(
     environment: &HashMap<String, String>,
     globals: &HashMap<String, String>,
 ) -> Option<ProjectCompiler> {
-    let is_selector = |name: &str| {
-        COMPILER_SELECTORS
-            .iter()
-            .any(|selector| name.eq_ignore_ascii_case(selector))
-    };
-    let set_in_environment = environment.iter().any(|(name, value)| {
-        !value.is_empty()
-            && ((!name.eq_ignore_ascii_case("DOTNET_HOST_PATH") && is_selector(name))
-                || COMPILER_ENVIRONMENT
-                    .iter()
-                    .any(|variable| name.eq_ignore_ascii_case(variable)))
-    });
     let set_globally = globals
         .keys()
-        .any(|name| is_selector(name) || name.to_ascii_lowercase().ends_with(TARGET_GRAPH_SUFFIX));
-    if set_in_environment
+        .any(|name| name.to_ascii_lowercase().ends_with(TARGET_GRAPH_SUFFIX));
+    if selects_compiler_outside(environment, globals)
         || set_globally
         || parsed.hidden_content.is_some()
         || !parsed.sdk_files_imported_from_outside.is_empty()
@@ -562,12 +553,8 @@ pub fn project_compiler(
         return None;
     }
     let chooses = |defined: &borzoi_msbuild::ForeignDefinitions| {
-        COMPILER_SELECTORS
-            .iter()
-            .any(|name| defined.defines_property(name))
+        replaces_compile(defined)
             || defined.defines_property_where(|name| name.ends_with(TARGET_GRAPH_SUFFIX))
-            || defined.defines_target(COMPILE_TARGET)
-            || defined.defines_task(COMPILE_TASK)
             || !defined.target_selections.is_empty()
     };
     // A workload manifest is the install's own build code, held to what it
@@ -849,6 +836,87 @@ pub fn lang_version_value_doubt(parsed: &ParsedProject) -> Option<UntrustedCause
         ));
     }
     None
+}
+
+/// Might the build pass `--codepage`, which says how the compiler reads a source file that
+/// has no byte-order mark? If it does, we don't know what bytes that aren't UTF-8 are.
+///
+/// It passes `$(CodePage)` and `$(OtherFlags)`. Anything else that hands the compiler its
+/// arguments may add one: a replaced `CoreCompile` target or `Fsc` task, another compiler, a
+/// response file of MSBuild's, or a switch on a line of its own in some other property, as
+/// the `Fsc` task writes each argument on a line. What the walk didn't enter may do any of this.
+pub fn may_pass_codepage(
+    parsed: &ParsedProject,
+    environment: &HashMap<String, String>,
+    globals: &HashMap<String, String>,
+) -> bool {
+    const UTF8: &str = "65001";
+    let named = match parsed.property("CodePage") {
+        PropertyRead::Value(value) => !["", UTF8].contains(&value.trim()),
+        _ => evaluated_value_doubt(parsed, "CodePage").is_some(),
+    };
+    let flags = parsed.other_flags.as_deref().unwrap_or_default();
+    // A response file (`@`) may hold any switch, and a quote may splice one together.
+    let in_flags = evaluated_value_doubt(parsed, "OtherFlags").is_some()
+        || flags.contains(['@', '"'])
+        || flags.to_ascii_lowercase().contains("codepage");
+    // The value we hold, trusted or not: `$(DefineConstants)` never is on an SDK's project.
+    let holds_switch = |name: &&str| {
+        let mut held = parsed.properties.iter();
+        held.any(|(held, value)| {
+            let mut later = value.split(['\n', '\r']).skip(1);
+            held.eq_ignore_ascii_case(name)
+                && later.any(|line| line.trim_start().starts_with(['-', '/', '@', '"']))
+        })
+    };
+    let fed = FSC_PARAMETERS.iter().filter_map(|given| match given.feed {
+        Feed::Properties(names) => Some(names),
+        Feed::Literal | Feed::Items(_) => None,
+    });
+    let definitions = [&parsed.foreign_definitions, &parsed.workload_definitions];
+    named
+        || in_flags
+        || fed.flatten().any(holds_switch)
+        || matches!(parsed.auto_response_file, AutoResponseFile::Present(_))
+        || parsed.hidden_content.is_some()
+        || !parsed.sdk_files_imported_from_outside.is_empty()
+        || selects_compiler_outside(environment, globals)
+        || definitions.iter().any(|defined| {
+            replaces_compile(defined)
+                || defined.writes_property_at_build_time("CodePage")
+                || defined.writes_property_at_build_time("OtherFlags")
+        })
+}
+
+fn is_selector(name: &str) -> bool {
+    COMPILER_SELECTORS
+        .iter()
+        .any(|selector| name.eq_ignore_ascii_case(selector))
+}
+
+/// Whether the environment, or a global property, chooses the compiler.
+fn selects_compiler_outside(
+    environment: &HashMap<String, String>,
+    globals: &HashMap<String, String>,
+) -> bool {
+    let set_in_environment = environment.iter().any(|(name, value)| {
+        !value.is_empty()
+            && ((!name.eq_ignore_ascii_case("DOTNET_HOST_PATH") && is_selector(name))
+                || COMPILER_ENVIRONMENT
+                    .iter()
+                    .any(|variable| name.eq_ignore_ascii_case(variable)))
+    });
+    set_in_environment || globals.keys().any(|name| is_selector(name))
+}
+
+/// Whether what a document defines may choose the compiler, or replace the target or the
+/// task that runs it.
+fn replaces_compile(defined: &borzoi_msbuild::ForeignDefinitions) -> bool {
+    COMPILER_SELECTORS
+        .iter()
+        .any(|name| defined.defines_property(name))
+        || defined.defines_target(COMPILE_TARGET)
+        || defined.defines_task(COMPILE_TASK)
 }
 
 /// Why the evaluation's read of `name` may not be the value the build

@@ -95,8 +95,7 @@ impl Model {
     /// What a client would hold for `path` if it opened it now.
     fn truth(&self, path: &Path) -> Option<String> {
         let file = self.files.get(path)?;
-        let text = String::from_utf8(file.bytes.clone()).ok()?;
-        Some(crate::disk_text::without_bom(text))
+        Some(crate::disk_text::decode(file.bytes.clone()))
     }
 }
 
@@ -133,15 +132,49 @@ impl Disk for Rc<RefCell<Model>> {
 const PATHS: [&str; 3] = ["/w/A.fs", "/w/B.fs", "/w/sub/C.fs"];
 
 /// Contents, several of one size, one an earlier one behind a byte-order mark
-/// (so the same text again), one not UTF-8.
-const CONTENTS: [&[u8]; 6] = [
+/// (so the same text again), one UTF-16 and one no encoding's.
+const CONTENTS: [&[u8]; 7] = [
     b"let a = 1\n",
     b"let b = 1\n",
     b"let a = 2\n",
     b"\xef\xbb\xbflet a = 1\n",
     b"x\n",
-    b"\xff\xfe\n",
+    b"\xff\xfex\0",
+    b"x\x96\n",
 ];
+
+/// Only an F# source is read as the F# compiler reads one. A project file that isn't UTF-8
+/// has no text, and an evaluation's read of either records that it isn't.
+#[test]
+fn only_a_source_is_read_as_the_compiler_reads_it() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    let vfs = Vfs::with_disk(Rc::clone(&model));
+    for (name, text) in [
+        ("/w/A.fs", Some("x\u{fffd}\n")),
+        ("/w/A.FSI", Some("x\u{fffd}\n")),
+        ("/w/A.fsx", Some("x\u{fffd}\n")),
+        ("/w/A.fsproj", None),
+        ("/w/A.props", None),
+    ] {
+        let path = Path::new(name);
+        model.borrow_mut().write(path, b"x\x96\n");
+        let uri = Uri::from_file_path(path).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the subject is what this reader makes of a file that isn't open"
+        )]
+        let read = vfs.document_text(&uri);
+        assert_eq!(read.as_deref(), text, "{name}");
+        let recorded = borzoi_msbuild::observed::text_answer(Ok(b"x\x96\n".to_vec()));
+        let answer = vfs.disk.text_answer(path);
+        assert_eq!(
+            answer,
+            borzoi_msbuild::observed::text_digest(&recorded),
+            "{name}"
+        );
+        assert!(answer.is_err());
+    }
+}
 
 fn path(i: usize) -> PathBuf {
     PathBuf::from(PATHS[i])

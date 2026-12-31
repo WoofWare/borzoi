@@ -84,6 +84,13 @@ pub(crate) fn diagnose_file(
             shown: ShownBuffers::default(),
         };
     };
+    if is_cacheable(uri) && unknown_code_page(state, uri, linking_project) {
+        return FileOutcome::Full {
+            groups: Vec::new(),
+            result_id: None,
+            shown: ShownBuffers::default(),
+        };
+    }
     if is_cacheable(uri) {
         let (file_symbols, lang) = match (linking_project, uri.to_file_path()) {
             // Resolve the linked owner once and reuse it for both queries:
@@ -175,6 +182,23 @@ pub fn handle(
 /// Wrap a report as a `Full` document-diagnostic response.
 fn full(report: RelatedFullDocumentDiagnosticReport) -> DocumentDiagnosticReportResult {
     DocumentDiagnosticReportResult::Report(DocumentDiagnosticReport::Full(report))
+}
+
+/// Whether the file at `uri`, which isn't open, isn't UTF-8 and doesn't say what it is, and
+/// its build may have the compiler read it by another code page. We don't know that of a file
+/// that no project is found for: one elsewhere may link to it.
+fn unknown_code_page(state: &mut State, uri: &Uri, linking_project: Option<&Path>) -> bool {
+    let Ok(path) = uri.to_file_path() else {
+        return false;
+    };
+    if !state.docs.needs_code_page(&path) {
+        return false;
+    }
+    let linked = linking_project.and_then(|project| state.workspace.linked_owner(&path, project));
+    match linked.or_else(|| state.workspace.member_owner(&path)) {
+        Some(project) => state.workspace.may_pass_codepage(&project),
+        None => true,
+    }
 }
 
 /// Whether `uri` names an F# source file (`.fs`/`.fsi`/`.fsx`) — the only kind

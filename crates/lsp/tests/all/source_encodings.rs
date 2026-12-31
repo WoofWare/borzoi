@@ -1,0 +1,573 @@
+//! A source file is read as the F# compiler reads it, whether or not it is UTF-8 (#2468).
+//!
+//! What the text is, is held to a program that the real compiler builds, which prints the
+//! characters of its string literals. Where names are, is held to FCS, which reads the same
+//! files itself.
+//!
+//! Requires the .NET SDK on `PATH`: run under `nix develop`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use borzoi::disk_text::decode;
+use borzoi::handlers::definition::DefinitionOutcome;
+use borzoi::handlers::{definition, diagnostic};
+use borzoi::position::offset_to_position;
+use borzoi::server::State;
+use borzoi::uri::UriExt as _;
+use borzoi_spawn::BoundedCommand;
+use lsp_types::{
+    GotoDefinitionParams, GotoDefinitionResponse, Location, Range, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri,
+};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree as _;
+use proptest::test_runner::TestRunner;
+use tempfile::TempDir;
+
+use crate::common::{
+    OracleRefScope, host_fs, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+};
+
+/// How a file's characters are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Encoding {
+    Utf8,
+    MarkedUtf8,
+    Utf16 { big: bool },
+    Utf32 { big: bool },
+}
+
+const ENCODINGS: [Encoding; 6] = [
+    Encoding::Utf8,
+    Encoding::MarkedUtf8,
+    Encoding::Utf16 { big: false },
+    Encoding::Utf16 { big: true },
+    Encoding::Utf32 { big: false },
+    Encoding::Utf32 { big: true },
+];
+
+impl Encoding {
+    fn mark(self) -> Vec<u8> {
+        match self {
+            Encoding::Utf8 => Vec::new(),
+            _ => self.encode("\u{feff}"),
+        }
+    }
+
+    fn encode(self, text: &str) -> Vec<u8> {
+        match self {
+            Encoding::Utf8 | Encoding::MarkedUtf8 => text.as_bytes().to_vec(),
+            Encoding::Utf16 { big } => text.encode_utf16().flat_map(|c| two(c, big)).collect(),
+            Encoding::Utf32 { big } => text.chars().flat_map(|c| four(c as u32, big)).collect(),
+        }
+    }
+
+    /// Bytes to put between two characters, some of which are no character.
+    fn odd(self) -> BoxedStrategy<Vec<u8>> {
+        // Bytes of every class that UTF-8's rules tell apart.
+        let byte = prop::sample::select(vec![
+            0x61, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xDF, 0xE0, 0xE1, 0xED, 0xEE,
+            0xF0, 0xF1, 0xF4, 0xF5, 0xFF,
+        ]);
+        let unit = prop::sample::select(vec![
+            0x61, 0xE9, 0x2013, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xFEFF, 0xFFFD, 0x1_F4A9, 0x11_0000,
+        ]);
+        let units = prop::collection::vec(unit, 1..6);
+        match self {
+            Encoding::Utf8 | Encoding::MarkedUtf8 => prop::collection::vec(byte, 1..8).boxed(),
+            Encoding::Utf16 { big } => units
+                .prop_map(move |units| units.into_iter().flat_map(|u| two(u as u16, big)).collect())
+                .boxed(),
+            Encoding::Utf32 { big } => units
+                .prop_map(move |units| units.into_iter().flat_map(|u| four(u, big)).collect())
+                .boxed(),
+        }
+    }
+}
+
+fn two(unit: u16, big: bool) -> [u8; 2] {
+    if big {
+        unit.to_be_bytes()
+    } else {
+        unit.to_le_bytes()
+    }
+}
+
+fn four(unit: u32, big: bool) -> [u8; 4] {
+    if big {
+        unit.to_be_bytes()
+    } else {
+        unit.to_le_bytes()
+    }
+}
+
+/// The file whose text is `parts`, with the bytes `odd` between each two.
+fn file(encoding: Encoding, parts: &[&str], odd: &[u8]) -> Vec<u8> {
+    let parts: Vec<Vec<u8>> = parts.iter().map(|part| encoding.encode(part)).collect();
+    [encoding.mark(), parts.join(odd)].concat()
+}
+
+fn build(project: &Path) {
+    let mut build = Command::new("dotnet");
+    build.args(["build", "-nologo", "-v:q"]).arg(project);
+    BoundedCommand::new(build)
+        .timeout(Duration::from_secs(1800))
+        .run_ok("`dotnet build` (run under `nix develop`)");
+}
+
+/// The text of every literal is what the compiled program holds. And the whole text of files
+/// that end part way through a character, or hold little but a byte-order mark, is what the
+/// `StreamReader` that the compiler makes gives that program.
+#[test]
+fn a_source_has_the_text_that_the_compiler_reads() {
+    let mut runner = TestRunner::deterministic();
+    let tmp = TempDir::new().unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut literals: Vec<String> = Vec::new();
+    for (i, encoding) in ENCODINGS.into_iter().enumerate() {
+        let name = format!("M{i}");
+        let mut bytes = encoding.mark();
+        bytes.extend(encoding.encode(&format!("module {name}\nlet all = [|\n")));
+        for _ in 0..150 {
+            let odd = encoding.odd().new_tree(&mut runner).unwrap().current();
+            bytes.extend(encoding.encode("  \""));
+            bytes.extend(odd);
+            bytes.extend(encoding.encode("\"\n"));
+        }
+        bytes.extend(encoding.encode("  |]\n"));
+        let text = decode(bytes.clone());
+        let lines = text.lines().filter_map(|line| line.strip_prefix("  \""));
+        literals.extend(lines.map(|line| line.strip_suffix('"').unwrap().to_string()));
+        files.push((name, bytes));
+    }
+    assert_eq!(literals.len(), 150 * ENCODINGS.len());
+    let mut whole: Vec<Vec<u8>> = Vec::new();
+    for encoding in ENCODINGS {
+        let text = [encoding.mark(), encoding.encode("a\u{1f4a9}")].concat();
+        whole.extend((0..=text.len()).map(|end| text[..end].to_vec()));
+        whole.push([encoding.mark(), encoding.mark(), encoding.encode("a")].concat());
+    }
+    for (i, bytes) in whole.iter().enumerate() {
+        std::fs::write(tmp.path().join(format!("{i}.bin")), bytes).unwrap();
+        literals.push(decode(bytes.clone()));
+    }
+    let shows: String = files
+        .iter()
+        .map(|(name, _)| format!("    for s in {name}.all do show s\n"))
+        .collect();
+    let main = format!(
+        "module Main\n\
+         let show (s: string) = s |> Seq.map (fun c -> (int c).ToString \"x\") |> String.concat \" \" |> printfn \"%s\"\n\
+         [<EntryPoint>]\nlet main argv =\n{shows}    \
+         for i in 0 .. {last} do\n        \
+         use reader = new System.IO.StreamReader(System.IO.Path.Combine(argv[0], $\"{{i}}.bin\"), true)\n        \
+         show (reader.ReadToEnd())\n    0\n",
+        last = whole.len() - 1
+    );
+    files.push(("Main".to_string(), main.into_bytes()));
+    let compiles: String = files
+        .iter()
+        .map(|(name, _)| format!("<Compile Include=\"{name}.fs\" />"))
+        .collect();
+    for (name, bytes) in &files {
+        std::fs::write(tmp.path().join(format!("{name}.fs")), bytes).unwrap();
+    }
+    let project = tmp.path().join("P.fsproj");
+    let text = format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>\
+         <TargetFramework>net10.0</TargetFramework></PropertyGroup>\
+         <ItemGroup>{compiles}</ItemGroup></Project>"
+    );
+    std::fs::write(&project, text).unwrap();
+    build(&project);
+    let mut run = Command::new("dotnet");
+    run.arg(tmp.path().join("bin/Debug/net10.0/P.dll"))
+        .arg(tmp.path());
+    let out = BoundedCommand::new(run)
+        .timeout(Duration::from_secs(120))
+        .run_ok("the program that prints its literals");
+    let printed = String::from_utf8(out.stdout).unwrap();
+    let ours = literals.iter().map(|literal| {
+        let units = literal.encode_utf16().map(|unit| format!("{unit:x}"));
+        units.collect::<Vec<_>>().join(" ")
+    });
+    let ours: Vec<String> = ours.collect();
+    assert_eq!(printed.lines().collect::<Vec<_>>(), ours);
+}
+
+/// A project of `sources` and a file that uses their names, with `properties`: a server
+/// that has only the last file open.
+fn project(root: &Path, properties: &str, sources: &[(String, Vec<u8>)]) -> (State, Vec<PathBuf>) {
+    let names: Vec<(&str, &str)> = sources
+        .iter()
+        .map(|(name, _)| (name.as_str(), ""))
+        .collect();
+    let (mut state, uris) = crate::common::runtime_project_state_in(root, &names);
+    let mut paths = Vec::new();
+    for ((name, bytes), uri) in sources.iter().zip(&uris) {
+        let path = root.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        state.docs.remove(uri);
+        paths.push(path);
+    }
+    let client = String::from_utf8(sources.last().unwrap().1.clone()).unwrap();
+    state.docs.insert(uris.last().unwrap().clone(), client);
+    let file = root.join("P.fsproj");
+    let text = host_fs::read_to_string(&file).unwrap();
+    let properties = format!("<Project><PropertyGroup>{properties}</PropertyGroup>");
+    std::fs::write(&file, text.replacen("<Project>", &properties, 1)).unwrap();
+    (state, paths)
+}
+
+/// Where the server says the name at `offset` of `text`, the buffer at `path`, is defined.
+fn defined(state: &mut State, path: &Path, text: &str, offset: usize) -> Option<Location> {
+    let params = GotoDefinitionParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier {
+                uri: Uri::from_file_path(path).unwrap(),
+            },
+            position: offset_to_position(text, offset),
+        },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    match definition::handle(state, params) {
+        DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(location))) => Some(location),
+        DefinitionOutcome::Ready(None) => None,
+        _ => panic!("a definition in a project's own source needs no fetch"),
+    }
+}
+
+/// A library in each encoding, with odd bytes before and after a name on its line, and a
+/// file that uses the names.
+fn libraries(runner: &mut TestRunner) -> Vec<(String, Vec<u8>)> {
+    let mut sources = Vec::new();
+    let (mut opens, mut uses) = (String::new(), String::new());
+    for (i, encoding) in ENCODINGS.into_iter().cycle().take(18).enumerate() {
+        let odd = encoding.odd().new_tree(runner).unwrap().current();
+        let (first, middle) = (
+            format!("module Lib{i}\nlet (* "),
+            format!(" *) after{i} = 1 (* "),
+        );
+        let last = format!(" *) twice{i} = after{i} + after{i}\n");
+        let parts = [
+            first.as_str(),
+            middle.as_str(),
+            " *)\nlet (* ",
+            last.as_str(),
+        ];
+        sources.push((format!("Lib{i}.fs"), file(encoding, &parts, &odd)));
+        opens += &format!("open Lib{i}\n");
+        uses += &format!("let use{i} = after{i} + twice{i}\n");
+    }
+    let client = format!("module Client\n{opens}{uses}");
+    sources.push(("Client.fs".to_string(), client.into_bytes()));
+    sources
+}
+
+/// Each name a file uses is defined where FCS says, in a file that isn't open and may not
+/// be UTF-8.
+#[test]
+fn a_name_is_defined_where_the_compiler_says() {
+    let sources = libraries(&mut TestRunner::deterministic());
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let (mut state, paths) = project(&root, "", &sources);
+    let texts: Vec<(PathBuf, String)> = paths
+        .iter()
+        .zip(&sources)
+        .map(|(path, (_, bytes))| (path.clone(), decode(bytes.clone())))
+        .collect();
+    let files: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let json =
+        invoke_fcs_dump_project_with_refs(&files, &[], OracleRefScope::SdkPlusExtra, &[], None);
+    let fcs = parse_fcs_uses_project(&json, &texts);
+    let errors: Vec<_> = fcs.iter().flat_map(|file| &file.errors).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let (client, text) = texts.last().unwrap();
+    let uses = &fcs.iter().find(|file| file.path == *client).unwrap().uses;
+    let mut graded = 0;
+    for one in uses.iter().filter(|one| !one.is_from_definition) {
+        let Some(decl) = one
+            .decl
+            .as_ref()
+            .filter(|_| one.name.starts_with(['a', 't']))
+        else {
+            continue;
+        };
+        let (_, declared_in) = texts.iter().find(|(path, _)| *path == decl.file).unwrap();
+        let expected = Location {
+            uri: Uri::from_file_path(&decl.file).unwrap(),
+            range: Range {
+                start: offset_to_position(declared_in, decl.start),
+                end: offset_to_position(declared_in, decl.end),
+            },
+        };
+        let found = defined(&mut state, client, text, one.start);
+        assert_eq!(found, Some(expected), "{}", one.name);
+        graded += 1;
+    }
+    assert_eq!(graded, 36);
+}
+
+/// Where the project may have the compiler read its files by another code page, one that
+/// isn't UTF-8 has no text we know: nothing is said of the project, or of the file.
+/// A project that says UTF-8, or whose files are, loses nothing.
+#[test]
+fn another_code_page_leaves_only_what_is_not_utf8_unread() {
+    let cases = [
+        ("", true),
+        ("<CodePage>65001</CodePage>", true),
+        ("<CodePage>28591</CodePage>", false),
+        ("<OtherFlags>--codepage:28591</OtherFlags>", false),
+        ("<OtherFlags>@flags.rsp</OtherFlags>", false),
+        ("<OtherFlags>--nowarn:40</OtherFlags>", true),
+    ];
+    for (properties, known) in cases {
+        for (odd, utf8) in [
+            (b"-".as_slice(), true),
+            ("\u{fffd}".as_bytes(), true),
+            (b"\x96", false),
+        ] {
+            let library = [b"module Lib\nlet (* ", odd, b" *) after = 1\nlet = 2\n"].concat();
+            let client = b"module Client\nopen Lib\nlet used = after\n".to_vec();
+            let sources = [
+                ("Lib.fs".to_string(), library),
+                ("Client.fs".to_string(), client.clone()),
+            ];
+            let tmp = TempDir::new().unwrap();
+            let root = host_fs::canonicalize(tmp.path()).unwrap();
+            let (mut state, paths) = project(&root, properties, &sources);
+            let text = String::from_utf8(client).unwrap();
+            let at = text.find("after").unwrap();
+            let found = defined(&mut state, &paths[1], &text, at);
+            let case = format!("{properties}, UTF-8 {utf8}");
+            assert_eq!(found.is_some(), known || utf8, "{case}");
+            let uri = Uri::from_file_path(&paths[0]).unwrap();
+            let diagnosed = diagnosed(&mut state, &uri);
+            assert_eq!(diagnosed > 0, known || utf8, "{case}");
+        }
+    }
+}
+
+/// What a project's own file adds to a plain one, another file's name and text, and whether
+/// we may take the build to pass a code page.
+type Build = (String, Option<(&'static str, String)>, bool);
+
+/// Every way we know for a build to have the compiler read a file by another code page is
+/// seen, and an ordinary project isn't taken for one that does. Each is judged by what the
+/// program it builds prints for the byte 0xE9: U+FFFD, or é.
+#[test]
+fn a_build_that_passes_a_code_page_is_known() {
+    let tools = msbuild_property("MSBuildToolsPath");
+    let targets = Path::new(&tools).join("FSharp/Microsoft.FSharp.Targets");
+    let targets = host_fs::read_to_string(&targets).unwrap();
+    let start = targets.find("Name=\"CoreCompile\"").unwrap();
+    let start = targets[..start].rfind("<Target").unwrap();
+    let end = start + targets[start..].find("</Target>").unwrap() + "</Target>".len();
+    let compile = targets[start..end].replace("$(CodePage)", "28591");
+    let project = |properties: &str| format!("<PropertyGroup>{properties}</PropertyGroup>");
+    let wrapper = "#!/bin/sh\nfsc=\"$1\"\nshift\nexec dotnet \"$fsc\" --codepage:28591 \"$@\"\n";
+    let hidden = "<Import Project=\"$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/name'))\" />";
+    let cases: Vec<Build> = vec![
+        (String::new(), None, false),
+        (project("<CodePage>65001</CodePage>"), None, false),
+        (project("<OtherFlags>--nowarn:40</OtherFlags>"), None, false),
+        (
+            "<Target Name=\"T\" BeforeTargets=\"CoreCompile\"><Message Text=\"hi\" /></Target>"
+                .into(),
+            None,
+            false,
+        ),
+        (
+            project("<NoWarn>\n  $(NoWarn);\n  40\n</NoWarn>"),
+            None,
+            false,
+        ),
+        (project("<CodePage>28591</CodePage>"), None, true),
+        (
+            project("<OtherFlags>--codepage:28591</OtherFlags>"),
+            None,
+            true,
+        ),
+        (
+            project("<DefineConstants>$(DefineConstants);A&#10;--codepage:28591</DefineConstants>"),
+            None,
+            true,
+        ),
+        (
+            project("<NoWarn>$(NoWarn);40&#10;--codepage:28591</NoWarn>"),
+            None,
+            true,
+        ),
+        (
+            String::new(),
+            Some(("Directory.Build.rsp", "-p:CodePage=28591\n".into())),
+            true,
+        ),
+        (
+            String::new(),
+            Some((
+                "Directory.Build.targets",
+                format!("<Project>{compile}</Project>"),
+            )),
+            true,
+        ),
+        (
+            project(
+                "<FscToolPath>$(MSBuildProjectDirectory)</FscToolPath><FscToolExe>wrap.sh</FscToolExe>",
+            ),
+            Some(("wrap.sh", wrapper.into())),
+            true,
+        ),
+        (
+            hidden.into(),
+            Some((
+                "cp.props",
+                format!(
+                    "<Project>{}</Project>",
+                    project("<CodePage>28591</CodePage>")
+                ),
+            )),
+            true,
+        ),
+    ];
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    // A few builds at a time.
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..3)
+            .map(|first| {
+                let (cases, root) = (&cases, &root);
+                scope.spawn(move || {
+                    let cases = cases.iter().enumerate().skip(first).step_by(3);
+                    let judged =
+                        cases.filter_map(|(i, case)| judge(&root.join(i.to_string()), case));
+                    judged.collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Build one case, and say what's wrong with our answer, if anything.
+fn judge(root: &Path, (own, other, expected): &Build) -> Option<String> {
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::write(root.join("name"), "cp.props").unwrap();
+    std::fs::write(
+        root.join("Main.fs"),
+        b"module Main\nlet s = \"\xE9\"\n[<EntryPoint>]\nlet main _ = printf \"%x\" (int s[0]); 0\n",
+    )
+    .unwrap();
+    if let Some((name, text)) = other {
+        std::fs::write(root.join(name), text).unwrap();
+        #[cfg(unix)]
+        if name.ends_with(".sh") {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(root.join(name), mode).unwrap();
+        }
+    }
+    let project = root.join("P.fsproj");
+    let text = format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>\
+         <TargetFramework>net10.0</TargetFramework></PropertyGroup>\
+         <ItemGroup><Compile Include=\"Main.fs\" /></ItemGroup>{own}</Project>"
+    );
+    std::fs::write(&project, text).unwrap();
+    build(&project);
+    let mut run = Command::new("dotnet");
+    run.arg(root.join("bin/Debug/net10.0/P.dll"));
+    let out = BoundedCommand::new(run)
+        .timeout(Duration::from_secs(120))
+        .run_ok("the program that prints its character");
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert!(["e9", "fffd"].contains(&printed.as_str()), "{printed:?}");
+    let ours = crate::common::host_workspace().may_pass_codepage(&project);
+    let right = ours == *expected && (ours || printed == "fffd");
+    (!right).then(|| format!("{own} {other:?}: the program prints {printed}, and we say {ours}"))
+}
+
+/// What `dotnet msbuild` says a plain project's property `name` is.
+fn msbuild_property(name: &str) -> String {
+    let tmp = TempDir::new().unwrap();
+    let project = tmp.path().join("P.proj");
+    std::fs::write(&project, "<Project />").unwrap();
+    let mut ask = Command::new("dotnet");
+    ask.args(["msbuild", &format!("-getProperty:{name}")])
+        .arg(&project);
+    let out = BoundedCommand::new(ask)
+        .timeout(Duration::from_secs(300))
+        .run_ok("dotnet msbuild -getProperty");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A file that isn't UTF-8, that another folder's project compiles, has no problems reported
+/// when it's asked for by itself: we don't find that project, which may set a code page.
+#[test]
+fn a_linked_file_of_unknown_encoding_has_no_problems_reported() {
+    for bytes in [
+        b"module Shared\nlet caf\xE9 = 1\n".as_slice(),
+        b"module Shared\nlet = 1\n",
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let shared = root.join("Shared/Shared.fs");
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, bytes).unwrap();
+        let mut state = crate::common::state();
+        let uri = Uri::from_file_path(&shared).unwrap();
+        let utf8 = std::str::from_utf8(bytes).is_ok();
+        assert_eq!(diagnosed(&mut state, &uri) > 0, utf8);
+    }
+}
+
+/// Under another code page, a file that holds U+FFFD itself has the text we'd read from bytes
+/// that aren't UTF-8. When it's saved with those, the project's answers go.
+#[test]
+fn a_file_saved_in_an_unknown_encoding_is_noticed_though_its_text_is_the_same() {
+    let library = |odd: &[u8]| [b"module Lib\nlet (* ", odd, b" *) after = 1\n"].concat();
+    let client = "module Client\nopen Lib\nlet used = after\n";
+    let valid = library("\u{fffd}".as_bytes());
+    let invalid = library(b"\x96");
+    assert_eq!(
+        decode(valid.clone()),
+        decode(invalid.clone()),
+        "precondition"
+    );
+    let sources = [
+        ("Lib.fs".to_string(), valid.clone()),
+        ("Client.fs".to_string(), client.as_bytes().to_vec()),
+    ];
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let (mut state, paths) = project(&root, "<CodePage>28591</CodePage>", &sources);
+    let at = client.find("after").unwrap();
+    for (bytes, known) in [(&valid, true), (&invalid, false), (&valid, true)] {
+        std::fs::write(&paths[0], bytes).unwrap();
+        state.begin_generation();
+        let found = defined(&mut state, &paths[1], client, at);
+        state.end_generation();
+        assert_eq!(found.is_some(), known);
+    }
+}
+
+/// How many problems the server reports in the file at `uri`, which isn't open.
+fn diagnosed(state: &mut State, uri: &Uri) -> usize {
+    let params = lsp_types::DocumentDiagnosticParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        identifier: None,
+        previous_result_id: None,
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    let report = serde_json::to_value(diagnostic::handle(state, params).0).unwrap();
+    report["items"].as_array().unwrap().len()
+}
