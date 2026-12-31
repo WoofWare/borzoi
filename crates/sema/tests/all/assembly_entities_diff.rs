@@ -258,7 +258,12 @@ fn projected(rows: &[Entity]) -> Vec<Declared> {
             let mut chain = chain.to_vec();
             chain.push(row.compiled_name().unwrap_or(&row.name).to_owned());
             walk(namespace, &chain, &row.nested_types, out);
-            let abbreviation = row.kind == EntityKind::Abbreviation;
+            // F# counts a unit defined through others as an abbreviation.
+            let abbreviation = match row.kind {
+                EntityKind::Abbreviation => true,
+                EntityKind::Measure => row.metadata_name.is_none(),
+                _ => false,
+            };
             out.push(Declared {
                 place: (namespace.to_vec(), chain, abbreviation),
                 name: abbreviation
@@ -316,7 +321,7 @@ struct AttributeCensus {
     ///
     /// - the projection has none for an abbreviation that isn't public, nor for a
     ///   representation that the reader doesn't know, such as ``float`1`` with its
-    ///   unit of measure (#2201);
+    ///   unit of measure (#1945);
     /// - FCS has none for a row of the IL that the assembly's own signature doesn't
     ///   describe: one that the signature leaves out, or one of a library that was
     ///   linked in. Only those with one of the two attributes are here.

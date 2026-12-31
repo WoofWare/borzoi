@@ -989,6 +989,11 @@ pub struct AssemblyEnv {
     /// the name buckets feed the hot head-slot and collision queries. Every
     /// bucket keeps all handles in interning order.
     types_by_namespace: TypeIndex,
+    /// The top-level units of measure that are defined through others
+    /// ([`Entity::is_derived_unit`]), which [`Self::types_by_namespace`] leaves
+    /// out. F# finds one only as the last name of a path to a type or a unit
+    /// ([`Self::public_derived_units_named_at`]).
+    derived_units_by_namespace: TypeIndex,
     /// Every prefix of a namespace containing a public top-level type. Prefixes
     /// are segment-structured, so a quoted identifier containing `.` cannot
     /// collide with a multi-segment namespace. Includes the empty prefix exactly
@@ -1471,6 +1476,7 @@ impl AssemblyEnv {
         let session_seed = rekeyed(session_seed).into();
         AssemblyEnv {
             types_by_namespace: self.types_by_namespace.rekey(from, &names),
+            derived_units_by_namespace: self.derived_units_by_namespace.rekey(from, &names),
             auto_open_modules: self.auto_open_modules.rekey(from, &names),
             auto_open_module_paths: self.auto_open_module_paths.rekey(from, &names),
             public_namespace_paths: self.public_namespace_paths.rekey(from, &names),
@@ -1749,6 +1755,7 @@ impl AssemblyEnv {
             // marker, appended after the ECMA roots, must still outrank its
             // suffixed `module` companion).
             let is_module = root.kind == EntityKind::Module;
+            let is_derived_unit = root.is_derived_unit();
             let (key, deferred) = match &root.source_name {
                 Some(src) => ((namespace.clone(), src.clone(), arity), true),
                 None => ((namespace.clone(), root.name.clone(), arity), false),
@@ -1770,7 +1777,12 @@ impl AssemblyEnv {
                 signature_non_authoritative,
             );
             self.top_level_types.push(handle);
-            self.types_by_namespace.insert(
+            let index = if is_derived_unit {
+                &mut self.derived_units_by_namespace
+            } else {
+                &mut self.types_by_namespace
+            };
+            index.insert(
                 &self.names,
                 &namespace,
                 &il_name,
@@ -1783,6 +1795,9 @@ impl AssemblyEnv {
                     self.public_namespace_paths
                         .insert(&self.names, &namespace[..length]);
                 }
+            }
+            if is_derived_unit {
+                continue;
             }
             if !deferred {
                 self.index_first_type(key, handle);
@@ -2820,6 +2835,10 @@ impl AssemblyEnv {
     /// of type parameters. For example, pass arity 1 for `List<'T>` and 0 for a
     /// non-generic `List`.
     ///
+    /// This doesn't find a unit of measure defined through others, such as
+    /// `[<Measure>] type N = kg m / s^2` ([`Entity::is_derived_unit`]). Nor does
+    /// any other lookup by name here, unless it says so.
+    ///
     /// Use [`Self::public_types_named_at_arity`] to check for competing
     /// declarations across assemblies.
     pub fn lookup_type(
@@ -2876,6 +2895,33 @@ impl AssemblyEnv {
             .flatten()
     }
 
+    /// The public units of measure of this name directly in `namespace` that are
+    /// defined through others.
+    pub(crate) fn public_derived_units_named_at(
+        &self,
+        namespace: PathKey<'_>,
+        name: NameKey<'_>,
+    ) -> impl Iterator<Item = EntityHandle> + '_ {
+        self.derived_units_by_namespace
+            .types_named(namespace, name)
+            .iter()
+            .copied()
+            .filter(|&handle| self.is_public(handle))
+    }
+
+    /// The unit of measure `name` directly inside `handle`, if it's defined
+    /// through others. [`Self::nested`] doesn't find those.
+    pub(crate) fn nested_derived_unit(
+        &self,
+        handle: EntityHandle,
+        name: &str,
+    ) -> Option<EntityHandle> {
+        self.children(handle).iter().copied().find(|&child| {
+            let e = self.entity(child);
+            e.is_derived_unit() && e.source_name.as_deref().unwrap_or(&e.name) == name
+        })
+    }
+
     /// Is there a top-level declaration of `name` in this namespace with fewer
     /// than `arity` type parameters? This includes modules and non-public
     /// declarations. F# prefers fewer parameters when a qualifier has no
@@ -2902,7 +2948,8 @@ impl AssemblyEnv {
     }
 
     /// Does a referenced assembly declare a public top-level type of this name
-    /// here, regardless of how many type parameters it takes?
+    /// here, regardless of how many type parameters it takes? This counts every
+    /// unit of measure.
     pub fn declares_type_at_any_arity(&self, namespace: &[String], name: &str) -> bool {
         let names = self.names();
         self.declares_type_at_any_arity_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -2916,7 +2963,10 @@ impl AssemblyEnv {
     ) -> bool {
         self.types_named_at(namespace, name).iter().any(|&handle| {
             self.is_public(handle) && self.entity_class(handle) != Some(SemanticClass::Module)
-        })
+        }) || self
+            .public_derived_units_named_at(namespace, name)
+            .next()
+            .is_some()
     }
 
     /// Does this namespace or any of its descendants contain a public type? A
@@ -3052,13 +3102,18 @@ impl AssemblyEnv {
     }
 
     /// [`Self::public_entities_named`] without the accessibility filter: every
-    /// top-level entity at `(namespace, name)`, public or not. The attribute
+    /// top-level entity at `(namespace, name)`, public or not, and every unit of
+    /// measure. The attribute
     /// uncertainty scan's occupancy check — FCS resolves an *inaccessible*
     /// suffixed candidate and reports accessibility errors rather than falling
     /// through to the written one, so an internal occupant must defer the
     /// candidate, not read as a clean miss (codex round 4 on EX-3 §2(d)).
     pub(crate) fn entities_named(&self, namespace: &[String], name: &str) -> Vec<EntityHandle> {
-        self.types_named(namespace, name).to_vec()
+        let units = self.derived_units_by_namespace.types_named(
+            PathKey::of(self.names(), namespace),
+            NameKey::of(self.names(), name),
+        );
+        [self.types_named(namespace, name), units].concat()
     }
 
     /// Whether a **retained manifest auto-open surface** could supply an entity
@@ -4596,12 +4651,13 @@ impl AssemblyEnv {
             }
         }
 
-        // 2. The tycon tier, in declaration order.
+        // 2. The tycon tier, in declaration order. A unit defined through others
+        // adds nothing to the names that expressions and patterns can use.
         for &child in children {
-            if !self.is_public(child) {
+            let c = self.entity(child);
+            if !self.is_public(child) || c.is_derived_unit() {
                 continue;
             }
-            let c = self.entity(child);
             // A type name occupies FCS's unqualified constructor slot. The module
             // fold pushes it for every kind (over-inclusive — a spurious deferral
             // is never a wrong target); the namespace fold pushes none (a namespace
@@ -5462,8 +5518,9 @@ impl AssemblyEnv {
     /// for `Outer`, the name `"Inner"` and arity 1.
     pub fn nested(&self, handle: EntityHandle, name: &str, arity: usize) -> Option<EntityHandle> {
         let children = self.children(handle);
-        let matches =
-            |e: &Entity, candidate: &str| candidate == name && e.generic_parameters.len() == arity;
+        let matches = |e: &Entity, candidate: &str| {
+            candidate == name && e.generic_parameters.len() == arity && !e.is_derived_unit()
+        };
         // Match by the name F# source uses, mirroring [`Self::lookup_type`]'s
         // tiers: an ordinary child by its IL name first (a real type keeps
         // the bare name), then source-named TYPES (a `[<CompiledName>]`-
@@ -5594,9 +5651,12 @@ impl AssemblyEnv {
 
     /// Does this automatically opened module declare a public type or module
     /// called `name`? Any number of type parameters counts.
+    ///
+    /// A unit of measure defined through others doesn't count.
     pub fn auto_open_module_shadows_type_named(&self, handle: EntityHandle, name: &str) -> bool {
         self.children(handle).iter().any(|child| {
             self.is_public(*child)
+                && !self.entity(*child).is_derived_unit()
                 && match &self.entity(*child).source_name {
                     Some(src) => src == name,
                     None => self.entity(*child).name == name,
@@ -5627,6 +5687,19 @@ impl AssemblyEnv {
         self.auto_open_modules_in_namespace_at(namespace)
             .iter()
             .any(|handle| self.auto_open_module_shadows_type_named(*handle, name))
+    }
+
+    /// Does any module automatically opened with `namespace` declare a public
+    /// unit of measure called `name` that is defined through others?
+    pub(crate) fn auto_open_modules_in_namespace_have_derived_unit_named_at(
+        &self,
+        namespace: PathKey<'_>,
+        name: &str,
+    ) -> bool {
+        self.auto_open_modules_in_namespace_at(namespace)
+            .iter()
+            .filter_map(|&module| self.nested_derived_unit(module, name))
+            .any(|unit| self.is_public(unit))
     }
 
     /// Could this namespace contain a type abbreviation missing from the
@@ -6836,15 +6909,19 @@ impl AssemblyEnv {
     /// is unmodelled, so neither committing the module nor falling through is
     /// safe.
     ///
-    /// Only a **generic** child reaches this test — the arity-0 [`Self::nested`]
-    /// step consumes non-generic children first — so `Enum` / `Measure` /
+    /// A unit of measure defined through others is no expression either, and
+    /// has no members, so the module's name goes on as past a record.
+    ///
+    /// Otherwise only a **generic** child reaches this test — the arity-0
+    /// [`Self::nested`] step consumes non-generic children first — so `Enum` /
+    /// a unit defined on its own /
     /// `Exception` / `Module` (none of which can be generic) are unreachable
     /// here; they map to "keeps" (the safe side: keeping the qualifier defers the
     /// leaf, never a wrong target, whereas falling through could re-root a path
     /// FCS owns). The gate keeps this on authoritative pickle data, so the kind
     /// is trustworthy.
     fn child_type_keeps_module_qualifier(&self, entity: &Entity) -> bool {
-        !matches!(entity.kind, EntityKind::Record | EntityKind::Union)
+        !matches!(entity.kind, EntityKind::Record | EntityKind::Union) && !entity.is_derived_unit()
     }
 
     /// Get the declared type of a readable instance field or property such as

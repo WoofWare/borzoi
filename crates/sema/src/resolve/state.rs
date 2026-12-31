@@ -637,6 +637,17 @@ impl<T> AssemblyPath<T> {
     }
 }
 
+/// What F# is after when it looks up the name of a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Seeking {
+    /// A type or a unit of measure, as in `x : T` and `float<T>`.
+    Type,
+    /// A type that an expression or a pattern makes use of, as in `T ()`. This
+    /// is never a unit of measure defined through others
+    /// ([`Entity::is_derived_unit`](borzoi_assembly::Entity::is_derived_unit)).
+    Value,
+}
+
 /// The token-free decision for one reading of a **type** path — the payload
 /// [`AssemblyPath::Resolved`] carries for `Resolver::assembly_type_path_core`.
 /// The recording shell (`Resolver::resolve_type_path`) maps each `idx_recs`
