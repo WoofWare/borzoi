@@ -118,7 +118,6 @@ pub struct Recognised {
     pub directive: Directive,
     /// Bytes occupied by the directive, excluding the line ending.
     /// [`recognise_directive`] includes any leading whitespace.
-    /// [`recognise_warn_directive_mid_line`] starts at the `#`.
     pub range: Range<usize>,
 }
 
@@ -536,20 +535,6 @@ fn warn_directive_after_hash(source: &str, after_hash: usize) -> Option<(Directi
         Directive::WarnOn { numbers }
     };
     Some((directive, line_end))
-}
-
-/// Recognise `#nowarn` or `#warnon` after other tokens on the same
-/// line. Pass the byte offset of the `#`. F# reports FS3874 for this
-/// placement but still reads the directive to the end of the line.
-pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
-    if source.as_bytes().get(hash) != Some(&b'#') {
-        return None;
-    }
-    let (directive, line_end) = warn_directive_after_hash(source, hash + 1)?;
-    Some(Recognised {
-        directive,
-        range: hash..line_end,
-    })
 }
 
 /// The first byte at or after `from` that isn't a space or a tab.

@@ -5,64 +5,38 @@ dollar2 none own-line margin0 open #light	we-reject
 dollar2 none own-line margin8 open #light	we-reject
 dollar2 none own-line-indented margin0 open #light	we-reject
 dollar2 none own-line-indented margin8 open #light	we-reject
-dollar2 none same-line margin0 open # 1	we-reject
-dollar2 none same-line margin0 open # 1 "a.fs"	we-reject
 dollar2 none same-line margin0 open #light	we-reject
-dollar2 none same-line margin8 open # 1	we-reject
-dollar2 none same-line margin8 open # 1 "a.fs"	we-reject
 dollar2 none same-line margin8 open #light	we-reject
 plain ( own-line margin8 closed #light	we-reject
 plain ( own-line-indented margin8 closed #light	we-reject
-plain ( same-line margin8 closed # 1	we-reject
-plain ( same-line margin8 closed # 1 "a.fs"	we-reject
 plain ( same-line margin8 closed #light	we-reject
 plain [ own-line margin8 closed #light	we-reject
 plain [ own-line-indented margin8 closed #light	we-reject
-plain [ same-line margin8 closed # 1	we-reject
-plain [ same-line margin8 closed # 1 "a.fs"	we-reject
 plain [ same-line margin8 closed #light	we-reject
 plain [| own-line margin8 closed #light	we-reject
 plain [| own-line-indented margin8 closed #light	we-reject
-plain [| same-line margin8 closed # 1	we-reject
-plain [| same-line margin8 closed # 1 "a.fs"	we-reject
 plain [| same-line margin8 closed #light	we-reject
 plain none own-line margin0 open #light	we-reject
 plain none own-line margin8 open #light	we-reject
 plain none own-line-indented margin0 open #light	we-reject
 plain none own-line-indented margin8 open #light	we-reject
-plain none same-line margin0 open # 1	we-reject
-plain none same-line margin0 open # 1 "a.fs"	we-reject
 plain none same-line margin0 open #light	we-reject
-plain none same-line margin8 open # 1	we-reject
-plain none same-line margin8 open # 1 "a.fs"	we-reject
 plain none same-line margin8 open #light	we-reject
 single none own-line margin0 open #light	we-reject
 single none own-line margin8 open #light	we-reject
 single none own-line-indented margin0 open #light	we-reject
 single none own-line-indented margin8 open #light	we-reject
-single none same-line margin0 open # 1	we-reject
-single none same-line margin0 open # 1 "a.fs"	we-reject
 single none same-line margin0 open #light	we-reject
-single none same-line margin8 open # 1	we-reject
-single none same-line margin8 open # 1 "a.fs"	we-reject
 single none same-line margin8 open #light	we-reject
 triple none own-line margin0 open #light	we-reject
 triple none own-line margin8 open #light	we-reject
 triple none own-line-indented margin0 open #light	we-reject
 triple none own-line-indented margin8 open #light	we-reject
-triple none same-line margin0 open # 1	we-reject
-triple none same-line margin0 open # 1 "a.fs"	we-reject
 triple none same-line margin0 open #light	we-reject
-triple none same-line margin8 open # 1	we-reject
-triple none same-line margin8 open # 1 "a.fs"	we-reject
 triple none same-line margin8 open #light	we-reject
 verbatim none own-line margin0 open #light	we-reject
 verbatim none own-line margin8 open #light	we-reject
 verbatim none own-line-indented margin0 open #light	we-reject
 verbatim none own-line-indented margin8 open #light	we-reject
-verbatim none same-line margin0 open # 1	we-reject
-verbatim none same-line margin0 open # 1 "a.fs"	we-reject
 verbatim none same-line margin0 open #light	we-reject
-verbatim none same-line margin8 open # 1	we-reject
-verbatim none same-line margin8 open # 1 "a.fs"	we-reject
 verbatim none same-line margin8 open #light	we-reject

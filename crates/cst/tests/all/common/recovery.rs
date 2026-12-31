@@ -480,7 +480,8 @@ fn line_directives(parse: &Parse, source: &str) -> Vec<(i64, i64)> {
         .filter(|t| t.kind() == SyntaxKind::HASH_LINE)
         .filter_map(|t| {
             let at = usize::from(t.text_range().start());
-            let Some(Ok(recognised)) = recognise_directive(source, at) else {
+            // Other code may come before it on its line.
+            let Some(Ok(recognised)) = recognise_directive(&format!("{}\n", t.text()), 0) else {
                 return None;
             };
             let Directive::Line { number, .. } = recognised.directive else {

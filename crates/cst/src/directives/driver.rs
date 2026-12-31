@@ -17,7 +17,6 @@ use crate::directives::expr::Condition;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, extra_text_after,
     recognise_directive_in_inactive_branch, recognise_directive_mid_line,
-    recognise_warn_directive_mid_line,
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
@@ -97,6 +96,13 @@ pub enum PreprocError {
     /// A `#nowarn` / `#warnon` after other tokens on its line (FS3874). The
     /// directive still takes the rest of the line, as in FCS.
     WarnDirectiveNotFirst { range: Range<usize> },
+    /// An `#if`, `#elif`, `#else` or `#endif` after other code on its line, as in
+    /// `let x = 1;; #endif` (FS1163, FS3882, FS1166 and FS1168). F# still follows
+    /// the directive. The range starts at the spaces before it.
+    DirectiveNotFirst {
+        kind: DirectiveKind,
+        range: Range<usize>,
+    },
     /// An `#if`, `#elif`, `#else` or `#endif` that is followed by a carriage return
     /// with no line feed after it (FS1171). F# doesn't count that as the end of the
     /// line. The range covers the carriage return.
@@ -134,11 +140,23 @@ impl PreprocError {
                 "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
                     .to_string()
             }
+            PreprocError::DirectiveNotFirst { kind, .. } => {
+                format!("`{}` must be the first thing on its line", directive_word(*kind))
+            }
             PreprocError::LoneCarriageReturn { .. } => {
                 "expected a newline after this directive, but found a carriage return on its own"
                     .to_string()
             }
         }
+    }
+}
+
+fn directive_word(kind: DirectiveKind) -> &'static str {
+    match kind {
+        DirectiveKind::If => "#if",
+        DirectiveKind::Elif => "#elif",
+        DirectiveKind::Else => "#else",
+        DirectiveKind::EndIf => "#endif",
     }
 }
 
@@ -240,9 +258,6 @@ struct Conditionals {
     /// The nested `#if`s that are open in the branch that we're skipping, or `None` if
     /// the code is active.
     skipping: Option<Vec<Range<usize>>>,
-    /// Where the text after the last misplaced `#else` or `#endif` starts. FCS can read
-    /// another directive there, in the middle of the line.
-    after_misplaced: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -372,7 +387,7 @@ struct DriverCore<'a, 'b> {
     eof_done: bool,
     /// A `#` immediately following an FCS `ident` (keywords included).
     /// FCS lexes `ident '#'` as one token, so this hash cannot start a
-    /// warn directive.
+    /// directive.
     ident_end: Option<usize>,
     /// Logos lexer over `source[lexer_state.base..]`, lazily (re)created.
     /// We invalidate it whenever `pos` jumps non-contiguously (e.g. after
@@ -623,10 +638,10 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             // so Logos doesn't tokenise `#if`/`#endif` as `Hash`+`Ident`;
             // in skip mode this is how we discover the closer.
             if self.pos < self.source.len()
-                && (self.at_line_start() || self.conditionals.after_misplaced == Some(self.pos))
+                && self.at_line_start()
                 && let Some(result) = self.conditionals.directive_at(self.source, self.pos)
             {
-                self.handle_directive_result(result, out);
+                self.handle_directive_result(result, false, out);
                 return true;
             }
 
@@ -653,23 +668,20 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     return false;
                 };
                 let (start, end) = (span.start, span.end);
-                // A `#nowarn` / `#warnon` after other tokens on its line:
-                // FCS's warn-directive rule is a token rule, so it takes the
-                // rest of the line here too, and reports FS3874.
-                if matches!(tok, Ok(Token::Hash))
-                    && self.ident_end != Some(start)
-                    && let Some(r) = recognise_warn_directive_mid_line(self.source, start)
-                {
-                    let range = r.range.clone();
-                    self.ident_end = None;
-                    self.handle_directive_result(Ok(r), out);
-                    out.push((
-                        Err(PreprocError::WarnDirectiveNotFirst {
-                            range: range.clone(),
-                        }),
-                        range,
-                    ));
-                    return true;
+                // A directive after other tokens on its line. FCS's rules for
+                // directives are token rules, so it reads one here too. It
+                // reports that it should come first, but not for a `#line`.
+                if matches!(tok, Ok(Token::Hash)) && self.ident_end != Some(start) {
+                    // The rules take the spaces before the `#` too, but not
+                    // those that the directive before it took.
+                    let from = self.lexer.as_ref().map_or(start, |lexer| lexer.base);
+                    let blanks =
+                        from + self.source[from..start].trim_end_matches([' ', '\t']).len();
+                    if let Some(result) = recognise_directive_mid_line(self.source, blanks) {
+                        self.ident_end = None;
+                        self.handle_directive_result(result, true, out);
+                        return true;
+                    }
                 }
                 self.ident_end = (self.source.as_bytes().get(end) == Some(&b'#')
                     && is_fcs_ident(&self.source[start..end]))
@@ -733,7 +745,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
     }
 
     /// Full-trivia mode: emit `marker` over `range`, first filling any dead
-    /// gap before it (see [`Self::fill_inactive_gap`]).
+    /// gap before it (see [`Self::fill_inactive_gap`]). The spaces before a
+    /// directive that follows other code are a token already, so the marker
+    /// starts after them.
     fn emit_trivia_marker(
         &mut self,
         marker: TriviaToken<'a>,
@@ -741,8 +755,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         out: &mut impl Sink<'a>,
     ) {
         self.fill_inactive_gap(range.start, out);
-        self.covered_end = self.covered_end.max(range.end);
-        out.push((Ok(marker), range));
+        let start = range.start.max(self.covered_end);
+        self.covered_end = range.end;
+        out.push((Ok(marker), start..range.end));
     }
 
     fn at_line_start(&self) -> bool {
@@ -770,8 +785,8 @@ impl<'a, 'b> DriverCore<'a, 'b> {
 
     /// 0-based generated line of `offset`, advancing the cached scan
     /// position. `offset` must be `>= self.line_scan_offset` (callers
-    /// capture directives in source order) and must sit on a line start, so
-    /// the counted stretch never splits a `\r\n` pair. Counting only the new
+    /// capture directives in source order) and must not sit inside a `\r\n`
+    /// pair, so that the pair counts once. Counting only the new
     /// stretch keeps total capture work linear in the source length.
     fn generated_line_at(&mut self, offset: usize) -> u32 {
         let offset = offset.min(self.source.len());
@@ -782,9 +797,12 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.line_scan_line
     }
 
+    /// `after_code`: whether there is other code before the directive on its
+    /// line.
     fn handle_directive_result(
         &mut self,
         result: Result<Recognised, DirectiveError>,
+        after_code: bool,
         out: &mut impl Sink<'a>,
     ) {
         // Trivia directives (`#nowarn` / `#warnon` / `#line`) never touch the
@@ -820,6 +838,15 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     self.emit_trivia_marker(tt, r.range.clone(), out);
                 }
             }
+            if after_code && !matches!(r.directive, Directive::Line { .. }) {
+                let range = r.range.clone();
+                out.push((
+                    Err(PreprocError::WarnDirectiveNotFirst {
+                        range: range.clone(),
+                    }),
+                    range,
+                ));
+            }
             self.pos = r.range.end;
             self.invalidate_lexer();
             return;
@@ -844,8 +871,8 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         // PreprocessorElif` for every `#elif` that has a separating-whitespace
         // body — exactly the `has_separator` Elif case here (the body may
         // still fail to parse, e.g. `#elif !`; FCS feature-checks before
-        // evaluating it) — at line start, in active and skipped branches and at
-        // any nesting depth. Record the span unconditionally; the parser
+        // evaluating it) — in active and skipped branches and at any nesting
+        // depth. Record the span unconditionally; the parser
         // decides, from the pinned language version, whether it is an error. A
         // bare `#elif` is not feature-checked — FCS treats it as whitespace, so
         // it is excluded here too.
@@ -874,10 +901,23 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             Outcome::Misplaced(e) => out.push((Err(e), range.clone())),
             Outcome::NotADirective => {
                 if let Some(e) = error {
-                    out.push((Err(PreprocError::Directive(e.clone())), e.range.clone()));
+                    // FCS's rule for this one doesn't take the spaces before it.
+                    let mut e = e.clone();
+                    e.range.start = e.range.end - directive_word(kind).len();
+                    let at = e.range.clone();
+                    out.push((Err(PreprocError::Directive(e)), at));
                 }
             }
             Outcome::Read { word, after } => {
+                if after_code {
+                    out.push((
+                        Err(PreprocError::DirectiveNotFirst {
+                            kind,
+                            range: word.clone(),
+                        }),
+                        word.clone(),
+                    ));
+                }
                 if let Some(e) = error {
                     out.push((Err(PreprocError::Directive(e.clone())), e.range.clone()));
                 }
@@ -986,13 +1026,8 @@ impl Conditionals {
         self.skipping.is_none()
     }
 
-    /// Read the directive that starts at `pos`, if there is one.
+    /// Read the directive on the line that starts at `pos`, if it starts with one.
     fn directive_at(&self, source: &str, pos: usize) -> Option<Result<Recognised, DirectiveError>> {
-        if self.after_misplaced == Some(pos) {
-            // The lexer finds a `#nowarn` or `#warnon` here itself.
-            return recognise_directive_mid_line(source, pos)
-                .filter(|result| !matches!(result, Ok(r) if r.directive.is_trivia()));
-        }
         if self.is_active() {
             return recognise_directive_mid_line(source, pos);
         }
@@ -1033,7 +1068,6 @@ impl Conditionals {
             Err(e) => (e.keyword, e.range.clone()),
         };
         if let Some(error) = self.apply(kind, condition, word.clone()) {
-            self.after_misplaced = Some(word.end);
             return (word, Outcome::Misplaced(error));
         }
         // FCS reports FS1171 if anything but a newline comes after the directive.
@@ -1162,6 +1196,26 @@ mod reference {
         }
     }
 
+    /// The directive that starts at `i`: at the start of a line, or in active code at
+    /// a `#`. Under the generators' alphabet every such `#` starts a token (no
+    /// strings, comments or operators hold one).
+    fn directive_at(
+        source: &str,
+        i: usize,
+        conditionals: &Conditionals,
+    ) -> Option<Result<Recognised, DirectiveError>> {
+        let bytes = source.as_bytes();
+        let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
+        if is_line_start && let Some(directive) = conditionals.directive_at(source, i) {
+            return Some(directive);
+        }
+        if conditionals.is_active() && bytes[i] == b'#' {
+            recognise_directive_mid_line(source, i)
+        } else {
+            None
+        }
+    }
+
     /// Compute the "active byte mask" for `source` under `symbols`:
     /// `active[i] == true` iff byte `i` is in an active branch and not
     /// inside a directive line. This reads directives with the driver's own
@@ -1174,10 +1228,7 @@ mod reference {
         let mut conditionals = Conditionals::default();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0
-                || matches!(bytes[i - 1], b'\n' | b'\r')
-                || conditionals.after_misplaced == Some(i);
-            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
+            if let Some(d) = directive_at(source, i, &conditionals) {
                 // Trivia directives: mark bytes inactive (they aren't real
                 // code) and advance, but don't touch the ifdef stack.
                 if let Ok(r) = &d
@@ -1198,13 +1249,6 @@ mod reference {
                 continue;
             }
             let lit = conditionals.is_active();
-            // A mid-line warn directive takes the rest of its line. Every
-            // `#` in active code starts a token under the generators'
-            // alphabet (no strings, comments or operators hold one).
-            if lit && let Some(r) = recognise_warn_directive_mid_line(source, i) {
-                i = r.range.end;
-                continue;
-            }
             active[i] = lit;
             i += 1;
         }
@@ -1239,10 +1283,7 @@ mod reference {
         let mut store = LineDirectiveStore::new();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0
-                || matches!(bytes[i - 1], b'\n' | b'\r')
-                || conditionals.after_misplaced == Some(i);
-            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
+            if let Some(d) = directive_at(source, i, &conditionals) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1281,10 +1322,7 @@ mod reference {
         let mut out = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0
-                || matches!(bytes[i - 1], b'\n' | b'\r')
-                || conditionals.after_misplaced == Some(i);
-            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
+            if let Some(d) = directive_at(source, i, &conditionals) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1321,14 +1359,6 @@ mod reference {
                     out.push((cc_kind, range.clone()));
                 }
                 i = range.end;
-                continue;
-            }
-            // A mid-line warn directive, as in `active_mask`.
-            if conditionals.is_active()
-                && let Some(r) = recognise_warn_directive_mid_line(source, i)
-            {
-                out.push((SyntaxKind::WARN_DIRECTIVE, r.range.clone()));
-                i = r.range.end;
                 continue;
             }
             i += 1;
@@ -1706,10 +1736,7 @@ mod tests {
             .collect();
         assert_eq!(
             errs,
-            vec![(
-                PreprocError::WarnDirectiveNotFirst { range: 10..26 },
-                10..26
-            )]
+            vec![(PreprocError::WarnDirectiveNotFirst { range: 9..26 }, 9..26)]
         );
         let lets = items
             .iter()
@@ -2716,11 +2743,16 @@ mod tests {
             "#endif!",
             "#else #if A",
             "#endif #else",
+            "a #if A",
+            "a #elif (",
+            "(* c *) #else X",
+            "a;; #endif",
             "#else \"\"\"",
             "\"\"\"",
             "#nowarn \"1\"",
             "a #nowarn \"1\"",
             "#line 3",
+            "a # 3",
             "a",
             "(*",
             "*)",
@@ -2856,7 +2888,8 @@ mod tests {
     }
 
     /// The only errors on balanced sources are FS3874s, one over each
-    /// visible warn directive with other text before it on its line.
+    /// visible warn directive with other text before it on its line, and over
+    /// the spaces before it.
     ///
     /// This doesn't check a source that has a carriage return without a line feed. F#
     /// reports an error if one comes after a directive, and reads on as active code. So
@@ -2881,6 +2914,8 @@ mod tests {
                         .is_some_and(|line| !line.trim().is_empty())
             })
             .map(|(_, range)| {
+                let blanks = s[..range.start].trim_end_matches([' ', '\t']).len();
+                let range = blanks..range.end;
                 (
                     PreprocError::WarnDirectiveNotFirst {
                         range: range.clone(),
@@ -2957,12 +2992,9 @@ mod tests {
     /// Whether the reference reads `text` as the generator writes its
     /// programs: the reference finds a directive at any line start, so a
     /// string or a block comment that spans lines (one the generator never
-    /// writes) is out of its domain. So is a line directive with other text
-    /// before it on its line: FCS reads one there, and the reference, like
-    /// the driver, reads none (#1322). Conservatively, a text is in the
+    /// writes) is out of its domain. Conservatively, a text is in the
     /// domain when no line holds a `"""`, each closes every `(*` it opens,
-    /// each holds an even number of `"` that no backslash escapes, and none
-    /// holds a [`mid_line_line_directive`].
+    /// and each holds an even number of `"` that no backslash escapes.
     fn reference_reads(text: &str) -> bool {
         // A byte order mark is no text before the first line's directive.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -2973,51 +3005,7 @@ mod tests {
             !line.contains("\"\"\"")
                 && line.matches("(*").count() == line.matches("*)").count()
                 && quotes.count() % 2 == 0
-                && !mid_line_line_directive(line)
         })
-    }
-
-    /// Whether `line` holds, after other text, a `#` that could start FCS's
-    /// line directive (`#line 1`, `# 1`). A line that is all a `//` comment
-    /// holds none; one inside a string, or in a comment after code, counts.
-    fn mid_line_line_directive(line: &str) -> bool {
-        const BLANK: [char; 2] = [' ', '\t'];
-        let code = line.trim_start_matches(BLANK);
-        !code.starts_with("//")
-            && code.match_indices('#').any(|(i, _)| {
-                let after = &code[i + 1..];
-                let number = after.strip_prefix("line").unwrap_or(after);
-                i > 0
-                    && number
-                        .trim_start_matches(BLANK)
-                        .starts_with(|c: char| c.is_ascii_digit())
-            })
-    }
-
-    /// A line directive after other text on its line is outside the
-    /// reference's domain (#1322), in each spelling; one that starts its
-    /// line, one in a line comment and a warn directive are inside it.
-    #[test]
-    fn the_reference_reads_no_mid_line_line_directive() {
-        for outside in [
-            "a = 1\n(* c *) #line 1 \"Other.fs\"\nb\n",
-            "a = 1\r(* c *) #line 1 \"Other.fs\"\rb\r",
-            "a # 1\n",
-            "a #1\n",
-            "a #line\t1\n",
-            "# 1 # 2\n",
-        ] {
-            assert!(!reference_reads(outside), "{outside:?}");
-        }
-        for inside in [
-            "#line 1 \"Other.fs\"\n",
-            "\u{feff}#line 1 \"Other.fs\"\n",
-            "  # 1\n",
-            "// C# 12+ and #line 1 \"Other.fs\" in a comment\n",
-            "a #nowarn \"40\"\n",
-        ] {
-            assert!(reference_reads(inside), "{inside:?}");
-        }
     }
 
     /// Every property of the driver above, over hostile source text
@@ -3037,6 +3025,7 @@ mod tests {
             "a = 1\n",
             "#if A\nx\n#else\ny\n#endif\n#line 3 \"foo.fsl\"\nb\n",
             "a #nowarn \"40\"\n#warnon \"40\"\n# 7\n",
+            "(* c *) #line 1 \"Other.fs\"\na # 2\nb #3\n# 4 # 5\nc\n",
         ];
         type Property = fn(&str, &HashSet<String>) -> Result<(), TestCaseError>;
         // Properties of the driver alone, owed of every text.

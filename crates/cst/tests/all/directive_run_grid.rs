@@ -173,6 +173,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
         PreprocError::LoneCarriageReturn { .. } => Fault::TrailingText,
+        PreprocError::DirectiveNotFirst { kind, .. } => Fault::Misplaced(*kind),
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
             DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
@@ -202,6 +203,8 @@ const PARSER_MESSAGES: &[&str] = &[
     "The block following this 'let' is unfinished",
     "Unmatched '['",
     "Unexpected symbol '('",
+    "Unexpected identifier in implementation file",
+    "Unexpected string literal in implementation file",
 ];
 
 /// How a cell spells the run it holds.
@@ -513,7 +516,8 @@ fn we_find_the_same_directives_as_fcs_in_an_inactive_branch() {
 }
 
 /// Lines for [`we_read_random_runs_of_directives_as_fcs_does`] that FCS accepts, at least
-/// in an inactive branch: conditional directives, and text that looks like one.
+/// in an inactive branch: conditional directives, and text that looks like one. `NEXT`
+/// stands for the number of the next line, so that FCS's errors keep their places.
 const RANDOM_LINES: &[&str] = &[
     "#if U",
     "#if !U",
@@ -528,18 +532,20 @@ const RANDOM_LINES: &[&str] = &[
     "#endif // c",
     "#endif!",
     "#else!",
-    "#if(U)",
+    " #if(U)",
     "#elif",
     "/// #endif",
     "// #if",
     "#nowarn \"40\"",
+    "a # NEXT",
+    "a #line NEXT \"x\"",
 ];
 
-/// Conditional directives with a mistake: extra text, or a condition that doesn't parse.
+/// Conditional directives with a mistake: extra text, a condition that doesn't parse, or
+/// other code before the directive on its line.
 ///
-/// There are none that we're known to read differently: FCS takes the condition `!` as
-/// true, and it also finds a directive after other text on its line and reads ` #elseX` in
-/// active code as one token (#1335).
+/// There are none for which we're known to have other directives or tokens: FCS takes the
+/// condition `!` as true, and it reads ` #elseX` in active code as one token (#1335).
 const RANDOM_MISTAKES: &[&str] = &[
     "#else X",
     "#endif X",
@@ -552,6 +558,17 @@ const RANDOM_MISTAKES: &[&str] = &[
     "#if //c",
     "#if U U",
     "#if @",
+    "a #endif",
+    "a #if !U",
+    "(* c *) #if U",
+    "(* c *)#else // c",
+    "a;; #endif X",
+    "#else #if U",
+    "#endif #else",
+    "#else a #if !U",
+    "a #elif U",
+    "a\t #elif (",
+    "\"\" #if(U)",
 ];
 
 /// Read random runs of directives, and check that they are the ones that FCS lists, with
@@ -587,6 +604,8 @@ fn we_read_random_runs_of_directives_as_fcs_does() {
                     "#endif" | "#endif // c" => open = open.saturating_sub(1),
                     _ => {}
                 }
+                let next = source.matches('\n').count() + 2;
+                let line = line.replace("NEXT", &next.to_string());
                 source.push_str(&format!("{line}let a{i} = 1\n"));
             }
             for i in 0..open {
@@ -608,6 +627,9 @@ fn we_read_random_runs_of_directives_as_fcs_does() {
                     // The carriage return after extra text. FCS allows none in ordinary
                     // code, and we do.
                     .filter(|(fault, _, _)| *fault != Fault::Character)
+                    .filter(|(fault, _, _)| {
+                        *fault != Fault::Unclosed || v.fcs_first_failure == usize::MAX
+                    })
                     .map(|&(fault, start, finish)| match fault {
                         // FCS puts this error on the last directive that it skipped, and
                         // we put it on the `#if`.
