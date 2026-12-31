@@ -1,7 +1,7 @@
 # #2465, second half: library names in web and worker projects
 
-- **Branch:** `claude/item-definition-defaults-2465`, one commit, `d11e297c4`, **on top of `claude/web-sdk-compile-remove-2465`** (`6c3ab8cd5`). Its end-to-end test needs both, so please merge that one first.
-- **Status:** pushed, ready for Codex's second round. Its one remark is in: `dotnet new` gets `--no-restore`, so each template is restored once, after the test has edited it.
+- **Branch:** `claude/item-definition-defaults-2465`, one commit, `667ca5882`, **on top of `claude/web-sdk-compile-remove-2465`** (`35edb277e`, as it stands in #2503). Its end-to-end test needs both, so please merge that one first.
+- **Status:** pushed, ready for Codex's third round.
 
 ## Done: a web project answers as a console project does
 
@@ -12,17 +12,18 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 ## What we do now
 
 - **A default that an `ItemDefinitionGroup` gives to `ProjectReference` counts only if the project has a reference.**
-- **`GlobalPropertiesToRemove` counts only if it names a global property that we evaluate with, or one that MSBuild sets itself for a reference** (`TargetFramework`, `Configuration`, `Platform`, `RuntimeIdentifier`, `SelfContained`).
+- **We accept one default: the web and worker SDKs' own.** Every part of `GlobalPropertiesToRemove` must be empty, `WebPublishProfileFile`, or `%(GlobalPropertiesToRemove)`, which stands for an earlier default that we've looked at already. And:
+  - `WebPublishProfileFile` must be unset. That's stricter than "not a global": the SDK sets it only when a publish profile is in use. So the evaluator no longer needs to know which properties are globals, and that part of the change is gone.
+  - `_GlobalPropertiesToRemoveFromProjectReferences`, which MSBuild puts straight behind the list, must be unset, and nothing outside the SDK may write it, in a target or out of one.
+- **Every other default counts, as on `main`.** That includes your two examples, `TargetFramework;RuntimeIdentifier` and `PrivateAssets=all`.
 
-**Why that's safe:** MSBuild builds a reference with the referring project's global properties, less the names in this list. Taking away a name that isn't there changes nothing, whatever the referenced project reads. I used this rather than "nothing in the referenced project reads it", because it needs no knowledge of that project.
-
-`WebPublishProfileFile` is a global only when it's given on the command line, which we never see for any property.
+**What the SDKs say themselves:** a new test, `the_sdks_take_no_other_global_property_from_references`, reads every props and targets file in all six. The default above is the only one that names global properties. The property behind it is written once, in a target, and only as `;OutputPath`. It starts with a separator, so it can't join onto the last name.
 
 ## How we know
 
 - **`web_and_worker_project_refs_match_msbuild`:** App → Lib → Deep with the web and the worker SDK. Our references are a real build's, and we call them complete.
-- **Unit tests** for the rule: globals, MSBuild's own names, earlier defaults, computed values.
-- **Mutations:** four, each caught.
+- **Unit tests** for the rule: other names, joined names, escapes, computed values, the property set in the project, in a target, by a task's output or from outside.
+- **Undo checks:** five, each caught.
 
 ## What the subagent found
 
@@ -31,7 +32,7 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 1. **A reference that only a target adds** is missing, and we don't say so. The branch for #2278 covers this.
 2. **A library that sets `RuntimeIdentifier`** builds into `bin/Debug/net10.0/linux-x64/`, and we don't find it there. I've since asked the server itself; see below.
 
-**It noted two needless declines that a real repository could have:** a `GlobalPropertiesToRemove` default that names `TargetFramework;RuntimeIdentifier`, and a `PrivateAssets=all` default.
+**It noted two needless declines** that a real repository could have, a `GlobalPropertiesToRemove` default that names `TargetFramework;RuntimeIdentifier` and a `PrivateAssets=all` default. They stay declines, as you asked.
 
 A project that targets several frameworks wasn't tested with real builds here.
 
@@ -49,10 +50,8 @@ I built App and Lib for real, and asked for hover and go-to-definition.
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, clippy on all of `borzoi-msbuild`, and its tests for web SDKs, `Remove`s and generic items. All passed.
-
-**On `05de51c80`,** which differs only in the census of SDK files that belongs to `web-remove`: workspace clippy, `borzoi-msbuild`'s featureless clippy, all unit tests of `borzoi-msbuild` (1,687) and `borzoi` (1,263), and 36 integration tests of `borzoi`: every reference comparison and the end-to-end web tests. All passed. **`borzoi-msbuild`'s full integration suite was still running when I pushed.** If it finds something, I'll push the fix and say so here.
+**On this commit:** `cargo fmt --check`, clippy on all of `borzoi-msbuild` with and without its features, all its 1,687 unit tests, its census and generic-item tests, and in `borzoi` the end-to-end web tests and the real builds of web and worker projects. All passed. **`borzoi-msbuild`'s full integration suite was still running when I pushed.** If it finds something, I'll push the fix and say so here.
 
 **`generic_item_verdicts.txt` moves by 20 lines**, all from "not exact" to "exact, 0 rows": projects with a default for references and no reference. The test holds each to MSBuild. #2278 moves five lines of the same file, so whichever is merged second has to regenerate it.
 
-**Left to CI:** the rest of `borzoi`'s integration tests, the corpus sweeps, `project-corpus-gate.sh` and strict docs.
+**Left to CI:** the rest of `borzoi`'s tests, the corpus sweeps, `project-corpus-gate.sh` and strict docs.
