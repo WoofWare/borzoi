@@ -1,5 +1,5 @@
 //! The model of F#'s name environment ([`name_env`](crate::name_env)) held to
-//! F#'s own tables, entry by entry, for small programs.
+//! F#'s own tables, entry by entry, for small programs and random projects.
 //!
 //! At each name that F# looks up in a program, every table of both sides has to
 //! have the same for each of the five names that the programs are about, newest
@@ -10,10 +10,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use borzoi_oracle_harness::par_map::par_map;
+
+use crate::common::env_usize_or;
 use crate::common::name_tables::{Item, NameTables, Place};
 use crate::name_env::compare::{Compared, Project, compare, compare_tables, whole_text};
 use crate::name_env::declared::{Cause, Entity, Hides, Kind, Mark, Name, Value};
 use crate::name_env::environment::Environment;
+use crate::name_env::projects::project;
 
 /// Programs, each of one or more files, that the model follows in full.
 const FOLLOWED: &[(&str, &[&str])] = &[
@@ -513,4 +517,84 @@ fn the_comparison_sees_each_table() {
         let found = difference(&theirs).unwrap_or_else(|| panic!("{what} differs"));
         assert!(found.starts_with(&format!("{what}:")), "{what}: {found}");
     }
+}
+
+// ---- random projects ---------------------------------------------------------------
+
+/// What came of comparing `seeds` random projects.
+struct Sum {
+    accepted: usize,
+    compared: usize,
+    unknown: usize,
+    unknown_at_probes: usize,
+}
+
+/// Compare random projects, side by side, and fail at any difference.
+fn compare_projects(label: &str, seeds: usize, unfollowed: bool) -> Sum {
+    let outcomes = par_map(seeds, |seed| {
+        let files = project(u64::try_from(seed).unwrap(), unfollowed);
+        let outcome = compare(&format!("{label}_{seed}"), &files)?;
+        Some((seed, whole_text(&files), outcome))
+    });
+    let outcomes: Vec<_> = outcomes.into_iter().flatten().collect();
+    let sum = Sum {
+        accepted: outcomes.len(),
+        compared: outcomes.iter().map(|(_, _, o)| o.entries).sum(),
+        unknown: outcomes.iter().map(|(_, _, o)| o.unknown).sum(),
+        unknown_at_probes: outcomes.iter().map(|(_, _, o)| o.unknown_at_probes).sum(),
+    };
+    let Sum {
+        accepted,
+        compared,
+        unknown,
+        ..
+    } = sum;
+    eprintln!(
+        "{label}: {accepted} of {seeds} projects, {compared} entries compared, {unknown} unknown"
+    );
+    let different = || {
+        outcomes
+            .iter()
+            .filter_map(|(seed, text, o)| Some((seed, text, o.difference.as_ref()?)))
+    };
+    if let Some((seed, text, difference)) = different().min_by_key(|(_, text, _)| text.len()) {
+        let count = different().count();
+        panic!(
+            "{count} of {accepted} projects differ. The smallest, of seed {seed}:\n{text}\n{difference}"
+        );
+    }
+    assert!(
+        accepted * 2 > seeds,
+        "F# accepts {accepted} of {seeds} projects"
+    );
+    sum
+}
+
+/// Over random projects, every table has what F#'s has at every name that F#
+/// looks up.
+#[test]
+fn the_tables_are_f_sharp_s_over_random_projects() {
+    let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 200);
+    let sum = compare_projects("name_env", seeds, false);
+    assert_eq!(
+        sum.unknown_at_probes, 0,
+        "nothing in these projects should be unknown"
+    );
+    assert!(
+        sum.compared > 50 * sum.accepted,
+        "{} entries compared",
+        sum.compared
+    );
+}
+
+/// A declaration that the model doesn't follow leaves a mark, and the marks stand
+/// for all that it may have added: what the model still says it knows is right.
+#[test]
+fn a_declaration_that_is_not_followed_hides_what_it_may_add() {
+    let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 100);
+    let sum = compare_projects("name_env_forms", seeds, true);
+    assert!(
+        sum.unknown > 0 && sum.compared > 0,
+        "some of it is known, and some isn't"
+    );
 }

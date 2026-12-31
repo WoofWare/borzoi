@@ -27,4 +27,5 @@
 pub mod compare;
 pub mod declared;
 pub mod environment;
+pub mod projects;
 pub mod walk;
