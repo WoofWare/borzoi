@@ -1,0 +1,993 @@
+diff --git a/crates/corpus-diff/src/handler_diff.rs b/crates/corpus-diff/src/handler_diff.rs
+index 2a34f7dd5..1f34c16f5 100644
+--- a/crates/corpus-diff/src/handler_diff.rs
++++ b/crates/corpus-diff/src/handler_diff.rs
+@@ -2004,6 +2004,7 @@ mod tests {
+             is_compiler_generated: false,
+             signature: UseDecl::Unlocated,
+             implementation: UseDecl::Unlocated,
++            symbol: 0,
+             decl: UseDecl::Unlocated,
+             symbol_kind: None,
+             assembly: None,
+@@ -2043,6 +2044,7 @@ mod tests {
+             is_compiler_generated: false,
+             signature: UseDecl::Unlocated,
+             implementation: UseDecl::Unlocated,
++            symbol: 0,
+             decl: UseDecl::Unlocated,
+             symbol_kind: Some(kind.to_string()),
+             assembly: Some("System.Runtime".to_string()),
+diff --git a/crates/corpus-diff/src/handler_diff/whole_lists.rs b/crates/corpus-diff/src/handler_diff/whole_lists.rs
+index 09418c834..e604a80f2 100644
+--- a/crates/corpus-diff/src/handler_diff/whole_lists.rs
++++ b/crates/corpus-diff/src/handler_diff/whole_lists.rs
+@@ -55,8 +55,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ 
+-use borzoi_cst::syntax::{AstNode as _, Expr, SyntaxKind, TextSize};
+-use borzoi_sema::{FcsRange as _, ProjectFile, signature_partners};
++use borzoi_cst::syntax::{AstNode as _, SyntaxKind, TextSize};
++use borzoi_sema::{FcsRange as _, ProjectFile};
+ use serde_json::{Value, json};
+ 
+ use super::{
+@@ -85,57 +85,23 @@ pub enum Outcome {
+ /// Why we didn't compare a symbol's list.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum NotCompared {
+-    /// Its records aren't all of one kind that we compare. Holds the kinds at
+-    /// its places, as F# gives them (`constructor` and `compiler-generated`
+-    /// for those records, and `none` for a record with no kind).
+-    Unclear(BTreeSet<String>),
+-    /// It's a member, a constructor or a property, or a parameter of one, in
+-    /// a file with a signature.
+-    Signature,
+-    /// It's declared only in a signature file.
+-    NoImplementation,
+-    /// It's a type parameter in a file with a signature.
+-    TypeParameter,
+-    /// Records of another symbol stand at one of its places, so we can't ask
+-    /// about it alone there.
+-    SharedPlace,
+-    /// It's a member with no uses, and another member has the same full name
+-    /// (as a property's setter does when it is declared in its own member,
+-    /// while F# points every use at the getter).
+-    SharedName,
+-    /// No definition declares it: its records point at a place where no
+-    /// record is (a named argument's), or only uses that point at themselves
+-    /// declare it (an anonymous record's field).
+-    NoDeclaration,
+-    /// None of its declarations is in a file the server answers as this
+-    /// project's.
++    /// A record of another symbol, or of another kind, stands at one of its
++    /// declarations or is declared there, or F# counts a record of another
++    /// kind as its own (a type's constructor). Holds the kinds.
++    NotAlone(BTreeSet<String>),
++    /// The server doesn't answer its file as this project's.
+     NotServed,
+-    /// We have no character of its name to ask at, or another record covers
+-    /// that character.
++    /// Another record covers the character we would ask at.
+     NoProbe,
+ }
+ 
+ impl NotCompared {
+     pub fn label(&self) -> String {
+         match self {
+-            NotCompared::Unclear(kinds) => format!(
+-                "its place holds records of {}",
++            NotCompared::NotAlone(kinds) => format!(
++                "its declaration is shared by records of {}",
+                 kinds.iter().cloned().collect::<Vec<_>>().join(", ")
+             ),
+-            NotCompared::Signature => {
+-                "a member, a constructor or a property, or a parameter of one, in a file with a \
+-                 signature"
+-                    .to_string()
+-            }
+-            NotCompared::NoImplementation => "declared in a signature file only".to_string(),
+-            NotCompared::TypeParameter => "a type parameter in a file with a signature".to_string(),
+-            NotCompared::SharedPlace => {
+-                "records of another symbol stand at one of its places".to_string()
+-            }
+-            NotCompared::SharedName => {
+-                "it's a member with no uses, and another member has the same full name".to_string()
+-            }
+-            NotCompared::NoDeclaration => "no record declares it".to_string(),
+             NotCompared::NotServed => {
+                 "no declaration in a file the server answers as this project's".to_string()
+             }
+@@ -200,37 +166,34 @@ fn is_signature(path: &Path) -> bool {
+         .is_some_and(|e| e.eq_ignore_ascii_case("fsi"))
+ }
+ 
+-/// Give F#'s kind of `u`, as the rule for clear places reads it. For a value
+-/// or member, F#'s kind of value is part of it, so records that disagree
+-/// about whether the symbol is a local, a module value or a member make the
+-/// place unclear.
+-fn kind_of(u: &ProjectUse) -> String {
+-    if u.is_compiler_generated {
+-        "compiler-generated".to_string()
+-    } else if u.is_constructor {
+-        "constructor".to_string()
+-    } else if u.symbol_kind.as_deref() == Some("member") {
+-        let value = match u.value.as_ref().and_then(|v| v.kind) {
+-            Some(ValueKind::Local) => "local",
+-            Some(ValueKind::Module) => "module value",
+-            Some(ValueKind::Member) => "member",
+-            Some(ValueKind::Field) => "field",
+-            None => "unknown",
+-        };
+-        format!("member ({value})")
+-    } else {
+-        u.symbol_kind.clone().unwrap_or_else(|| "none".to_string())
++/// The kinds of symbol we compare. Every other kind is outside the claim.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Kind {
++    ModuleValue,
++    Type,
++    UnionCase,
++}
++
++/// Which kind we compare `u` is of, if any.
++fn compared_kind(u: &ProjectUse) -> Option<Kind> {
++    if u.is_compiler_generated || u.is_constructor {
++        return None;
++    }
++    match u.symbol_kind.as_deref() {
++        Some("member") => (u.value.as_ref()?.kind? == ValueKind::Module).then_some(Kind::ModuleValue),
++        Some("type") => Some(Kind::Type),
++        Some("unioncase") => Some(Kind::UnionCase),
++        _ => None,
+     }
+ }
+ 
+-/// The kinds a clear place may hold (only one of them at a time).
+-const COMPARED_KINDS: [&str; 5] = ["member", "type", "unioncase", "field", "genericparameter"];
+-
+-fn is_member(u: &ProjectUse) -> bool {
+-    u.is_constructor
+-        || u.value
+-            .as_ref()
+-            .is_some_and(|v| v.kind == Some(ValueKind::Member))
++/// F#'s name for the kind of `u`, for a report.
++fn kind_name(u: &ProjectUse) -> String {
++    if u.is_constructor {
++        "constructor".to_string()
++    } else {
++        u.symbol_kind.clone().unwrap_or_else(|| "none".to_string())
++    }
+ }
+ 
+ /// Find the identifier token that ends where `range` ends and starts inside
+@@ -257,195 +220,15 @@ fn name_ending_at(
+         })
+ }
+ 
+-/// Check whether the declaration at `range` in `file` is an argument of a
+-/// member or of a primary constructor: it is inside the definition of one
+-/// (a member, an interface's or an object expression's member, an extra
+-/// constructor, a property's accessor, an abstract member, a delegate's
+-/// `Invoke` or an `extern`), not inside an expression, and isn't the
+-/// member's self identifier (the `this` in `this.M`, which a dot follows).
+-fn is_members_argument(file: &ProjectFile, range: (usize, usize)) -> bool {
+-    let Some(token) = name_ending_at(file, range) else {
+-        return false;
+-    };
+-    let mut next = token.next_token();
+-    while next.as_ref().is_some_and(|t| t.kind().is_trivia()) {
+-        next = next.and_then(|t| t.next_token());
+-    }
+-    if next.is_some_and(|t| t.kind() == SyntaxKind::DOT_TOK) {
+-        return false;
+-    }
+-    for node in token.parent_ancestors() {
+-        if Expr::can_cast(node.kind()) {
+-            return false;
+-        }
+-        match node.kind() {
+-            SyntaxKind::MEMBER_DEFN
+-            | SyntaxKind::IMPLICIT_CTOR
+-            | SyntaxKind::GET_SET_MEMBER
+-            | SyntaxKind::GET_SET_ACCESSOR
+-            | SyntaxKind::ABSTRACT_SLOT
+-            | SyntaxKind::MEMBER_SIG
+-            | SyntaxKind::DELEGATE_REPR
+-            | SyntaxKind::EXTERN_DECL => return true,
+-            SyntaxKind::MEMBER_LET_BINDINGS | SyntaxKind::LET_DECL => return false,
+-            _ => {}
+-        }
+-    }
+-    false
++/// A record and the places it stands and is declared at.
++struct Record<'f> {
++    at: Site,
++    decl: Option<Site>,
++    u: &'f ProjectUse,
+ }
+ 
+-/// Check whether `u`, a record at `at` whose declaration is at `decl`,
+-/// declares its symbol: it stands at its own declaration and is a
+-/// definition. A type parameter is the one exception: F# declares it by a
+-/// use that points at itself. (So does an anonymous record's field, wherever
+-/// the record is built, but that doesn't show where all its uses point.)
+-/// Every question the gate asks about declarations goes through here.
+-fn declares(u: &ProjectUse, at: Site, decl: Site) -> bool {
+-    at == decl && (u.is_from_definition || u.symbol_kind.as_deref() == Some("genericparameter"))
+-}
+-
+-/// Check whether `u`, a record at `at` whose declaration is at `decl`, is a
+-/// use the list should hold: not a definition, not made by the compiler, and
+-/// not a record that points at itself.
+-fn is_use(u: &ProjectUse, at: Site, decl: Site) -> bool {
+-    at != decl && !u.is_from_definition && !u.is_compiler_generated
+-}
+-
+-/// Check whether `u`, a declaring record in a signature file at `decl`, is
+-/// one that F# should link to an implementation but doesn't. Its
+-/// `implementation` link must name another place, where `declared_there`
+-/// finds a declaring record in an implementation file. We expect a link for
+-/// a value, a member, a type, a union case and a field. F# links a type
+-/// parameter or a parameter only from the implementation's side, or not at
+-/// all.
+-fn unlinked(
+-    u: &ProjectUse,
+-    decl: Site,
+-    implementation: Option<Site>,
+-    declared_there: &dyn Fn(Site) -> bool,
+-) -> bool {
+-    let expected = matches!(
+-        u.symbol_kind.as_deref(),
+-        Some("type" | "unioncase" | "field")
+-    ) || (u.symbol_kind.as_deref() == Some("member")
+-        && u.value
+-            .as_ref()
+-            .is_some_and(|v| v.kind != Some(ValueKind::Local)));
+-    expected && implementation.is_none_or(|i| i == decl || !declared_there(i))
+-}
+-
+-/// Places that F#'s links join into one symbol (a union–find).
+-struct Links(HashMap<Site, Site>);
+-
+-impl Links {
+-    fn find(&mut self, site: Site) -> Site {
+-        let parent = *self.0.entry(site).or_insert(site);
+-        if parent == site {
+-            return site;
+-        }
+-        let root = self.find(parent);
+-        self.0.insert(site, root);
+-        root
+-    }
+-
+-    fn join(&mut self, a: Site, b: Site) {
+-        let (a, b) = (self.find(a), self.find(b));
+-        if a != b {
+-            self.0.insert(a.max(b), a.min(b));
+-        }
+-    }
+-}
+-
+-/// A symbol's records: each record's own place and its declaration's place.
+-type Records<'f> = Vec<(Site, Site, &'f ProjectUse)>;
+-
+-/// The project's symbols, as F#'s records and links define them.
+-struct Symbols<'f> {
+-    /// Each symbol's records, keyed by one of its places.
+-    symbols: BTreeMap<Site, Records<'f>>,
+-    /// Records that fail the run: a record in (or declared in) a file that
+-    /// isn't one of the project's files, and a signature's declaration that
+-    /// F# links to no implementation.
+-    faults: Vec<(&'f Path, &'f ProjectUse, &'static str)>,
+-}
+-
+-/// Group every record of `fcs` that has a declaration in the project into
+-/// symbols, by its declaration's place and F#'s links from there. Also
+-/// return the records that fail the run.
+-fn symbols_of<'f>(paths: &[PathBuf], fcs: &'f [FileUses]) -> Symbols<'f> {
+-    let indices: HashMap<&Path, usize> = paths
+-        .iter()
+-        .enumerate()
+-        .map(|(i, p)| (p.as_path(), i))
+-        .collect();
+-    let site_of = |d: &UseDecl| match d {
+-        UseDecl::InProject(d) => Some((*indices.get(d.file.as_path())?, d.start, d.end)),
+-        _ => None,
+-    };
+-    let mut records: Records<'f> = Vec::new();
+-    let mut links = Links(HashMap::new());
+-    let mut faults = Vec::new();
+-    let mut signature_declarations = Vec::new();
+-    for file in fcs {
+-        let at_file = indices.get(file.path.as_path()).copied();
+-        for u in &file.uses {
+-            if !matches!(u.decl, UseDecl::InProject(_)) {
+-                continue;
+-            }
+-            let (Some(fi), Some(decl)) = (at_file, site_of(&u.decl)) else {
+-                faults.push((
+-                    file.path.as_path(),
+-                    u,
+-                    "a record in, or declared in, a file that is not a source",
+-                ));
+-                continue;
+-            };
+-            let at = (fi, u.start, u.end);
+-            records.push((at, decl, u));
+-            for linked in [site_of(&u.signature), site_of(&u.implementation)]
+-                .into_iter()
+-                .flatten()
+-            {
+-                links.join(decl, linked);
+-            }
+-            if declares(u, at, decl) && is_signature(&paths[fi]) {
+-                signature_declarations.push((file.path.as_path(), u, decl));
+-            }
+-        }
+-    }
+-    // Each signature declaration must be linked to a place where an
+-    // implementation file declares the symbol.
+-    let declared: BTreeSet<Site> = records
+-        .iter()
+-        .filter(|(at, decl, u)| declares(u, *at, *decl) && !is_signature(&paths[at.0]))
+-        .map(|(at, _, _)| *at)
+-        .collect();
+-    for (path, u, decl) in signature_declarations {
+-        if unlinked(u, decl, site_of(&u.implementation), &|i| {
+-            declared.contains(&i)
+-        }) {
+-            faults.push((
+-                path,
+-                u,
+-                "a signature's declaration F# links to no implementation",
+-            ));
+-        }
+-    }
+-    let mut symbols: BTreeMap<Site, Records<'f>> = BTreeMap::new();
+-    for &(at, decl, u) in &records {
+-        symbols
+-            .entry(links.find(decl))
+-            .or_default()
+-            .push((at, decl, u));
+-    }
+-    Symbols { symbols, faults }
+-}
+-
+-/// Compare the list the server gives at each symbol's declaration with FCS's
+-/// uses of the symbol, adding to `divergences` and `out`. `paths`, `texts`
+-/// and `files` are the project's files in Compile order, `owned` says
+-/// whether the server answers each one as this project's, and `fcs` holds
+-/// FCS's records.
++/// For each symbol of a [`Kind`] that the project declares, compare the list
++/// the server gives at its declaration with every use F# gives it.
+ #[allow(clippy::too_many_arguments)]
+ pub fn check(
+     paths: &[PathBuf],
+@@ -457,51 +240,26 @@ pub fn check(
+     divergences: &mut Vec<HandlerDivergence>,
+     out: &mut WholeLists,
+ ) {
+-    let Symbols { symbols, faults } = symbols_of(paths, fcs);
+-    // Which files have a signature, from the Compile list itself (as F#
+-    // pairs them): a signature file, or the implementation it pairs with.
+-    // F#'s links only decide which records belong together.
+-    let partners = signature_partners(files);
+-    let has_signature = |file: usize| is_signature(&paths[file]) || partners[file].is_some();
+-    // Every symbol each place leads to: a place where records of more than
+-    // one symbol stand can't be asked about one of them alone.
+-    let mut owners: HashMap<Site, BTreeSet<Site>> = HashMap::new();
+-    for (root, records) in &symbols {
+-        for (at, _, _) in records {
+-            owners.entry(*at).or_default().insert(*root);
+-        }
+-    }
+-    // Places where a record of a symbol declared outside the project stands
+-    // (an override's name also holds the slot it overrides).
+-    let indices: HashMap<&Path, usize> = paths
+-        .iter()
+-        .enumerate()
+-        .map(|(i, p)| (p.as_path(), i))
+-        .collect();
+-    let foreign: BTreeSet<Site> = fcs
+-        .iter()
+-        .filter_map(|file| Some((indices.get(file.path.as_path())?, file)))
+-        .flat_map(|(fi, file)| {
+-            file.uses
+-                .iter()
+-                .filter(|u| !matches!(u.decl, UseDecl::InProject(_)))
+-                .map(move |u| (*fi, u.start, u.end))
+-        })
+-        .collect();
+-    // Every member each full name is declared for. When a property's getter
+-    // and setter are declared in separate members, F# points all the
+-    // property's uses at one of them, and the other has none. (A local's full
+-    // name is only its name, and F# never points its uses elsewhere.)
+-    let mut by_full_name: HashMap<&str, BTreeSet<Site>> = HashMap::new();
+-    for (root, records) in &symbols {
+-        for (at, decl, u) in records {
+-            if let (true, true, Some(name)) = (
+-                declares(u, *at, *decl),
+-                is_member(u),
+-                u.full_name.as_deref(),
+-            ) {
+-                by_full_name.entry(name).or_default().insert(*root);
++    let indices: HashMap<&Path, usize> =
++        paths.iter().enumerate().map(|(i, p)| (p.as_path(), i)).collect();
++    let mut symbols: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
++    // The records that stand at each place or are declared there.
++    let mut touching: HashMap<Site, Vec<&ProjectUse>> = HashMap::new();
++    let mut fcs_of: Vec<Option<&FileUses>> = vec![None; paths.len()];
++    for file in fcs {
++        let fi = indices[file.path.as_path()];
++        fcs_of[fi] = Some(file);
++        for u in &file.uses {
++            let at = (fi, u.start, u.end);
++            let decl = match &u.decl {
++                UseDecl::InProject(d) => Some((indices[d.file.as_path()], d.start, d.end)),
++                _ => None,
++            };
++            touching.entry(at).or_default().push(u);
++            if let Some(decl) = decl {
++                touching.entry(decl).or_default().push(u);
+             }
++            symbols.entry(u.symbol).or_default().push(Record { at, decl, u });
+         }
+     }
+     let diverge = |path: &Path, u: &ProjectUse, detail: String| HandlerDivergence {
+@@ -512,126 +270,61 @@ pub fn check(
+         asked: None,
+         detail: format!("references, whole list: {detail}"),
+     };
+-    for (path, u, fault) in faults {
+-        divergences.push(diverge(path, u, fault.to_string()));
+-    }
+-
+-    let fcs_of: Vec<Option<&FileUses>> = paths
+-        .iter()
+-        .map(|p| fcs.iter().find(|f| f.path == *p))
+-        .collect();
+     let mut client = start_server();
+     for (path, text) in paths.iter().zip(texts) {
+         client.open(path, text);
+     }
+     let starts: Vec<Vec<usize>> = texts.iter().map(|t| line_starts(t)).collect();
+-    for (root, records) in &symbols {
+-        // The declarations, with the implementation's first.
+-        let mut declarations: Vec<(Site, &ProjectUse)> = records
++    for (symbol, records) in &symbols {
++        let mut declarations: Vec<(Site, &ProjectUse, Kind)> = records
+             .iter()
+-            .filter(|(at, decl, u)| declares(u, *at, *decl))
+-            .map(|&(at, _, u)| (at, u))
++            .filter(|r| r.u.is_from_definition && r.decl == Some(r.at))
++            .filter_map(|r| Some((r.at, r.u, compared_kind(r.u)?)))
+             .collect();
+-        declarations.sort_by_key(|(at, _)| (is_signature(&paths[at.0]), *at));
+-        declarations.dedup_by_key(|(at, _)| *at);
+-        // A symbol with no declaring record is named by the place its records
+-        // point at: a named argument's records point at a place where no
+-        // record is, and an anonymous record's field is declared only by uses
+-        // that point at themselves.
+-        let Some(&(named, named_by)) = declarations.first() else {
+-            let (_, decl, u) = records[0];
+-            out.symbols.push(Symbol {
+-                file: paths[decl.0].clone(),
+-                range: (decl.1, decl.2),
+-                name: u.name.clone(),
+-                outcome: Outcome::NotCompared(NotCompared::NoDeclaration),
+-            });
++        declarations.sort_by_key(|(at, _, _)| (is_signature(&paths[at.0]), *at));
++        declarations.dedup_by_key(|(at, _, _)| *at);
++        let Some(&(asked, u, kind)) = declarations.first() else {
+             continue;
+         };
+-        let symbol = |outcome| Symbol {
+-            file: paths[named.0].clone(),
+-            range: (named.1, named.2),
+-            name: named_by.name.clone(),
++        if is_signature(&paths[asked.0]) {
++            divergences.push(diverge(
++                &paths[asked.0],
++                u,
++                "F# gives a signature's declaration no implementation".to_string(),
++            ));
++            continue;
++        }
++        let entry = |outcome| Symbol {
++            file: paths[asked.0].clone(),
++            range: (asked.1, asked.2),
++            name: u.name.clone(),
+             outcome,
+         };
+-        // Every record at any place of this symbol must lead to this symbol
+-        // and no other, inside the project or outside it.
+-        if records.iter().any(|(at, _, _)| {
+-            owners[at].len() > 1 || !owners[at].contains(root) || foreign.contains(at)
+-        }) {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::SharedPlace)));
+-            continue;
+-        }
+-        // A symbol with no uses at all may be one whose uses F# points at
+-        // another symbol of the same full name.
+-        let unused = !records.iter().any(|(at, decl, u)| is_use(u, *at, *decl));
+-        if unused
+-            && is_member(named_by)
+-            && named_by
+-                .full_name
+-                .as_deref()
+-                .is_some_and(|name| by_full_name[name].len() > 1)
+-        {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::SharedName)));
+-            continue;
+-        }
+-        let kinds: BTreeSet<String> = records.iter().map(|(_, _, u)| kind_of(u)).collect();
+-        // A value whose records don't say what kind of value it is isn't
+-        // clear either.
+-        let clear = kinds.len() == 1
+-            && kinds.iter().all(|k| {
+-                COMPARED_KINDS.contains(&k.split(' ').next().unwrap_or(k))
+-                    && !k.ends_with("(unknown)")
+-            });
+-        if !clear {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::Unclear(kinds))));
+-            continue;
+-        }
+-        let signed = declarations.iter().any(|(at, _)| has_signature(at.0));
+-        let of_a_member = records.iter().any(|(_, _, u)| is_member(u))
+-            || declarations.iter().any(|(at, _)| {
+-                !is_signature(&paths[at.0]) && is_members_argument(&files[at.0], (at.1, at.2))
+-            });
+-        if signed && of_a_member {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::Signature)));
+-            continue;
+-        }
+-        if is_signature(&paths[named.0]) {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::NoImplementation)));
+-            continue;
+-        }
+-        // F# doesn't link a type parameter in a signature to the one in its
+-        // implementation, and a signature may rename it.
+-        if signed
+-            && records
+-                .iter()
+-                .any(|(_, _, u)| u.symbol_kind.as_deref() == Some("genericparameter"))
+-        {
+-            out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::TypeParameter)));
+-            continue;
+-        }
+-        let Some(&(asked, u)) = declarations
++        let others: BTreeSet<String> = declarations
+             .iter()
+-            .find(|(at, _)| !is_signature(&paths[at.0]) && owned[at.0])
+-        else {
++            .flat_map(|(at, _, _)| &touching[at])
++            .copied()
++            .chain(records.iter().map(|r| r.u))
++            .filter(|r| r.symbol != *symbol || compared_kind(r) != Some(kind))
++            .map(kind_name)
++            .collect();
++        if !others.is_empty() {
+             out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::NotServed)));
++                .push(entry(Outcome::NotCompared(NotCompared::NotAlone(others))));
+             continue;
+-        };
++        }
++        if !owned[asked.0] {
++            out.symbols
++                .push(entry(Outcome::NotCompared(NotCompared::NotServed)));
++            continue;
++        }
+         let text = &texts[asked.0];
+-        let file =
+-            fcs_of[asked.0].expect("a declaring record comes from FCS's records of its file");
++        let file = fcs_of[asked.0].expect("the declaration is a record of this file");
+         let Some(byte) =
+             probe_byte(text, u, Probe::Last).filter(|&b| !has_competing_use(file, u, b))
+         else {
+             out.symbols
+-                .push(symbol(Outcome::NotCompared(NotCompared::NoProbe)));
++                .push(entry(Outcome::NotCompared(NotCompared::NoProbe)));
+             continue;
+         };
+         let (line, character) = position_of(text, &starts[asked.0], byte).expect("a position");
+@@ -646,7 +339,7 @@ pub fn check(
+         let listed = match read_answer(answer, paths, texts, &starts) {
+             Ok(Answer::List(listed)) => listed,
+             Ok(Answer::Declined(message)) => {
+-                out.symbols.push(symbol(Outcome::Declined(message)));
++                out.symbols.push(entry(Outcome::Declined(message)));
+                 continue;
+             }
+             Err(detail) => {
+@@ -656,10 +349,10 @@ pub fn check(
+         };
+         let uses: Vec<Site> = records
+             .iter()
+-            .filter(|(at, decl, u)| is_use(u, *at, *decl))
+-            .map(|(at, _, _)| *at)
++            .filter(|r| !r.u.is_from_definition)
++            .map(|r| r.at)
+             .collect();
+-        let others: Vec<Site> = records.iter().map(|(at, _, _)| *at).collect();
++        let all: Vec<Site> = records.iter().map(|r| r.at).collect();
+         // A location is a name when it is exactly the identifier that ends
+         // where it ends.
+         let is_name = |(f, s, e): Site| {
+@@ -670,22 +363,21 @@ pub fn check(
+                 ) == (s, e)
+             })
+         };
+-        let places = grade_list(&listed, &uses, &others, &is_name);
+-        let outcome = if places.is_empty() {
++        let places = grade_list(&listed, &uses, &all, &is_name);
++        out.symbols.push(entry(if places.is_empty() {
+             Outcome::Same
+         } else {
+             Outcome::Differs
+-        };
++        }));
+         for ((f, s, e), how) in places {
+             out.places.push(Place {
+-                file: paths[named.0].clone(),
+-                range: (named.1, named.2),
+-                name: named_by.name.clone(),
++                file: paths[asked.0].clone(),
++                range: (asked.1, asked.2),
++                name: u.name.clone(),
+                 at: (paths[f].clone(), s, e),
+                 how,
+             });
+         }
+-        out.symbols.push(symbol(outcome));
+     }
+ }
+ 
+@@ -896,6 +588,7 @@ mod tests {
+             is_compiler_generated: false,
+             signature: UseDecl::Unlocated,
+             implementation: UseDecl::Unlocated,
++            symbol: 0,
+             decl: UseDecl::Unlocated,
+             symbol_kind: kind.map(str::to_string),
+             assembly: None,
+diff --git a/crates/corpus-diff/src/lib.rs b/crates/corpus-diff/src/lib.rs
+index fcf974dce..07eee3fa7 100644
+--- a/crates/corpus-diff/src/lib.rs
++++ b/crates/corpus-diff/src/lib.rs
+@@ -1173,6 +1173,9 @@ pub struct ProjectUse {
+     /// are its own declaration.
+     pub signature: UseDecl,
+     pub implementation: UseDecl,
++    /// Which symbol of the project this record is of, by F#'s own equality
++    /// (`IsEffectivelySameAs`, which `GetUsesOfSymbol` filters by).
++    pub symbol: u32,
+     /// How FCS classifies the symbol, if known. Possible values are
+     /// `member`, `type`, `module`, `namespace`, `unioncase`, `field`,
+     /// `activepatterncase` and `genericparameter`.
+@@ -1444,6 +1447,8 @@ struct RawUse {
+     signature_range: Option<FcsRange>,
+     #[serde(rename = "ImplementationRange", default)]
+     implementation_range: Option<FcsRange>,
++    #[serde(rename = "ExperimentClass", default)]
++    symbol: u32,
+     #[serde(rename = "Assembly", default)]
+     assembly: Option<String>,
+     #[serde(rename = "FullName", default)]
+@@ -1552,6 +1557,7 @@ pub fn parse_project_uses(
+                         decl,
+                         signature,
+                         implementation,
++                        symbol: u.symbol,
+                         assembly: u.assembly,
+                         full_name: u.full_name,
+                         generic_arity: u.generic_arity,
+@@ -2986,6 +2992,11 @@ fn visit_project(
+         .cloned()
+         .zip(loaded.parses.texts().iter().cloned())
+         .collect();
++    if let Some(dir) = std::env::var_os("DR2208_DUMP") {
++        let name = project.file_stem().unwrap().to_string_lossy().into_owned();
++        std::fs::write(Path::new(&dir).join(format!("{name}.json")), &json).unwrap();
++        return Err((ProjectSkip::FcsInvoke, "dumped".to_string()));
++    }
+     let fcs = parse_project_uses(&json, &sources)
+         .map_err(|err| (ProjectSkip::FcsParse, err.to_string()))?;
+     let comparison = compare_project_uses(&loaded, &fcs);
+@@ -3002,6 +3013,10 @@ fn visit_project(
+             reason,
+         ));
+     }
++    if std::env::var_os("DR2208_ONLY_LISTS").is_some() {
++        dr2208_lists(&loaded, load_options, &fcs);
++        return Err((ProjectSkip::FcsInvoke, "lists only".to_string()));
++    }
+     let handlers = compare_project_handlers(
+         &loaded,
+         load_options,
+@@ -3013,6 +3028,60 @@ fn visit_project(
+     Ok((loaded.project_assets, sources, comparison, handlers))
+ }
+ 
++fn dr2208_lists(loaded: &LoadedProject, load_options: &LoadOptions, fcs: &[FileUses]) {
++    let build_properties = load_options.build_properties.clone();
++    let hostfxr_helper = load_options.hostfxr_helper.clone();
++    let mut workspace = workspace_with(build_properties.clone(), hostfxr_helper.clone());
++    let this_project = path_key(&loaded.project);
++    let owned: Vec<bool> = loaded
++        .parses
++        .paths()
++        .iter()
++        .map(|path| {
++            workspace
++                .owning_project(path)
++                .is_some_and(|owner| path_key(&owner) == this_project)
++        })
++        .collect();
++    let helper_path = match &hostfxr_helper {
++        HostfxrHelper::At(asker) => Some(asker.helper().to_path_buf()),
++        HostfxrHelper::Unset => None,
++    };
++    let start_server = || {
++        let build_properties = build_properties.clone();
++        let helper_path = helper_path.clone();
++        lsp_client::LspClient::start(move || {
++            workspace_with(
++                build_properties,
++                helper_path.map_or(HostfxrHelper::Unset, HostfxrHelper::at),
++            )
++        })
++    };
++    let mut divergences = Vec::new();
++    let mut lists = handler_diff::whole_lists::WholeLists::default();
++    handler_diff::whole_lists::check(
++        loaded.parses.paths(),
++        loaded.parses.texts(),
++        loaded.parses.files(),
++        &owned,
++        fcs,
++        &start_server,
++        &mut divergences,
++        &mut lists,
++    );
++    let name = loaded.project.file_stem().unwrap().to_string_lossy().into_owned();
++    let short = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
++    for d in &divergences {
++        println!("DIVERGE\t{name}\t{}\t{:?}\t{}\t{}", short(&d.file), d.range, d.name, d.detail);
++    }
++    for s in &lists.symbols {
++        println!("SYM\t{name}\t{}\t{}\t{}\t{:?}", short(&s.file), s.range.0, s.name, s.outcome);
++    }
++    for s in &lists.places {
++        println!("PLACE\t{name}\t{}\t{}\t{}\t{}\t{}\t{}", short(&s.file), s.range.0, s.name, s.how.label(), short(&s.at.0), s.at.1);
++    }
++}
++
+ /// Check the server's replies against FCS for the original sources and
+ /// for a copy with extra non-ASCII text (see [`perturb`]).
+ fn compare_project_handlers(
+diff --git a/crates/corpus-diff/tests/project_resolution.rs b/crates/corpus-diff/tests/project_resolution.rs
+index 2ce8a2cdb..91fa4bef6 100644
+--- a/crates/corpus-diff/tests/project_resolution.rs
++++ b/crates/corpus-diff/tests/project_resolution.rs
+@@ -449,6 +449,7 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
+                 is_compiler_generated: false,
+                 signature: UseDecl::Unlocated,
+                 implementation: UseDecl::Unlocated,
++                symbol: 0,
+                 symbol_kind: None,
+                 decl: UseDecl::InProject(DeclSite {
+                     file: sig_path,
+@@ -491,6 +492,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
+         is_compiler_generated: false,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: None,
+         decl: UseDecl::Unlocated,
+         assembly: None,
+@@ -507,6 +509,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
+         is_compiler_generated: true,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: None,
+         ..compared.clone()
+     };
+@@ -968,6 +971,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -991,6 +995,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1070,6 +1075,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1093,6 +1099,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1116,6 +1123,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1167,6 +1175,7 @@ fn comparison_reports_skipped_oracle_categories() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1190,6 +1199,7 @@ fn comparison_reports_skipped_oracle_categories() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -1213,6 +1223,7 @@ fn comparison_reports_skipped_oracle_categories() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::Unlocated,
+                     assembly: Some("FSharp.Core".to_string()),
+@@ -1232,6 +1243,7 @@ fn comparison_reports_skipped_oracle_categories() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::Unlocated,
+                     assembly: None,
+@@ -1290,6 +1302,7 @@ fn comparison_matches_assembly_oracle_declarations() {
+                 is_compiler_generated: false,
+                 signature: UseDecl::Unlocated,
+                 implementation: UseDecl::Unlocated,
++                symbol: 0,
+                 symbol_kind: Some("member".to_string()),
+                 decl: UseDecl::Unlocated,
+                 assembly: Some("Synthetic.Assembly".to_string()),
+@@ -1348,6 +1361,7 @@ let value = 1
+                 is_compiler_generated: false,
+                 signature: UseDecl::Unlocated,
+                 implementation: UseDecl::Unlocated,
++                symbol: 0,
+                 symbol_kind: None,
+                 decl: UseDecl::InProject(DeclSite {
+                     file,
+@@ -1393,6 +1407,7 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
+         is_compiler_generated: false,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: None,
+         decl: UseDecl::InProject(DeclSite {
+             file: file.clone(),
+@@ -1455,6 +1470,7 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
+         is_compiler_generated: false,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: None,
+         decl: UseDecl::InProject(DeclSite {
+             file: file.clone(),
+@@ -1522,6 +1538,7 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
+         is_compiler_generated: false,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: Some("member".to_string()),
+         decl: UseDecl::Unlocated,
+         assembly: Some("System.Runtime".to_string()),
+@@ -1703,6 +1720,7 @@ fn comparison_reports_wrong_assembly_resolution() {
+                 is_compiler_generated: false,
+                 signature: UseDecl::Unlocated,
+                 implementation: UseDecl::Unlocated,
++                symbol: 0,
+                 symbol_kind: Some("member".to_string()),
+                 decl: UseDecl::Unlocated,
+                 assembly: Some("Synthetic.Assembly".to_string()),
+@@ -1737,6 +1755,7 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
+         is_compiler_generated: false,
+         signature: UseDecl::Unlocated,
+         implementation: UseDecl::Unlocated,
++        symbol: 0,
+         symbol_kind: None,
+         decl: UseDecl::InProject(decl),
+         assembly: None,
+@@ -2260,6 +2279,7 @@ fn comparison_reports_reverse_only_project_resolution() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -2283,6 +2303,7 @@ fn comparison_reports_reverse_only_project_resolution() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+@@ -2306,6 +2327,7 @@ fn comparison_reports_reverse_only_project_resolution() {
+                     is_compiler_generated: false,
+                     signature: UseDecl::Unlocated,
+                     implementation: UseDecl::Unlocated,
++                    symbol: 0,
+                     symbol_kind: None,
+                     decl: UseDecl::InProject(DeclSite {
+                         file: file.clone(),
+diff --git a/tools/fcs-dump/Program.fs b/tools/fcs-dump/Program.fs
+index f0354372d..f3defa4c4 100644
+--- a/tools/fcs-dump/Program.fs
++++ b/tools/fcs-dump/Program.fs
+@@ -6199,6 +6199,24 @@ let private symbolIdentity (u: FSharpSymbolUse) =
+ /// simple name and the symbol's full name (`null` when FCS cannot produce
+ /// them). The latter two let the consumer match an assembly resolution without
+ /// a usable in-file declaration range.
++let private experimentClasses = System.Collections.Generic.Dictionary<int, ResizeArray<FSharpSymbol * int>>()
++let mutable private experimentNext = 0
++let private experimentClass (s: FSharpSymbol) : int =
++    let h = try s.GetEffectivelySameAsHash() with _ -> -1
++    let bucket =
++        match experimentClasses.TryGetValue h with
++        | true, b -> b
++        | false, _ ->
++            let b = ResizeArray()
++            experimentClasses.[h] <- b
++            b
++    match bucket |> Seq.tryFind (fun (o, _) -> try o.IsEffectivelySameAs s with _ -> false) with
++    | Some (_, i) -> i
++    | None ->
++        experimentNext <- experimentNext + 1
++        bucket.Add(s, experimentNext)
++        experimentNext
++
+ let private projectSymbolUse (u: FSharpSymbolUse) =
+     let declRange : objnull =
+         match u.Symbol.DeclarationLocation with
+@@ -6280,6 +6298,7 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
+        IsFromDefinition = u.IsFromDefinition
+        DeclRange = declRange
+        SignatureRange = signatureRange
++       ExperimentClass = experimentClass u.Symbol
+        ImplementationRange = implementationRange
+        Assembly = identity.Assembly
+        FullName = identity.FullName
