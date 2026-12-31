@@ -121,6 +121,10 @@ pub fn find_worlds(project: &Path, options: &LoadOptions, limit: usize) -> World
     }
 }
 
+/// A use that the real world answers rightly and the worlds together don't:
+/// the file, the byte range, the name, and each world's grade.
+pub type LostUse = (PathBuf, (usize, usize), String, Vec<String>);
+
 /// How one use that FCS reports fared in one world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Grade {
@@ -132,6 +136,23 @@ enum Grade {
     NoAnswer,
     /// The comparison doesn't grade this use.
     Ungraded,
+    /// The world doesn't record this use at all.
+    Absent,
+}
+
+/// The worse of two grades of one use in one world: a wrong answer over none,
+/// and no answer over a right one. A grade beats no grade.
+fn worse(a: Grade, b: Grade) -> Grade {
+    fn rank(g: Grade) -> u8 {
+        match g {
+            Grade::Absent => 0,
+            Grade::Ungraded => 1,
+            Grade::Right => 2,
+            Grade::NoAnswer => 3,
+            Grade::Wrong => 4,
+        }
+    }
+    if rank(b) > rank(a) { b } else { a }
 }
 
 fn grade(outcome: &ItemOutcome) -> Grade {
@@ -177,6 +198,10 @@ pub struct Measurement {
     /// Uses where every world gives FCS's answer but the real world doesn't.
     /// The argument says there are none.
     pub combined_right_real_not: usize,
+    /// Up to 30 uses that the real world answers rightly and the worlds
+    /// together don't: the file, the byte range, the name, and each world's
+    /// grade in the order of the worlds.
+    pub lost: Vec<LostUse>,
 }
 
 /// Why a project wasn't measured.
@@ -254,17 +279,19 @@ pub fn measure(
     let fcs = parse_project_uses(&json, &sources)
         .map_err(|err| NotMeasured::Failed(format!("FCS output: {err}")))?;
 
+    // One slot per world for each use. A world that records a use twice (a
+    // forward and a reverse check, say) keeps the worse grade.
     let mut grades: BTreeMap<(PathBuf, (usize, usize), String), Vec<Grade>> = BTreeMap::new();
-    for world in &loaded {
+    for (index, world) in loaded.iter().enumerate() {
         let comparison = compare_project_uses(world, &fcs);
         if !comparison.fcs_error_files.is_empty() || !comparison.fcs_errors_in_no_file.is_empty() {
             return Err(NotMeasured::FcsErrors);
         }
         for item in comparison.ledger {
-            grades
+            let slots = grades
                 .entry((item.file, item.range, item.name))
-                .or_default()
-                .push(grade(&item.outcome));
+                .or_insert_with(|| vec![Grade::Absent; loaded.len()]);
+            slots[index] = worse(slots[index], grade(&item.outcome));
         }
     }
     let mut measurement = Measurement {
@@ -278,32 +305,47 @@ pub fn measure(
         combined: Counts::default(),
         every_world_wrong: 0,
         combined_right_real_not: 0,
+        lost: Vec::new(),
     };
-    for per_world in grades.values() {
+    for ((file, range, name), slots) in &grades {
         // A use that a world doesn't record is one it gives no answer for.
-        let real = per_world
-            .get(real_index)
-            .copied()
-            .unwrap_or(Grade::NoAnswer);
-        let complete = per_world.len() == worlds.len();
+        let per_world: Vec<Grade> = slots
+            .iter()
+            .map(|g| {
+                if *g == Grade::Absent {
+                    Grade::NoAnswer
+                } else {
+                    *g
+                }
+            })
+            .collect();
+        let real = per_world[real_index];
         match real {
             Grade::Right => measurement.real.right += 1,
             Grade::Wrong => measurement.real.wrong += 1,
             Grade::NoAnswer => measurement.real.no_answer += 1,
-            Grade::Ungraded => continue,
+            Grade::Ungraded | Grade::Absent => continue,
         }
-        if complete && per_world.iter().all(|g| *g == Grade::Right) {
+        if per_world.iter().all(|g| *g == Grade::Right) {
             measurement.combined.right += 1;
             if real != Grade::Right {
                 measurement.combined_right_real_not += 1;
             }
-        } else if complete && per_world.iter().all(|g| *g == Grade::Wrong) {
+        } else if per_world.iter().all(|g| *g == Grade::Wrong) {
             // Counted as wrong, though the worlds may disagree with each other
             // (and so give no answer).
             measurement.every_world_wrong += 1;
             measurement.combined.wrong += 1;
         } else {
             measurement.combined.no_answer += 1;
+            if real == Grade::Right && measurement.lost.len() < 30 {
+                measurement.lost.push((
+                    file.clone(),
+                    *range,
+                    name.clone(),
+                    per_world.iter().map(|g| format!("{g:?}")).collect(),
+                ));
+            }
         }
     }
     Ok(measurement)
