@@ -133,7 +133,7 @@ impl<'a> Gen<'a> {
         let body_expected = if expected.is_synth() {
             Expected::Synth
         } else {
-            Expected::Unknown
+            expected.unknown_part()
         };
         let body_mark = self.out.mark();
         let _ = self.infer_expr(scope, body, body_expected).var();
