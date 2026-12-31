@@ -44,7 +44,7 @@ nothing (a unit test pins this), and the served `resultId` stays the same.
 
 - Passed: `cargo fmt --check`; `cargo clippy --workspace --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`.
 - Passed, from a clean build: `cargo test -p borzoi` (1265 unit, 823 integration) and `cargo test -p borzoi-corpus-diff`.
-- Still running when I pushed this: `tools/ci/corpus-sweeps.sh lsp`. No answer changes, so no manifest should move. If it finds something, I'll push the fix and say so here.
+- `tools/ci/corpus-sweeps.sh lsp`: every step passed, and no manifest moved.
 - Left to CI: `tools/ci/project-corpus-gate.sh`. This session can't reach the corpus repositories.
 
 ## A note on the first run
