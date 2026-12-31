@@ -899,8 +899,8 @@ struct State<'r> {
     /// cannot be rewritten by MSBuild's `Microsoft.Common.props`
     /// default-fill assignments, so an *empty* sticky global stays
     /// empty rather than defaulting to "true" / the discovered path.
-    /// Consulted only by the target executor ([`executor`]).
-    #[cfg(any(test, feature = "test-support"))]
+    /// The target executor reads it, and so does the item pass, to see if a name
+    /// is a global at all.
     sticky_globals: HashSet<String>,
     /// What the caller's environment said about `MSBuildExtensionsPath`, held
     /// aside rather than promoted: whether that value survives is the one
@@ -1236,6 +1236,10 @@ struct State<'r> {
     /// MSBuild (an unmodelled `Update`/`Remove` mutation). Accumulates into
     /// [`ParsedProject::project_references_uncertain`].
     project_references_uncertain: bool,
+    /// Whether an `<ItemDefinitionGroup>` gives `<ProjectReference>` items a
+    /// default that may change what they contribute. That matters only if
+    /// there are any ([`Self::reference_defaults_matter`]).
+    project_reference_default_seen: bool,
     /// Whether a `<ProjectReference>` `Include` that may run in the real build
     /// went uncaptured — skipped on an untrusted gate, or one we could not
     /// evaluate. Every captured item is still one MSBuild has (that is
@@ -1711,7 +1715,6 @@ impl<'r> State<'r> {
             }
             Some(_) => {}
         }
-        #[cfg(any(test, feature = "test-support"))]
         let mut sticky_globals: HashSet<String> = HashSet::new();
         for (k, v) in extra_properties {
             // A caller global is *not* already-evaluated text: MSBuild unescapes
@@ -1724,7 +1727,6 @@ impl<'r> State<'r> {
             protected.insert(lower.clone());
             // So that the target executor can tell an empty global (sticky)
             // from an unset/body-written empty (default-fillable).
-            #[cfg(any(test, feature = "test-support"))]
             sticky_globals.insert(lower);
         }
         let entry_project_dir = project_path
@@ -1738,7 +1740,6 @@ impl<'r> State<'r> {
             ignores_opt_outs: msbuild_env_value(environment, IGNORE_OPT_OUTS, cfg!(windows))
                 .is_some(),
             reserved,
-            #[cfg(any(test, feature = "test-support"))]
             sticky_globals,
             env_extensions_path,
             written: HashMap::new(),
@@ -1830,6 +1831,7 @@ impl<'r> State<'r> {
             compile_item_uncertainties: Vec::new(),
             package_context: false,
             project_references_uncertain: false,
+            project_reference_default_seen: false,
             project_reference_includes_hidden: false,
             package_references_uncertain: false,
             package_reference_uncertainties: Vec::new(),
@@ -2259,8 +2261,7 @@ impl<'r> State<'r> {
             lookup,
             protected: _,
             reserved: _,
-            #[cfg(any(test, feature = "test-support"))]
-                sticky_globals: _,
+            sticky_globals: _,
             env_extensions_path: _,
             written,
             compile_first,
@@ -2348,6 +2349,7 @@ impl<'r> State<'r> {
             compile_item_uncertainties,
             package_context: _,
             project_references_uncertain,
+            project_reference_default_seen,
             project_reference_includes_hidden,
             package_references_uncertain,
             package_reference_uncertainties,
@@ -2437,7 +2439,8 @@ impl<'r> State<'r> {
         let mut compile_item_uncertainties = compile_item_uncertainties;
         let mut define_constants_uncertain = define_constants_uncertain;
         let mut define_constants_uncertainties = define_constants_uncertainties;
-        let mut project_references_uncertain = project_references_uncertain;
+        let mut project_references_uncertain = project_references_uncertain
+            || project_reference_default_seen && !project_references.is_empty();
         let mut hidden_content = hidden_content;
         // `_DisableDiagnosticTracing` rewrites the list before the compile where
         // this is on, through an item include and a `Remove` of `TRACE` in any
@@ -2956,6 +2959,12 @@ impl<'r> State<'r> {
         let span = self.effective_span(span);
         self.package_reference_uncertainties
             .push(PackageReferenceUncertaintyCause { kind, span, origin });
+    }
+
+    /// Whether some `<ProjectReference>` item that we have takes a default
+    /// that we don't apply.
+    fn reference_defaults_matter(&self) -> bool {
+        self.project_reference_default_seen && !self.project_references.is_empty()
     }
 
     fn taint_item_list(&mut self, item_type: &str) {

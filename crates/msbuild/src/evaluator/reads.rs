@@ -327,6 +327,7 @@ impl State<'_> {
                 items: rows,
                 exact,
                 tainted: self.project_references_uncertain
+                    || self.reference_defaults_matter()
                     || self.project_reference_includes_hidden,
                 untracked: false,
             };
