@@ -814,7 +814,10 @@ impl Ecma335Assembly {
                         Ok(ccu) => match crate::existence::pickled_rows(&ccu) {
                             Ok((rows, pickled_extensions)) => {
                                 extensions.extend(pickled_extensions);
-                                crate::PickleLayer::Read(rows)
+                                crate::PickleLayer::Read {
+                                    rows,
+                                    strings: ccu.header.strings.into(),
+                                }
                             }
                             Err(reason) => crate::PickleLayer::Unreadable(reason),
                         },
