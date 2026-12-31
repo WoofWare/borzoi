@@ -129,6 +129,22 @@ const FLAT_FORMS: &[Shape] = &[
         "  member _.P = 0\n",
     ),
     flat("opens", "", "open System\n", ""),
+    // Modules side by side in one that opens itself, each lent by it: a walk
+    // that asks the parent about itself once per child is quadratic.
+    flat(
+        "lent_modules",
+        "[<AutoOpen>]\nmodule M\n",
+        "module A{i} =\n  let a = 0\n",
+        "",
+    ),
+    // The same, each followed by a dotted name through it: a walk that goes
+    // through every lent module for each dotted name is quadratic.
+    flat(
+        "dotted_names_through_lent_modules",
+        "[<AutoOpen>]\nmodule M\n",
+        "module A{i} =\n  let a = 0\nlet b{i} = A{i}.a\n",
+        "",
+    ),
     flat("records", "", "type R = { X: int }\n", ""),
     // Distinct names: a walk sets duplicate declarations aside, so identical
     // repeats never reach its per-declaration work.

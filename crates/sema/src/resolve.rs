@@ -1944,6 +1944,10 @@ fn signature_slot(
         surface.exports,
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
+    // A signature's `[<AutoOpen>]` is what F# reads, and its modules are
+    // what later files see.
+    rf.surface.contributions.lent_modules =
+        contributors::LentModules::of(sig.syntax(), assemblies.names());
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the

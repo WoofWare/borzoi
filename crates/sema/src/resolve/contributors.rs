@@ -23,12 +23,13 @@
 //! member — so collecting the declarations cannot miss one, and a name it
 //! declares but does not in fact bring into bare scope costs a decline.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use borzoi_cst::syntax::{
-    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, ExternDecl, LetDecl, LongIdent,
+    MemberDefn, MemberLeading, ModuleAbbrevDecl, ModuleDecl, ModuleOrNamespace,
+    ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile, SyntaxKind, SyntaxNode, Type, TypeDefn,
+    TypeDefnRepr, TypeDefnsDecl, UnionCase, ValDecl,
 };
 
 use super::lexical::Lexical;
@@ -38,7 +39,7 @@ use super::open_scope::OpenScope;
 use super::state::{MarkReach, ScopeEntry};
 use super::{Resolver, abbrev_target_single_ident, attrs_auto_open, is_type_augmentation};
 use crate::assembly_env::{AssemblyEnv, CoreAttributeAliases, CustomOperationNames};
-use crate::binders::{BinderRole, PatternName, pattern_names};
+use crate::binders::{BinderRole, PatternName, every_let_pattern_binder_name, pattern_names};
 use crate::def::{DefKind, id_text};
 use crate::hash::HashSet;
 use crate::names::NameTable;
@@ -118,6 +119,202 @@ pub(super) struct FileContributions {
     /// ([`crate::assembly_env::SLOT_ATTRIBUTE_NAMES`]), after which any
     /// attribute may be one ([`Resolver::type_slot_class`]).
     pub(super) declares_slot_attribute_alias: bool,
+    /// The simple names of the file's modules that sit directly in a module
+    /// that may open itself ([`LentModules`]).
+    pub(super) lent_modules: LentModules,
+}
+
+/// What a module lent by a module that may open itself may hold
+/// ([`LentModules`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lent {
+    /// Any name: it holds something that opens itself, or didn't parse.
+    Any,
+    /// The names declared directly in it, in every file that declares it.
+    Names(BTreeSet<String>),
+}
+
+impl Lent {
+    fn merge(&mut self, other: &Lent) {
+        match (&mut *self, other) {
+            (Lent::Any, _) => {}
+            (_, Lent::Any) => *self = Lent::Any,
+            (Lent::Names(mine), Lent::Names(theirs)) => mine.extend(theirs.iter().cloned()),
+        }
+    }
+
+    fn may_hold(&self, name: &str) -> bool {
+        match self {
+            Lent::Any => true,
+            Lent::Names(names) => names.contains(name),
+        }
+    }
+}
+
+/// The modules declared directly in a module (nested, or a file's top-level
+/// `module` header) that may open itself, by simple name, with what each may
+/// hold, so that F# reads them by their short name wherever that module is
+/// open. From the syntax of the whole file, signature or implementation, so
+/// a `private` module, a file with no header and a declaration after its use
+/// all count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct LentModules {
+    /// Those whose parent has an attribute spelled `AutoOpen`.
+    pub(super) under_auto_open: BTreeMap<String, Lent>,
+    /// Those whose parent has any attribute: where written attribute names
+    /// can't be trusted, any of them may be `AutoOpen`.
+    pub(super) under_attributed: BTreeMap<String, Lent>,
+}
+
+impl LentModules {
+    pub(super) fn merge(&mut self, other: &LentModules) {
+        for (mine, theirs) in [
+            (&mut self.under_auto_open, &other.under_auto_open),
+            (&mut self.under_attributed, &other.under_attributed),
+        ] {
+            for (name, lent) in theirs {
+                match mine.get_mut(name) {
+                    Some(m) => m.merge(lent),
+                    None => {
+                        mine.insert(name.clone(), lent.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a module called `head` is lent, by a module spelled
+    /// `AutoOpen` (or by any attributed module, where `spellings_trusted`
+    /// is false), and may hold `next`.
+    pub(super) fn lends(&self, head: &str, next: &str, spellings_trusted: bool) -> bool {
+        let lent = if spellings_trusted {
+            &self.under_auto_open
+        } else {
+            &self.under_attributed
+        };
+        lent.get(head).is_some_and(|l| l.may_hold(next))
+    }
+
+    /// Those of the modules declared in `file`'s syntax.
+    pub(super) fn of(file: &SyntaxNode, names: &NameTable) -> LentModules {
+        let mut out = LentModules::default();
+        for node in file.descendants() {
+            // Each module that may lend, once: a nested module, or a file's
+            // `module` header. A namespace lends nothing.
+            let (attributes, children): (Vec<AttributeList>, Vec<NestedModuleDecl>) =
+                if let Some(m) = NestedModuleDecl::cast(node.clone()) {
+                    (m.attributes().collect(), nested_modules_in(m.syntax()))
+                } else if let Some(m) = ModuleOrNamespace::cast(node.clone())
+                    && m.kind() == ModuleOrNamespaceKind::NamedModule
+                {
+                    (m.attributes().collect(), nested_modules_in(m.syntax()))
+                } else {
+                    continue;
+                };
+            if attributes.is_empty() {
+                continue;
+            }
+            let auto_open = attrs_auto_open(attributes.into_iter());
+            for child in children {
+                let Some(name) = child.long_id().and_then(|li| li.idents().last()) else {
+                    continue;
+                };
+                let name = id_text(&name).to_string();
+                let lent = lent_by(&child, names);
+                for map in [
+                    Some(&mut out.under_attributed),
+                    auto_open.then_some(&mut out.under_auto_open),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    match map.get_mut(&name) {
+                        Some(l) => l.merge(&lent),
+                        None => {
+                            map.insert(name.clone(), lent.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The modules declared directly in the module `node`, in an implementation
+/// or a signature.
+fn nested_modules_in(node: &SyntaxNode) -> Vec<NestedModuleDecl> {
+    node.children().filter_map(NestedModuleDecl::cast).collect()
+}
+
+/// What `module` may hold: the names declared directly in it, or any name
+/// where something in it may open itself or it didn't parse.
+fn lent_by(module: &NestedModuleDecl, names: &NameTable) -> Lent {
+    if module
+        .syntax()
+        .descendants()
+        .any(|n| n.kind() == SyntaxKind::ERROR)
+    {
+        return Lent::Any;
+    }
+    let mut out = BTreeSet::new();
+    let mut add = |name: &str| {
+        // An active pattern's name holds its cases.
+        for part in name.split('|').filter(|p| !p.is_empty() && *p != "_") {
+            out.insert(part.to_string());
+        }
+    };
+    let last = |li: Option<LongIdent>| li.and_then(|li| li.idents().last());
+    for child in module.syntax().children() {
+        if let Some(m) = NestedModuleDecl::cast(child.clone()) {
+            if m.attributes().next().is_some() {
+                return Lent::Any;
+            }
+            if let Some(n) = last(m.long_id()) {
+                add(&id_text(&n));
+            }
+        } else if let Some(types) = TypeDefnsDecl::cast(child.clone()) {
+            for defn in types.defns() {
+                if attrs_auto_open(defn.attributes()) {
+                    return Lent::Any;
+                }
+                if let Some(n) = last(defn.long_id()) {
+                    add(&id_text(&n));
+                }
+                for case in defn.syntax().descendants().filter_map(UnionCase::cast) {
+                    if let Some(n) = case.ident() {
+                        add(&id_text(&n));
+                    }
+                }
+            }
+        } else if let Some(e) = ExceptionDefnDecl::cast(child.clone()) {
+            if let Some(n) = e.union_case().and_then(|c| c.ident()) {
+                add(&id_text(&n));
+            }
+        } else if let Some(a) = ModuleAbbrevDecl::cast(child.clone()) {
+            if let Some(n) = last(a.ident()) {
+                add(&id_text(&n));
+            }
+        } else if let Some(x) = ExternDecl::cast(child.clone()) {
+            if let Some(n) = last(x.name()) {
+                add(&id_text(&n));
+            }
+        } else if LetDecl::can_cast(child.kind()) || ValDecl::can_cast(child.kind()) {
+            for name in every_let_pattern_binder_name(&child, names) {
+                add(&name);
+            }
+            // A `val` names its value, or its active pattern, itself.
+            if let Some(sig) = ValDecl::cast(child.clone()).and_then(|v| v.val_sig()) {
+                if let Some(n) = sig.ident() {
+                    add(&id_text(&n));
+                }
+                if let Some(a) = sig.active_pat_name() {
+                    add(&a.syntax().text().to_string());
+                }
+            }
+        }
+    }
+    Lent::Names(out)
 }
 
 /// The part of [`FileContributions`] the walk records as it passes each
