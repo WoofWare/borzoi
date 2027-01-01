@@ -45,9 +45,16 @@ facades. This crate has none of its own, and CI's job for `cst` runs them.
 sides; `schema.rs` reads the schemas and encodes, decodes and draws files with no
 type of this crate. `mod.rs` states the properties.
 
+**Two files with one wire are one program.** `collisions.rs` searches for two texts with the same
+wire that F#'s parser gives different trees. If it finds a pair, give the facades an accessor for what
+differs (`docs/ast-versioning-plan.md`, "Opting into union growth"). Only if no program can show the
+difference does it go in `ACCEPTED` there, with the reason.
+
 ```sh
 nix develop -c cargo run -p borzoi-astgen --example generate      # after a change to wire.rs or a lock
 nix develop -c cargo test -p borzoi-cst --test all syntax_wire::
 bash tools/ci/corpus-sweeps.sh syntax-wire                        # every corpus file, at every version
+bash tools/ci/corpus-sweeps.sh wire-collisions                    # the search, near a quarter of the corpus's constructs
+BORZOI_COLLISION_STRIDE=1 bash tools/ci/corpus-sweeps.sh wire-collisions  # near all of them, before you change a format
 nix develop -c cargo clippy -p borzoi-syntax-wire -- -D warnings  # the reader alone, as a generator builds it
 ```

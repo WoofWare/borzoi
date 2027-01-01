@@ -63,6 +63,8 @@ BOTH = DUMP.merge("BORZOI_FCS_DUMP_LEGACY" => "${{ runner.temp }}/fcs-dump-legac
 WITH_DUMP = %w[parser-corpus recovery decl-sequence-streams ident-class print-roundtrip
                resolve-corpus attr-resolution auto-open-member infer-corpus-diff infer-corpus-dump
                infer-incremental infer-extension-damage lsp-parser-corpus path-equal-buffers xml-doc-source]
+# These ask the compiler of the older language versions too.
+WITH_BOTH = %w[wire-collisions]
 
 def setup(crate)
   cache = {"cmd-format" => "nix develop -c {0}"}
@@ -122,6 +124,7 @@ def sweep_jobs(list)
       abort "mixed sweep guards in #{group}" unless guards.uniq.size == 1
       step = {"if" => guards.first, "run" => "bash tools/ci/corpus-sweeps.sh #{group.join(' ')}"}
       step["env"] = DUMP if WITH_DUMP.include?(group.first)
+      step["env"] = BOTH if WITH_BOTH.include?(group.first)
       steps << step
     end
     steps.unshift({"id" => "gate", "run" => gate_program(crate, inputs)})

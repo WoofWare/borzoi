@@ -457,6 +457,7 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(v4_6, AnonType, underscore, underscore, one, "option token"),
             accessor_case!(v4_6, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(v4_6, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(v4_6, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(v4_6, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 v4_6,
@@ -467,6 +468,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(v4_6, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(v4_6, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(v4_6, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(v4_6, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(v4_6, AppType, type_name, type_name, one, "option enum Type"),
@@ -775,6 +777,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v4_6,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                v4_6,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -822,6 +832,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(v4_6, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(v4_6, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(v4_6, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 v4_6,
                 GetSetAccessor,
@@ -856,6 +867,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(v4_6, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(v4_6, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 v4_6,
@@ -882,6 +894,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(v4_6, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(v4_6, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(v4_6, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 v4_6,
@@ -1046,6 +1060,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                v4_6,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(v4_6, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 v4_6,
@@ -1064,6 +1086,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "vec enum Type"
             ),
+            accessor_case!(v4_6, LongIdentExpr, is_optional, is_optional, one, "bool"),
             accessor_case!(
                 v4_6,
                 LongIdentExpr,
@@ -1072,6 +1095,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(v4_6, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 v4_6,
                 LongIdentPat,
@@ -1389,6 +1413,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(v4_6, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 v4_6,
                 NamedPat,
@@ -1619,6 +1644,14 @@ pub const FACADES: &[FacadeCase] = &[
                 fields,
                 iter,
                 "iter node RecordFieldDecl"
+            ),
+            accessor_case!(
+                v4_6,
+                SequentialExpr,
+                after_then,
+                after_then,
+                one,
+                "vec usize"
             ),
             accessor_case!(
                 v4_6,
@@ -1866,6 +1899,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(v4_6, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(
+                v4_6,
+                TyparDecls,
+                can_infer_more,
+                can_infer_more,
+                one,
+                "bool"
+            ),
             accessor_case!(
                 v4_6,
                 TyparDecls,
@@ -2346,6 +2387,7 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(v5, AnonType, underscore, underscore, one, "option token"),
             accessor_case!(v5, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(v5, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(v5, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(v5, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 v5,
@@ -2356,6 +2398,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(v5, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(v5, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(v5, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(v5, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(v5, AppType, type_name, type_name, one, "option enum Type"),
@@ -2650,6 +2693,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v5,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                v5,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -2697,6 +2748,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(v5, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(v5, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(v5, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 v5,
                 GetSetAccessor,
@@ -2731,6 +2783,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(v5, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(v5, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 v5,
@@ -2757,6 +2810,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(v5, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(v5, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(v5, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 v5,
@@ -2915,6 +2970,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                v5,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(v5, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 v5,
@@ -2933,6 +2996,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "vec enum Type"
             ),
+            accessor_case!(v5, LongIdentExpr, is_optional, is_optional, one, "bool"),
             accessor_case!(
                 v5,
                 LongIdentExpr,
@@ -2941,6 +3005,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(v5, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 v5,
                 LongIdentPat,
@@ -3251,6 +3316,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(v5, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 v5,
                 NamedPat,
@@ -3461,6 +3527,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node RecordFieldDecl"
             ),
+            accessor_case!(v5, SequentialExpr, after_then, after_then, one, "vec usize"),
             accessor_case!(
                 v5,
                 SequentialExpr,
@@ -3693,6 +3760,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(v5, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(v5, TyparDecls, can_infer_more, can_infer_more, one, "bool"),
             accessor_case!(
                 v5,
                 TyparDecls,
@@ -4123,6 +4191,7 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(v8, AnonType, underscore, underscore, one, "option token"),
             accessor_case!(v8, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(v8, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(v8, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(v8, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 v8,
@@ -4133,6 +4202,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(v8, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(v8, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(v8, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(v8, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(v8, AppType, type_name, type_name, one, "option enum Type"),
@@ -4428,6 +4498,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v8,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                v8,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -4475,6 +4553,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(v8, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(v8, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(v8, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 v8,
                 GetSetAccessor,
@@ -4509,6 +4588,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(v8, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(v8, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 v8,
@@ -4535,6 +4615,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(v8, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(v8, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(v8, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 v8,
@@ -4702,6 +4784,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                v8,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(v8, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 v8,
@@ -4720,6 +4810,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "vec enum Type"
             ),
+            accessor_case!(v8, LongIdentExpr, is_optional, is_optional, one, "bool"),
             accessor_case!(
                 v8,
                 LongIdentExpr,
@@ -4728,6 +4819,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(v8, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 v8,
                 LongIdentPat,
@@ -5038,6 +5130,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(v8, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 v8,
                 NamedPat,
@@ -5248,6 +5341,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node RecordFieldDecl"
             ),
+            accessor_case!(v8, SequentialExpr, after_then, after_then, one, "vec usize"),
             accessor_case!(
                 v8,
                 SequentialExpr,
@@ -5480,6 +5574,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(v8, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(v8, TyparDecls, can_infer_more, can_infer_more, one, "bool"),
             accessor_case!(
                 v8,
                 TyparDecls,
@@ -5913,6 +6008,7 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(v9, AnonType, underscore, underscore, one, "option token"),
             accessor_case!(v9, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(v9, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(v9, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(v9, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 v9,
@@ -5923,6 +6019,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(v9, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(v9, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(v9, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(v9, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(v9, AppType, type_name, type_name, one, "option enum Type"),
@@ -6218,6 +6315,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v9,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                v9,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -6265,6 +6370,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(v9, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(v9, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(v9, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 v9,
                 GetSetAccessor,
@@ -6299,6 +6405,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(v9, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(v9, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 v9,
@@ -6325,6 +6432,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(v9, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(v9, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(v9, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 v9,
@@ -6492,6 +6601,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                v9,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(v9, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 v9,
@@ -6510,6 +6627,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "vec enum Type"
             ),
+            accessor_case!(v9, LongIdentExpr, is_optional, is_optional, one, "bool"),
             accessor_case!(
                 v9,
                 LongIdentExpr,
@@ -6518,6 +6636,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(v9, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 v9,
                 LongIdentPat,
@@ -6828,6 +6947,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(v9, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 v9,
                 NamedPat,
@@ -7038,6 +7158,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node RecordFieldDecl"
             ),
+            accessor_case!(v9, SequentialExpr, after_then, after_then, one, "vec usize"),
             accessor_case!(
                 v9,
                 SequentialExpr,
@@ -7270,6 +7391,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(v9, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(v9, TyparDecls, can_infer_more, can_infer_more, one, "bool"),
             accessor_case!(
                 v9,
                 TyparDecls,
@@ -7717,6 +7839,7 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(v11, AnonType, underscore, underscore, one, "option token"),
             accessor_case!(v11, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(v11, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(v11, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(v11, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 v11,
@@ -7727,6 +7850,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(v11, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(v11, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(v11, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(v11, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(v11, AppType, type_name, type_name, one, "option enum Type"),
@@ -8036,6 +8160,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v11,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                v11,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -8083,6 +8215,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(v11, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(v11, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(v11, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 v11,
                 GetSetAccessor,
@@ -8117,6 +8250,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(v11, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(v11, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 v11,
@@ -8143,6 +8277,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(v11, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(v11, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(v11, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 v11,
@@ -8317,6 +8453,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                v11,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(v11, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 v11,
@@ -8335,6 +8479,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "vec enum Type"
             ),
+            accessor_case!(v11, LongIdentExpr, is_optional, is_optional, one, "bool"),
             accessor_case!(
                 v11,
                 LongIdentExpr,
@@ -8343,6 +8488,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(v11, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 v11,
                 LongIdentPat,
@@ -8660,6 +8806,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(v11, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 v11,
                 NamedPat,
@@ -8905,6 +9052,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v11,
                 SequentialExpr,
+                after_then,
+                after_then,
+                one,
+                "vec usize"
+            ),
+            accessor_case!(
+                v11,
+                SequentialExpr,
                 statements,
                 statements,
                 iter,
@@ -9141,6 +9296,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(v11, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(v11, TyparDecls, can_infer_more, can_infer_more, one, "bool"),
             accessor_case!(
                 v11,
                 TyparDecls,
@@ -9632,6 +9788,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(preview, AppExpr, arg, arg, one, "option enum Expr"),
             accessor_case!(preview, AppExpr, func, func, one, "option enum Expr"),
+            accessor_case!(preview, AppExpr, is_adjacent, is_adjacent, one, "bool"),
             accessor_case!(preview, AppExpr, is_atomic, is_atomic, one, "bool"),
             accessor_case!(
                 preview,
@@ -9642,6 +9799,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(preview, AppExpr, is_infix, is_infix, one, "bool"),
+            accessor_case!(preview, AppExpr, is_prefix, is_prefix, one, "bool"),
             accessor_case!(preview, AppType, is_postfix, is_postfix, one, "bool"),
             accessor_case!(preview, AppType, type_args, type_args, one, "vec enum Type"),
             accessor_case!(
@@ -10000,6 +10158,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 preview,
                 ExternRet,
+                attributes,
+                attributes,
+                iter,
+                "iter node AttributeList"
+            ),
+            accessor_case!(
+                preview,
+                ExternRet,
                 c_type_base,
                 c_type_base,
                 one,
@@ -10054,6 +10220,7 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(preview, GetSetAccessor, body, body, one, "option enum Expr"),
             accessor_case!(preview, GetSetAccessor, is_get, is_get, one, "bool"),
+            accessor_case!(preview, GetSetAccessor, is_inline, is_inline, one, "bool"),
             accessor_case!(
                 preview,
                 GetSetAccessor,
@@ -10088,6 +10255,7 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option node LongIdentPat"
             ),
+            accessor_case!(preview, GetSetMember, is_inline, is_inline, one, "bool"),
             accessor_case!(preview, GetSetMember, is_static, is_static, one, "bool"),
             accessor_case!(
                 preview,
@@ -10121,6 +10289,8 @@ pub const FACADES: &[FacadeCase] = &[
                 one,
                 "option enum Type"
             ),
+            accessor_case!(preview, HashDirectiveDecl, args, args, iter, "iter token"),
+            accessor_case!(preview, HashDirectiveDecl, name, name, one, "option token"),
             accessor_case!(preview, IdentExpr, ident, ident, one, "option token"),
             accessor_case!(
                 preview,
@@ -10345,6 +10515,14 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node ActivePatName"
             ),
+            accessor_case!(
+                preview,
+                LongIdent,
+                active_pat_positions,
+                active_pat_positions,
+                one,
+                "vec usize"
+            ),
             accessor_case!(preview, LongIdent, idents, idents, iter, "iter token"),
             accessor_case!(
                 preview,
@@ -10373,11 +10551,20 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 preview,
                 LongIdentExpr,
+                is_optional,
+                is_optional,
+                one,
+                "bool"
+            ),
+            accessor_case!(
+                preview,
+                LongIdentExpr,
                 long_ident,
                 long_ident,
                 one,
                 "option node LongIdent"
             ),
+            accessor_case!(preview, LongIdentPat, access, access, one, "option token"),
             accessor_case!(
                 preview,
                 LongIdentPat,
@@ -10779,6 +10966,7 @@ pub const FACADES: &[FacadeCase] = &[
                 iter,
                 "iter node NamePatPair"
             ),
+            accessor_case!(preview, NamedPat, access, access, one, "option token"),
             accessor_case!(
                 preview,
                 NamedPat,
@@ -11056,6 +11244,14 @@ pub const FACADES: &[FacadeCase] = &[
             ),
             accessor_case!(preview, RecordSpread, expr, expr, one, "option enum Expr"),
             accessor_case!(preview, RecordSpreadDecl, ty, ty, one, "option enum Type"),
+            accessor_case!(
+                preview,
+                SequentialExpr,
+                after_then,
+                after_then,
+                one,
+                "vec usize"
+            ),
             accessor_case!(
                 preview,
                 SequentialExpr,
@@ -11353,6 +11549,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter enum Type"
             ),
             accessor_case!(preview, TyparDecl, is_head_type, is_head_type, one, "bool"),
+            accessor_case!(
+                preview,
+                TyparDecls,
+                can_infer_more,
+                can_infer_more,
+                one,
+                "bool"
+            ),
             accessor_case!(
                 preview,
                 TyparDecls,

@@ -54,7 +54,7 @@ pub use self::{
     },
     from_fcs::{
         fcs_impl_decl_unit, fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header,
-        normalise_fcs_dump,
+        is_adjacent_list_app, normalise_fcs_dump,
     },
     model::*,
 };

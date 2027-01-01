@@ -41,6 +41,7 @@ steps=(
   "cst flat-tree"                    # ~2.5 min
   "cst facade-properties"            # ~4 min
   "cst syntax-wire"                  # ~2 min
+  "cst wire-collisions"              # ~1 min
   "cst panic-fresh-seed"             # ~10 s
   "cst layout-perturbation"          # ~2 min
   "cst utf16-width"                  # ~10 s
@@ -112,6 +113,11 @@ run_step() { # name
     flat-tree) ignored --profile gate --test all flat_tree_reference::corpus ;;
     facade-properties) ignored --profile gate --test all facade_properties::corpus ;;
     syntax-wire) ignored --profile gate --test all syntax_wire::written:: ;;
+    # Every 4th seed unless asked for more: near all of them it takes ~4 min.
+    wire-collisions)
+      BORZOI_COLLISION_STRIDE="${BORZOI_COLLISION_STRIDE:-4}" \
+        ignored --profile gate --test all syntax_wire::collisions::
+      ;;
     panic-fresh-seed) ignored --profile gate --test all parser_panic_sweep::fresh_seed ;;
     layout-perturbation) ignored --profile gate --test all layout_perturbation_sweep:: ;;
     utf16-width) ignored --profile gate --test all utf16_width_invariance::corpus ;;

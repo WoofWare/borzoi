@@ -99,3 +99,13 @@ let updated (p : Point<int>) =
     let f = fun a (b, _) -> a :: b
     f 1 ([ 2 ], ()) |> List.map ((+) 1) |> ignore<int list>
     [| q.Z.["a"] |], lazy (typeof<int>), (q :> obj)
+
+#nowarn "25"
+
+type Range (low : int, high : int) =
+    new (size : int) = Range (0, size) then printfn "%d" -size
+    member inline _x.Size with get () = high - low
+
+let private low, high = 0, 10
+
+let fromHigh<'a, .. > (x : int) = ((-) high) x
