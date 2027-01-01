@@ -1,7 +1,7 @@
 # #1254: fold over an env it is given (the extraction)
 
 Branch: `claude/fold-over-a-given-environment-1254`, one commit (8acf630e) on
-today's `origin/main` (81472803). First of the two changes from the structural
+`origin/main` 81472803. Ready for Codex round 1. First of the two changes from the structural
 verdict (`claude/cloud-notes-1254-step4-structure`). It changes no behaviour.
 
 ## What it does
@@ -29,9 +29,10 @@ longer wrapped.
 - Passed on 8acf630e: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; featureless Clippy for
   `borzoi`; strict rustdoc for `borzoi`.
-- Running: the whole of `cargo test -p borzoi` and `-p borzoi-corpus-diff`,
-  and the `lsp` sweeps. The test of a no-op is that the existing tests,
-  counts and manifests hold. I'll add the results.
+- The full gate passed on 8acf630e: the whole of `cargo test -p borzoi`
+  (1,274 unit tests, 833 integration tests) and `-p borzoi-corpus-diff`, and
+  the `lsp` sweeps, with no manifest moved. The test of a no-op is that the
+  existing tests, counts and manifests hold, and they do.
 - Not run: `tools/ci/project-corpus-gate.sh` (it needs the corpus, which this
   machine doesn't have). No answer can move: the fold is the same code, fed
   the same values.
