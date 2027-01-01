@@ -5,7 +5,31 @@
 //! [`binder_completeness`] to check for declarations the resolver missed,
 //! including ones that could hide another declaration of the same name.
 
+pub use crate::infer::InferenceRuns;
 use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
+
+thread_local! {
+    /// What [`with_inference_runs`] set on this thread.
+    static INFERENCE_RUNS: std::cell::Cell<InferenceRuns> =
+        const { std::cell::Cell::new(InferenceRuns::AsNeeded) };
+}
+
+/// Run `f`. Any file it infers on this thread is inferred by `runs`.
+pub fn with_inference_runs<R>(runs: InferenceRuns, f: impl FnOnce() -> R) -> R {
+    struct Reset(InferenceRuns);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            INFERENCE_RUNS.set(self.0);
+        }
+    }
+    let _reset = Reset(INFERENCE_RUNS.replace(runs));
+    f()
+}
+
+/// What [`with_inference_runs`] set on this thread.
+pub(crate) fn inference_runs() -> InferenceRuns {
+    INFERENCE_RUNS.get()
+}
 
 /// Which name the resolver found at the start of a member declaration. See
 /// [`member_head_name`].

@@ -39,6 +39,7 @@ impl<'a> Gen<'a> {
         scope.poison.push(v);
         if !tys.is_named(self.facts.env.names(), ty, &OBJECT_PATH) {
             scope.bounded_flex.push(v);
+            self.solver.table.mark_var(v, VarMark::Bounded);
         }
         tys.var(v)
     }
@@ -53,13 +54,30 @@ pub(super) enum Use {
 }
 
 impl<'a> Gen<'a> {
+    /// The type of an earlier file's value `id`, as this inference should see it
+    /// ([`Assumption`]).
+    pub(super) fn preceding_value(&mut self, id: ItemId) -> Result<Ty, PrecedingGap> {
+        let preceding = self.facts.preceding;
+        if let Some(ty) = preceding.disputed(id) {
+            match self.assumption {
+                Assumption::Trusting => return Ok(ty),
+                Assumption::Cautious => self.differs = true,
+            }
+        }
+        preceding.get(id).copied()
+    }
+
     /// Whether a use of the in-file binder `def` is left untyped, marking the
     /// binding incomplete for why: F# may reject the use for the binder's
     /// attributes ([`FileFacts::use_may_be_rejected`]), or the binder is a function
-    /// withheld for a rigid variable its body fixed ([`BinderEnv::is_withheld`]).
+    /// withheld for a rigid variable its body fixed ([`BinderEnv::is_withheld`]),
+    /// or one that F# may have dropped ([`BinderEnv::is_dropped`]).
     pub(super) fn declines_use(&mut self, scope: &mut Scope, def: DefId) -> bool {
         if self.facts.use_may_be_rejected(def) {
             scope.mark_incomplete(Incomplete::RejectedUse);
+            true
+        } else if self.binders.is_dropped(def) {
+            scope.mark_incomplete(Incomplete::DroppedFunction);
             true
         } else if self.binders.is_withheld(def) {
             scope.mark_incomplete(Incomplete::RigidTypeVariable);
@@ -105,10 +123,8 @@ impl<'a> Gen<'a> {
         let (parent, idx) = match self.facts.resolved.resolution_at(at) {
             Some(Resolution::Member { parent, idx }) => (parent, idx),
             Some(Resolution::Item(id)) if !self.facts.resolved.owns_item(id) => {
-                let ty = *self
-                    .facts
-                    .preceding
-                    .get(id)
+                let ty = self
+                    .preceding_value(id)
                     .map_err(Incomplete::PrecedingValue)?;
                 return Ok(self.scheme_use(scope, self.facts.env.types(), ty));
             }

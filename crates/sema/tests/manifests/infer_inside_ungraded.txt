@@ -1,0 +1,664 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 bash tools/ci/corpus-sweeps.sh infer-corpus-diff
+bound: `(b: bool) = ({B} = ({I}; {V}) in 1)` with `let Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = ({I}; {V}) in 1)` with `let [<Literal>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = ({I}; {V}) in 1)` with `let [<System.Obsolete>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = ({I}; {V}) in 1)` with `let inline mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = ({I}; {V}) in 1)` with `let mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = {V} in {I})` with `let Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = {V} in {I})` with `let [<Literal>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = {V} in {I})` with `let [<System.Obsolete>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = {V} in {I})` with `let inline mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = ({B} = {V} in {I})` with `let mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = / let v = ({B} = {V} in {I}) / b` with `let Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = / let v = ({B} = {V} in {I}) / b` with `let [<Literal>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = / let v = ({B} = {V} in {I}) / b` with `let [<System.Obsolete>] Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = / let v = ({B} = {V} in {I}) / b` with `let inline mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+bound: `(b: bool) = / let v = ({B} = {V} in {I}) / b` with `let mutable Named (value = (:? int)) = (Named (1, "q"))`	1 of 1
+enclosed: `(-({F}))` with `(1, {I})`	6 of 12
+enclosed: `(-({F}))` with `(fun z -> {I})`	2 of 12
+enclosed: `(-({F}))` with `(if c then ignore ({I}))`	4 of 12
+enclosed: `(-({F}))` with `(while c do ignore ({I}))`	4 of 12
+enclosed: `(-({F}))` with `A (op_Equality q ({I}))`	4 of 12
+enclosed: `(-({F}))` with `A ({I})`	4 of 12
+enclosed: `(-({F}))` with `Failed (op_Equality q ({I}))`	4 of 12
+enclosed: `(-({F}))` with `Two ({I}, 1, 2)`	4 of 12
+enclosed: `(-({F}))` with `mono ({I})`	2 of 12
+enclosed: `(1 + {F})` with `(1, {I})`	9 of 12
+enclosed: `(1 + {F})` with `(fun z -> {I})`	3 of 12
+enclosed: `(1 + {F})` with `(if c then ignore ({I}))`	6 of 12
+enclosed: `(1 + {F})` with `(while c do ignore ({I}))`	6 of 12
+enclosed: `(1 + {F})` with `A (op_Equality q ({I}))`	6 of 12
+enclosed: `(1 + {F})` with `A ({I})`	6 of 12
+enclosed: `(1 + {F})` with `Failed (op_Equality q ({I}))`	6 of 12
+enclosed: `(1 + {F})` with `Two ({I}, 1, 2)`	6 of 12
+enclosed: `(1 + {F})` with `mono ({I})`	3 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `(1, {I})`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `(fun z -> {I})`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `(if c then ignore ({I}))`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `(while c do ignore ({I}))`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `A (op_Equality q ({I}))`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `A ({I})`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `Failed (op_Equality q ({I}))`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `Two ({I}, 1, 2)`	12 of 12
+enclosed: `(match b with 1 -> {F} | _ -> 1)` with `mono ({I})`	12 of 12
+enclosed: `({F} + undefined)` with `(1, {I})`	9 of 12
+enclosed: `({F} + undefined)` with `(if c then ignore ({I}))`	6 of 12
+enclosed: `({F} + undefined)` with `(while c do ignore ({I}))`	6 of 12
+enclosed: `({F} + undefined)` with `A (op_Equality q ({I}))`	6 of 12
+enclosed: `({F} + undefined)` with `A ({I})`	6 of 12
+enclosed: `({F} + undefined)` with `Failed (op_Equality q ({I}))`	6 of 12
+enclosed: `({F} + undefined)` with `Two ({I}, 1, 2)`	6 of 12
+enclosed: `({F} + undefined)` with `mono ({I})`	2 of 12
+first part: `(p; {F})` with `(match p with true -> {I} | _ -> 1)`	4 of 4
+guarded: `(b: bool) ({P}) = {I}` with `(y, z): int`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `A (z: string)`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `A [ z ]`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `Missing z`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `Named (value = (:? int))`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `Named (value = (z: string))`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `Some (:? int)`	2 of 2
+guarded: `(b: bool) ({P}) = {I}` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `Missing z`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = (fun ({P}) -> {I})` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `Missing z`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = (fun x ({P}) -> {I})` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `Missing z`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = / let ({P}) = q / {I}` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `Missing z`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = / let v = (fun ({P}) -> {I}) q / b` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `Missing z`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = / let v = (let ({P}) = {I} in 1) / b` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `Missing z`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = / let v = [ (fun ({P}) -> {I}) ] / b` with `{ Missing = z }`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `(y, z): int`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `A (z: string)`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `A [ z ]`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `Missing z`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `Named (value = (:? int))`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `Named (value = (z: string))`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `Some (:? int)`	2 of 2
+guarded: `q (b: bool) = / let v = {I} / let g ({P}) = 1 / b` with `{ Missing = z }`	2 of 2
+lambdas: `Map.map` with `(y: int -> int) ((z: int), (z2: string))`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) ()`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) (z, z2)`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) (z: int * string)`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) (z: int -> int)`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) (z: int)`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) (z: string)`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) _`	4 of 4
+lambdas: `Map.map` with `(y: int -> int) z`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) ((z: int), (z2: string))`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) ()`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) (z, z2)`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) (z: int * string)`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) (z: int -> int)`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) (z: int)`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) (z: string)`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) _`	4 of 4
+lambdas: `both (fun x -> fun y -> hash x)` with `(y: int -> int) z`	4 of 4
+lambdas: `both (fun x -> hash x)` with `(((y: int), (y2: string)), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y, y2), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int * string), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), ())`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), (z, z2))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), (z: int * string))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), (z: int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), (z: string))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), _)`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int -> int), z)`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: int), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `((y: string), (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `(_, (z: int -> int))`	4 of 4
+lambdas: `both (fun x -> hash x)` with `(y, (z: int -> int))`	4 of 4
+lambdas: `five` with `(((y: int), (y2: string)), ())`	4 of 4
+lambdas: `five` with `(((y: int), (y2: string)), (z: int -> int))`	4 of 4
+lambdas: `five` with `(((y: int), (y2: string)), (z: int))`	4 of 4
+lambdas: `five` with `(((y: int), (y2: string)), (z: string))`	4 of 4
+lambdas: `five` with `((), ((z: int), (z2: string)))`	4 of 4
+lambdas: `five` with `((), (z, z2))`	4 of 4
+lambdas: `five` with `((), (z: int * string))`	4 of 4
+lambdas: `five` with `((), (z: int -> int))`	4 of 4
+lambdas: `five` with `((), (z: int))`	4 of 4
+lambdas: `five` with `((), (z: string))`	4 of 4
+lambdas: `five` with `((y, y2), ())`	4 of 4
+lambdas: `five` with `((y, y2), (z: int -> int))`	4 of 4
+lambdas: `five` with `((y, y2), (z: int))`	4 of 4
+lambdas: `five` with `((y, y2), (z: string))`	4 of 4
+lambdas: `five` with `((y: int * string), ())`	4 of 4
+lambdas: `five` with `((y: int -> int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `five` with `((y: int -> int), ())`	4 of 4
+lambdas: `five` with `((y: int -> int), (z, z2))`	4 of 4
+lambdas: `five` with `((y: int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `five` with `((y: int), ())`	4 of 4
+lambdas: `five` with `((y: int), (z, z2))`	4 of 4
+lambdas: `five` with `((y: string), ((z: int), (z2: string)))`	4 of 4
+lambdas: `five` with `((y: string), ())`	4 of 4
+lambdas: `five` with `((y: string), (z, z2))`	4 of 4
+lambdas: `seven` with `(((y: int), (y2: string)), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `(((y: int), (y2: string)), ())`	4 of 4
+lambdas: `seven` with `(((y: int), (y2: string)), (z, z2))`	4 of 4
+lambdas: `seven` with `((), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((), ())`	4 of 4
+lambdas: `seven` with `((), (z, z2))`	4 of 4
+lambdas: `seven` with `((y, y2), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((y, y2), ())`	4 of 4
+lambdas: `seven` with `((y, y2), (z, z2))`	4 of 4
+lambdas: `seven` with `((y: int * string), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((y: int * string), ())`	4 of 4
+lambdas: `seven` with `((y: int * string), (z, z2))`	4 of 4
+lambdas: `seven` with `((y: int -> int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((y: int -> int), ())`	4 of 4
+lambdas: `seven` with `((y: int -> int), (z, z2))`	4 of 4
+lambdas: `seven` with `((y: int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((y: int), ())`	4 of 4
+lambdas: `seven` with `((y: int), (z, z2))`	4 of 4
+lambdas: `seven` with `((y: string), ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `((y: string), ())`	4 of 4
+lambdas: `seven` with `((y: string), (z, z2))`	4 of 4
+lambdas: `seven` with `(_, ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `(_, ())`	4 of 4
+lambdas: `seven` with `(_, (z, z2))`	4 of 4
+lambdas: `seven` with `(y, ((z: int), (z2: string)))`	4 of 4
+lambdas: `seven` with `(y, ())`	4 of 4
+lambdas: `seven` with `(y, (z, z2))`	4 of 4
+lambdas: `six` with `(((y: int), (y2: string)), ((), _))`	4 of 4
+lambdas: `six` with `(((y: int), (y2: string)), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `(((y: int), (y2: string)), ((z: int), _))`	4 of 4
+lambdas: `six` with `(((y: int), (y2: string)), ((z: string), _))`	4 of 4
+lambdas: `six` with `((), (((z: int), (z2: string)), _))`	4 of 4
+lambdas: `six` with `((), ((z, z2), _))`	4 of 4
+lambdas: `six` with `((), ((z: int * string), _))`	4 of 4
+lambdas: `six` with `((), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `((), ((z: int), _))`	4 of 4
+lambdas: `six` with `((), ((z: string), _))`	4 of 4
+lambdas: `six` with `((y, y2), ((), _))`	4 of 4
+lambdas: `six` with `((y, y2), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `((y, y2), ((z: int), _))`	4 of 4
+lambdas: `six` with `((y, y2), ((z: string), _))`	4 of 4
+lambdas: `six` with `((y: int * string), ((), _))`	4 of 4
+lambdas: `six` with `((y: int * string), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `((y: int * string), ((z: int), _))`	4 of 4
+lambdas: `six` with `((y: int * string), ((z: string), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), (((z: int), (z2: string)), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), ((), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), ((z, z2), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), ((z: int * string), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), ((z: int), _))`	4 of 4
+lambdas: `six` with `((y: int -> int), ((z: string), _))`	4 of 4
+lambdas: `six` with `((y: int), (((z: int), (z2: string)), _))`	4 of 4
+lambdas: `six` with `((y: int), ((), _))`	4 of 4
+lambdas: `six` with `((y: int), ((z, z2), _))`	4 of 4
+lambdas: `six` with `((y: int), ((z: int * string), _))`	4 of 4
+lambdas: `six` with `((y: int), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `((y: int), ((z: string), _))`	4 of 4
+lambdas: `six` with `((y: string), (((z: int), (z2: string)), _))`	4 of 4
+lambdas: `six` with `((y: string), ((), _))`	4 of 4
+lambdas: `six` with `((y: string), ((z, z2), _))`	4 of 4
+lambdas: `six` with `((y: string), ((z: int * string), _))`	4 of 4
+lambdas: `six` with `((y: string), ((z: int -> int), _))`	4 of 4
+lambdas: `six` with `((y: string), ((z: int), _))`	4 of 4
+lambdas: `two` with `(((y: int), (y2: string)), ())`	4 of 4
+lambdas: `two` with `(((y: int), (y2: string)), (z: int -> int))`	4 of 4
+lambdas: `two` with `(((y: int), (y2: string)), (z: int))`	4 of 4
+lambdas: `two` with `(((y: int), (y2: string)), (z: string))`	4 of 4
+lambdas: `two` with `((), ((z: int), (z2: string)))`	4 of 4
+lambdas: `two` with `((), (z, z2))`	4 of 4
+lambdas: `two` with `((), (z: int * string))`	4 of 4
+lambdas: `two` with `((), (z: int -> int))`	4 of 4
+lambdas: `two` with `((), (z: int))`	4 of 4
+lambdas: `two` with `((), (z: string))`	4 of 4
+lambdas: `two` with `((y, y2), ())`	4 of 4
+lambdas: `two` with `((y, y2), (z: int -> int))`	4 of 4
+lambdas: `two` with `((y, y2), (z: int))`	4 of 4
+lambdas: `two` with `((y, y2), (z: string))`	4 of 4
+lambdas: `two` with `((y: int * string), ())`	4 of 4
+lambdas: `two` with `((y: int -> int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `two` with `((y: int -> int), ())`	4 of 4
+lambdas: `two` with `((y: int -> int), (z, z2))`	4 of 4
+lambdas: `two` with `((y: int), ((z: int), (z2: string)))`	4 of 4
+lambdas: `two` with `((y: int), ())`	4 of 4
+lambdas: `two` with `((y: int), (z, z2))`	4 of 4
+lambdas: `two` with `((y: string), ((z: int), (z2: string)))`	4 of 4
+lambdas: `two` with `((y: string), ())`	4 of 4
+lambdas: `two` with `((y: string), (z, z2))`	4 of 4
+places: `let v = -({F})` with `"q".PadLeft({I})`	6 of 6
+places: `let v = -({F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = -({F})` with `(1, A ({I}))`	6 of 6
+places: `let v = -({F})` with `(1, {I})`	6 of 6
+places: `let v = -({F})` with `(A) ({I})`	6 of 6
+places: `let v = -({F})` with `(Two ({I}))`	6 of 6
+places: `let v = -({F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = -({F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = -({F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = -({F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = -({F})` with `A ({I})`	6 of 6
+places: `let v = -({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = -({F})` with `Failed ({I})`	6 of 6
+places: `let v = -({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = -({F})` with `Sole ({I})`	6 of 6
+places: `let v = -({F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = -({F})` with `Some (y = {I})`	6 of 6
+places: `let v = -({F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = -({F})` with `Some ({I})`	6 of 6
+places: `let v = -({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = -({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = 1 + {F}` with `"q".PadLeft({I})`	6 of 6
+places: `let v = 1 + {F}` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = 1 + {F}` with `(1, A ({I}))`	6 of 6
+places: `let v = 1 + {F}` with `(1, {I})`	6 of 6
+places: `let v = 1 + {F}` with `(A) ({I})`	6 of 6
+places: `let v = 1 + {F}` with `(Two ({I}))`	6 of 6
+places: `let v = 1 + {F}` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = 1 + {F}` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = 1 + {F}` with `({I}, 1, 2)`	6 of 6
+places: `let v = 1 + {F}` with `A (op_Equality y {I})`	6 of 6
+places: `let v = 1 + {F}` with `A ({I})`	6 of 6
+places: `let v = 1 + {F}` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = 1 + {F}` with `Failed ({I})`	6 of 6
+places: `let v = 1 + {F}` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = 1 + {F}` with `Sole ({I})`	6 of 6
+places: `let v = 1 + {F}` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = 1 + {F}` with `Some (y = {I})`	6 of 6
+places: `let v = 1 + {F}` with `Some ({I} = 1)`	6 of 6
+places: `let v = 1 + {F}` with `Some ({I})`	6 of 6
+places: `let v = 1 + {F}` with `Two ({I}, 1)`	6 of 6
+places: `let v = 1 + {F}` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = Map.add ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = Map.add ({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = Map.add ({F})` with `Failed ({I})`	6 of 6
+places: `let v = Map.add ({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = Map.add ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = Map.add ({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(1, A ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(1, {I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(A 1 ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(A) ({I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(B ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Two ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `({I}, 1, 2)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `A (op_Equality y {I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `A ({I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Failed ({I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Sole ({I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Some (y = {I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Some ({I} = 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Some ({I})`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Two ({I}, 1)`	6 of 6
+places: `let v = byte (both ({F}) ({F}))` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `"q".PadLeft({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `("s" |> (fun z -> {I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(1, A ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(1, {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(A 1 ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(A) ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(B ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Two ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(fun () -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(fun _ -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(fun z -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(let (w: string, x) = ((fun z -> {I}), 1) in 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(let w = {I} in 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `({I}, 1, 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `({I}; 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `A (op_Equality y {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `A ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Failed ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Sole ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Some (y = {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Some ({I} = 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Some ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Two ({I}, 1)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `mono ({I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `onString (fun (y, z) -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `onString (fun (z: int) -> {I})`	6 of 6
+places: `let v = byte (if b then Some same else Some ({F}))` with `onString (fun z -> {I})`	6 of 6
+places: `let v = compare ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = compare ({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = compare ({F})` with `Failed ({I})`	6 of 6
+places: `let v = compare ({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = compare ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = compare ({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(1, A ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(1, {I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(A 1 ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(A) ({I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(B ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Two ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `A ({I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Failed ({I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Sole ({I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Some (y = {I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Some ({I})`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = float (if b then {F} else {F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `"q".PadLeft({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `("s" |> (fun z -> {I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(1, A ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(1, {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(A 1 ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(A) ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(B ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Two ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun () -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun (y, z) -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun _ -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun y z -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun z -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(fun z z -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(let (w: string, x) = ((fun z -> {I}), 1) in 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(let w = {I} in 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = hash (if b then same else {F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `({I}; 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `A ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Failed ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Sole ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Some (y = {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Some ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = hash (if b then same else {F})` with `mono ({I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `onString (fun (y, z) -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `onString (fun (z: int) -> {I})`	6 of 6
+places: `let v = hash (if b then same else {F})` with `onString (fun z -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun () -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun (y, z) -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun _ -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun y z -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun z -> {I})`	6 of 6
+places: `let v = hash (if b then {F} else {F})` with `(fun z z -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `"q".PadLeft({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `("s" |> (fun z -> {I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(1, A ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(1, {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(A 1 ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(A) ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(B ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(Two ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `(fun () -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(fun _ -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(fun z -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `(let (w: string, x) = ((fun z -> {I}), 1) in 2)`	6 of 6
+places: `let v = int (both same ({F}))` with `(let w = {I} in 2)`	6 of 6
+places: `let v = int (both same ({F}))` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = int (both same ({F}))` with `({I}, 1, 2)`	6 of 6
+places: `let v = int (both same ({F}))` with `({I}; 2)`	6 of 6
+places: `let v = int (both same ({F}))` with `A (op_Equality y {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `A ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Failed ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `Sole ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Some (y = {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Some ({I} = 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `Some ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `Two ({I}, 1)`	6 of 6
+places: `let v = int (both same ({F}))` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = int (both same ({F}))` with `mono ({I})`	6 of 6
+places: `let v = int (both same ({F}))` with `onString (fun (y, z) -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `onString (fun (z: int) -> {I})`	6 of 6
+places: `let v = int (both same ({F}))` with `onString (fun z -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `"q".PadLeft({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `("s" |> (fun z -> {I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(1, A ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(1, {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(A 1 ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(A) ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(B ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Failed (op_Equality y {I}) 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Failed ({I}) 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Failed 1 ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(FailedTwice (1, 2) ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(FailedTwice (1, 2, 3) ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Two (1, 2, 3) ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Two ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(Two ({I}, 1, 2) 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `(fun () -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(fun _ -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(fun z -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `(let (w: string, x) = ((fun z -> {I}), 1) in 2)`	6 of 6
+places: `let v = int (if b then same else {F})` with `(let w = {I} in 2)`	6 of 6
+places: `let v = int (if b then same else {F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = int (if b then same else {F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = int (if b then same else {F})` with `({I}; 2)`	6 of 6
+places: `let v = int (if b then same else {F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `A ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Failed ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `Sole ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Some (y = {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `Some ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = int (if b then same else {F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = int (if b then same else {F})` with `mono ({I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `onString (fun (y, z) -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `onString (fun (z: int) -> {I})`	6 of 6
+places: `let v = int (if b then same else {F})` with `onString (fun z -> {I})`	6 of 6
+places: `let v = int ({F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = int ({F})` with `(1, A ({I}))`	6 of 6
+places: `let v = int ({F})` with `(1, {I})`	6 of 6
+places: `let v = int ({F})` with `(A) ({I})`	6 of 6
+places: `let v = int ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = int ({F})` with `(fun () -> {I})`	6 of 6
+places: `let v = int ({F})` with `(fun (z: string) -> {I})`	6 of 6
+places: `let v = int ({F})` with `(fun _ -> {I})`	6 of 6
+places: `let v = int ({F})` with `(fun z -> (1, {I}))`	6 of 6
+places: `let v = int ({F})` with `(fun z -> {I})`	6 of 6
+places: `let v = int ({F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = int ({F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = int ({F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = int ({F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = int ({F})` with `A ({I})`	6 of 6
+places: `let v = int ({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = int ({F})` with `Failed ({I})`	6 of 6
+places: `let v = int ({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = int ({F})` with `Sole ({I})`	6 of 6
+places: `let v = int ({F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = int ({F})` with `Some (y = {I})`	6 of 6
+places: `let v = int ({F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = int ({F})` with `Some ({I})`	6 of 6
+places: `let v = int ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = int ({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = isNull ({F})` with `("s" |> (fun z -> {I}))`	6 of 6
+places: `let v = isNull ({F})` with `(1, (fun z -> {I}))`	6 of 6
+places: `let v = isNull ({F})` with `(1, A ({I}))`	6 of 6
+places: `let v = isNull ({F})` with `(1, {I})`	6 of 6
+places: `let v = isNull ({F})` with `(A) ({I})`	6 of 6
+places: `let v = isNull ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = isNull ({F})` with `(if c then ignore ({I}))`	6 of 6
+places: `let v = isNull ({F})` with `(let (w: string, x) = ((fun z -> {I}), 1) in 2)`	6 of 6
+places: `let v = isNull ({F})` with `(let w = {I} in 2)`	6 of 6
+places: `let v = isNull ({F})` with `(while c do ignore ({I}))`	6 of 6
+places: `let v = isNull ({F})` with `({I}, 1, 2)`	6 of 6
+places: `let v = isNull ({F})` with `({I}; 2)`	6 of 6
+places: `let v = isNull ({F})` with `A (op_Equality y {I})`	6 of 6
+places: `let v = isNull ({F})` with `A ({I})`	6 of 6
+places: `let v = isNull ({F})` with `Sole ({I})`	6 of 6
+places: `let v = isNull ({F})` with `Some (y (* c *) = {I})`	6 of 6
+places: `let v = isNull ({F})` with `Some (y = {I})`	6 of 6
+places: `let v = isNull ({F})` with `Some ({I} = 1)`	6 of 6
+places: `let v = isNull ({F})` with `Some ({I})`	6 of 6
+places: `let v = isNull ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = isNull ({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = isNull ({F})` with `mono ({I})`	6 of 6
+places: `let v = isNull ({F})` with `onString (fun (y, z) -> {I})`	6 of 6
+places: `let v = isNull ({F})` with `onString (fun (z: int) -> {I})`	6 of 6
+places: `let v = isNull ({F})` with `onString (fun z -> {I})`	6 of 6
+places: `let v = max p ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = max p ({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = max p ({F})` with `Failed ({I})`	6 of 6
+places: `let v = max p ({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = max p ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = max p ({F})` with `Two ({I}, 1, 2)`	6 of 6
+places: `let v = p < ({F})` with `(Two ({I}))`	6 of 6
+places: `let v = p < ({F})` with `Failed (op_Equality y {I})`	6 of 6
+places: `let v = p < ({F})` with `Failed ({I})`	6 of 6
+places: `let v = p < ({F})` with `FailedTwice ({I}, 1)`	6 of 6
+places: `let v = p < ({F})` with `Two ({I}, 1)`	6 of 6
+places: `let v = p < ({F})` with `Two ({I}, 1, 2)`	6 of 6
+used: `(x: 'T) (null) : int` with `1`	4 of 11
+used: `(x: 'T) (null) : string` with `"s"`	4 of 11
+used: `(x: 'T) (null)` with `1`	4 of 11
+used: `(x: 'T) (null)` with `x`	1 of 11
+used: `(x: int) ((y, z): int) : int` with `1`	11 of 11
+used: `(x: int) ((y, z): int) : string` with `"s"`	11 of 11
+used: `(x: int) ((y, z): int)` with `1`	11 of 11
+used: `(x: int) ((y, z): int)` with `x`	11 of 11
+used: `(x: int) (A (z: string)) : int` with `1`	11 of 11
+used: `(x: int) (A (z: string)) : string` with `"s"`	11 of 11
+used: `(x: int) (A (z: string))` with `1`	11 of 11
+used: `(x: int) (A (z: string))` with `x`	11 of 11
+used: `(x: int) (A [ z ]) : int` with `1`	11 of 11
+used: `(x: int) (A [ z ]) : string` with `"s"`	11 of 11
+used: `(x: int) (A [ z ])` with `1`	11 of 11
+used: `(x: int) (A [ z ])` with `x`	11 of 11
+used: `(x: int) (Missing z) : int` with `1`	11 of 11
+used: `(x: int) (Missing z) : string` with `"s"`	11 of 11
+used: `(x: int) (Missing z)` with `1`	11 of 11
+used: `(x: int) (Missing z)` with `x`	11 of 11
+used: `(x: int) (Named (value = (:? int))) : int` with `1`	14 of 14
+used: `(x: int) (Named (value = (:? int))) : string` with `"s"`	14 of 14
+used: `(x: int) (Named (value = (:? int)))` with `1`	14 of 14
+used: `(x: int) (Named (value = (:? int)))` with `x`	14 of 14
+used: `(x: int) (Named (value = (z: string))) : int` with `1`	11 of 11
+used: `(x: int) (Named (value = (z: string))) : string` with `"s"`	11 of 11
+used: `(x: int) (Named (value = (z: string)))` with `1`	11 of 11
+used: `(x: int) (Named (value = (z: string)))` with `x`	11 of 11
+used: `(x: int) (Some (:? int)) : int` with `1`	14 of 14
+used: `(x: int) (Some (:? int)) : string` with `"s"`	14 of 14
+used: `(x: int) (Some (:? int))` with `1`	14 of 14
+used: `(x: int) (Some (:? int))` with `x`	14 of 14
+used: `(x: int) (null) : int` with `1`	4 of 11
+used: `(x: int) (null) : string` with `"s"`	4 of 11
+used: `(x: int) (null)` with `1`	4 of 11
+used: `(x: int) (null)` with `x`	4 of 11
+used: `(x: int) ({ Missing = z }) : int` with `1`	11 of 11
+used: `(x: int) ({ Missing = z }) : string` with `"s"`	11 of 11
+used: `(x: int) ({ Missing = z })` with `1`	11 of 11
+used: `(x: int) ({ Missing = z })` with `x`	11 of 11
+used: `x (null) : int` with `1`	4 of 11
+used: `x (null) : string` with `"s"`	4 of 11
+used: `x (null)` with `1`	4 of 11
+used: `x (null)` with `x`	1 of 11

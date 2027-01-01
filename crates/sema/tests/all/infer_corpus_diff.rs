@@ -456,6 +456,7 @@ fn compare_file_with(path: &Path, rel: &str, tally: &Mutex<Tally>, oracle: Oracl
         t.largest_walks = TypeWalks {
             resolve: walks.resolve.max_each(t.largest_walks.resolve),
             unify: walks.unify.max_each(t.largest_walks.unify),
+            class_lookups: walks.class_lookups.max(t.largest_walks.class_lookups),
         };
         for reasons in &incompleteness {
             t.bindings += 1;

@@ -1410,7 +1410,7 @@ fn instantiation_produces_fresh_distinct_vars() {
     let tys = TyTable::session();
     let preceding = crate::PrecedingTypes::default();
     let facts = super::FileFacts::build(&file, &resolved, &env, &tys, &preceding, None);
-    let mut cx = Gen::new(&facts, &tys);
+    let mut cx = Gen::new(&facts, &tys, super::Assumption::Trusting);
     let p = |i| tys.param(i);
     let scheme = tys.fun(p(0), tys.tuple(vec![p(0), p(1)]));
     let inst = cx.solver.instantiate(&tys, scheme);
@@ -1447,7 +1447,7 @@ fn generalise_after_instantiate_round_trips() {
     let tys = TyTable::session();
     let preceding = crate::PrecedingTypes::default();
     let facts = super::FileFacts::build(&file, &resolved, &env, &tys, &preceding, None);
-    let mut cx = Gen::new(&facts, &tys);
+    let mut cx = Gen::new(&facts, &tys, super::Assumption::Trusting);
     let scope = cx.enter_scope();
     let p = |i| tys.param(i);
     let scheme = tys.fun(p(0), tys.fun(p(1), tys.tuple(vec![p(1), p(0)])));
