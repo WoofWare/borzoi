@@ -79,6 +79,7 @@ mod path_split_diff;
 mod property_expr_diff;
 mod property_reference_scan;
 mod read_stamped_reservation;
+mod reference_build_register;
 mod reserved_global_diff;
 mod restore_cone_census;
 mod sdk_chain_decline_attribution;

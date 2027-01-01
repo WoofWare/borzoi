@@ -1252,6 +1252,8 @@ struct State<'r> {
     /// it can miss an item MSBuild removes. [`item_pass`]'s item-list view
     /// reads it.
     project_reference_includes_hidden: bool,
+    /// [`ParsedProject::dropped_reference_may_ask`].
+    dropped_reference_may_ask: bool,
     /// Whether the captured package/framework-reference set may diverge from
     /// MSBuild. Accumulates into [`ParsedProject::package_references_uncertain`].
     package_references_uncertain: bool,
@@ -1842,6 +1844,7 @@ impl<'r> State<'r> {
             project_reference_default_seen: false,
             web_reference_default_is_alone: std::cell::OnceCell::new(),
             project_reference_includes_hidden: false,
+            dropped_reference_may_ask: false,
             package_references_uncertain: false,
             package_reference_uncertainties: Vec::new(),
             current_file: CurrentFile::Entry,
@@ -2361,6 +2364,7 @@ impl<'r> State<'r> {
             project_reference_default_seen,
             web_reference_default_is_alone: _,
             project_reference_includes_hidden,
+            dropped_reference_may_ask,
             package_references_uncertain,
             package_reference_uncertainties,
             current_file: _,
@@ -2623,6 +2627,7 @@ impl<'r> State<'r> {
             project_references,
             project_references_uncertain,
             project_references_incomplete: project_reference_includes_hidden,
+            dropped_reference_may_ask,
             package_references,
             package_versions,
             global_package_references,

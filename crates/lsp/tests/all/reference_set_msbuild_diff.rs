@@ -998,6 +998,497 @@ fn fsharp_reference_properties_metadata_matches_msbuild() {
     }
 }
 
+/// What a project can do to make MSBuild compile it against something else
+/// than the ordinary build of Lib: each row's name, App's properties, its
+/// references, the end of its file, and `App/Directory.Build.targets` (or
+/// nothing). `borzoi_msbuild::reference_build` lists the names that matter,
+/// and `reference_build_register` in the `borzoi-msbuild` crate checks that
+/// list against the SDK's own targets. This table shows what they do.
+///
+/// `LIB` stands for a reference to Lib, whose ordinary build for App is the
+/// Debug one for `net10.0`.
+const OTHER_BUILDS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "ReferringTargetFrameworkForProjectReferences",
+        "<ReferringTargetFrameworkForProjectReferences>.NETCoreApp,Version=v8.0</ReferringTargetFrameworkForProjectReferences>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "NuGetTargetMoniker",
+        "<NuGetTargetMoniker>.NETCoreApp,Version=v8.0</NuGetTargetMoniker>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "dynamic platform",
+        "<EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution><Platform>x64</Platform>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "solution contents",
+        "<CurrentSolutionConfigurationContents>&lt;SolutionConfiguration&gt;\
+         &lt;ProjectConfiguration Project=\"{11111111-1111-1111-1111-111111111111}\" \
+         AbsolutePath=\"$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Lib/Lib.fsproj'))\"&gt;\
+         Release|AnyCPU&lt;/ProjectConfiguration&gt;&lt;/SolutionConfiguration&gt;\
+         </CurrentSolutionConfigurationContents>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "global properties taken away",
+        "<_GlobalPropertiesToRemoveFromProjectReferences>TargetFramework</_GlobalPropertiesToRemoveFromProjectReferences>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "MSBuild 10",
+        "<VisualStudioVersion>10.0</VisualStudioVersion><BuildProjectReferences>false</BuildProjectReferences>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "PrepareProjectReferencesDependsOn",
+        "",
+        "<LIB />",
+        "",
+        "<PropertyGroup><PrepareProjectReferencesDependsOn>AssignProjectConfiguration;\
+         _SplitProjectReferencesByFileExistence</PrepareProjectReferencesDependsOn></PropertyGroup>",
+    ),
+    (
+        "a target of the SDK replaced",
+        "",
+        "<LIB />",
+        "",
+        "<Target Name=\"_GetProjectReferenceTargetFrameworkProperties\" />",
+    ),
+    (
+        "a property set in a target",
+        "",
+        "<LIB />",
+        "<Target Name=\"T\" BeforeTargets=\"AssignProjectConfiguration\"><PropertyGroup>\
+         <NuGetTargetMoniker>.NETCoreApp,Version=v8.0</NuGetTargetMoniker></PropertyGroup></Target>",
+        "",
+    ),
+    (
+        "restore's property set in a target",
+        "",
+        "<LIB />",
+        "<Target Name=\"T\" BeforeTargets=\"_GetProjectReferenceTargetFrameworkProperties\"><PropertyGroup>\
+         <NuGetTargetMoniker /><TargetFrameworkMoniker>.NETCoreApp,Version=v8.0</TargetFrameworkMoniker>\
+         </PropertyGroup></Target>",
+        "",
+    ),
+    (
+        "a reference changed in a target",
+        "",
+        "<LIB />",
+        "<Target Name=\"T\" BeforeTargets=\"AssignProjectConfiguration\"><ItemGroup><ProjectReference>\
+         <SetConfiguration>Configuration=Release</SetConfiguration></ProjectReference></ItemGroup></Target>",
+        "",
+    ),
+    (
+        "the targets' own items changed",
+        "",
+        "<LIB />",
+        "<Target Name=\"T\" AfterTargets=\"_SplitProjectReferencesByFileExistence\"><ItemGroup>\
+         <_MSBuildProjectReferenceExistent><SetTargetFramework>TargetFramework=net8.0</SetTargetFramework>\
+         </_MSBuildProjectReferenceExistent></ItemGroup></Target>",
+        "",
+    ),
+    (
+        "defaults for the targets' own items",
+        "",
+        "<LIB />",
+        "<ItemDefinitionGroup><_MSBuildProjectReferenceExistent>\
+         <SetConfiguration>Configuration=Release</SetConfiguration>\
+         </_MSBuildProjectReferenceExistent></ItemDefinitionGroup>",
+        "",
+    ),
+    (
+        "defaults for the projects that restore adds",
+        "",
+        "<ProjectReference Include=\"../Mid/Mid.fsproj\" />",
+        "<ItemDefinitionGroup><_TransitiveProjectReferences>\
+         <SetConfiguration>Configuration=Release</SetConfiguration>\
+         </_TransitiveProjectReferences></ItemDefinitionGroup>",
+        "",
+    ),
+    (
+        "one of the targets' own items added",
+        "",
+        "<ProjectReference Include=\"../Mid/Mid.fsproj\" />\
+         <_TransitiveProjectReferences Include=\"../Lib/Lib.fsproj\" SetConfiguration=\"Configuration=Release\" />",
+        "",
+        "",
+    ),
+    (
+        "names with an escape in them",
+        "",
+        "<LIB />",
+        "<Target Name=\"T\" BeforeTargets=\"AssignProjectConfiguration\">\
+         <CreateProperty Value=\".NETCoreApp,Version=v8.0\">\
+         <Output TaskParameter=\"Value\" PropertyName=\"NuGetTargetMonike%72\" /></CreateProperty></Target>",
+        "",
+    ),
+    (
+        "metadata that no list of ours names",
+        "",
+        "<LIB ResolveableAssembly=\"false\" />",
+        "",
+        "",
+    ),
+    (
+        "two references, the second for Release",
+        "",
+        "<LIB /><LIB SetConfiguration=\"Configuration=Release\" />",
+        "",
+        "",
+    ),
+    (
+        "two references, the second for net8.0, spelt another way",
+        "",
+        "<LIB /><ProjectReference Include=\"../App/../Lib/Lib.fsproj\" AdditionalProperties=\"TargetFramework=net8.0\" />",
+        "",
+        "",
+    ),
+    (
+        "Release here, and plain through Mid",
+        "",
+        "<LIB SetConfiguration=\"Configuration=Release\" /><ProjectReference Include=\"../Mid/Mid.fsproj\" />",
+        "",
+        "",
+    ),
+    (
+        "a list of items that we don't read, for Release",
+        "",
+        "<LIB /><More Include=\"$([System.IO.Path]::Combine('../Lib', 'Lib.fsproj'))\" />\
+         <ProjectReference Include=\"@(More)\" SetConfiguration=\"Configuration=Release\" />",
+        "",
+        "",
+    ),
+    (
+        "items that bring their own metadata",
+        "",
+        "<LIB /><More Include=\"$([System.IO.Path]::Combine('../Lib', 'Lib.fsproj'))\" \
+         SetConfiguration=\"Configuration=Release\" /><ProjectReference Include=\"@(More)\" />",
+        "",
+        "",
+    ),
+    (
+        "a reference that only a condition of ours is unsure of, for Release",
+        "",
+        "<LIB /><LIB Condition=\"$([MSBuild]::IsOSPlatform('Linux')) or $([MSBuild]::IsOSPlatform('OSX'))\" \
+         SetConfiguration=\"Configuration=Release\" />",
+        "",
+        "",
+    ),
+    (
+        "another moniker for the build than for restore",
+        "<TargetFrameworkMoniker Condition=\"'$(MSBuildIsRestoring)' != 'true'\">.NETCoreApp,Version=v8.0</TargetFrameworkMoniker>",
+        "<LIB />",
+        "",
+        "",
+    ),
+    (
+        "nothing read from the assets file",
+        "<SkipResolvePackageAssets>true</SkipResolvePackageAssets>",
+        "<ProjectReference Include=\"../Mid/Mid.fsproj\" />",
+        "",
+        "",
+    ),
+    (
+        "two references to Mid, and only the first keeps Lib away",
+        "",
+        "<ProjectReference Include=\"../Mid/Mid.fsproj\" ExcludeAssets=\"compile\" />\
+         <ProjectReference Include=\"../App/../Mid/Mid.fsproj\" />",
+        "",
+        "",
+    ),
+    (
+        "the same, where we can't read the first",
+        "",
+        "<ProjectReference Include=\"../Mid/Mid.fsproj\" ExcludeAssets=\"compile\" \
+         Condition=\"$([MSBuild]::Add(1, 1)) == 2\" /><ProjectReference Include=\"../Mid/Mid.fsproj\" />",
+        "",
+        "",
+    ),
+    (
+        "a target adds the only reference",
+        "",
+        "",
+        "<Target Name=\"T\" BeforeTargets=\"_GenerateRestoreProjectPathItemsPerFramework;\
+         _GenerateProjectRestoreGraphPerFramework;AssignProjectConfiguration\"><ItemGroup>\
+         <ProjectReference Include=\"../Lib/Lib.fsproj\" SetConfiguration=\"Configuration=Release\" />\
+         </ItemGroup></Target>",
+        "",
+    ),
+];
+
+/// Write App with `properties`, `references` and `tail` in `root`, where Lib
+/// and Mid (which references Lib) are too.
+fn write_other_build_fixture(
+    root: &Path,
+    (properties, references, tail, targets): (&str, &str, &str, &str),
+) -> PathBuf {
+    let sources = |name: &str, project: String| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).expect("create the project's directory");
+        std::fs::write(
+            dir.join("Code.fs"),
+            format!("module {name}\n\nlet marker = 1\n"),
+        )
+        .expect("write the source");
+        let path = dir.join(format!("{name}.fsproj"));
+        std::fs::write(&path, project).expect("write the project");
+        path
+    };
+    let project = |properties: &str, items: &str, tail: &str| {
+        format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+             <PropertyGroup>{properties}</PropertyGroup>\n\
+             <ItemGroup><Compile Include=\"Code.fs\" />{items}</ItemGroup>\n{tail}\n</Project>\n"
+        )
+    };
+    let lib = "<ProjectReference Include=\"../Lib/Lib.fsproj\"";
+    sources(
+        "Lib",
+        project(
+            "<TargetFrameworks>net8.0;net10.0</TargetFrameworks><Platforms>AnyCPU;x64</Platforms>",
+            "",
+            "",
+        ),
+    );
+    let single = "<TargetFramework>net10.0</TargetFramework>";
+    sources("Mid", project(single, &format!("{lib} />"), ""));
+    if !targets.is_empty() {
+        std::fs::create_dir_all(root.join("App")).expect("create App's directory");
+        std::fs::write(
+            root.join("App/Directory.Build.targets"),
+            format!("<Project>{targets}</Project>"),
+        )
+        .expect("write App's targets");
+    }
+    sources(
+        "App",
+        project(
+            &format!("{single}{properties}"),
+            &references.replace("<LIB", lib),
+            tail,
+        ),
+    )
+}
+
+/// In every row of [`OTHER_BUILDS`], a real build doesn't compile App against
+/// the ordinary build of Lib. Lib's ordinary build is on disk too, as a user's
+/// own build of Lib leaves it, and that's the one we'd read. So we must leave
+/// Lib out and say that App's references are incomplete. The first row is
+/// plain: there both sides have Lib's ordinary build.
+#[test]
+fn fsharp_references_asking_for_another_build_match_msbuild() {
+    let root = fixture_root("fs-other-build");
+    let prebuilt = root.join("prebuilt");
+    write_other_build_fixture(&prebuilt, ("", "<LIB />", "", ""));
+    build_entry(&prebuilt.join("Lib/Lib.fsproj"));
+    let ordinary = "Lib/bin/Debug/net10.0/Lib.dll";
+
+    let plain = ("plain", "", "<LIB />", "", "");
+    let rows: Vec<_> = std::iter::once(&plain).chain(OTHER_BUILDS).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let check = |at: usize| -> Result<(), String> {
+        let &(_, properties, references, tail, targets) = rows[at];
+        let dir = root.join(format!("row{at}"));
+        let app = write_other_build_fixture(&dir, (properties, references, tail, targets));
+        for file in ["Lib.dll", "Lib.pdb"] {
+            let to = dir.join(ordinary).with_file_name(file);
+            std::fs::create_dir_all(to.parent().unwrap()).expect("create Lib's output directory");
+            std::fs::copy(prebuilt.join(ordinary).with_file_name(file), to)
+                .expect("copy Lib's ordinary build");
+        }
+        let (theirs, ours) = both_references(&app);
+        let lib_files = |side: &BTreeSet<Reference>| -> Vec<String> {
+            side.iter()
+                .map(ToString::to_string)
+                .filter(|reference| reference.starts_with("Lib,"))
+                .map(|reference| {
+                    let (_, file) = reference.split_once(" at ").expect("a file");
+                    Path::new(file)
+                        .strip_prefix(crate::common::host_fs::canonicalize(&dir).expect("the row"))
+                        .expect("Lib's output is in the row's directory")
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        };
+        let (their_lib, our_lib) = (lib_files(&theirs), lib_files(&ours));
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        let incomplete =
+            graph.nodes[0].references_incomplete || graph.nodes[0].references_uncertain;
+        let is_plain = at == 0;
+        if (their_lib == [ordinary]) != is_plain {
+            return Err(format!("the build compiles against {their_lib:?}"));
+        }
+        let mut extra = only_in(&ours, &theirs);
+        if properties.contains("SkipResolvePackageAssets") {
+            // A known gap: this build has no packages either, and we still
+            // list them. FSharp.Core is the only one here.
+            let gap = extra.len() == 1 && extra[0].starts_with("FSharp.Core,");
+            if !gap {
+                return Err(format!("the gap in the packages has moved: {extra:?}"));
+            }
+            extra.clear();
+        }
+        if !extra.is_empty() {
+            return Err(format!("the build has {their_lib:?}, and we add {extra:?}"));
+        }
+        if is_plain && (our_lib != their_lib || incomplete) {
+            return Err(format!("we have {our_lib:?}, incomplete: {incomplete}"));
+        }
+        if !is_plain && !(our_lib.is_empty() && incomplete) {
+            return Err(format!("we have {our_lib:?}, incomplete: {incomplete}"));
+        }
+        Ok(())
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if at >= rows.len() {
+                        break;
+                    }
+                    if let Err(why) = check(at) {
+                        let row = format!("{}: {why}", rows[at].0);
+                        failures.lock().expect("no row panics here").push(row);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().expect("no row panics here");
+    assert!(failures.is_empty(), "{:#?}", failures);
+}
+
+/// The names and values that `borzoi_msbuild::reference_build` calls harmless
+/// are: with all of them set, a real build uses the ordinary build of every
+/// library, and we agree and call it exact.
+///
+/// Each metadatum on the list gets a library of its own, and App is built with
+/// one value on all of them, then another. The properties are set all at once.
+/// Two can't be: the SDK we have can't make a self-contained build without
+/// downloading a runtime, and MSBuild reserves the names of its own.
+#[test]
+fn fsharp_harmless_metadata_and_properties_match_msbuild() {
+    use borzoi_msbuild::reference_build::HARMLESS_METADATA;
+    let root = fixture_root("fs-harmless");
+    for name in HARMLESS_METADATA {
+        write_fsproj(&root, &format!("Lib{name}"), &[]);
+    }
+    let properties = "<BuildInParallel>false</BuildInParallel>\
+        <ContinueOnError>true</ContinueOnError>\
+        <ErrorOnMissingProjectReference>true</ErrorOnMissingProjectReference>\
+        <IsTestProject>true</IsTestProject>\
+        <IsTestingPlatformApplication>true</IsTestingPlatformApplication>\
+        <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>\
+        <OutputType>Exe</OutputType>\
+        <Platform>x64</Platform>\
+        <PlatformLookupTable>AnyCPU=x64</PlatformLookupTable>\
+        <UseDefaultPlatformLookupTables>false</UseDefaultPlatformLookupTables>\
+        <DefaultToVcxPlatformMapping>AnyCPU=Win32</DefaultToVcxPlatformMapping>\
+        <VcxToDefaultPlatformMapping>Win32=x86</VcxToDefaultPlatformMapping>\
+        <OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration>false</OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration>\
+        <AddSyntheticProjectReferencesForSolutionDependencies>true</AddSyntheticProjectReferencesForSolutionDependencies>\
+        <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>\
+        <EnableDynamicPlatformResolution>false</EnableDynamicPlatformResolution>\
+        <VisualStudioVersion>17.5</VisualStudioVersion>\
+        <SkipResolvePackageAssets>false</SkipResolvePackageAssets>\
+        <CopyLocalRuntimeTargetAssets>false</CopyLocalRuntimeTargetAssets>\
+        <DisableLockFileFrameworks>true</DisableLockFileFrameworks>\
+        <DisablePackageAssetsCache>true</DisablePackageAssetsCache>\
+        <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>\
+        <EmitAssetsLogMessages>false</EmitAssetsLogMessages>\
+        <EnsureNETCoreAppRuntime>false</EnsureNETCoreAppRuntime>\
+        <EnsureRuntimePackageDependencies>false</EnsureRuntimePackageDependencies>\
+        <MarkPackageReferencesAsExternallyResolved>false</MarkPackageReferencesAsExternallyResolved>\
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>\
+        <VerifyMatchingImplicitPackageVersion>false</VerifyMatchingImplicitPackageVersion>";
+    let mut failures = Vec::new();
+    // Nothing is left to build after the first, so the second also shows that
+    // `BuildProjectReferences` doesn't matter.
+    for (value, more) in [
+        ("true", ""),
+        (
+            "false",
+            "<BuildProjectReferences>false</BuildProjectReferences>",
+        ),
+    ] {
+        let references: String = HARMLESS_METADATA
+            .iter()
+            .map(|name| {
+                let value = match *name {
+                    // MSBuild wants an identifier here.
+                    "Project" => "{11111111-1111-1111-1111-111111111111}",
+                    _ => value,
+                };
+                format!("<ProjectReference Include=\"../Lib{name}/Lib{name}.fsproj\" {name}=\"{value}\" />\n")
+            })
+            .collect();
+        let label = format!("App{value}");
+        let dir = root.join(&label);
+        std::fs::create_dir_all(&dir).expect("create App's directory");
+        std::fs::write(
+            dir.join("App.fsproj"),
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+                 <TargetFramework>net10.0</TargetFramework>{properties}{more}</PropertyGroup>\n\
+                 <ItemGroup><Compile Include=\"App.fs\" />\n{references}</ItemGroup></Project>\n"
+            ),
+        )
+        .expect("write App.fsproj");
+        std::fs::write(
+            dir.join("App.fs"),
+            "module App\n\n[<EntryPoint>]\nlet main _ = 0\n",
+        )
+        .expect("write App.fs");
+        let app = dir.join("App.fsproj");
+        let (theirs, ours) = both_references(&app);
+        for name in HARMLESS_METADATA {
+            let lib = format!("Lib{name}");
+            if !names(&theirs).contains(lib.as_str()) {
+                failures.push(format!(
+                    "{name}=\"{value}\": the build doesn't use the library"
+                ));
+            }
+        }
+        if let Err(divergence) = compare_references(&theirs, &ours) {
+            failures.push(format!("{value}: {divergence}"));
+        }
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        if graph.nodes[0].references_incomplete || graph.nodes[0].references_uncertain {
+            failures.push(format!("{value}: we call App's references incomplete"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A project file that is a symlink is built as it is spelt: MSBuild's
 /// `$(MSBuildProjectDirectory)` is the link's directory, so `ws/R/R.fsproj`,
 /// a link to `vault/Q/Q.fsproj`, compiles the sources beside the link and
@@ -1603,17 +2094,18 @@ fn public_signed_producers_match_msbuild() {
 }
 
 /// A target that runs before restore's graph targets and rewrites a
-/// reference's metadata changes what NuGet's restore reads, and nothing the
-/// walk evaluates shows it: here one sets `ReferenceOutputAssembly="false"`
-/// before `_GenerateProjectRestoreGraphPerFramework`, so the restore graph
-/// lacks Lib and Deep does not flow, while the build references Lib's
-/// output. We fold Deep too and call the env complete: wrong, as on `main`.
-/// What flows through a project reference is wrong wherever restore
-/// evaluates the project differently from the build; this pins one such
-/// shape. When that is answered, this flips to a plain
-/// [`assert_reference_sets_match`].
+/// reference's metadata changes what NuGet's restore reads. Here one sets
+/// `ReferenceOutputAssembly="false"` before
+/// `_GenerateProjectRestoreGraphPerFramework`, so the restore graph lacks Lib
+/// and Deep doesn't flow, while the build references Lib's output. We don't run
+/// the target, but we see that it changes the project's references, so we leave
+/// them out and say that the list is incomplete.
+///
+/// The same target in Lib would still mislead us about App: what flows
+/// through a reference is wrong wherever restore reads another project
+/// differently from the build (#2138).
 #[test]
-fn a_restore_time_target_rewriting_a_reference_is_a_pinned_gap() {
+fn a_restore_time_target_rewriting_a_reference_leaves_the_references_out() {
     let root = fixture_root("restore-time-target");
     write_fsproj(&root, "Deep", &[]);
     write_fsproj(&root, "Lib", &["../Deep/Deep.fsproj"]);
@@ -1646,11 +2138,12 @@ fn a_restore_time_target_rewriting_a_reference_is_a_pinned_gap() {
         "{their_names:?}"
     );
     let extra = only_in(&ours, &theirs);
+    assert!(extra.is_empty(), "ours-only (we fabricate): {extra:#?}");
+    let missing = only_in(&theirs, &ours);
     assert!(
-        extra.len() == 1 && extra[0].starts_with("Deep,"),
-        "ours-only should be Deep alone: {extra:#?}"
+        missing.len() == 1 && missing[0].starts_with("Lib,"),
+        "msbuild-only should be Lib alone: {missing:#?}"
     );
-    assert!(only_in(&theirs, &ours).is_empty());
     let workspace = server_workspace();
     let graph = workspace.project_graph_with_producer_tfms(
         &app,
@@ -1658,8 +2151,8 @@ fn a_restore_time_target_rewriting_a_reference_is_a_pinned_gap() {
         &workspace.reads_begin(),
     );
     assert!(
-        !graph.nodes[0].references_incomplete,
-        "the walk calls the env complete, wrongly"
+        graph.nodes[0].references_incomplete,
+        "the entry's env leaves Lib out, so it is marked incomplete"
     );
 }
 
