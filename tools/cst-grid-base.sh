@@ -39,6 +39,7 @@ mkdir "$scratch/out"
     parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid:: \
     parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery \
     operand_before_a_closer_grid:: \
+    parser_diff_range_operator_grid::an_operator \
     >"$scratch/run.log" 2>&1
   # The ones that the recovery sweep runs.
   BORZOI_UPDATE_MANIFESTS=1 BORZOI_GRID_BASE_OUT="$scratch/out" \
