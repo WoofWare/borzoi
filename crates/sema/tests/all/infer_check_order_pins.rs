@@ -329,9 +329,11 @@ fn checking_order_cases_are_pinned() {
     let dumps = GradedDumps::read(&types_json, &binders_json, &src, Some(&file))
         .expect("every declaration placed");
 
-    // Header bindings come first in the census, one entry per counted binding.
+    // The header's bindings and members come first in the census, one entry per
+    // counted binding.
     let census = inferred.incompleteness();
-    let header_bindings = HEADER.matches("\nlet ").count();
+    let header_bindings =
+        HEADER.matches("\nlet ").count() + HEADER.matches("static member ").count();
     assert_eq!(
         census.len(),
         header_bindings + CASES.len(),
