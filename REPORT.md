@@ -1,38 +1,46 @@
-# #2208: the whole-list check, after Codex round 3
+# #2208: the whole-list check, after Codex round 4
 
-**Commit:** `4d9c1d66b` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main` (`870379e66`). It answers Codex round 3, which reviewed the change as `796a0ec93` (my `a0069b192`). Earlier reports are in this branch's history.
+**Commit:** `ab96718dc` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main` (`814728031`). It answers Codex round 4, which reviewed the change as `5fb1255de` (my `4d9c1d66b`). Earlier reports are in this branch's history.
 
-## What changed
+## The two findings
 
-- **The P0:** `moved_type_parameter.rs` (new on main with #2531) builds a `ProjectUse`. It now has `symbols: Vec::new()`, as type parameters aren't numbered. After the rebase, `cargo check --workspace --tests --all-features` is clean.
-- **The shortcut stays.** You asked me to time dropping it, and it costs far more than a second.
+**1. A declaration without a number could vanish.**
+- **The fix on the Rust side:** before probing, `check` goes through F#'s records and fails the run ("F# gives a declaration of a compared kind no number") on any declaration of a compared kind that has no number. A declaration is a record from its definition that declares itself, and "compared" is decided by `kind_of`.
+- **The fix on the F# side:** `isNumberedDeclaration` no longer catches exceptions, so where FCS throws, `fcs-dump` fails.
+- **Mutation:** with union cases not numbered, `every_symbol_has_one_pinned_outcome` fails on the new divergence ("`Case1` … no number").
 
-## Timing the shortcut against full pairwise numbering
+**2. An extension member in a module was numbered.**
+- **The fix:** a value is numbered when it isn't a member and is `IsModuleValueOrMember`. That is exactly when `uses-project` gives it the kind `module`, which `kind_of` compares.
+- **The test:** the fixed numbering projects now hold `type System.Int32 with member x.Twice`, used as `(3).Twice`. The test requires its records to have no number, and requires that it saw some.
+- **Mutation:** with the old rule, the test fails with "`Twice` … must have no number, not [15]".
 
-I built two versions of `fcs-dump` from this commit:
-- **before:** today's numbering, with the shortcut by name, and the slow path for constructors and abbreviations;
-- **after:** every use compared with every numbered declaration, with `lookupNames`, `mayEqualAnotherName` and `symbol-numbers-check` deleted.
+## Other ways the check could count less
 
-**The input.** The largest input I could give it in one request is WoofWare.PawPrint with WoofWare.PawPrint.Domain, whose project it references, in Compile order. That is 147 files (one generated file is missing from the checkout) and 128,813 uses, of which 37,217 are numbered. F# reports 261 errors, because the NuGet packages weren't referenced. I ran the whole `uses-project` request, alternating the builds. Another check was running on the machine throughout, the same for both.
+I went through the check for every way a declaration could fail to get a line or a count. After this change, each one fails the run or has a line:
 
-| Numbering | Round 1 | Round 2 | Round 3 |
-|---|---|---|---|
-| before (the shortcut) | 33.2 s | 34.4 s | 30.7 s |
-| after (full pairwise) | 71.2 s | 70.1 s | 67.9 s |
+| Way | What happens |
+|---|---|
+| A project FCS reports an error in | skipped, with a `skipped fcs-errors` manifest line for the project |
+| A file the server doesn't answer as this project's | `not compared: not served` |
+| A declaration of a compared kind with no number | fails the run (new) |
+| A kind `kind_of` doesn't know | fails the run |
+| FCS throws while classifying a declaration | `fcs-dump` fails (new) |
+| A compared declaration only in a signature | fails the run |
+| A declaration's file that FCS didn't report on | `expect` panics |
+| No probe position | `not compared: no probe` |
+| A records kind FCS gives no value kind (`symbol_kind` null) | not compared; not a declaration of a compared kind |
 
-**Result: about 36 s slower, so the shortcut stays as it is, and round 4 reviews that.**
+The last row is the only one that counts less without a word. It covers a symbol whose kind FCS can't give. `fcs-dump`'s `symbolKind` returns null when an accessor throws. I haven't seen it happen on the corpus, as no declaration of a compared kind was left without a number.
 
-- **Both versions gave the same `SymbolNumbers`** to every one of the 128,813 uses.
-- **My earlier estimate was wrong:**
-  - **What I claimed:** in the last report, from WoofWare.PawPrint.Domain alone (34 files), I said pairwise numbering couldn't be told from the noise.
-  - **Why it was wrong:** on a project four times the size it doubles the request, because the cost grows with uses times declarations.
-  - **What it means for a sweep:** one that drops the shortcut would cost about that much more per large project.
+## A pinned outcome moved, for the better
+
+The rebase onto today's main brought in #2556, "Read any application as the source of an anonymous record's copy-and-update". In `every_symbol_has_one_pinned_outcome`'s Kinds fixture, `anon`'s list missed the use in `{| anon () with Beta = "c" |}` (line 82). It now has it, so the two lines saying it differed are gone from `whole_list_outcomes.txt`. The corpus manifest doesn't move.
 
 ## PR text
 
 **Check find-references' whole lists against F#'s own symbol equality (#2208)**
 
-**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had three Codex rounds so far, and this is its fourth commit under review.
+**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had four Codex rounds so far, and this is its fifth commit under review.
 
 **What the check does.**
 - **The claim:** for each compared symbol declared in a project's implementation file, the corpus gate asks find-references at the declaration, without the declaration, and compares the list with every record F# counts as the same symbol (`FSharpSymbol.IsEffectivelySameAs`, the relation `GetUsesOfSymbol` filters by).
@@ -45,6 +53,8 @@ I built two versions of `fcs-dump` from this commit:
 - **The shortcut:** a record is compared with the declarations its names could mean. A constructor or an abbreviation is compared with every numbered type and constructor, because a call through an abbreviation equals the abbreviation, whose name it doesn't have.
 - **How it's tested:** against a comparison of every pair, on fixed projects and on 300 generated namespaces of classes, generic classes and chains of abbreviations with repeated names. On the largest corpus project it gives the same numbers as a comparison of every pair, in half the time.
 - **Several numbers:** F#'s equality isn't transitive, so a record can carry several numbers, and then every symbol involved is refused.
+
+**What it counts.** Before probing, the check counts the declarations of the compared kinds in F#'s records, and fails on one that `fcs-dump` left without a number. Every other way a declaration could drop out fails the run or has a manifest line.
 
 **On the corpus:** 0 divergences. Of 1,602 declarations compared or refused, 1,309 lists are the same as F#'s, 272 differ, and 21 aren't compared.
 
@@ -82,13 +92,12 @@ https://claude.ai/code/session_01PDQgwLtepS6KME4RYrKxuT
 
 | Check | On | Result |
 |---|---|---|
-| `cargo check --workspace --tests --all-features` | `4d9c1d66b` | clean |
-| Workspace clippy, `-D warnings`, all targets, all features | `4d9c1d66b` | pass |
-| `borzoi-corpus-diff` tests, ignored included | `4d9c1d66b` | 111 + 81 + 6 pass, both numbering tests among them |
-| Corpus gate, exact manifest | `4d9c1d66b` | 0 divergences; the manifest doesn't move |
-| `cargo fmt --check`, `cargo doc -p borzoi-corpus-diff`, lint | `effad1d05`, the same change one rebase earlier | pass |
-| Corpus gate, regenerated | `effad1d05` | 0 divergences; the manifest is unchanged |
-
-The last rebase brought in #2544 (sema tests) and #2546 (cst). I reran clippy, the `corpus-diff` tests and the exact gate after it.
+| `cargo fmt --check` | `7edc043a3` (the same tree but the pinned manifest) | pass |
+| Workspace clippy, `-D warnings`, all targets, all features | `7edc043a3` | pass |
+| `cargo doc -p borzoi-corpus-diff`, `-D warnings`, private items | `7edc043a3` | pass |
+| Lint job | `7edc043a3` | pass |
+| `borzoi-corpus-diff` tests, ignored included | `7edc043a3` | 111 + 80 pass; `every_symbol_has_one_pinned_outcome` failed on the moved `anon` lines; regenerated, and it passes on `ab96718dc` |
+| The numbering tests and the pinned outcomes, after the change | `ab96718dc` | pass |
+| Corpus gate, regenerated | `7edc043a3` | 0 divergences; the manifest is unchanged |
 
 I didn't run codex.
