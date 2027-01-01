@@ -1,11 +1,37 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
-Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (20f65ba3),
-now straight on `origin/main` 0b2463e2, where the extraction landed as #2575.
-Rebased for you: two files conflicted, `crates/lsp/tests/all/main.rs` and
-`crates/oracle-harness/src/hostile/boundaries.tsv`. Main had added
-`stray_bytes` to both, and I kept both sides' lines in sorted order. Nothing
-else changed. Round 3 found nothing; ready for Codex's look at the rebase.
+Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (c1a0eff6),
+straight on `origin/main` 0b2463e2. Round 4's two findings are fixed; ready
+for round 5.
+
+## Round 4 (on 20f65ba3)
+
+1. **P2, a long name copied into every file.** Taken the second way: no set
+   is tried when the undecided names come to more than 1,024 bytes together
+   (`MOST_NAME_BYTES`). The rule returns no verdict, as for a doubted
+   `LangVersion`, so the project is refused as before and the name isn't
+   spelled into a message. `names_past_the_byte_bound_are_not_tried` checks
+   1,024 bytes (tried) and 1,025 (not). The names are `*_OR_GREATER`, because
+   a name the build can't add is simply undefined. Undo: without the bound
+   the test fails. The plan's limit paragraph says so.
+   The hostile sources have a new long run: `#if` over a name of 100,000
+   letters ending `_OR_GREATER`, guarding a binding. Every sweep that draws
+   hostile source passed with it. One manifest moved,
+   `fsyacc_units_hostile.txt`: 2 out, 2 in. Nothing under `crates/cst`
+   changed. The new entry shifts which long run each case draws, and both
+   pairs are "a start differs" under the same prefixes.
+2. **P3, the cap at 0 untested.** `chosen_positions_in_fsharp_core…` now asks
+   twice more at `List.map` in each server and counts envs built
+   (`end_generation().envs.built`): 0 with envs kept, 1 each time with the
+   cap at 0. Undo: with `set_name_table_cap` doing nothing it fails
+   ("request 0: envs dropped").
+
+Checks on c1a0eff6: fmt, workspace Clippy, strict rustdoc (`borzoi`,
+`borzoi-oracle-harness`), `borzoi-cst` unit tests (1,387), `fsyacc_engine`,
+`fsyacc_units`, `handlers_document_symbol`, `path_equal_buffers`,
+`stray_bytes`, the 10 `symbol_sets_*` tests, 46 symbol-set/definition/fold
+unit tests, and all of `borzoi-oracle-harness`. The full gate has not been
+rerun since d1e6a6b5.
 
 **This is a restart** of `claude/definition-alone-over-symbol-sets-1254`
 (334bf16a), which took 9 rounds. That branch was itself the restart of
