@@ -2,9 +2,9 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `35ddf9cbf`, on `claude/directives-in-a-line-1335` (`8c383e59d`), which sits on `main`.
+**Ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `4b3803310`, on `claude/directives-in-a-line-1335` (`51f597a0d`), which sits on `main`.
 
-**Since `146f67b0e`:** rebased on the fixes from the first review of the branch under it. Both report an error from the same function, so I joined the two there. Nothing else has changed.
+**Since `146f67b0e`:** rebased twice, on the fixes from the first and the second review of the branch under it. Both branches report an error from the same function, so I joined the two there. Nothing else has changed.
 
 **What's new since `e6992d794`:** it rests on the new versions of both. #2453 no longer has an error kind for a lone carriage return, so that now comes with this change. These three directives need their own, as the other one names a conditional keyword. Nothing else changes in what it does.
 
@@ -60,7 +60,7 @@ On `3fa786cbd`, which the last rebase didn't change. On the pushed commit I ran 
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
 | `borzoi-cst`'s tests of directives: unit tests | 259 pass |
-| the same, against F# | 50 pass |
+| the same, against F# | 51 pass |
 
 Before the rebase, on `146f67b0e`:
 
