@@ -96,7 +96,8 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    FcsError, OracleRefScope, invoke_fcs_dump_project_named, parse_fcs_uses_project,
+    DeclSite, FcsError, FileUses, OracleRefScope, invoke_fcs_dump_project_named,
+    parse_fcs_uses_project,
 };
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
@@ -332,26 +333,6 @@ fn project_resolution_matches_fcs() {
          (the evaluated TargetName; a build that renames its output later isn't claimed)"
     );
 
-    // `parse_fcs_uses_project` matches FCS's reported files to ours by basename;
-    // duplicate basenames (e.g. two `AssemblyInfo.fs` in different dirs) would
-    // cross-match and yield bogus (mis)matches. Refuse such projects.
-    {
-        let mut names: Vec<_> = parses
-            .paths()
-            .iter()
-            .filter_map(|p| p.file_name())
-            .collect();
-        let total = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(
-            names.len(),
-            total,
-            "project {project:?} has Compile files with duplicate basenames; the \
-             basename-based FCS file matching would be ambiguous"
-        );
-    }
-
     // 2. The project's reference set and the `AssemblyEnv` built from it — the
     //    LSP's own composition, out of one cache entry so the two cannot be two
     //    resolutions that disagree: the assets file's package and framework
@@ -437,10 +418,7 @@ fn project_resolution_matches_fcs() {
         // file must appear. A miss would silently skip all of that file's uses
         // (hiding any divergence in it while other files keep the counters
         // non-vacuous), so fail loudly instead of continuing.
-        let fu = fcs_files
-            .iter()
-            .find(|f| f.path.file_name() == path.file_name())
-            .unwrap_or_else(|| panic!("FCS reported no uses entry for Compile file {path:?}"));
+        let fu = fcs_file(&fcs_files, path);
         let rf = proj.file(i);
         let src = &parses.texts()[i];
 
@@ -498,41 +476,33 @@ fn project_resolution_matches_fcs() {
                             _ => unreachable!(),
                         };
                         let def_path = &parses.paths()[def_idx];
-                        let same_file = def_path.file_name() == decl.file.file_name();
-                        if same_file && def.range == span(decl.start, decl.end) {
+                        if is_the_declaration(def_path, def.range, decl) {
                             tally.in_proj_match += 1;
                             if def_idx != i {
                                 tally.cross_file_match += 1;
                             }
                         } else if def.spelling(&env) == text {
                             tally.alt_binders.push(site(
-                                format!("{:?}:{}..{}", decl.file.file_name(), decl.start, decl.end),
-                                format!("{:?}:{:?}", def_path.file_name(), def.range),
+                                format!("{:?}:{}..{}", decl.file, decl.start, decl.end),
+                                format!("{:?}:{:?}", def_path, def.range),
                             ));
                         } else {
                             tally.divergences.push(site(
                                 format!(
                                     "in-proj decl {:?}:{}..{}",
-                                    decl.file.file_name(),
-                                    decl.start,
-                                    decl.end
+                                    decl.file, decl.start, decl.end
                                 ),
                                 format!(
                                     "binder {:?} at {:?}:{:?}",
                                     def.spelling(&env),
-                                    def_path.file_name(),
+                                    def_path,
                                     def.range
                                 ),
                             ));
                         }
                     }
                     Some(other) => tally.divergences.push(site(
-                        format!(
-                            "in-proj decl {:?}:{}..{}",
-                            decl.file.file_name(),
-                            decl.start,
-                            decl.end
-                        ),
+                        format!("in-proj decl {:?}:{}..{}", decl.file, decl.start, decl.end),
                         format!("{other:?}"),
                     )),
                 }
@@ -694,12 +664,7 @@ fn report(project: &Path, t: &Tally) {
             sample_limit(),
         );
         for (path, err) in &t.oracle_error_sites {
-            eprintln!(
-                "  {:?}: FS{:04} {}",
-                path.file_name().unwrap_or_default(),
-                err.error_number,
-                err.message,
-            );
+            eprintln!("  {:?}: FS{:04} {}", path, err.error_number, err.message,);
         }
     }
 }
@@ -716,11 +681,211 @@ fn print_sites(label: &str, sites: &[Site]) {
     for s in sites.iter().take(sample_limit()) {
         eprintln!(
             "  {:?}:{:?} {:?} -> FCS {}, we gave {}",
-            s.file.file_name().unwrap_or_default(),
-            s.range,
-            s.text,
-            s.fcs,
-            s.ours,
+            s.file, s.range, s.text, s.fcs, s.ours,
         );
     }
+}
+
+/// FCS's entry for the Compile file `path`. `parse_fcs_uses_project` gives
+/// each entry the path of the project file it is, so two files of one name in
+/// different folders are two entries.
+fn fcs_file<'a>(fcs_files: &'a [FileUses], path: &Path) -> &'a FileUses {
+    fcs_files
+        .iter()
+        .find(|f| f.path == path)
+        .unwrap_or_else(|| panic!("FCS reported no uses entry for Compile file {path:?}"))
+}
+
+/// Whether our binder, at `range` of the project file `path`, is FCS's
+/// declaration `decl`: the same file by full path, and the same range.
+fn is_the_declaration(path: &Path, range: TextRange, decl: &DeclSite) -> bool {
+    path == decl.file && range == span(decl.start, decl.end)
+}
+
+/// Two project files of one name, `A/Shared.fs` and `B/Shared.fs`, each keep
+/// their own uses and errors, and a declaration in one is not a binder at the
+/// same range in the other.
+#[test]
+fn files_of_one_name_are_told_apart() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let a = dir.path().join("A").join("Shared.fs");
+    let b = dir.path().join("B").join("Shared.fs");
+    std::fs::create_dir_all(a.parent().expect("A")).expect("mkdir A");
+    std::fs::create_dir_all(b.parent().expect("B")).expect("mkdir B");
+    let text_a = "module A\nlet x = 1\n";
+    let text_b = "module B\nlet x = y\n";
+    std::fs::write(&a, text_a).expect("write A/Shared.fs");
+    std::fs::write(&b, text_b).expect("write B/Shared.fs");
+    let range = |file: &Path| {
+        serde_json::json!({
+            "File": file.display().to_string(),
+            "Start": { "Line": 2, "Col": 4 },
+            "End": { "Line": 2, "Col": 5 },
+        })
+    };
+    let binder = |file: &Path| {
+        serde_json::json!({
+            "SymbolName": "x",
+            "Range": range(file),
+            "IsFromDefinition": true,
+            "DeclRange": range(file),
+        })
+    };
+    let error = serde_json::json!({
+        "Severity": "Error",
+        "Message": "The value or constructor 'y' is not defined.",
+        "ErrorNumber": 39,
+    });
+    let json = serde_json::json!({
+        "Files": [
+            { "Path": a.display().to_string(), "Diagnostics": [], "Uses": [binder(&a)] },
+            { "Path": b.display().to_string(), "Diagnostics": [error], "Uses": [binder(&b)] },
+        ],
+        "Diagnostics": [],
+    })
+    .to_string();
+    let sources = [
+        (a.clone(), text_a.to_string()),
+        (b.clone(), text_b.to_string()),
+    ];
+    let files = parse_fcs_uses_project(&json, &sources);
+    assert!(fcs_file(&files, &a).errors.is_empty(), "A has no error");
+    assert_eq!(fcs_file(&files, &b).errors.len(), 1, "B's error is B's");
+    let in_b = fcs_file(&files, &b).uses[0]
+        .decl
+        .clone()
+        .expect("B's binder");
+    let at = span(in_b.start, in_b.end);
+    assert!(is_the_declaration(&b, at, &in_b));
+    assert!(!is_the_declaration(&a, at, &in_b), "A's binder isn't B's");
+}
+
+/// FCS's declaration files are matched to the project's by full path. A
+/// referenced library's source of the same name (both projects have an
+/// `Assembly.fs`, as `WoofWare.PawPrint.Test` and its library do) is outside
+/// the project, and a project file reached through a link is the same file.
+#[test]
+fn declaration_files_are_matched_by_full_path() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let app = dir.path().join("App");
+    let lib = dir.path().join("Lib");
+    std::fs::create_dir_all(&app).expect("mkdir App");
+    std::fs::create_dir_all(&lib).expect("mkdir Lib");
+    let ours = app.join("Assembly.fs");
+    let theirs = lib.join("Assembly.fs");
+    let text = "module A\nlet x = 1\nlet y = x\n";
+    std::fs::write(&ours, text).expect("write App/Assembly.fs");
+    std::fs::write(&theirs, "module B\n\n\n\n\nlet x = 1\n").expect("write Lib/Assembly.fs");
+    let linked = dir.path().join("Linked");
+    std::os::unix::fs::symlink(&app, &linked).expect("link App");
+    let range = |file: &Path, line: u32, start: u32, end: u32| {
+        serde_json::json!({
+            "File": file.display().to_string(),
+            "Start": { "Line": line, "Col": start },
+            "End": { "Line": line, "Col": end },
+        })
+    };
+    let a_use = |decl: serde_json::Value| {
+        serde_json::json!({
+            "SymbolName": "x",
+            "Range": range(&ours, 3, 8, 9),
+            "IsFromDefinition": false,
+            "DeclRange": decl,
+        })
+    };
+    let json = serde_json::json!({
+        "Files": [{
+            "Path": ours.display().to_string(),
+            "Diagnostics": [],
+            "Uses": [
+                a_use(range(&ours, 2, 4, 5)),
+                a_use(range(&linked.join("Assembly.fs"), 2, 4, 5)),
+                a_use(range(&theirs, 6, 4, 5)),
+            ],
+        }],
+        "Diagnostics": [],
+    })
+    .to_string();
+    let files = parse_fcs_uses_project(&json, &[(ours.clone(), text.to_string())]);
+    let decls: Vec<Option<(PathBuf, usize, usize)>> = files[0]
+        .uses
+        .iter()
+        .map(|u| u.decl.as_ref().map(|d| (d.file.clone(), d.start, d.end)))
+        .collect();
+    assert_eq!(
+        decls,
+        vec![
+            Some((ours.clone(), 13, 14)),
+            Some((ours.clone(), 13, 14)),
+            None,
+        ]
+    );
+}
+
+/// Two Compile entries that link one file, `A.fsi` to `A.fs` (which F#
+/// accepts), are two project files, each with its own uses.
+#[test]
+fn files_linked_to_one_file_are_told_apart() {
+    let (dir, a_fs, a_fsi, text) = linked_pair();
+    let binder = |file: &Path| {
+        let range = serde_json::json!({
+            "File": file.display().to_string(),
+            "Start": { "Line": 2, "Col": 4 },
+            "End": { "Line": 2, "Col": 5 },
+        });
+        serde_json::json!({
+            "SymbolName": "x",
+            "Range": range,
+            "IsFromDefinition": true,
+            "DeclRange": range,
+        })
+    };
+    let json = serde_json::json!({
+        "Files": [
+            { "Path": a_fsi.display().to_string(), "Diagnostics": [], "Uses": [binder(&a_fsi)] },
+            { "Path": a_fs.display().to_string(), "Diagnostics": [], "Uses": [binder(&a_fs)] },
+        ],
+        "Diagnostics": [],
+    })
+    .to_string();
+    let sources = [(a_fsi.clone(), text.clone()), (a_fs.clone(), text)];
+    let files = parse_fcs_uses_project(&json, &sources);
+    let decl = |path: &Path| {
+        fcs_file(&files, path).uses[0]
+            .decl
+            .clone()
+            .expect("a binder")
+    };
+    assert_eq!(decl(&a_fsi).file, a_fsi);
+    assert_eq!(decl(&a_fs).file, a_fs);
+    drop(dir);
+}
+
+/// A path FCS writes that is neither project file, but canonically both, is
+/// refused with both named.
+#[test]
+#[should_panic(expected = "is each of the project files")]
+fn a_path_that_is_two_project_files_is_refused() {
+    let _quiet = silence_panics_here();
+    let (dir, a_fs, a_fsi, text) = linked_pair();
+    let other = dir.path().join("Other.fs");
+    std::os::unix::fs::symlink(&a_fs, &other).expect("link Other.fs");
+    let json = serde_json::json!({
+        "Files": [{ "Path": other.display().to_string(), "Diagnostics": [], "Uses": [] }],
+        "Diagnostics": [],
+    })
+    .to_string();
+    let sources = [(a_fsi, text.clone()), (a_fs, text)];
+    parse_fcs_uses_project(&json, &sources);
+}
+
+/// `A.fs`, and `A.fsi` a link to it, in a new directory, and their text.
+fn linked_pair() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let a_fs = dir.path().join("A.fs");
+    let a_fsi = dir.path().join("A.fsi");
+    let text = "module A\nlet x = 1\n".to_string();
+    std::fs::write(&a_fs, &text).expect("write A.fs");
+    std::os::unix::fs::symlink(&a_fs, &a_fsi).expect("link A.fsi");
+    (dir, a_fs, a_fsi, text)
 }

@@ -15,7 +15,6 @@
 
 use borzoi::uri::UriExt as _;
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -829,10 +828,14 @@ struct RawDiagnostic {
 
 /// Parse `uses-project` JSON into per-file, byte-offset-normalised uses with
 /// cross-file declaration sites. `sources` is `(path, text)` for every file fed
-/// to the harness; files are matched to FCS's reported paths by **file name**
-/// (robust against `Path.GetFullPath` not resolving symlinks — e.g. the macOS
-/// `/Users` firmlink or a Nix store path). Callers must give files distinct
-/// names.
+/// to the harness; files are matched to FCS's reported paths by **full path**:
+/// as the project writes it, or else canonicalised where exactly one source
+/// has that canonical path (so `Path.GetFullPath` not resolving symlinks, the
+/// macOS `/Users` firmlink or a Nix store path, doesn't split one file in
+/// two, and two Compile entries that link one file stay two). A path that two
+/// sources share only canonically panics, naming both. A declaration in a
+/// file that isn't one of `sources`, such as a referenced library's source of
+/// the same name, is outside the project.
 pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<FileUses> {
     let dump: ProjectUsesDump =
         serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");
@@ -847,17 +850,35 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
         })
         .collect();
 
-    let by_name: HashMap<&OsStr, (&Path, &str)> = sources
+    // A file by the path the project writes, or else by its canonical path if
+    // exactly one project file has that: two Compile entries may link one
+    // file (an `A.fsi` linked to `A.fs`), and F# keeps them apart by the path
+    // each is written with.
+    let key = |path: &Path| host_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let by_path: HashMap<&Path, &str> = sources
         .iter()
-        .map(|(p, src)| {
-            (
-                p.file_name().expect("source path has a file name"),
-                (p.as_path(), src.as_str()),
-            )
-        })
+        .map(|(p, src)| (p.as_path(), src.as_str()))
         .collect();
+    let mut by_key: HashMap<PathBuf, Vec<(&Path, &str)>> = HashMap::new();
+    for (p, src) in sources {
+        by_key
+            .entry(key(p))
+            .or_default()
+            .push((p.as_path(), src.as_str()));
+    }
     let lookup = |fcs_path: &str| -> Option<(&Path, &str)> {
-        by_name.get(Path::new(fcs_path).file_name()?).copied()
+        let written = Path::new(fcs_path);
+        if let Some((&path, &src)) = by_path.get_key_value(written) {
+            return Some((path, src));
+        }
+        match by_key.get(&key(written)).map(Vec::as_slice) {
+            None | Some([]) => None,
+            Some([one]) => Some(*one),
+            Some(many) => {
+                let paths: Vec<&Path> = many.iter().map(|(p, _)| *p).collect();
+                panic!("FCS's {fcs_path:?} is each of the project files {paths:?}")
+            }
+        }
     };
 
     dump.files
