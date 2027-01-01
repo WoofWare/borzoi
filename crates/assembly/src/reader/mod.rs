@@ -112,6 +112,10 @@ pub enum Error {
     /// A metadata table index referred to a row outside the table, or the `#~`
     /// stream declared more table rows than its byte region can hold.
     TableIndexOutOfRange,
+    /// The metadata contradicts itself on whether a type is nested, or has
+    /// one type nested in two others. No compiler writes that, and readers
+    /// can take such a type for different things.
+    ContradictoryNesting,
     /// The reader cannot determine the layout of a metadata table.
     /// For example, the `ExtraData` flag adds a field before the rows,
     /// and pointer tables such as `MethodPtr` change how rows are numbered.
@@ -138,6 +142,12 @@ impl fmt::Display for Error {
             Error::MissingHeap(name) => write!(f, "missing metadata heap {name}"),
             Error::HeapOffsetOutOfRange => write!(f, "heap offset out of range"),
             Error::TableIndexOutOfRange => write!(f, "metadata table index out of range"),
+            Error::ContradictoryNesting => {
+                write!(
+                    f,
+                    "the metadata contradicts itself on where a type is nested"
+                )
+            }
             Error::UnsupportedTableStream => write!(f, "unsupported #~ table stream layout"),
             Error::UnsupportedResourceImplementation => {
                 write!(f, "manifest resource is not embedded in this file")
