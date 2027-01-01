@@ -32,9 +32,9 @@ most once per set, with at most 32 sets.
 
 ## Where it stands
 
-Branch `claude/references-over-symbol-sets-1254`, one commit (85fa871d)
-on main 822ce008 (step 4's merge). Product code: 591 lines added, 60
-removed. Codex round 1's findings are fixed; ready for round 2.
+Branch `claude/references-over-symbol-sets-1254`, one commit (86842964)
+on main 822ce008 (step 4's merge). Product code: 650 lines added, 72
+removed. Codex round 2's findings are fixed; ready for round 3.
 
 Checked on 60c2e971: fmt, workspace and featureless Clippy, strict
 rustdoc, the 4 `symbol_sets_references` tests, all 53 integration and 21
@@ -88,6 +88,50 @@ Undo checks, each fails a test: only the last set's uses carried
 no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
+
+## Codex round 2 (on 6fcb7488)
+
+1. **P2: a source target was compared by file and range alone.** With
+   `#if TRACE` choosing `let f` or `let` before a shared `x = 1`, `x` is a
+   parameter under one set and a value under the other, and the two were
+   "the same". `Target::Source` now also holds the definition's `DefKind`
+   and its holders: each syntax node from the name out to the file, as
+   (kind, start). Two targets are the same only if all of that agrees. A
+   declaration whose kind can't be read is the same as nothing.
+   - Fixed test `a_name_of_another_kind_in_each_set_names_no_target`, over
+     two shapes in `KIND_SHAPES`: parameter or value (`let f` / `let` before
+     `x = 1`) and function or value (`g` with or without `()` under `TRACE`).
+     Both answer `TargetDiffersBySymbols`. Undo, comparing by range alone:
+     fails with `UsesDifferBySymbols`. Undoing only the kind, or only the
+     holders, still passes: each alone tells both shapes apart.
+   - Generator: a case may end its first file with one of those shapes. At
+     the shared name, the answer must be an error other than
+     `UsesDifferBySymbols`, and `kind_changes` counts where it is
+     `TargetDiffersBySymbols` (11 in the 24 cases; asserted > 0).
+     Cross-file `lists` went from 10 to 4. That comes from the new draws:
+     without the holder comparison it is also 4.
+   - Not in the generator: member, union case, field. Those kinds need a
+     shared line inside a type. I didn't find a shape that stays one line
+     and parses both ways cheaply, and the kind comparison covers them the
+     same way.
+   - **Go-to-definition (step 4) is fine as it is.** `Found::same_target`
+     compares an in-file answer by URI and range alone, and that is all it
+     sends: at a name that is a parameter under one set and a value under
+     another, every told server answers that same location.
+2. **P3: the counters were dropped when the sets disagreed.**
+   `ReferencesAnswer` now holds `files_scanned` and `resolutions_scanned`
+   beside the result (`scan: Result<Vec<Location>, UsesUnknown>`), and the
+   span records them whatever the result is. Over sets they are the sums
+   (`Tally`). As before, no test reads these trace fields.
+
+**Sets off on 86842964:** all 7 `symbol_sets_references` tests fail, and
+every counter (`lists`, `differ`, `no_target`, `kind_changes`) falls to 0.
+`kind_changes` first counted positions reached, so it stayed at 11 with the
+sets off; now it counts only the sets' answer there.
+
+Checks on 86842964: fmt, workspace and featureless Clippy, strict rustdoc,
+the 7 `symbol_sets_references` tests, 56 integration and 21 unit tests whose
+names hold `references`.
 
 ## Codex round 1 (on 0a6719c1)
 
