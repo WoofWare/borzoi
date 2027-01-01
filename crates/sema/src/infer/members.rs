@@ -108,6 +108,9 @@ pub(super) enum CallRegime<'e> {
         /// `[<ParamArray>]` parameter takes the surplus arguments when
         /// [`CallForm::Expanded`], each related to its element type.
         form: CallForm,
+        /// Whether the group has other candidates, which take another number of
+        /// arguments.
+        has_others: bool,
     },
     /// Several candidates have it: FCS checks each argument against a fresh
     /// type, and resolves the call once they are checked.
@@ -390,9 +393,11 @@ impl<'a> Gen<'a> {
                 idx,
                 method,
                 form,
+                has_others,
             } => self.unique_call(
                 scope,
                 (decl, idx, method, form),
+                has_others,
                 method_tok.fcs_range(),
                 &args,
                 result,
@@ -533,6 +538,7 @@ impl<'a> Gen<'a> {
                         idx: *idx,
                         method: m,
                         form: CallForm::Normal,
+                        has_others: false,
                     };
                 }
                 // FCS reports a call no candidate has the shape of
@@ -550,6 +556,7 @@ impl<'a> Gen<'a> {
                         idx,
                         method: m,
                         form,
+                        has_others: group.len() > 1,
                     },
                     _ => CallRegime::Otherwise(Incomplete::OverloadUnresolved),
                 }
@@ -631,12 +638,17 @@ impl<'a> Gen<'a> {
         &mut self,
         scope: &mut Scope,
         (decl, idx, method, form): (EntityHandle, MemberIndex, &'a MethodLike, CallForm),
+        has_others: bool,
         use_range: TextRange,
         args: &CallArgs,
         result: TyVid,
         expected: Expected,
     ) -> Discharged {
-        let _ = self.record_member(decl, idx, use_range);
+        if has_others && self.may_expect_another_type(scope, expected) {
+            self.differs = true;
+        } else {
+            let _ = self.record_member(decl, idx, use_range);
+        }
         let params: Vec<Option<TyVid>> = (0..args.elements.len())
             .map(|i| {
                 let declared = Self::argument_parameter(method, form, i)?;
@@ -702,7 +714,11 @@ impl<'a> Gen<'a> {
             .flatten();
         match chosen {
             Some((decl, idx, m)) => {
-                let _ = self.record_member(decl, idx, use_range);
+                if self.may_expect_another_type(scope, expected) {
+                    self.differs = true;
+                } else {
+                    let _ = self.record_member(decl, idx, use_range);
+                }
                 match self.readable_member_type(decl, &m.signature.return_type) {
                     Some(ret) => {
                         self.eq(scope, tys.var(result), ret, Own::var(result));

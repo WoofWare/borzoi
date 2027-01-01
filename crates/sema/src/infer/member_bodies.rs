@@ -73,7 +73,7 @@ impl<'a> Gen<'a> {
         }
         let mut scope = self.enter_scope();
         self.param_vars(&mut scope, &head, AnnotationCx::Plain);
-        if !self.facts.is_always_checked(&body) {
+        if false && !self.facts.is_always_checked(&body) {
             scope.mark_incomplete(Incomplete::MemberBody);
             self.close_scope(scope, Census::Record);
             return;

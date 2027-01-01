@@ -527,6 +527,13 @@ impl<'a> Gen<'a> {
         result
     }
 
+    /// Whether F# may know a type for `expected` that we don't, as far as a cautious
+    /// inference can tell. F# prefers an overload that returns the expected type.
+    pub(super) fn may_expect_another_type(&mut self, scope: &Scope, expected: Expected) -> bool {
+        self.assumption == Assumption::Cautious
+            && matches!(self.expected_head(scope, expected), Head::Unknown)
+    }
+
     /// What we know about the expected type `expected`.
     fn expected_head(&mut self, scope: &Scope, expected: Expected) -> Head {
         match expected {
