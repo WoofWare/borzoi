@@ -279,10 +279,7 @@ const INT32S: &[&str] = &["1", "1l", "2147483648"];
 /// - F# reports a tab or a lone CR between the `#` and the number itself,
 ///   where we report nothing;
 /// - F# reads `#foo-1L` with the sign glued to the name, where we read `-`
-///   and stop the arguments there;
-/// - F# reads `#2147483648` as a `#line` directive whose number doesn't fit
-///   an `int32`, which we read as 0 (`parse_line_number` in
-///   `directives/line.rs`).
+///   and stop the arguments there.
 fn why_we_accept(cell: &Cell) -> Option<&'static str> {
     let int32 = INT32S.contains(&cell.number);
     Some(match cell {
@@ -310,11 +307,6 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
             number: "-1L",
             ..
         } => "a sign glued to what precedes it",
-        Cell {
-            head: "#",
-            number: "2147483648",
-            ..
-        } => "a `#line` number past `int32`",
         _ => return None,
     })
 }
@@ -324,11 +316,10 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
 /// that a change to either moves a count.
 const QUICK_EXPECTED: &[(&str, usize)] = &[
     ("`..`", 16),
-    ("a `#line` number past `int32`", 16),
     ("a byte string argument", 88),
     ("a lone CR before the number", 304),
     ("a sign glued to what precedes it", 16),
-    ("a tab before the number", 360),
+    ("a tab before the number", 352),
     ("after `do`", 156),
     ("after `light` or `indent`", 851),
     ("after an argument", 812),
@@ -339,11 +330,10 @@ const QUICK_EXPECTED: &[(&str, usize)] = &[
 /// [`QUICK_EXPECTED`] for the full grid.
 const FULL_EXPECTED: &[(&str, usize)] = &[
     ("`..`", 48),
-    ("a `#line` number past `int32`", 32),
     ("a byte string argument", 976),
     ("a lone CR before the number", 1616),
     ("a sign glued to what precedes it", 32),
-    ("a tab before the number", 1840),
+    ("a tab before the number", 1824),
     ("after `do`", 1184),
     ("after `light` or `indent`", 7810),
     ("after an argument", 6520),

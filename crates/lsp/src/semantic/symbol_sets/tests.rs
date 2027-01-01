@@ -675,7 +675,7 @@ fn a_renamed_symbol_drops_its_sets_folds() {
 /// directives in them, odd spacing, lone carriage returns, bad conditions.
 #[test]
 fn the_scan_finds_every_name_a_parse_reads() {
-    const LINES: [&str; 26] = [
+    const LINES: [&str; 28] = [
         "#if A",
         "#if B && C",
         "#if !A || (C && B)",
@@ -701,6 +701,8 @@ fn the_scan_finds_every_name_a_parse_reads() {
         "x #if A",
         "#nowarn \"40\"",
         "#if A // B",
+        "#if !A (* B *) C",
+        "x #elif B @",
         "#if \u{e9} || A'",
     ];
     let names = ["A", "B", "C", "\u{e9}", "A'"];

@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc e63cb05ec0f975112fb5c5299b1e76abb08bee97f0735b2c16ea60563f27478d # shrinks to s = "#if A\n#endif\n", symbols = {}
+cc 210d0b7d780cd07efbd5bc4ef5980f8962a9ac3c6dda38550b9a126b152ca99f # shrinks to s = "a #nowarn \"40\"\n", symbols = {}
