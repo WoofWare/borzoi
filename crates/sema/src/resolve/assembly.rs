@@ -11,7 +11,9 @@ use crate::assembly_env::{AheadOfType, EntityHandle, StaticLookup};
 use super::model::{ContributorKind, DeclineCause, DeclineSite, DeferredReason, Resolution};
 use super::open_scope::PrefixRef;
 use super::path_set::PathPrefixes;
-use super::state::{AssemblyPath, Resolver, ShadowVeto, TieredResolution, TypePathReading};
+use super::state::{
+    AssemblyPath, Resolver, Seeking, ShadowVeto, TieredResolution, TypePathReading,
+};
 use crate::names::{NameKey, PathKey, Segments};
 
 /// One candidate that **owns** a path at one rooting position — the unit
@@ -1300,11 +1302,16 @@ impl<'a> Resolver<'a> {
     /// named); an *enclosing* type along the path is keyed at arity 0. A generic
     /// *encloser* (`Outer<'a>.Inner`) therefore under-resolves — a known gap that
     /// stays sound (it never records a wrong entity, only declines).
+    ///
+    /// Only that segment can be a unit of measure defined through others, and
+    /// only where `seeking` a type: in `T.In`, F# passes over such a unit `T` to
+    /// a module `T`.
     pub(super) fn assembly_type_path_core(
         &self,
         prefix: PathKey<'_>,
         source: &Segments,
         arity: usize,
+        seeking: Seeking,
     ) -> AssemblyPath<TypePathReading> {
         let segments = &source.texts;
         let base = prefix.text.len();
@@ -1330,6 +1337,7 @@ impl<'a> Resolver<'a> {
         // `(namespace, name)` is a public top-level type. The arity is applied to
         // the final segment only — an encloser in the path is keyed at arity 0.
         let arity_at = |k: usize| if k == n - 1 { arity } else { 0 };
+        let unit_at = |k: usize| k + 1 == n && seeking == Seeking::Type;
         // An F# **module** never occupies a *terminal* type position: FCS
         // imports it as a `ModuleOrNamespace`, outside the type namespace
         // entirely, so `let y : Ns.Color` with only a `module Ns.Color` loaded
@@ -1345,6 +1353,12 @@ impl<'a> Resolver<'a> {
             );
             if k + 1 == n {
                 candidates.retain(|&h| !self.assemblies.is_authoritative_module(h));
+            }
+            if unit_at(k) {
+                candidates.extend(
+                    self.assemblies
+                        .public_derived_units_named_at(namespace_at(k), name_at(k)),
+                );
             }
             candidates
         };
@@ -1388,16 +1402,7 @@ impl<'a> Resolver<'a> {
         if self.assemblies.distinct_dlls(&candidates) > 1 {
             let supplied = self.contest_has_a_supplier(
                 candidates,
-                |handle| {
-                    self.assembly_type_path_from_root(
-                        &names,
-                        segments.len(),
-                        base,
-                        k,
-                        arity,
-                        handle,
-                    )
-                },
+                |handle| self.assembly_type_path_from_root(&names, base, k, arity, seeking, handle),
                 // A candidate whose walk lands on a **module** leaf supplies no
                 // *type*: a module is outside the terminal type namespace at
                 // every depth, so it must not contest another DLL's real nested
@@ -1430,7 +1435,7 @@ impl<'a> Resolver<'a> {
             };
         }
 
-        self.assembly_type_path_from_root(&names, segments.len(), base, k, arity, type_handle)
+        self.assembly_type_path_from_root(&names, base, k, arity, seeking, type_handle)
     }
 
     /// One reading's walk *below* an already-chosen rooting type — the body of
@@ -1440,18 +1445,18 @@ impl<'a> Resolver<'a> {
     /// first-wins slot alone (the type-path mirror of
     /// [`Self::assembly_path_records_from_root`]).
     ///
-    /// `names` is the full prefix-plus-segments path, `segment_count` the
-    /// source-segment count `idx_recs` is keyed against, `base` the prefix
+    /// `names` is the full prefix-plus-segments path, `base` the prefix
     /// length, `k` the index of the rooting segment, and `arity` the generic
-    /// arity that applies to the path's final segment. Never returns
+    /// arity that applies to the path's final segment. `idx_recs` is keyed
+    /// against the source segments, `names[base..]`. Never returns
     /// [`AssemblyPath::NoMatch`]: the rooting is given.
     fn assembly_type_path_from_root(
         &self,
         names: &[String],
-        segment_count: usize,
         base: usize,
         k: usize,
         arity: usize,
+        seeking: Seeking,
         type_handle: EntityHandle,
     ) -> AssemblyPath<TypePathReading> {
         let n = names.len();
@@ -1517,7 +1522,9 @@ impl<'a> Resolver<'a> {
         while i < n {
             if let Some(child) = self
                 .assemblies
-                .nested(parent, &names[i], arity_at(i))
+                .nested_derived_unit(parent, &names[i])
+                .filter(|_| i + 1 == n && seeking == Seeking::Type)
+                .or_else(|| self.assemblies.nested(parent, &names[i], arity_at(i)))
                 .filter(|&h| self.assemblies.is_public(h))
             {
                 // A nested abbreviation marker (`Lib.Auto.Foo` where `Foo` is
@@ -1557,7 +1564,7 @@ impl<'a> Resolver<'a> {
         }
         // An unresolvable tail (a nested type we don't model, or a non-type
         // segment) is modeled-but-unresolved: defer, never drop.
-        for idx in (i - base)..segment_count {
+        for idx in (i - base)..(n - base) {
             idx_recs.push((idx, deferred));
         }
         AssemblyPath::Resolved {

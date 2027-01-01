@@ -12,7 +12,7 @@ use crate::def::{Def, DefId, DefKind};
 use crate::hash::HashSet;
 
 use super::model::{DeclineCause, DeclineSite, DeferredReason, Resolution};
-use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
+use super::state::{AliasTargets, Frame, Resolver, ScopeEntry, Seeking};
 use super::types::{TypePathResolution, can_only_be_a_parameter};
 use super::{Walk, id_text};
 
@@ -1506,7 +1506,11 @@ impl<'a> Resolver<'a> {
         if !allow_opened_type || !self.bare_constructor_unshadowed(name) {
             return None;
         }
-        match self.decide_type_path(std::slice::from_ref(&name.to_string()), 0) {
+        match self.decide_type_path_seeking(
+            std::slice::from_ref(&name.to_string()),
+            0,
+            Seeking::Value,
+        ) {
             TypePathResolution::Assembly {
                 leaf: Some(handle), ..
             } if self.assemblies.bare_expr_constructible(handle) => {

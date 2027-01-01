@@ -198,7 +198,9 @@ pub enum EntityKind {
     Abbreviation,
     Exception,
     /// An F# unit of measure, such as `[<Measure>] type m`. A reader using IL
-    /// alone sees a class.
+    /// alone sees a class. A unit defined through others, such as
+    /// `[<Measure>] type N = kg m / s^2`, has no `TypeDef`, so its
+    /// [`Entity::metadata_name`] is `None`.
     Measure,
 }
 
@@ -686,14 +688,14 @@ pub struct Entity {
     /// enclosing types to identify a row. See [`Self::metadata_arity_suffix`]
     /// to read the suffix as a number.
     ///
-    /// An F# abbreviation without a `TypeDef` has `None` here. See
-    /// [`Self::marker_compiled_name`].
+    /// An F# abbreviation or derived unit without a `TypeDef` has `None` here.
+    /// See [`Self::marker_compiled_name`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub metadata_name: Option<String>,
-    /// The compiled name of an F# type or exception abbreviation with no
-    /// `TypeDef`. F# uses this name in XML documentation IDs. A
-    /// `[<CompiledName>]` attribute can supply an arity suffix unrelated to the
-    /// number of type parameters.
+    /// The compiled name of an F# type or exception abbreviation, or of a unit
+    /// defined through others, with no `TypeDef`. F# uses this name in XML
+    /// documentation IDs. A `[<CompiledName>]` attribute can supply an arity
+    /// suffix unrelated to the number of type parameters.
     ///
     /// Entities with a `TypeDef` have [`Self::metadata_name`] instead.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -806,6 +808,17 @@ impl Entity {
     /// spelling such as `` Foo`0 `` or `` Foo`01 ``.
     pub fn metadata_arity_suffix(&self) -> Option<usize> {
         crate::ecma335_assembly::metadata_arity_suffix(self.metadata_name.as_deref()?)
+    }
+
+    /// Is this a unit of measure defined through others, such as
+    /// `[<Measure>] type N = kg m / s^2`?
+    ///
+    /// F# finds such a unit when it looks for a type or a unit, as in
+    /// `float<N>`. It never finds one in an expression or a pattern: the unit
+    /// has no members, cases or constructors, and it leaves its name to an
+    /// earlier value, case or class.
+    pub fn is_derived_unit(&self) -> bool {
+        self.kind == EntityKind::Measure && self.metadata_name.is_none()
     }
 
     /// Returns the name F# compiles this entity to, if known. This is

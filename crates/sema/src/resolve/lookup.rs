@@ -26,7 +26,7 @@ use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
     AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
-    RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
+    RecordedFold, Resolver, SameFileQualified, ScopeEntry, Seeking, ShadowVeto, ShorteningPrefix,
     TieredResolution,
 };
 use super::types::FoundUnion;
@@ -1498,6 +1498,26 @@ impl<'a> Resolver<'a> {
         });
     }
 
+    /// Take account of the types and modules nested in the opened assembly
+    /// modules `handles`. We don't look them up by name, so a public one makes
+    /// the scope opaque. A unit of measure defined through others can only be
+    /// what its own name stands for in a type position, so it is kept for
+    /// [`Resolver::decide_type_path`].
+    pub(super) fn open_nested_types_of(&mut self, handles: &[EntityHandle]) {
+        for &module in handles {
+            for &child in self.assemblies.children(module) {
+                if !self.assemblies.is_public(child) {
+                    continue;
+                }
+                if !self.assemblies.entity(child).is_derived_unit() {
+                    self.scope.opacity.raise_dotted();
+                } else if self.scope.opened_modules_with_units.last() != Some(&module) {
+                    self.scope.opened_modules_with_units.push(module);
+                }
+            }
+        }
+    }
+
     /// The fold behind [`Self::open_own_enclosing_namespace`], returning what
     /// its project namespace half wrote.
     fn fold_own_enclosing_namespace(&mut self, namespace: &[String]) -> RecordedFold {
@@ -1615,14 +1635,7 @@ impl<'a> Resolver<'a> {
             // nested member. The accessibility filter is load-bearing, since an
             // F# module's `let`s compile to non-public closure classes that
             // surface as children and can never be a dotted-head prefix.
-            if handles.iter().any(|&h| {
-                self.assemblies
-                    .children(h)
-                    .iter()
-                    .any(|&c| self.assemblies.is_public(c))
-            }) {
-                self.scope.opacity.raise_dotted();
-            }
+            self.open_nested_types_of(&handles);
         }
         self.apply_assembly_fold_group(&namespace, group, 0);
         // The project namespace half's own cases/exceptions and its
@@ -6583,7 +6596,9 @@ impl<'a> Resolver<'a> {
         let leaf = |prefix: PathKey<'_>| {
             self.assembly_case_pattern_records(prefix, type_key, case_name, type_seg, case_seg)
         };
-        let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &head_path);
+        let shadow_at = |prefix: PrefixRef<'_>| {
+            self.type_position_shadow_at(prefix, &head_path, Seeking::Value)
+        };
 
         // A **retained manifest auto-open** surface is invisible to the prefix
         // walk and out-ranks the ROOT tier, so when it could supply the head,

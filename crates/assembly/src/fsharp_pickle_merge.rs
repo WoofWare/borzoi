@@ -2478,12 +2478,13 @@ struct AbbrevMarkerSite {
     compiled_name: String,
     source_name: Option<String>,
     typar_names: Vec<String>,
-    /// `true` for an **exception** abbreviation (`exception Alias = Original`,
-    /// pickled `exn_repr` of `Abbrev`/`Asm`): the marker takes
-    /// [`EntityKind::Exception`], so an open fold sees the constructor name in
-    /// value and pattern scope (codex round 22). A plain type abbreviation is
-    /// `false` and keeps [`EntityKind::Abbreviation`].
-    is_exception: bool,
+    /// The kind the marker takes: [`EntityKind::Exception`] for an exception
+    /// abbreviation (`exception Alias = Original`, pickled `exn_repr` of
+    /// `Abbrev`/`Asm`), so that an open fold sees the constructor name in value
+    /// and pattern scope; [`EntityKind::Measure`] for a unit defined through
+    /// others (`[<Measure>] type N = kg m / s^2`); and
+    /// [`EntityKind::Abbreviation`] for any other type abbreviation.
+    kind: EntityKind,
     /// The pickled `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`, carried
     /// onto the marker: FCS auto-opens an `[<AutoOpen>] type Alias = Target`'s
     /// static content, so a marker without the flag would read as a complete,
@@ -2507,8 +2508,8 @@ struct AbbrevMarkerSite {
     compiler_message: Option<CompilerMessage>,
     /// The decoded target of a plain type abbreviation (`type IntId = int` ⇒
     /// `Named { path: ["Microsoft","FSharp","Core","int"], … }`), or `None` for
-    /// an exception abbreviation and for any target shape the nullary decoder
-    /// slice does not model. Rides onto [`Entity::abbreviation_target`].
+    /// an exception abbreviation, for a unit of measure, and for any target shape
+    /// the decoder does not model. Rides onto [`Entity::abbreviation_target`].
     abbreviation_target: Option<AbbreviationTarget>,
     /// The marker's `entity_range`, resolved from the same `PickledEntity`.
     /// Rides onto [`Entity::definition_range`] — the only navigable source
@@ -2766,8 +2767,10 @@ fn decode_nonlocal_named(
 
 /// Synthesise a name-only marker [`Entity`] for each **public** pickle-only
 /// declaration in the host CCU's signature: a plain type abbreviation gets an
-/// [`EntityKind::Abbreviation`] marker, and an **exception abbreviation**
-/// (`exception Alias = Original`) an [`EntityKind::Exception`] one — FCS folds
+/// [`EntityKind::Abbreviation`] marker, a **unit of measure defined through
+/// others** (`[<Measure>] type N = kg m / s^2`) an [`EntityKind::Measure`] one,
+/// and an **exception abbreviation** (`exception Alias = Original`) an
+/// [`EntityKind::Exception`] one — FCS folds
 /// the alias into an `open`'s value and pattern scope as a constructor, so a
 /// tree without the marker reads as complete while missing a name (codex
 /// round 22). A `[<AutoOpen>]` attribute on an abbreviation rides onto the
@@ -2792,9 +2795,6 @@ fn decode_nonlocal_named(
 /// Exclusions, each load-bearing:
 /// - **Non-public** abbreviations (a non-empty `TAccess` path list) are not
 ///   nameable from a referencing assembly, so they cannot shadow anything.
-/// - **Measure-kind** entities (`typar_kind = Measure`, e.g.
-///   `[<Measure>] type T = m * kg`): a measure name is not a *type*-position
-///   name, and the measure overlay owns that channel.
 /// - A pickled abbreviation whose FQN **already has an ECMA row** is skipped:
 ///   an existing row means the name is not metadata-invisible, and the row is
 ///   authoritative (mirrors the tolerant non-measure policy above — only
@@ -2840,7 +2840,7 @@ pub(crate) fn apply_abbreviation_markers(
                     compiled_name: compiled_name(entity),
                     source_name: None,
                     typar_names: Vec::new(),
-                    is_exception: true,
+                    kind: EntityKind::Exception,
                     open_attributes: OpenAttributes::read(&fslib, entity),
                     is_extension_container: false,
                     obsolete: pickled_obsolete(pickled, &entity.attribs),
@@ -2855,9 +2855,6 @@ pub(crate) fn apply_abbreviation_markers(
             let Some(abbrev_ty) = &entity.type_abbrev else {
                 return Ok(());
             };
-            if entity.typar_kind == TyparKind::Measure {
-                return Ok(());
-            }
             let typar_names = entity
                 .typars
                 .iter()
@@ -2894,7 +2891,11 @@ pub(crate) fn apply_abbreviation_markers(
                 compiled_name: compiled_name(entity),
                 source_name,
                 typar_names,
-                is_exception: false,
+                kind: if entity.typar_kind == TyparKind::Measure {
+                    EntityKind::Measure
+                } else {
+                    EntityKind::Abbreviation
+                },
                 open_attributes: OpenAttributes::read(&fslib, entity),
                 is_extension_container: has_extension_attribute(pickled, &entity.attribs),
                 obsolete: pickled_obsolete(pickled, &entity.attribs),
@@ -2958,11 +2959,7 @@ fn abbreviation_marker(
         assembly: assembly.clone(),
         namespace,
         name: target.name.clone(),
-        kind: if target.is_exception {
-            EntityKind::Exception
-        } else {
-            EntityKind::Abbreviation
-        },
+        kind: target.kind,
         access: Access::Public,
         // A name-only marker, not a real type — no meaningful sealedness.
         is_sealed: false,
@@ -3025,7 +3022,8 @@ fn abbreviation_marker(
         is_extension_container: target.is_extension_container,
         custom_attrs: Vec::new(),
         // The decoded RHS of the abbreviation, or `None` for an exception
-        // abbreviation and for any target shape the decoder does not model.
+        // abbreviation, for a unit, and for any target shape the decoder does
+        // not model.
         abbreviation_target: target.abbreviation_target.clone(),
         // The marker's own `entity_range`, resolved at collection time. The
         // load-bearing consumer is the reachable **exception**-abbreviation
@@ -8283,6 +8281,15 @@ mod tests {
         assert_eq!(int_id.access, Access::Public);
         assert!(int_id.members.is_empty() && int_id.nested_types.is_empty());
 
+        let msq = entities
+            .iter()
+            .find(|e| e.name == "msq")
+            .expect("a unit defined through others gets a marker");
+        assert_eq!(msq.namespace, vec!["Lib".to_string()]);
+        assert_eq!(msq.kind, EntityKind::Measure);
+        assert_eq!(msq.marker_compiled_name.as_deref(), Some("msq"));
+        assert_eq!(msq.metadata_name, None);
+
         let auto = entities.iter().find(|e| e.name == "Auto").expect("module");
         let nested = auto
             .nested_types
@@ -8297,7 +8304,7 @@ mod tests {
     }
 
     #[test]
-    fn skips_private_measure_and_already_present_abbreviations() {
+    fn skips_private_and_already_present_abbreviations() {
         let pickled = ccu_with_abbreviations();
         let mut entities = abbreviation_ecma_tree();
         apply_abbreviation_markers(&mut entities, &pickled, &dummy_assembly())
@@ -8306,10 +8313,6 @@ mod tests {
         assert!(
             !entities.iter().any(|e| e.name == "Hidden"),
             "a non-public abbreviation is not nameable cross-assembly — no marker"
-        );
-        assert!(
-            !entities.iter().any(|e| e.name == "msq"),
-            "a measure abbreviation is not a type-position name — no marker"
         );
         let existing: Vec<_> = entities.iter().filter(|e| e.name == "Existing").collect();
         assert_eq!(

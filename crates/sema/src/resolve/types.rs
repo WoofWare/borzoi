@@ -28,7 +28,7 @@ use super::model::{
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
-    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
+    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, Seeking, ShadowVeto,
     TieredResolution,
 };
 use crate::names::{NameKey, PathKey, Segments};
@@ -2028,6 +2028,18 @@ impl<'a> Resolver<'a> {
     /// [`TieredResolution::ShadowDeferred`] from the tiered walk) reaches the
     /// shell as exactly the old `defer_shadowable_type` behaviour.
     pub(super) fn decide_type_path(&self, names: &[String], arity: usize) -> TypePathResolution {
+        self.decide_type_path_seeking(names, arity, Seeking::Type)
+    }
+
+    /// [`Self::decide_type_path`], for the kind of type that F# is after.
+    pub(super) fn decide_type_path_seeking(
+        &self,
+        names: &[String],
+        arity: usize,
+        seeking: Seeking,
+    ) -> TypePathResolution {
+        // No unit of measure takes type arguments.
+        let seeking = if arity == 0 { seeking } else { Seeking::Value };
         // A same-file `[<AutoOpen>]` module has opened a type of this name
         // into the current scope ([`OpenScope::auto_open_type_shadow_names`](crate::resolve::open_scope::OpenScope::auto_open_type_shadow_names)).
         // F#'s in-scope introductions contest positionally (latest wins), and
@@ -2107,6 +2119,13 @@ impl<'a> Resolver<'a> {
         if self.scope.opacity.any() {
             return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
         }
+        // An opened module may bring a unit of this name.
+        if let [only] = names
+            && seeking == Seeking::Type
+            && self.opened_module_has_unit_named(only)
+        {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
+        }
 
         // A path that descends **into a project nested module** (`Sub.Calc` where
         // `Sub` is a nested `module`) must defer: F# binds the nested module's own
@@ -2135,7 +2154,7 @@ impl<'a> Resolver<'a> {
         // then the enclosing namespace, after every assembly import and
         // implicit open, so only an explicit `open` outranks them.
         if let [only] = names
-            && let Some(verdict) = self.earlier_file_type(only, arity)
+            && let Some(verdict) = self.earlier_file_type(only, arity, seeking)
         {
             return verdict;
         }
@@ -2148,8 +2167,10 @@ impl<'a> Resolver<'a> {
         // *same* walk (V1/V3) — see [`Self::type_position_shadow_at`], the one
         // definition every type-position walk shares.
         let source = Segments::new(self.assemblies.names(), names.to_vec());
-        let core = |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity);
-        let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, names);
+        let core =
+            |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity, seeking);
+        let shadow_at =
+            |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, names, seeking);
 
         // A manifest auto-open — `[<assembly: AutoOpen("N.Ops")>]` naming a
         // module, or `[<assembly: AutoOpen("N")>]` naming a namespace some
@@ -2389,11 +2410,27 @@ impl<'a> Resolver<'a> {
         let [only] = names else {
             return false;
         };
-        let only = NameKey::of(self.assemblies.names(), only);
-        self.every_contributor().any(|prefix| {
-            self.assemblies
-                .declares_type_at_any_arity_at(prefix.key(), only)
-        })
+        let key = NameKey::of(self.assemblies.names(), only);
+        self.opened_module_has_unit_named(only)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .declares_type_at_any_arity_at(prefix.key(), key)
+                    || self
+                        .assemblies
+                        .auto_open_modules_in_namespace_have_derived_unit_named_at(
+                            prefix.key(),
+                            only,
+                        )
+            })
+    }
+
+    /// Whether a module opened from a referenced assembly holds a unit of
+    /// measure called `name` that is defined through others.
+    fn opened_module_has_unit_named(&self, name: &str) -> bool {
+        self.scope
+            .opened_modules_with_units
+            .iter()
+            .any(|&module| self.assemblies.nested_derived_unit(module, name).is_some())
     }
 
     /// EX-3 §2(d) (`docs/extension-scope-enumeration-plan.md`): resolve the
@@ -2775,6 +2812,12 @@ impl<'a> Resolver<'a> {
                     || self
                         .assemblies
                         .auto_open_modules_in_namespace_shadow_type_named(ns, &full[k])
+                    || self
+                        .assemblies
+                        .auto_open_modules_in_namespace_have_derived_unit_named_at(
+                            PathKey::of(self.assemblies.names(), ns),
+                            &full[k],
+                        )
                     || !self.opened_assembly_modules(ns).is_empty()
                     || {
                         // Occupancy is accessibility-blind: FCS resolves an
@@ -2789,7 +2832,10 @@ impl<'a> Resolver<'a> {
                             [] => false,
                             [only] => {
                                 !self.assemblies.is_public(*only)
-                                    || self.assemblies.lookup_type(ns, &full[k], 0) != Some(*only)
+                                    // The type lookup finds a unit by itself.
+                                    || (!self.assemblies.entity(*only).is_derived_unit()
+                                        && self.assemblies.lookup_type(ns, &full[k], 0)
+                                            != Some(*only))
                             }
                             _ => true,
                         }
@@ -3032,13 +3078,20 @@ impl<'a> Resolver<'a> {
         &self,
         prefix: PrefixRef<'_>,
         names: &[String],
+        seeking: Seeking,
     ) -> ShadowVeto {
         let Some(head) = names.first() else {
             return ShadowVeto::None;
         };
+        // A unit of measure defined through others can only be the whole path.
+        let unit = names.len() == 1 && seeking == Seeking::Type;
         if self
             .assemblies
             .auto_open_modules_in_namespace_shadow_type_named_at(prefix.key(), head)
+            || (unit
+                && self
+                    .assemblies
+                    .auto_open_modules_in_namespace_have_derived_unit_named_at(prefix.key(), head))
         {
             return ShadowVeto::Vetoed(DeclineCause::AssemblyAutoOpenShadow);
         }
@@ -3197,7 +3250,12 @@ impl<'a> Resolver<'a> {
     /// skipped, as FCS's lookup skips it.
     ///
     /// An `open` the walk cannot model has declined before this is asked.
-    fn earlier_file_type(&self, name: &str, arity: usize) -> Option<TypePathResolution> {
+    fn earlier_file_type(
+        &self,
+        name: &str,
+        arity: usize,
+        seeking: Seeking,
+    ) -> Option<TypePathResolution> {
         // The declarations this use can access; one it cannot is skipped by
         // FCS's lookup, as if absent. One the declaring file could not place
         // may be accessible.
@@ -3223,9 +3281,9 @@ impl<'a> Resolver<'a> {
             self.contributors_in_order()
                 .take_while(|c| c.kind() == ContributorKind::ExplicitOpen)
                 .map(|c| (c.kind(), c.prefix)),
-            |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),
+            |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity, seeking),
             false,
-            |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names),
+            |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names, seeking),
         ) {
             TieredResolution::Resolved { .. } => return None,
             TieredResolution::ShadowDeferred(_) => {

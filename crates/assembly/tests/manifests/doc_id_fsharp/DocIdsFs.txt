@@ -133,6 +133,7 @@ hit T:DocIdsFs.Tree`1.Node <= Type DocIdsFs.Tree`1/Node
 hit T:DocIdsFs.Widget <= Type DocIdsFs.Widget
 hit T:DocIdsFs.Zero`0 <= Type DocIdsFs.Zero`0
 hit T:DocIdsFs.m <= Type DocIdsFs.m
+hit T:DocIdsFs.metre <= Marker DocIdsFs.metre
 keys 145
 miss M:DocIdsFs.Dropped`1.Corner(System.Int32[0:])
 miss M:DocIdsFs.Hidden.Elided.Corner(System.Int32[0:, 0:])
@@ -146,5 +147,4 @@ miss P:DocIdsFs.SharedName.First
 miss P:DocIdsFs.SharedName.Second
 miss P:DocIdsFs.StaticCompiledStruct.Doubled
 miss T:DocIdsFs.Dropped`1
-miss T:DocIdsFs.metre
 pickle decoded

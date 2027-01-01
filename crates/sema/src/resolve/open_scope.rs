@@ -17,6 +17,7 @@
 
 use std::rc::Rc;
 
+use crate::assembly_env::EntityHandle;
 use crate::hash::{HashMap, HashSet};
 use crate::names::{NameTable, PathId, PathKey};
 
@@ -67,6 +68,12 @@ pub(super) struct OpenScope {
     /// incomplete prefix goes opaque instead (review round 9). Same block scoping as
     /// [`Self::open_shortening_prefixes`].
     pub(super) incomplete_open_prefixes: Vec<Vec<String>>,
+    /// The opened assembly modules that hold a unit of measure defined through
+    /// others ([`Entity::is_derived_unit`](borzoi_assembly::Entity::is_derived_unit)).
+    /// Such a unit may be what F# binds for its own name in a type position. It
+    /// can't be anything else, so the module's opening hides nothing more. Same
+    /// block scoping as [`Self::open_shortening_prefixes`].
+    pub(super) opened_modules_with_units: Vec<EntityHandle>,
     /// Every in-scope **explicit namespace `open`** (project or assembly — the
     /// kinds that do *not* set an opaque/unmodelled flag and so reach the same-file
     /// module-qualified classifier), as `(source position, canonical opened
@@ -307,6 +314,7 @@ impl OpenScope {
             imports,
             open_shortening_prefixes: shortening,
             incomplete_open_prefixes: Vec::new(),
+            opened_modules_with_units: Vec::new(),
             explicit_open_prefixes: Vec::new(),
             module_open_prefixes: Vec::new(),
             assembly_open_prefixes: Vec::new(),
