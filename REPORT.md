@@ -54,6 +54,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 | check | result |
 |---|---|
+| strict docs of `borzoi-sema`, with and without features, and of the workspace | pass |
 | formatting | passes |
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
 | all tests of `borzoi-sema` | 2,319 pass, none fails |
