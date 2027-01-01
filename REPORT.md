@@ -123,9 +123,10 @@ It had the code and the issues. It compared about 85,000 files with F#, among th
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
 | `borzoi-cst`'s unit tests for directives | 255 pass |
 | `directive_run_grid`'s six tests, the random one with 60,000 draws | pass |
+| `borzoi-cst`: all tests but the unit tests | 4,394 pass |
 | the server's tests of `names_in_conditions` and the symbol sets | 7 pass |
 
-On `8c383e59d`, before this round, the `#if`, hash, number and memory-bound tests passed too, with both grids of `parser_diff_directive_numbers`. All of `borzoi-cst`'s tests last ran on `9a4a9587f`, one step earlier: 1,384 unit tests pass, and 4,389 of the others. Three failed, because I had rebuilt the program that they start a copy of; they pass by themselves. All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
+`borzoi-cst`'s unit tests other than those for directives last ran on `9a4a9587f`, one step earlier, and passed. All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
 
 `directive_run_grid` and `hash_in_interpolated_string_grid` move. The second loses 26 lines: valid files with a `# 1` after other code, which we now read. Ordinary tests hold both.
 
