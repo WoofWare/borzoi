@@ -1,8 +1,34 @@
 # Give no answer where an extension may decide between two types (#2498)
 
-**The commit:** `7046b3e` on `claude/older-type-with-the-path-2498`, on top of `main` at ee4d067.
+**The commit:** `4a4bc9c` on `claude/older-type-with-the-path-2498`, on top of `main` at 118bc97.
 
 **The 5 wrong `HtmlDocument`s go, and 4 right answers go with them.** All 4 are `List.Empty` in two lines of FSharpLint, in a file that also opens `System.Collections.Generic`.
+
+## PR text
+
+TITLE: Give no answer where an extension may decide between two types (#2498)
+
+```fsharp
+open Older                  // has type D, and an extension member D.Parse
+open Newer                  // has another type D
+let a = D.Parse "x"         // F#: Older.D. We said Newer.D.
+```
+
+If libraries have two types of one name, F# tries those with the fewest type parameters first, and of those the newest first. It takes the first that has the next name of the path, and it may have that by an extension member.
+
+We don't see which type an extension is of. So if some library has a static extension of the next name, we now give no answer where F# may take another type of the first name: one that it tries before the type we'd take, or any if that one doesn't have the next name itself. We never give the other type's answer instead.
+
+**Over 26 projects, 5 wrong answers go, and 4 right ones go with them.** The 5 are `HtmlDocument`s in FSharp.Data's tests. The 4 are `List.Empty` in FSharpLint, in a file that also opens `System.Collections.Generic`.
+
+**It doesn't cover** a type of the project against a library's type, or a path in a type or a pattern.
+
+## Since the last version: rebased after #2559
+
+- **It still applies.** #2559 asks whether a library has a path that the *project* has too. This is about two types of libraries.
+- **The conflicts** were in `.gitignore`, `lookup.rs` and `common/mod.rs`. Both sides only add lines there, and the product code of this change is as it was.
+- **The grid uses `common/answer_grade`'s grader now,** as the one of #2559 does: every answer in the probe file has to be F#'s declaration at its exact place. Before, it compared only whose type it is. It passed at once, and its manifest doesn't move.
+- **New:** a test that no two cells are the same program, and the manifest's line in `.gitattributes`.
+- **A gap in the tests, closed:** when I undid each part again on this base, no test in the groups that I ran caught two of ten. One is that only an extension of the *next name* counts. The other is the answer for assemblies that are built by hand in tests. `an_extension_of_the_next_name_alone_withholds_a_type_from_the_path` catches both now.
 
 ## What was wrong, and what we do now
 
@@ -46,22 +72,25 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 - **`namespace_fold_matrix`:** one line, `NsDup.FromA`, is a known gap now. That test's environment has an auto-open that can't be resolved, so any extension may be there.
 - **`companion_head_diff`:** 48 lines lose a right answer. A newer type of the name lacks the leaf, an older one has it, and the library has an extension of that name.
 
-**It conflicts with #2476** in `lookup.rs` and `common/mod.rs`: both only add code there, side by side.
-
 **It doesn't cover** a type of the project against a library's type, or a path in a type or a pattern.
 
 ## Checks
 
+**On 0b2463e, with this content, everything passes and no manifest moves:**
+
 | check | result |
 |---|---|
+| formatting, Clippy for the workspace, and for `borzoi-sema` without features | pass |
 | strict docs of `borzoi-sema`, with and without features, and of the workspace | pass |
-| formatting | passes |
-| Clippy, whole workspace, and `borzoi-sema` without features | passes |
-| all tests of `borzoi-sema` | 2,319 pass, none fails |
-| the 5 sema sweeps that have a manifest | all pass, and no manifest moves |
-| `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of its manifest moves |
-| undoing 9 parts, one at a time | a test fails each time |
+| all eight steps of `project-corpus-gate.sh` | pass |
+| all tests of `borzoi-sema` | 2,345 pass, none fails |
+| all tests of `borzoi` | 2,125 pass, none fails |
+| all tests of `borzoi-oracle-harness` | pass |
+| the eight sweeps of `sema` and the five of `lsp` | pass |
+| undoing ten parts, one at a time | a test fails each time |
 
-The full tests and the undo checks ran on `main` at 648a77b. After the last rebase I ran again, all passing: the whole Clippy, formatting, every group of tests that this change moves, the five sweeps and the gate's step.
+Eight of the ten parts were undone on 0426843, before the last two rebases.
 
-**Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, a subagent and codex.
+**After the last rebase, on 118bc97,** I ran again, all passing: formatting, Clippy, the groups of tests that this change moves, and the gate's steps `corpus-diff-tests`, `resolution` and `xml-doc-source`. They include #2578's comparison of whole lists of references.
+
+**Not run:** the sweeps of the other crates, and codex. The cost over the 26 projects was measured on ba7d25d, and I didn't measure it again.
