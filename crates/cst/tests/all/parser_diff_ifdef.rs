@@ -69,6 +69,28 @@ fn diff_ast_line_directive_is_trivia() {
     assert_asts_match("#line 1 \"orig.fs\"\nlet x = 1\n");
 }
 
+/// A `#line` or `# 3` may follow other code on its line, as F# has no error for that.
+#[test]
+fn diff_ast_line_directive_after_code_is_trivia() {
+    for directive in [
+        "#line 3 \"orig.fs\"",
+        "#line 3",
+        "# 3 @\"orig.fs\"",
+        "# 3 ",
+        "#3",
+    ] {
+        for source in [
+            format!("let x = 1 {directive}\nlet y = 2\n"),
+            format!("let x = 1;;{directive}\nlet y = 2\n"),
+            format!("let x = (* c *){directive}\n    f a {directive}\n      b\nlet y = 2\n"),
+            format!("let x = ({directive}\n    1)\n"),
+            format!("#if U\n#else\nlet x = 1 {directive}\n#endif\n"),
+        ] {
+            assert_asts_match(&source);
+        }
+    }
+}
+
 /// A malformed `#if` condition — `*COMPILED*` is not a valid preprocessor
 /// expression — is an error on *both* sides (FCS emits FS3182/FS3184; we emit
 /// a directive-condition parse error). FCS treats the bad condition as false,
