@@ -81,7 +81,11 @@ the plan stage that will route it. The `Vfs` re-reads a disk file only when
 its stamp moves or is racy (git's rule, a 2 s window), and every cached fold
 is validated against it in each generation that reads it, so a closed
 source rewritten with no watch event is still seen
-(`incremental_state_machine`'s `WITNESSED`). `crates/lsp/clippy.toml` bans the `std` calls
+(`incremental_state_machine`'s `WITNESSED`). A source that isn't UTF-8 has no text, unless its
+odd bytes are all in comments and each stands alone (`disk_text::with_stray_bytes`): such a
+file has the same code under every code page a build can pass, so we never ask which. Valid
+UTF-8 is read as UTF-8, whatever the build passes.
+`crates/lsp/clippy.toml` bans the `std` calls
 everywhere else; test code reaches them through `host_fs` (the lib's
 `observed::host_fs`, `tests/all/common/host_fs.rs`), never through a
 wholesale allow, which would also lift the spawn ban.
