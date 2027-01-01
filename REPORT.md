@@ -51,7 +51,7 @@ None of the three findings applies any more: the shortfall, its hover text and t
 | all tests of `borzoi-sema` | 2,326 pass, none fails |
 | all tests of `borzoi-corpus-diff` | 158 pass, none fails |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and its manifest doesn't move |
-| undoing 8 parts, one at a time | a test fails each time |
+| undoing 7 parts, one at a time | a test fails each time |
 
 **Against F#:** `a_dot_after_a_shared_name_agrees_with_fcs` takes each name that .NET's `System.Runtime` and `System.Collections` share with FSharp.Core, and after the dot each public static name that either has, with and without the namespace in front. Where we name .NET's type, F# does too, and no right answer goes.
 
