@@ -394,6 +394,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v4_6,
                 AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v4_6,
+                AbstractSlot,
                 val_sig,
                 val_sig,
                 one,
@@ -1246,6 +1254,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                v4_6,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(v4_6, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -2202,6 +2218,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v5,
                 AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v5,
+                AbstractSlot,
                 val_sig,
                 val_sig,
                 one,
@@ -3027,6 +3051,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                v5,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(v5, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -3898,6 +3930,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v8,
                 AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v8,
+                AbstractSlot,
                 val_sig,
                 val_sig,
                 one,
@@ -4733,6 +4773,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                v8,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(v8, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -5607,6 +5655,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v9,
                 AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v9,
+                AbstractSlot,
                 val_sig,
                 val_sig,
                 one,
@@ -6442,6 +6498,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                v9,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(v9, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -7322,6 +7386,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v11,
                 AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v11,
+                AbstractSlot,
                 val_sig,
                 val_sig,
                 one,
@@ -8193,6 +8265,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                v11,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(v11, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -9139,6 +9219,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "bool"
             ),
             accessor_case!(preview, AbstractSlot, is_static, is_static, one, "bool"),
+            accessor_case!(
+                preview,
+                AbstractSlot,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
+            ),
             accessor_case!(
                 preview,
                 AbstractSlot,
@@ -10217,6 +10305,14 @@ pub const FACADES: &[FacadeCase] = &[
                 leading_keyword,
                 one,
                 "value MemberSigLeading"
+            ),
+            accessor_case!(
+                preview,
+                MemberSig,
+                prop_kind,
+                prop_kind,
+                one,
+                "value AutoPropertyKind"
             ),
             accessor_case!(
                 preview,

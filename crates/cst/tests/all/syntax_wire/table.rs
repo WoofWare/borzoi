@@ -13,7 +13,7 @@ pub const FACADES: &[Case] = &[
     facade_case!(v11, [V11_0]),
 ];
 
-node_answers!(v4_6, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, val_sig: one]);
+node_answers!(v4_6, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, prop_kind: one, val_sig: one]);
 node_answers!(v4_6, ActivePatName, [case_tokens: iter]);
 node_answers!(v4_6, AddressOfExpr, [expr: one, is_byref: one]);
 node_answers!(v4_6, AndsPat, [operands: iter]);
@@ -107,7 +107,7 @@ node_answers!(v4_6, MeasureVar, [is_head_type: one, name: one]);
 node_answers!(v4_6, MemberDo, [expr: one, is_static: one]);
 node_answers!(v4_6, MemberLetBindings, [attributes: iter, bindings: iter, is_rec: one, is_static: one, is_use: one]);
 node_answers!(v4_6, MemberMethod, [attributes: iter, binding: one, is_static: one, leading_keyword: one]);
-node_answers!(v4_6, MemberSig, [access: one, attributes: iter, leading_keyword: one, val_sig: one]);
+node_answers!(v4_6, MemberSig, [access: one, attributes: iter, leading_keyword: one, prop_kind: one, val_sig: one]);
 node_answers!(v4_6, ModuleAbbrevDecl, [ident: one, long_id: one]);
 node_answers!(v4_6, ModuleOrNamespace, [access: one, attributes: iter, decls: iter, is_anon: one, is_rec: one, kind: one, long_id: one, sig_decls: iter]);
 node_answers!(v4_6, NamePatPair, [name: one, pat: one]);
@@ -403,7 +403,7 @@ value_answers!(
     [Postfix, PrefixList, SinglePrefix]
 );
 
-node_answers!(v5, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, val_sig: one]);
+node_answers!(v5, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, prop_kind: one, val_sig: one]);
 node_answers!(v5, ActivePatName, [case_tokens: iter]);
 node_answers!(v5, AddressOfExpr, [expr: one, is_byref: one]);
 node_answers!(v5, AndsPat, [operands: iter]);
@@ -498,7 +498,7 @@ node_answers!(v5, MeasureVar, [is_head_type: one, name: one]);
 node_answers!(v5, MemberDo, [expr: one, is_static: one]);
 node_answers!(v5, MemberLetBindings, [attributes: iter, bindings: iter, is_rec: one, is_static: one, is_use: one]);
 node_answers!(v5, MemberMethod, [attributes: iter, binding: one, is_static: one, leading_keyword: one]);
-node_answers!(v5, MemberSig, [access: one, attributes: iter, leading_keyword: one, val_sig: one]);
+node_answers!(v5, MemberSig, [access: one, attributes: iter, leading_keyword: one, prop_kind: one, val_sig: one]);
 node_answers!(v5, ModuleAbbrevDecl, [ident: one, long_id: one]);
 node_answers!(v5, ModuleOrNamespace, [access: one, attributes: iter, decls: iter, is_anon: one, is_rec: one, kind: one, long_id: one, sig_decls: iter]);
 node_answers!(v5, NamePatPair, [name: one, pat: one]);
@@ -790,7 +790,7 @@ value_answers!(
 );
 value_answers!(v5, TyparDeclsForm, [], [Postfix, PrefixList, SinglePrefix]);
 
-node_answers!(v8, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, val_sig: one]);
+node_answers!(v8, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, prop_kind: one, val_sig: one]);
 node_answers!(v8, ActivePatName, [case_tokens: iter]);
 node_answers!(v8, AddressOfExpr, [expr: one, is_byref: one]);
 node_answers!(v8, AndsPat, [operands: iter]);
@@ -887,7 +887,7 @@ node_answers!(v8, MeasureVar, [is_head_type: one, name: one]);
 node_answers!(v8, MemberDo, [expr: one, is_static: one]);
 node_answers!(v8, MemberLetBindings, [attributes: iter, bindings: iter, is_rec: one, is_static: one, is_use: one]);
 node_answers!(v8, MemberMethod, [attributes: iter, binding: one, is_static: one, leading_keyword: one]);
-node_answers!(v8, MemberSig, [access: one, attributes: iter, leading_keyword: one, val_sig: one]);
+node_answers!(v8, MemberSig, [access: one, attributes: iter, leading_keyword: one, prop_kind: one, val_sig: one]);
 node_answers!(v8, ModuleAbbrevDecl, [ident: one, long_id: one]);
 node_answers!(v8, ModuleOrNamespace, [access: one, attributes: iter, decls: iter, is_anon: one, is_rec: one, kind: one, long_id: one, sig_decls: iter]);
 node_answers!(v8, NamePatPair, [name: one, pat: one]);
@@ -1183,7 +1183,7 @@ value_answers!(
 );
 value_answers!(v8, TyparDeclsForm, [], [Postfix, PrefixList, SinglePrefix]);
 
-node_answers!(v9, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, val_sig: one]);
+node_answers!(v9, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, prop_kind: one, val_sig: one]);
 node_answers!(v9, ActivePatName, [case_tokens: iter]);
 node_answers!(v9, AddressOfExpr, [expr: one, is_byref: one]);
 node_answers!(v9, AndsPat, [operands: iter]);
@@ -1280,7 +1280,7 @@ node_answers!(v9, MeasureVar, [is_head_type: one, name: one]);
 node_answers!(v9, MemberDo, [expr: one, is_static: one]);
 node_answers!(v9, MemberLetBindings, [attributes: iter, bindings: iter, is_rec: one, is_static: one, is_use: one]);
 node_answers!(v9, MemberMethod, [attributes: iter, binding: one, is_static: one, leading_keyword: one]);
-node_answers!(v9, MemberSig, [access: one, attributes: iter, leading_keyword: one, val_sig: one]);
+node_answers!(v9, MemberSig, [access: one, attributes: iter, leading_keyword: one, prop_kind: one, val_sig: one]);
 node_answers!(v9, ModuleAbbrevDecl, [ident: one, long_id: one]);
 node_answers!(v9, ModuleOrNamespace, [access: one, attributes: iter, decls: iter, is_anon: one, is_rec: one, kind: one, long_id: one, sig_decls: iter]);
 node_answers!(v9, NamePatPair, [name: one, pat: one]);
@@ -1578,7 +1578,7 @@ value_answers!(
 );
 value_answers!(v9, TyparDeclsForm, [], [Postfix, PrefixList, SinglePrefix]);
 
-node_answers!(v11, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, val_sig: one]);
+node_answers!(v11, AbstractSlot, [attributes: iter, is_abstract_member: one, is_static: one, prop_kind: one, val_sig: one]);
 node_answers!(v11, ActivePatName, [case_tokens: iter]);
 node_answers!(v11, AddressOfExpr, [expr: one, is_byref: one]);
 node_answers!(v11, AndsPat, [operands: iter]);
@@ -1675,7 +1675,7 @@ node_answers!(v11, MeasureVar, [is_head_type: one, name: one]);
 node_answers!(v11, MemberDo, [expr: one, is_static: one]);
 node_answers!(v11, MemberLetBindings, [attributes: iter, bindings: iter, is_rec: one, is_static: one, is_use: one]);
 node_answers!(v11, MemberMethod, [attributes: iter, binding: one, is_static: one, leading_keyword: one]);
-node_answers!(v11, MemberSig, [access: one, attributes: iter, leading_keyword: one, val_sig: one]);
+node_answers!(v11, MemberSig, [access: one, attributes: iter, leading_keyword: one, prop_kind: one, val_sig: one]);
 node_answers!(v11, ModuleAbbrevDecl, [ident: one, long_id: one]);
 node_answers!(v11, ModuleOrNamespace, [access: one, attributes: iter, decls: iter, is_anon: one, is_rec: one, kind: one, long_id: one, sig_decls: iter]);
 node_answers!(v11, NamePatPair, [name: one, pat: one]);

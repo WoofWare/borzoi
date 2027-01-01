@@ -53,6 +53,18 @@ fn access_before(parent: &SyntaxNode, end: &[SyntaxKind]) -> Option<SyntaxToken>
         .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
 }
 
+/// Which accessors the `with` clause of `member` names. The clause's tokens are
+/// `member`'s own.
+fn accessors_written(member: &SyntaxNode) -> AutoPropertyKind {
+    let has = |kind| token(member, kind).is_some();
+    match (has(SyntaxKind::GET_TOK), has(SyntaxKind::SET_TOK)) {
+        (true, true) => AutoPropertyKind::PropertyGetSet,
+        (true, false) => AutoPropertyKind::PropertyGet,
+        (false, true) => AutoPropertyKind::PropertySet,
+        (false, false) => AutoPropertyKind::Member,
+    }
+}
+
 /// Whether this nested conditional begins with `elif`. If a `then`
 /// branch is missing, as in `if a then elif b then c`, the `elif`
 /// still belongs to the alternative branch.
@@ -820,6 +832,19 @@ impl AbstractSlot {
             .filter_map(|el| el.into_token())
             .any(|t| t.kind() == SyntaxKind::STATIC_TOK)
     }
+
+    /// Which accessors the `with` clause names: `abstract P : int with get, set` is
+    /// [`AutoPropertyKind::PropertyGetSet`], in whichever order they are written.
+    ///
+    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F#
+    /// reads a method if [`ValSig::ty`] is a function type with no parentheses
+    /// around it, and otherwise a property with a getter. So `abstract P : int` is
+    /// the same property as `abstract P : int with get`, and
+    /// `abstract P : int -> int with get` is an indexer.
+    pub fn prop_kind(&self) -> AutoPropertyKind {
+        accessor!("AbstractSlot::prop_kind");
+        accessors_written(&self.0)
+    }
 }
 
 impl MemberSig {
@@ -886,6 +911,20 @@ impl MemberSig {
             (true, false, false) => MemberSigLeading::Static,
             _ => MemberSigLeading::Member,
         }
+    }
+
+    /// Which accessors the `with` clause names: `member P : int with get, set` is
+    /// [`AutoPropertyKind::PropertyGetSet`], in whichever order they are written.
+    ///
+    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F#
+    /// reads a method if [`ValSig::ty`] is a function type with no parentheses
+    /// around it, and otherwise a property with a getter (or a constructor, for
+    /// `new`). So `member P : int` is
+    /// the same property as `member P : int with get`, and
+    /// `member P : int -> int with get` is an indexer.
+    pub fn prop_kind(&self) -> AutoPropertyKind {
+        accessor!("MemberSig::prop_kind");
+        accessors_written(&self.0)
     }
 }
 
@@ -1235,25 +1274,7 @@ impl AutoProperty {
     /// accessor list.
     pub fn prop_kind(&self) -> AutoPropertyKind {
         accessor!("AutoProperty::prop_kind");
-        let mut get = false;
-        let mut set = false;
-        for t in self
-            .0
-            .children_with_tokens()
-            .filter_map(|el| el.into_token())
-        {
-            match t.kind() {
-                SyntaxKind::GET_TOK => get = true,
-                SyntaxKind::SET_TOK => set = true,
-                _ => {}
-            }
-        }
-        match (get, set) {
-            (true, true) => AutoPropertyKind::PropertyGetSet,
-            (true, false) => AutoPropertyKind::PropertyGet,
-            (false, true) => AutoPropertyKind::PropertySet,
-            (false, false) => AutoPropertyKind::Member,
-        }
+        accessors_written(&self.0)
     }
 }
 

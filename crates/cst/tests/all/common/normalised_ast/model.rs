@@ -672,8 +672,8 @@ pub enum NormalisedMember {
     /// `abstract`/`static member` carriers); an *impl*-side `SynMemberDefn.Abstract‑
     /// Slot` is bodyless (FCS rejects `abstract M : int = 1` — FS0010), so its
     /// projection is always `None`. The `SynValInfo` arity is elided, as FCS
-    /// reads it off `ty`, and so are the `SynMemberFlags`, which it reads off
-    /// the keyword, the arity and `accessors`.
+    /// reads it off `ty`, and so are the `SynMemberFlags` other than
+    /// `member_kind`, which it reads off the keyword.
     AbstractSlot {
         name: String,
         /// The slot's explicit type parameters — `SynValSig.explicitTypeParams`
@@ -687,6 +687,12 @@ pub enum NormalisedMember {
         /// such clause, `abstract P : int`, which is a property with a getter
         /// all the same.
         accessors: Vec<NormalisedWithAccessor>,
+        /// Which accessors the clause names, FCS's `GetSetKeywords`:
+        /// [`NormalisedPropKind::Member`] for a slot with no clause.
+        prop_kind: NormalisedPropKind,
+        /// FCS's `SynMemberFlags.MemberKind`, which is `prop_kind` but for a
+        /// slot with no clause.
+        member_kind: NormalisedMemberKind,
         ty: NormalisedType,
         leading_keyword: NormalisedLeadingKeyword,
         attributes: Vec<Vec<NormalisedAttribute>>,
@@ -731,6 +737,15 @@ pub struct NormalisedAccessor {
     /// The accessor binding's [`NormalisedBinding::return_type`].
     pub return_type: Option<NormalisedType>,
     pub body: NormalisedExpr,
+}
+
+/// What FCS takes a slot for, its `SynMemberKind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NormalisedMemberKind {
+    Constructor,
+    Method,
+    /// Never of [`NormalisedPropKind::Member`].
+    Property(NormalisedPropKind),
 }
 
 /// `SynMemberKind` restricted to the cases an auto-property's `propKind`

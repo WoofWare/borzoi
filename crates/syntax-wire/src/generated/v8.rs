@@ -13,7 +13,7 @@ use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0x12c16f800c47506e,
+    schema: 0xa4c24a5c01b4a494,
     nodes: NODES,
     root: PARSED_INPUT,
 };
@@ -32,8 +32,11 @@ impl<'t> AbstractSlot<'t> {
     pub fn is_static(self) -> bool {
         self.0.get(2)
     }
-    pub fn val_sig(self) -> Option<ValSig<'t>> {
+    pub fn prop_kind(self) -> AutoPropertyKind {
         self.0.get(3)
+    }
+    pub fn val_sig(self) -> Option<ValSig<'t>> {
+        self.0.get(4)
     }
 }
 
@@ -1192,8 +1195,11 @@ impl<'t> MemberSig<'t> {
     pub fn leading_keyword(self) -> MemberSigLeading {
         self.0.get(2)
     }
-    pub fn val_sig(self) -> Option<ValSig<'t>> {
+    pub fn prop_kind(self) -> AutoPropertyKind {
         self.0.get(3)
+    }
+    pub fn val_sig(self) -> Option<ValSig<'t>> {
+        self.0.get(4)
     }
 }
 
@@ -2211,12 +2217,14 @@ node_enum!(TypeDefnRepr {
     Union(UnionRepr) = 156,
 });
 
-/// Which accessors an F# auto-property declares.
+/// Which accessors the `with` clause of a member names, where the member is
+/// an auto-property, an abstract slot or a member of a signature file.
 ///
-/// For example, `member val X = 1` has kind [`Self::Member`]. Adding
-/// `with get` gives [`Self::PropertyGet`], and `with get, set` gives
-/// [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
-/// as [`Self::PropertySet`], even though the type checker rejects it.
+/// For example, `member val X = 1` has kind [`Self::Member`], as it has no
+/// clause. Adding `with get` gives [`Self::PropertyGet`], and `with get, set`
+/// gives [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
+/// as [`Self::PropertySet`], even though the type checker rejects it in an
+/// auto-property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutoPropertyKind {
     Member,
@@ -2688,6 +2696,10 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "is_static",
                 shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "prop_kind",
+                shape: Shape::One(Elem::Value(AUTO_PROPERTY_KIND)),
             },
             Field {
                 name: "val_sig",
@@ -4021,6 +4033,10 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "leading_keyword",
                 shape: Shape::One(Elem::Value(MEMBER_SIG_LEADING)),
+            },
+            Field {
+                name: "prop_kind",
+                shape: Shape::One(Elem::Value(AUTO_PROPERTY_KIND)),
             },
             Field {
                 name: "val_sig",

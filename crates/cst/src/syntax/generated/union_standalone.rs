@@ -792,12 +792,14 @@ pub enum MemberSigLeading {
     New,
 }
 
-/// Which accessors an F# auto-property declares.
+/// Which accessors the `with` clause of a member names, where the member is
+/// an auto-property, an abstract slot or a member of a signature file.
 ///
-/// For example, `member val X = 1` has kind [`Self::Member`]. Adding
-/// `with get` gives [`Self::PropertyGet`], and `with get, set` gives
-/// [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
-/// as [`Self::PropertySet`], even though the type checker rejects it.
+/// For example, `member val X = 1` has kind [`Self::Member`], as it has no
+/// clause. Adding `with get` gives [`Self::PropertyGet`], and `with get, set`
+/// gives [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
+/// as [`Self::PropertySet`], even though the type checker rejects it in an
+/// auto-property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutoPropertyKind {
     Member,

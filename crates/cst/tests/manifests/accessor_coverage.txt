@@ -4,6 +4,7 @@
 AbstractSlot::attributes
 AbstractSlot::is_abstract_member
 AbstractSlot::is_static
+AbstractSlot::prop_kind
 AbstractSlot::val_sig
 ActivePatName::case_tokens
 ActivePatName::name_range
@@ -225,6 +226,7 @@ MemberMethod::leading_keyword
 MemberSig::access
 MemberSig::attributes
 MemberSig::leading_keyword
+MemberSig::prop_kind
 MemberSig::val_sig
 ModuleAbbrevDecl::ident
 ModuleAbbrevDecl::long_id

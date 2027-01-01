@@ -210,6 +210,8 @@ const PARTS: &[&[Spelling]] = &[
         as_it_is(" : [<A>] a: int -> int"),
         as_it_is(" : 'a -> 'a"),
         as_it_is(" : 'a -> 'a when 'a : equality"),
+        as_it_is(" : 'a when 'a : equality"),
+        as_it_is(" : ('a -> 'a) when 'a : equality"),
         as_it_is(" : #seq<int> -> int"),
         as_it_is(" :"),
         as_it_is(""),

@@ -365,6 +365,12 @@ fn fcs_member_sig(v: &Value) -> NormalisedMember {
                 typars: fcs_val_typar_decls(&fields(slot)[2]),
                 is_inline: fcs_bool(&fields(slot)[5]),
                 accessors: fcs_with_accessors(&fields(slot)[8], &fields(v)[3]),
+                prop_kind: fcs_accessors_written(&fields(v)[3]),
+                member_kind: fcs_member_kind(
+                    fields(v)[1]
+                        .get("MemberKind")
+                        .expect("the member's flags (field 1) must have MemberKind"),
+                ),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1514,12 +1520,12 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                     other => panic!("unexpected AutoProperty typeOpt Option case {other:?}"),
                 }
             };
-            let prop_kind = match case_name(&f[4]) {
-                "Member" => NormalisedPropKind::Member,
-                "PropertyGet" => NormalisedPropKind::PropertyGet,
-                "PropertySet" => NormalisedPropKind::PropertySet,
-                "PropertyGetSet" => NormalisedPropKind::PropertyGetSet,
-                other => panic!("unexpected AutoProperty propKind (SynMemberKind) {other:?}"),
+            let prop_kind = match fcs_member_kind(&f[4]) {
+                NormalisedMemberKind::Method => NormalisedPropKind::Member,
+                NormalisedMemberKind::Property(kind) => kind,
+                NormalisedMemberKind::Constructor => {
+                    panic!("an AutoProperty's propKind (SynMemberKind) is Constructor")
+                }
             };
             let expr = fcs_expr(&f[9]);
             // `AutoProperty.attributes` is field 0 (phase 10.7h).
@@ -1540,7 +1546,8 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             // `AbstractSlot(slotSig: SynValSig, flags: SynMemberFlags, range,
             // trivia)` (phase 9.10c). Field 0 the `SynValSig` (name + type via
             // `fcs_val_sig`); its trivia (field 11) carries the
-            // `Abstract`/`AbstractMember` leading keyword. `flags`/arity elided.
+            // `Abstract`/`AbstractMember` leading keyword. Of `flags`, only the
+            // `MemberKind` is kept; the arity is elided.
             let f = fields(v);
             let slot = &f[0];
             let (name, ty) = fcs_val_sig(slot);
@@ -1556,6 +1563,12 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 typars: fcs_val_typar_decls(&fields(slot)[2]),
                 is_inline: fcs_bool(&fields(slot)[5]),
                 accessors: fcs_with_accessors(&fields(slot)[8], &fields(v)[3]),
+                prop_kind: fcs_accessors_written(&fields(v)[3]),
+                member_kind: fcs_member_kind(
+                    fields(v)[1]
+                        .get("MemberKind")
+                        .expect("the member's flags (field 1) must have MemberKind"),
+                ),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1681,6 +1694,33 @@ fn fcs_val_sig(v: &Value) -> (String, NormalisedType) {
 
 fn fcs_bool(v: &Value) -> bool {
     v.as_bool().expect("a JSON bool")
+}
+
+/// A `SynMemberKind`.
+fn fcs_member_kind(v: &Value) -> NormalisedMemberKind {
+    match case_name(v) {
+        "Constructor" => NormalisedMemberKind::Constructor,
+        "Member" => NormalisedMemberKind::Method,
+        "PropertyGet" => NormalisedMemberKind::Property(NormalisedPropKind::PropertyGet),
+        "PropertySet" => NormalisedMemberKind::Property(NormalisedPropKind::PropertySet),
+        "PropertyGetSet" => NormalisedMemberKind::Property(NormalisedPropKind::PropertyGetSet),
+        other => panic!("unexpected SynMemberKind case {other:?}"),
+    }
+}
+
+/// Which accessors the `with` clause names, by the `GetSetKeywords` of a
+/// member's trivia.
+fn fcs_accessors_written(trivia: &Value) -> NormalisedPropKind {
+    let keywords = trivia
+        .get("GetSetKeywords")
+        .expect("the member's trivia must have GetSetKeywords");
+    match fcs_opt(keywords).map(case_name) {
+        None => NormalisedPropKind::Member,
+        Some("Get") => NormalisedPropKind::PropertyGet,
+        Some("Set") => NormalisedPropKind::PropertySet,
+        Some("GetSet") => NormalisedPropKind::PropertyGetSet,
+        Some(other) => panic!("unexpected GetSetKeywords case {other:?}"),
+    }
 }
 
 /// The accessors the `with` clause of a slot or an auto-property names: which, from the `GetSetKeywords`
