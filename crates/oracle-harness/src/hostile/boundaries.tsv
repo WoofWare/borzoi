@@ -446,6 +446,7 @@ crates/print/src/print.rs	not-applicable	its grids are closed and built in memor
 crates/print/tests/all/stack_bound.rs	not-applicable	a closed table of the positions of a pattern that hold a pattern, each nested in itself to the depth the printer's stack gives and handed to each holder that checks a pattern binds no name twice; what it measures is stack, and its names are fixed (`x`, `y` and an alias a level), so no value is drawn from a hostile alphabet, and which names bind is print_roundtrip::binds_once's to grade
 crates/sema/src/assembly_env.rs	pending	3
 crates/sema/src/assembly_env/existence.rs	not-applicable	generates the strings of an assembly's signature table and one name, over a small alphabet that holds each byte the search treats differently (`|`, a backtick, `_`, a two-byte letter), and holds a filter to a plain substring search; it reads strings and answers whether one holds the name, so no file name, path, environment or wire value reaches it
+crates/sema/src/assembly_env/library_names.rs	not-applicable	generates a library's namespaces and modules, the paths that a file opens and those that assembly attributes name, over an alphabet of three names so that paths meet, and holds the index to a written model of what F# can open; the names are the generator's own, so no hostile text reaches it
 crates/sema/src/assembly_env/type_index.rs	pending	3
 crates/sema/src/binders.rs	pending	3
 crates/sema/src/def.rs	pending	3
@@ -531,6 +532,7 @@ crates/sema/tests/all/infer_project_type_annotation_diff.rs	pending	3
 crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
 crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
+crates/sema/tests/all/library_names_diff.rs	not-applicable	opens every end of every namespace's and module's path in the reference pack, FSharp.Core and the fixtures, alone, in the two parts of each cut and in random threes, and holds the index to F#'s own name tables; the paths are those of real assemblies, and each name is quoted, so no hostile text reaches it
 crates/sema/tests/all/library_type_and_module_grid.rs	not-applicable	a closed table of where a referenced assembly declares a type and a module of one name, crossed with what each has of the next name, with the shape of the path and with what a second assembly declares at a longer or a shorter part of it, every cell's declarations and probe well-formed F# that FCS checks; the tables are the dimension, and no name, path or source value but which scope holds what is read
 crates/sema/tests/all/library_type_paths.rs	not-applicable	every public entity of FSharp.Core and of the F# fixture libraries, named by its full path in a closed list of the places a type can go, each use held to FCS; the entities and the places are the dimensions and every name is one that the libraries declare, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
