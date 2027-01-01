@@ -3201,11 +3201,18 @@ impl RecordExpr {
 
 impl AnonRecdExpr {
     /// The original value in an update, such as `old` in
-    /// `{| old with X = x |}`.
+    /// `{| old with X = x |}`. An application with neither a `with` nor an `=`
+    /// after it (`{| f x |}`, an error) is one too, as FCS reads it. One with an
+    /// `=` after it (`{| f x = 1 |}`, an error) stands for a field's name.
     pub fn copy_source(&self) -> Option<Expr> {
         accessor!("AnonRecdExpr::copy_source");
-        token(&self.0, SyntaxKind::WITH_TOK)?;
-        child(&self.0)
+        let first: Expr = child(&self.0)?;
+        let names_a_field = || {
+            children::<RecordField>(&self.0)
+                .next()
+                .is_some_and(|field| field.field_name().is_none())
+        };
+        (token(&self.0, SyntaxKind::WITH_TOK).is_some() || !names_a_field()).then_some(first)
     }
 
     /// The field bindings in order, skipping spreads. See [`Self::items`] for

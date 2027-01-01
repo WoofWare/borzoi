@@ -128,6 +128,11 @@ exists.
   other separator leaves the `( .. … .. )` unrecognised, a parse error rather
   than a wrong name. (`range_step_op_at`, `crates/cst/src/parser/expr_atom.rs`;
   pinned by `parser_diff_operators::range_step_name_with_a_comment_inside_is_our_error`)
+- **FS0609 for an anonymous record with another error in it** — FCS reports the
+  missing binding of `{| f 1 |}` beside some errors of the same record
+  (`{| f g() |}`) and not beside others (`{| f 1 = let y |}`), and we report it
+  only when the record has no other. (`parse_anon_recd_expr`,
+  `crates/cst/src/parser/expr_atom.rs`)
 - **Dotted longident head in lambda-arg position not parsed** — `fun X.Y -> …`.
   Verified live 2026-05-31. (`a5b00d8`)
 - **Sign-folding: overflow recovery values on genuine errors** — adjacent-sign
