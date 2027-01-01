@@ -350,7 +350,6 @@ fn our_verdict(
             }
         }
         [Ok(o)] if Some(*o) == fcs => o.tag().to_string(),
-        [Ok(o)] if let Some(why) = excused(cell) => format!("{} wrong ({why})", o.tag()),
         [Ok(o)] => {
             failures.push(format!(
                 "{}: we name the {o:?}'s `Leaf`, FCS {fcs:?}",
@@ -370,21 +369,6 @@ fn our_verdict(
             "?".to_string()
         }
     }
-}
-
-/// A wrong answer `main` already gives, pinned rather than failed: none of
-/// this change's making, and named so that a fix moves its line.
-///
-/// `alias-then-open`: a module alias of the probe written before the `open`
-/// of a namespace holding a module of the alias's name that holds `Leaf`.
-/// FCS tries every module of the head's name, latest first, so the opened
-/// module takes `H.Leaf`; the resolver follows the alias whatever `open`
-/// comes after it (`Resolver::lexical_alias_target`).
-fn excused(cell: &Cell) -> Option<&'static str> {
-    (cell.kind == Kind::Alias
-        && cell.placement == module_head_corpus::Placement::BeforeOpen
-        && cell.holds.module())
-    .then_some("alias-then-open")
 }
 
 /// The 1-based line of the cell's probe line.
