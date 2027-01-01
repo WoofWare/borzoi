@@ -390,6 +390,20 @@ pub enum StaticLookup {
     /// example, overloads may require argument types. Stop here, since looking
     /// in another scope could select the wrong declaration.
     Uncertain,
+    /// The name is one of the two of a property that `[<CompiledName>]` renames, on
+    /// this type or one that it may inherit from. F# may find nothing by it here, and
+    /// then the type isn't the one that the path means either.
+    Refused,
+}
+
+/// What [`AssemblyEnv::refuses`] looks in.
+#[derive(Debug, Clone, Default)]
+struct RenamedNames {
+    /// The names in every type's [`Entity::renamed_properties`].
+    all: HashSet<String>,
+    /// Each type by the namespace and name that a reference in metadata has for it
+    /// ([`TypeRef::Named`]). Empty if `all` is.
+    types: HashMap<(String, String), Vec<EntityHandle>>,
 }
 
 /// What FCS's **in-container** expression search can read for a name ahead of
@@ -1090,6 +1104,9 @@ pub struct AssemblyEnv {
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
     implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
+    /// Lazily-built [`Self::renamed_names`]. The entities are fixed once the env is
+    /// built, so it is never invalidated.
+    renamed_names: std::sync::OnceLock<RenamedNames>,
     /// Lazily-built [`Self::augmentation_member_names`]. The entities are
     /// fixed once the env is built, so it is never invalidated.
     augmentation_members: std::sync::OnceLock<AugmentationNames>,
@@ -6358,6 +6375,9 @@ impl AssemblyEnv {
     /// `System.Linq.Enumerable.Select`. F# extension members aren't available
     /// this way.
     pub fn static_lookup(&self, handle: EntityHandle, name: &str) -> StaticLookup {
+        if self.refuses(handle, name) {
+            return StaticLookup::Refused;
+        }
         // Use the same candidates to decide whether the name is taken and
         // which member it selects. If those checks disagree about a hidden
         // extension, we can skip the scope F# would search or choose a
@@ -6453,7 +6473,7 @@ impl AssemblyEnv {
     pub fn static_member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
         match self.static_lookup(handle, name) {
             StaticLookup::Resolved(idx) => Some(idx),
-            StaticLookup::Absent | StaticLookup::Uncertain => None,
+            StaticLookup::Absent | StaticLookup::Uncertain | StaticLookup::Refused => None,
         }
     }
 
@@ -7006,11 +7026,95 @@ impl AssemblyEnv {
     /// than resolve a base member. Matched on the IL name (a skipped member carries no
     /// decoded source name); an undecodable member that *also* carries a
     /// `[<CompiledName>]` rename is the vanishingly rare miss.
+    ///
+    /// Either name of a property that `[<CompiledName>]` renames on `level`
+    /// ([`Entity::renamed_properties`]) counts as such a member's.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
-        self.entity(level)
-            .skipped_members
-            .iter()
-            .any(|skipped| skipped.name == name)
+        let skipped = &self.entity(level).skipped_members;
+        skipped.iter().any(|skipped| skipped.name == name) || self.renames(level, name)
+    }
+
+    /// Whether `name` is one of the two of a property that `[<CompiledName>]` renames on
+    /// `level` itself.
+    fn renames(&self, level: EntityHandle, name: &str) -> bool {
+        let renamed = &self.entity(level).renamed_properties;
+        renamed
+            .binary_search_by(|property| property.name.as_str().cmp(name))
+            .is_ok()
+    }
+
+    /// Whether `name` is one of the two of a property that `[<CompiledName>]` renames, on
+    /// `handle` or on a type that it may inherit from. Nothing that we know of such a name
+    /// on that type is F#'s answer, whatever members are there.
+    pub(crate) fn refuses(&self, handle: EntityHandle, name: &str) -> bool {
+        let renamed = self.renamed_names();
+        if !renamed.all.contains(name) {
+            return false;
+        }
+        // A class doesn't inherit from its interfaces.
+        let is_interface = self.entity(handle).kind == EntityKind::Interface;
+        let mut levels = vec![handle];
+        let mut seen = HashSet::from_iter([handle]);
+        while let Some(level) = levels.pop() {
+            if self.renames(level, name) {
+                return true;
+            }
+            let entity = self.entity(level);
+            let parents = if is_interface {
+                entity.interfaces.as_slice()
+            } else {
+                entity.base_type.as_slice()
+            };
+            for parent in parents {
+                // Every type of the parent's name, whichever assembly it is in and however
+                // many type parameters it has.
+                let named = match parent {
+                    TypeRef::Named {
+                        namespace, name, ..
+                    } if !self.namespace_has_dropped_type(namespace) => {
+                        renamed.types.get(&(namespace.join("."), name.clone()))
+                    }
+                    _ => None,
+                };
+                match named {
+                    Some(types) => levels.extend(types.iter().filter(|&&ty| seen.insert(ty))),
+                    None if is_system_object(parent) => {}
+                    // One that we don't have could rename it.
+                    None => return true,
+                }
+            }
+        }
+        false
+    }
+
+    fn renamed_names(&self) -> &RenamedNames {
+        self.renamed_names.get_or_init(|| {
+            let mut out = RenamedNames::default();
+            for node in &self.nodes {
+                let renamed = &node.entity.renamed_properties;
+                out.all.extend(renamed.iter().map(|p| p.name.clone()));
+            }
+            if !out.all.is_empty() {
+                for handle in (0..self.nodes.len()).map(EntityHandle::new) {
+                    let name = self.il_name(handle);
+                    out.types.entry(name).or_default().push(handle);
+                }
+            }
+            out
+        })
+    }
+
+    /// The namespace and the name that a reference in metadata has for `handle`
+    /// ([`TypeRef::Named`]).
+    fn il_name(&self, handle: EntityHandle) -> (String, String) {
+        let node = &self.nodes[handle.index()];
+        let mut name = node.entity.name.clone();
+        let mut outer = node.parent;
+        while let Some(parent) = outer {
+            name = format!("{}/{name}", self.entity(parent).name);
+            outer = self.nodes[parent.index()].parent;
+        }
+        (node.owning_namespace.join("."), name)
     }
 
     /// Find one public, non-generic instance method. Returns its declaring
@@ -7432,7 +7536,7 @@ impl AssemblyEnv {
             let e = self.entity(level);
             !self.namespace_has_dropped_type(&e.namespace)
                 && !e.members.iter().any(|m| member_name(m) == name)
-                && !e.skipped_members.iter().any(|m| m.name == name)
+                && !self.has_skipped_member(level, name)
                 && !self.children(level).iter().any(|&child| {
                     let c = self.entity(child);
                     c.name == name || c.source_name.as_deref() == Some(name)
@@ -7665,6 +7769,7 @@ impl AssemblyEnv {
             .iter()
             .filter(|m| !member_is_static(m) && member_is_public(m) && member_is_readable(m))
             .map(member_name)
+            .filter(|name| !self.refuses(handle, name))
             .filter(|name| seen.insert(*name))
             .collect()
     }
@@ -8391,6 +8496,7 @@ pub(crate) mod from_views_tests {
             interfaces: vec![],
             members: vec![],
             skipped_members: vec![],
+            renamed_properties: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
             is_readonly: false,
@@ -8958,6 +9064,7 @@ pub(crate) mod from_views_tests {
                 "dropped member",
                 Entity {
                     skipped_members: vec![skipped("Hidden")],
+                    renamed_properties: vec![],
                     ..class("B", Some(object.clone()), vec![])
                 },
             ),
@@ -9000,6 +9107,7 @@ pub(crate) mod from_views_tests {
                 op_method("intrinsic", Some(N::Named("notAnExtension".to_string()))),
             ],
             skipped_members: skips,
+            renamed_properties: vec![],
             ..module_entity("Lib", &["Lib"], "Ext")
         };
         let env = AssemblyEnv::from_entities(vec![module(vec![skipped("plainFunction")])]);

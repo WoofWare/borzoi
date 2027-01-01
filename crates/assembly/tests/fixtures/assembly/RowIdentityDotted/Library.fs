@@ -16,6 +16,14 @@ type Dotted =
     | DA
     | DB
 
+/// Row `Split` in namespace `RowIdentityDotted.Inner`. In the reference assembly, which
+/// leaves out the private getter, nothing but the signature says that `Shown` is
+/// renamed.
+[<CompiledName("Inner.Split")>]
+type Split() =
+    [<CompiledName("Hidden")>]
+    static member val Shown = 1 with private get, set
+
 /// A plain union beside it, which on an authoritative image would get its cases.
 type Plain =
     | PA

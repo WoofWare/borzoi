@@ -644,6 +644,14 @@ pub struct Entity {
     /// use the rest of the type. See [`AssemblyProjectionSkips::dropped_types`]
     /// for types missing altogether.
     pub skipped_members: Vec<SkippedMember>,
+    /// Each property and event of this type that `[<CompiledName>]` renames, by its F#
+    /// name and by its compiled one, sorted.
+    ///
+    /// [`Self::members`] has such a property under its compiled name, which F# code
+    /// can't use, and maybe with the type of another property. So nothing that
+    /// `members` says of one of these names, or doesn't say, is F#'s answer. Empty for
+    /// a module.
+    pub renamed_properties: Vec<RenamedProperty>,
     /// Every `MethodDef` token declared directly on this type, in metadata
     /// order. A nested type has its own list. A synthetic entity can have an
     /// empty list.
@@ -1604,6 +1612,15 @@ pub struct Event {
     /// `fire` if present.
     #[cfg_attr(feature = "serde", serde(default))]
     pub accessor_slots: Vec<AccessorSlot>,
+}
+
+/// One of the two names of a property that `[<CompiledName>]` renames. See
+/// [`Entity::renamed_properties`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RenamedProperty {
+    pub name: String,
+    pub is_static: bool,
 }
 
 /// An attribute with no dedicated field on the entity or member. `blob`

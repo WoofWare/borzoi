@@ -135,7 +135,7 @@ fn a_displaced_row_takes_no_overlay_and_the_image_is_not_authoritative() {
         .expect("the fixture has a host pickle");
     assert_eq!(
         census.verdicts.get(&JoinVerdict::Displaced),
-        Some(&1),
+        Some(&2),
         "{census:?}"
     );
 
@@ -150,4 +150,27 @@ fn a_displaced_row_takes_no_overlay_and_the_image_is_not_authoritative() {
     assert_eq!(dotted.union_cases, UnionCases::Unknowable);
     assert_eq!(dotted.source_name, None);
     assert_eq!(dotted.definition_range, None);
+}
+
+/// The names of a renamed property reach such a row all the same, by its accessors or,
+/// where a reference assembly leaves those out, by the signature.
+#[test]
+fn a_displaced_row_has_its_renamed_properties() {
+    let dll = ensure_row_identity_dotted_built();
+    let project = (dll.ancestors().find(|d| d.join("obj").is_dir())).expect("the project");
+    let reference = project.join("obj/Release/net10.0/refint/RowIdentityDotted.dll");
+    for (dll, properties) in [(dll, 2), (&reference, 1)] {
+        let bytes = std::fs::read(dll).expect("read fixture dll");
+        let assembly = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
+        let entities = assembly.enumerate_type_defs().expect("read its types");
+        let split = row(&entities, &["RowIdentityDotted", "Inner"], &["Split"]);
+        let read = split.members.iter();
+        let read = read.filter(|m| matches!(m, borzoi_assembly::Member::Property(_)));
+        assert_eq!(read.count(), properties, "{}", dll.display());
+        let renamed = split.renamed_properties.iter();
+        let renamed: Vec<(&str, bool)> = renamed.map(|p| (&*p.name, p.is_static)).collect();
+        assert_eq!(renamed, [("Hidden", true), ("Shown", true)]);
+        let plain = row(&entities, &["RowIdentityDotted"], &["Plain"]);
+        assert!(plain.renamed_properties.is_empty());
+    }
 }

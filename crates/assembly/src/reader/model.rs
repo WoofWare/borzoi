@@ -297,6 +297,9 @@ pub(crate) struct Method {
     /// it on a constructor (a `.ctor`/`.cctor` name alone is reserved but not
     /// sufficient), so consumers pair it with the name to recognise one.
     pub(crate) is_rt_special_name: bool,
+    /// `specialname` (`MethodAttributes` 0x0800), which a compiler puts on an
+    /// accessor or an operator, and not on an ordinary method of such a name.
+    pub(crate) is_special_name: bool,
     /// Method-owned generic parameters (the `GenericParam` rows whose owner is
     /// this `MethodDef`), in `Number` order.
     pub(crate) generic_params: Vec<GenericParam>,
@@ -726,6 +729,7 @@ impl HeldBlobs for Method {
             is_new_slot: _,
             is_hide_by_sig: _,
             is_rt_special_name: _,
+            is_special_name: _,
             generic_params,
             signature,
             attributes,

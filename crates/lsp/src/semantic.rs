@@ -10731,6 +10731,7 @@ mod tests {
             interfaces: vec![],
             members: vec![],
             skipped_members: vec![],
+            renamed_properties: vec![],
             method_def_tokens: vec![],
             is_sealed: false,
             nested_types: vec![],

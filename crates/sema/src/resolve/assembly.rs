@@ -286,6 +286,18 @@ impl<'a> Resolver<'a> {
         };
         for &candidate in candidates {
             let is_module = self.assemblies.is_authoritative_module(candidate);
+            // F# takes a type without type parameters first, if it has the next name. So it
+            // doesn't matter that this one renames a property of that name.
+            let type_parameters = |h| self.assemblies.entity(h).generic_parameters.len();
+            if type_parameters(candidate) > 0
+                && (names.get(k + 1)).is_some_and(|next| self.assemblies.refuses(candidate, next))
+                && (reading.owners.iter()).any(|owner| {
+                    type_parameters(owner.handle) == 0
+                        && !self.assemblies.is_authoritative_module(owner.handle)
+                })
+            {
+                continue;
+            }
             match self.rooting_reading(names, segments, base, k, candidate) {
                 // A reading that stops on a non-value owns nothing: FCS's
                 // expression-position lookup wants a value, and a module — or a
@@ -837,6 +849,7 @@ impl<'a> Resolver<'a> {
                         i += 1;
                         break;
                     }
+                    StaticLookup::Refused => return Self::owned_deferral(segments),
                     // The segment names nothing FCS's qualified lookup can reach on its
                     // parent — not on the entity, not through its base chain — so the
                     // tail is genuinely absent, this reading only *partially* matches,
