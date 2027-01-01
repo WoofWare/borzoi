@@ -161,12 +161,15 @@ pub(crate) struct PhaseOneState<'a> {
     /// against [`crate::fsharp_pickle::vrefs::read_unfollowed_vref`]). Such a
     /// slot must be linked ([`Self::finalize`]).
     pub(crate) val_must_link: Vec<bool>,
-    /// One flag per tycon slot: whether a local entity reference other than
-    /// an attribute's class names it ([`crate::fsharp_pickle::types::read_tcref`],
-    /// as against
-    /// [`crate::fsharp_pickle::types::read_attribute_class_tcref`]). Such a
-    /// slot must be linked ([`Self::finalize`]).
+    /// One flag per tycon slot: whether a local entity reference names it that
+    /// is neither an attribute's class
+    /// ([`crate::fsharp_pickle::types::read_attribute_class_tcref`]) nor in an
+    /// attribute's arguments ([`Self::in_attribute_arguments`]). Such a slot
+    /// must be linked ([`Self::finalize`]).
     pub(crate) tycon_must_link: Vec<bool>,
+    /// Whether we're reading the arguments of an attribute. No reader follows an
+    /// entity reference in them: of an argument, only its constant is used.
+    pub(crate) in_attribute_arguments: bool,
 }
 
 impl<'a> PhaseOneState<'a> {
@@ -218,6 +221,7 @@ impl<'a> PhaseOneState<'a> {
             simpletys_len: header.simpletys.len(),
             val_must_link: vec![false; header.nvals as usize],
             tycon_must_link: vec![false; header.ntycons as usize],
+            in_attribute_arguments: false,
         })
     }
 
@@ -247,6 +251,7 @@ impl<'a> PhaseOneState<'a> {
             simpletys_len: 256,
             val_must_link: vec![false; nvals],
             tycon_must_link: vec![false; ntycons],
+            in_attribute_arguments: false,
         }
     }
 
@@ -312,7 +317,7 @@ impl<'a> PhaseOneState<'a> {
         Ok(out)
     }
 
-    /// Finalise the four tables. A tycon slot only attribute classes name
+    /// Finalise the four tables. A tycon slot only attributes name
     /// ([`PickledTycons`](crate::fsharp_pickle::model::PickledTycons)), and a
     /// val slot only references no reader follows name
     /// ([`PickledVals`](crate::fsharp_pickle::model::PickledVals)), may stay
