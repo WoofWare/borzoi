@@ -1,12 +1,21 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `50f28de6c`, on `origin/main` `70531a8b5`.
-- **Status:** pushed, ready for Codex's fifth round. Both findings of the fourth are fixed, and so is one that I found myself.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `ef13af74e`, on `origin/main` `870379e66`.
+- **Status:** pushed. Both findings of the fifth round are fixed. **It waits for the user's answer before another review,** because this is a restart.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's fifth round
+
+Neither finding was a wrong answer.
+
+1. **The full edge grid failed.** It puts every cell into one entry. A cell that asks for a C# project now takes the C# projects of all the other cells away. Those cells have an entry of their own now (`Asking`), in the same fixture. **The ignored sweep passes:** 1,208 cells, each held to a real build, none of them wrong. I should have run it myself before the last push, and had only listed the sweeps as left to CI.
+2. **Needless work.** A small type, `OtherBuilds`, now holds the plain names in a set, and knows if one of the projects has an odd name or is a C# one. If nothing is asked for, which is nearly always, it returns at once.
+
+The other ignored test about graphs, `restore_graph`, checks NuGet's restore graph, which this doesn't touch. It needs the project corpus, which comes from repositories that this session can't read.
 
 ## Codex's third and fourth rounds
 
-**Both found spellings of one path that we took for two.** Now we go by the file's name alone, as you described it (`FileNameKey` in `paths.rs`). A name of ASCII letters, digits, `.`, `_` and `-` is compared in lower case, once the path is normalised. Any other name may be anybody's, and matches every name. There's no folding left. I added one thing: a name that ends in a dot isn't plain either, because Windows drops the dot.
+**Both found spellings of one path that we took for two.** Now we go by the file's name alone, as you described it (`plain_file_name` in `paths.rs` and `OtherBuilds` in `project_graph.rs`). A name of ASCII letters, digits, `.`, `_` and `-` is compared in lower case, once the path is normalised. Any other name may be anybody's, and matches every name. There's no folding left. I added one thing: a name that ends in a dot isn't plain either, because Windows drops the dot.
 
 **The law, as a test:** for every two names out of the hostile library, its twins and ordinary ones, if the file system here says that they're one file, they match. On Linux that alone says little, since two names are then hardly ever one file. So the same test also holds any two names to it that differ only in ASCII case, or of which one isn't plain.
 
@@ -33,7 +42,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took five rounds. That's right only if the fifth finds nothing.
+**Before you use the text below:** its last sentence says that this took six rounds. That's right only if there's a sixth, and it finds nothing.
 
 ## PR text
 
@@ -58,7 +67,7 @@ Now, if the project that you're working on asks for another build of a library, 
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took five.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took six.
 
 ## What was wrong
 
@@ -102,7 +111,7 @@ The first four were wrong on `main` in real builds, and still are. The last two 
 - **A property of the graph:** what the entry asks for is left out as if nothing referenced it, and what any other project asks for changes nothing.
 - **Two paths to one Lib:** 16 more real builds. App asks for Lib's Release build by one path, and Mid finds Lib by another: through a linked folder, through each pair of twins in the hostile library as the folder's name, and as `Libẞ.fsproj` and `Libss.fsproj`. In all 16 the build has only the Release Lib. With whole paths compared, we listed the ordinary one in at least seven, on Linux.
 - **Kinds of project:** five more real builds, with Lib and Mid in F# and C#, and with an unused reference.
-- **Undo checks:** six on the rule and seven on the key and the C# rule, each caught.
+- **Undo checks:** six on the rule in earlier rounds, and twelve on the final code, each caught, two of them only after I'd added a test.
 
 ## Which real projects lose a reference
 
@@ -119,12 +128,16 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, clippy on all of `borzoi`, and its strict docs.
+**On this commit:** `cargo fmt --check`, clippy on all of `borzoi`, the tests of its paths and of the graph, and the hostile library's tests, which check `boundaries.tsv`.
 
-**On `4a1e2d0df`,** which differs by one link in a comment: workspace clippy, featureless clippy of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,279 unit tests of `borzoi`, and 37 of its integration tests, which are its comparisons of references with real builds. All passed.
+**On `750b3a763`,** which differs by the name of one test: workspace clippy, featureless clippy and strict docs of `borzoi`, and all 1,281 of its unit tests.
+
+**With the same product code, before the last changes to unit tests:** 37 integration tests of `borzoi`, which are its comparisons of references with real builds, and the ignored `edge_grid_matches_msbuild`, before the rebase.
 
 **On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
-**Left to CI:** the sweeps and `project-corpus-gate.sh`. Other SDKs than 10.0.401 had no real builds.
+All passed.
+
+**Left to CI:** the other sweeps and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
 **No fresh subagent saw this.** The independent review asked for exactly this rule, and you asked us to save quota.
