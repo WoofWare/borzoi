@@ -524,7 +524,7 @@ fn fcs_ident_list_texts(idents: &Value) -> Vec<String> {
 /// without a name, and so is a tuple type extension's head (`type (int * int)
 /// with …`, the `ExtensionConstraintSolutions` syntax), which
 /// [`fcs_component_info_head_type`] reads.
-pub(super) fn fcs_component_info_long_id(syn_type: &Value) -> Vec<String> {
+fn fcs_component_info_long_id(syn_type: &Value) -> Vec<String> {
     fcs_ident_list_texts(fcs_component_info_idents(syn_type))
 }
 
@@ -558,7 +558,7 @@ fn fcs_component_info_head_type(syn_type: &Value) -> Option<NormalisedType> {
 /// `Some (IdentTrivia.OriginalNotation "+")`), so we prefer it over `idText`
 /// to round-trip operator idents. Shared by every `SynLongIdent` projection
 /// (expr / type / pat / open target).
-pub(super) fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
+fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
     let li_fields = fields(syn_long_ident);
     let idents = li_fields[0]
         .as_array()
@@ -1759,7 +1759,7 @@ fn fcs_with_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedWithAcces
 /// `idText "op_Addition"` + `OriginalNotation "+"`), otherwise the
 /// backtick-stripped `idText`. The single-`SynIdent` analogue of
 /// [`fcs_syn_long_ident_segments`]' per-segment rule (`SynValSig.ident`, …).
-pub(super) fn fcs_syn_ident_name(syn_ident: &Value) -> String {
+fn fcs_syn_ident_name(syn_ident: &Value) -> String {
     let id_fields = fields(syn_ident);
     if let Some(trivia) = id_fields.get(1)
         && let Some(text) = ident_original_notation(trivia)

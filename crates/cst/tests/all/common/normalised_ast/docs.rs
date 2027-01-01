@@ -10,38 +10,40 @@ use std::collections::BTreeSet;
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
     AstNode, AutoProperty, Binding, EnumCase, ExceptionDefnDecl, ExternDecl, GetSetMember,
-    ImplicitCtor, LongIdent, ModuleOrNamespace, NestedModuleDecl, Pat, RecordFieldDecl, SyntaxKind,
-    SyntaxNode, SyntaxToken, TypeDefn, UnionCase, UnionCaseField, ValField, ValSig,
+    ImplicitCtor, LongIdent, ModuleOrNamespace, NestedModuleDecl, NodeOrToken, RecordFieldDecl,
+    SyntaxKind, SyntaxNode, SyntaxToken, TypeDefn, UnionCase, UnionCaseField, ValField, ValSig,
 };
 use serde_json::Value;
 
-use super::decode::strip_backticks;
-use super::from_cst::{
-    active_pat_id_text, impl_module_header, long_ident_pat_head_segments, normalise_named_pat,
-};
-use super::from_fcs::{
-    case_name, fcs_component_info_long_id, fcs_impl_module_header, fcs_opt, fcs_syn_ident_name,
-    fcs_syn_long_ident_segments, fields,
-};
+use super::from_fcs::{case_name, fcs_opt, fields};
+use crate::common::LineIndex;
 use crate::common::fcs_record::read_fcs_record;
 
 /// A declaration with a doc comment.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Documented {
-    /// The line of the file that the comment starts on, or 0 if a `#line` may
-    /// have renumbered it.
-    pub line: usize,
+    /// Where the declaration's name starts, or if it has no name, its pattern or
+    /// its type. It is 0 if a `#line` may have renumbered F#'s lines.
+    pub at: usize,
+    /// Where the comment starts, or 0 too.
+    pub comment_at: usize,
     /// F#'s type for the declaration.
     pub kind: &'static str,
-    /// The declaration's name, or nothing if it has none.
-    pub name: String,
     pub text: String,
 }
 
 /// What F# documents in the file of the `fcs-dump ast` record `json`, whose text
 /// is `source`.
+///
+/// F# has a property's comment on both the getter and the setter, which have one
+/// name, so they are one here.
 pub fn fcs_docs(json: &str, source: &str) -> BTreeSet<Documented> {
     let record = read_fcs_record(json);
+    let lines = LineIndex::new(source);
+    let offset = |(line, column)| match is_renumbered(source) {
+        true => 0,
+        false => lines.offset(line, column),
+    };
     let mut docs = BTreeSet::new();
     let mut work = vec![&record];
     while let Some(value) = work.pop() {
@@ -51,14 +53,10 @@ pub fn fcs_docs(json: &str, source: &str) -> BTreeSet<Documented> {
                     docs.extend(parts.iter().filter_map(|part| {
                         let text = fcs_text(part.get("Lines")?.as_array()?)?;
                         let (kind, name) = fcs_declaration(value);
-                        let line = match is_renumbered(source) {
-                            true => 0,
-                            false => part["Range"]["Start"]["Line"].as_u64().unwrap() as usize,
-                        };
                         Some(Documented {
-                            line,
+                            at: offset(start(name).expect("a name is somewhere")),
+                            comment_at: offset(start(part).expect("a comment is somewhere")),
                             kind,
-                            name,
                             text,
                         })
                     }));
@@ -91,85 +89,82 @@ fn is_renumbered(source: &str) -> bool {
         .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-/// F#'s type for the declaration `v`, a union case with a doc comment in its
-/// fields, and its name.
-fn fcs_declaration(v: &Value) -> (&'static str, String) {
-    let f = fields(v);
-    let ident = |v: &Value| v["idText"].as_str().expect("an Ident").to_owned();
-    match case_name(v) {
-        "SynModuleOrNamespace" | "SynModuleOrNamespaceSig" => (
-            "SynModuleOrNamespace",
-            format!("{:?}", fcs_impl_module_header(v).kind),
-        ),
-        "SynComponentInfo" => (
-            "SynComponentInfo",
-            fcs_component_info_long_id(&f[3]).join("."),
-        ),
-        "SynExceptionDefnRepr" => (
-            "SynExceptionDefnRepr",
-            fcs_syn_ident_name(&fields(&f[1])[1]),
-        ),
-        "SynBinding" => ("SynBinding", fcs_pattern_name(&f[7])),
-        "SynValSig" => ("SynValSig", fcs_syn_ident_name(&f[1])),
-        "SynField" => ("SynField", fcs_opt(&f[2]).map_or_else(String::new, ident)),
-        // `([])` is called `op_Nil`, as our `operator_name` says.
-        "SynUnionCase" => ("SynUnionCase", ident(&fields(&f[1])[0])),
-        "SynEnumCase" => ("SynEnumCase", fcs_syn_ident_name(&f[1])),
-        "AutoProperty" => ("AutoProperty", ident(&f[2])),
-        "ImplicitCtor" => ("ImplicitCtor", String::new()),
-        other => panic!("F# documents a {other}, which our tree can't say"),
+/// The line and column where the part `v` of F#'s tree starts, which is where the
+/// first range in it does.
+fn start(v: &Value) -> Option<(u32, u32)> {
+    let of_range = |range: &Value| {
+        let start = range.get("Start")?;
+        let number = |name| Some(start.get(name)?.as_u64()? as u32);
+        (range.get("File")? != "unknown").then_some((number("Line")?, number("Col")?))
+    };
+    match v {
+        Value::Object(object) if object.contains_key("Start") => of_range(v),
+        Value::Object(object) => object.values().filter_map(start).min(),
+        Value::Array(values) => values.iter().filter_map(start).min(),
+        _ => None,
     }
 }
 
-/// The name that a binding's pattern starts with, if it is one.
-fn fcs_pattern_name(pat: &Value) -> String {
-    let f = fields(pat);
-    match case_name(pat) {
-        "Named" => fcs_syn_ident_name(&f[0]),
-        "LongIdent" => fcs_syn_long_ident_segments(&f[0]).join("."),
-        _ => String::new(),
+/// F#'s type for the declaration `v`, a case of a union with a doc comment in its
+/// fields, and the part that [`Documented::at`] is the start of.
+fn fcs_declaration(v: &Value) -> (&'static str, &Value) {
+    let f = fields(v);
+    // The first field of a `SynIdent` is the name, without the parentheses that an
+    // operator has around it.
+    match case_name(v) {
+        "SynModuleOrNamespace" | "SynModuleOrNamespaceSig" => ("SynModuleOrNamespace", &f[0]),
+        "SynComponentInfo" => ("SynComponentInfo", &f[3]),
+        "SynExceptionDefnRepr" => ("SynExceptionDefnRepr", &fields(&fields(&f[1])[1])[0]),
+        // The access modifier of a pattern is in it.
+        "SynBinding" => match case_name(&f[7]) {
+            "Named" | "LongIdent" => ("SynBinding", &fields(&f[7])[0]),
+            _ => ("SynBinding", &f[7]),
+        },
+        "SynValSig" => ("SynValSig", &fields(&f[1])[0]),
+        "SynField" => ("SynField", fcs_opt(&f[2]).unwrap_or(&f[3])),
+        // `([])` starts at the parenthesis.
+        "SynUnionCase" => ("SynUnionCase", &f[1]),
+        "SynEnumCase" => ("SynEnumCase", &f[1]),
+        "AutoProperty" => ("AutoProperty", &f[2]),
+        "ImplicitCtor" => ("ImplicitCtor", &f[2]),
+        other => panic!("F# documents a {other}, which our tree can't say"),
     }
 }
 
 /// What the `doc` accessors of our tree answer.
 pub fn our_docs(parse: &Parse, source: &str) -> BTreeSet<Documented> {
+    let offset = |token: &SyntaxToken| match is_renumbered(source) {
+        true => 0,
+        false => token.text_range().start().into(),
+    };
     let mut docs = BTreeSet::new();
     for node in parse.root.descendants() {
         let Some((kind, name, Some(text))) = our_declaration(&node) else {
             continue;
         };
+        let name = name.unwrap_or_else(|| panic!("a documented {kind} is somewhere"));
         let lines = borzoi_cst::doc_comment::of_declaration(&node);
-        let start: usize = lines[0].text_range().start().into();
-        let line = match is_renumbered(source) {
-            true => 0,
-            false => source[..start].matches('\n').count() + 1,
-        };
         docs.insert(Documented {
-            line,
+            at: offset(&name),
+            comment_at: offset(&lines[0]),
             kind,
-            name,
             text,
         });
     }
     docs
 }
 
-/// F#'s type for the declaration `node`, its name, and what its `doc` answers.
-fn our_declaration(node: &SyntaxNode) -> Option<(&'static str, String, Option<String>)> {
+/// F#'s type for the declaration `node`, the token that [`Documented::at`] is the
+/// start of, and what the node's `doc` answers.
+fn our_declaration(
+    node: &SyntaxNode,
+) -> Option<(&'static str, Option<SyntaxToken>, Option<String>)> {
     let node = node.clone();
-    let path = |path: Option<LongIdent>| {
-        let names = path.iter().flat_map(LongIdent::idents);
-        let names = names.map(|t| strip_backticks(t.text()).to_owned());
-        names.collect::<Vec<_>>().join(".")
-    };
-    let word = |token: Option<SyntaxToken>| {
-        token.map_or_else(String::new, |t| strip_backticks(t.text()).to_owned())
-    };
+    let path = |path: Option<LongIdent>| path.and_then(|path| path.idents().next());
     Some(match node.kind() {
         SyntaxKind::MODULE_OR_NAMESPACE => {
             let m = ModuleOrNamespace::cast(node)?;
-            let name = format!("{:?}", impl_module_header(&m).kind);
-            ("SynModuleOrNamespace", name, m.doc())
+            ("SynModuleOrNamespace", path(m.long_id()), m.doc())
         }
         SyntaxKind::NESTED_MODULE_DECL => {
             let m = NestedModuleDecl::cast(node)?;
@@ -177,21 +172,17 @@ fn our_declaration(node: &SyntaxNode) -> Option<(&'static str, String, Option<St
         }
         SyntaxKind::TYPE_DEFN => {
             let t = TypeDefn::cast(node)?;
-            ("SynComponentInfo", path(t.long_id()), t.doc())
+            let head = || t.tuple_type_head().and_then(|head| first(&head));
+            ("SynComponentInfo", path(t.long_id()).or_else(head), t.doc())
         }
         SyntaxKind::EXCEPTION_DEFN => {
             let e = ExceptionDefnDecl::cast(node)?;
-            let name = e.union_case().map(|case| union_case_name(&case));
-            ("SynExceptionDefnRepr", name.unwrap_or_default(), e.doc())
+            let name = e.union_case().and_then(|case| case.ident());
+            ("SynExceptionDefnRepr", name, e.doc())
         }
         SyntaxKind::BINDING => {
             let b = Binding::cast(node)?;
-            let name = match b.pat() {
-                Some(Pat::Named(p)) => normalise_named_pat(&p),
-                Some(Pat::LongIdent(p)) => long_ident_pat_head_segments(&p).join("."),
-                _ => String::new(),
-            };
-            ("SynBinding", name, b.doc())
+            ("SynBinding", b.pat().and_then(|pat| first(&pat)), b.doc())
         }
         SyntaxKind::EXTERN_DECL => {
             let e = ExternDecl::cast(node)?;
@@ -199,57 +190,70 @@ fn our_declaration(node: &SyntaxNode) -> Option<(&'static str, String, Option<St
         }
         SyntaxKind::GET_SET_MEMBER => {
             let p = GetSetMember::cast(node)?;
-            let name = p.head_pat().map(|p| long_ident_pat_head_segments(&p));
-            ("SynBinding", name.unwrap_or_default().join("."), p.doc())
+            let name = p.head_pat().and_then(|pat| first(&pat));
+            ("SynBinding", name, p.doc())
         }
         SyntaxKind::VAL_SIG => {
             let v = ValSig::cast(node)?;
-            let name = match (v.active_pat_name(), v.ident()) {
-                (Some(name), _) => active_pat_id_text(&name),
-                // A constructor's signature has only the keyword.
-                (None, None) => "new".to_owned(),
-                (None, name) => word(name),
-            };
+            // F#'s name for `(|A|_|)` starts at the first `|`.
+            let active = || v.active_pat_name().and_then(|name| tokens(&name).nth(1));
+            // A constructor's signature has only the keyword, which is before it.
+            let new = || v.syntax().parent().and_then(|member| keyword(&member));
+            let name = v.ident().or_else(active).or_else(new);
             ("SynValSig", name, v.doc())
         }
         SyntaxKind::AUTO_PROPERTY => {
             let p = AutoProperty::cast(node)?;
-            ("AutoProperty", word(p.ident()), p.doc())
+            ("AutoProperty", p.ident(), p.doc())
         }
-        SyntaxKind::IMPLICIT_CTOR => (
-            "ImplicitCtor",
-            String::new(),
-            ImplicitCtor::cast(node)?.doc(),
-        ),
+        SyntaxKind::IMPLICIT_CTOR => {
+            let c = ImplicitCtor::cast(node)?;
+            let args = c.args().and_then(|args| first(&args));
+            ("ImplicitCtor", args, c.doc())
+        }
         SyntaxKind::RECORD_FIELD_DECL => {
             let f = RecordFieldDecl::cast(node)?;
-            ("SynField", word(f.ident()), f.doc())
+            ("SynField", f.ident(), f.doc())
         }
         SyntaxKind::VAL_FIELD => {
             let f = ValField::cast(node)?;
-            ("SynField", word(f.ident()), f.doc())
+            ("SynField", f.ident(), f.doc())
         }
         SyntaxKind::UNION_CASE_FIELD => {
             let f = UnionCaseField::cast(node)?;
-            ("SynField", word(f.ident()), f.doc())
+            let ty = || f.ty().and_then(|ty| first(&ty));
+            ("SynField", f.ident().or_else(ty), f.doc())
         }
         SyntaxKind::UNION_CASE => {
             let c = UnionCase::cast(node)?;
-            ("SynUnionCase", union_case_name(&c), c.doc())
+            ("SynUnionCase", c.ident().or_else(|| first(&c)), c.doc())
         }
         SyntaxKind::ENUM_CASE => {
             let c = EnumCase::cast(node)?;
-            ("SynEnumCase", word(c.ident()), c.doc())
+            ("SynEnumCase", c.ident().or_else(|| first(&c)), c.doc())
         }
         _ => return None,
     })
 }
 
-fn union_case_name(case: &UnionCase) -> String {
-    match (case.operator_name(), case.ident()) {
-        (Some((name, _)), _) => name.to_owned(),
-        (None, name) => name.map_or_else(String::new, |t| strip_backticks(t.text()).to_owned()),
-    }
+/// The tokens of `node`, other than trivia and those with no text.
+fn tokens(node: &impl AstNode) -> impl Iterator<Item = SyntaxToken> {
+    node.syntax()
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|token| !token.kind().is_trivia() && !token.text().is_empty())
+}
+
+fn first(node: &impl AstNode) -> Option<SyntaxToken> {
+    tokens(node).next()
+}
+
+/// The `new` of a constructor's signature.
+fn keyword(member: &SyntaxNode) -> Option<SyntaxToken> {
+    member
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| token.kind() == SyntaxKind::NEW_TOK)
 }
 
 /// Compares the doc comments of a file that F# and our parser both accept, and

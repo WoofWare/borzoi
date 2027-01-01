@@ -80,13 +80,17 @@ pub fn of_declaration(node: &SyntaxNode) -> Vec<SyntaxToken> {
             Some(and) if and.kind() == K::AND_TOK => after_and(&and, next_token(&and)),
             first => at(first),
         },
-        K::BINDING => match (node.parent(), previous_element(node)) {
-            // `let!`, `use!` and `and!`.
-            (Some(parent), _) if has_token(&parent, K::BINDER_TOK) => Vec::new(),
-            (_, Some(NodeOrToken::Token(and))) if and.kind() == K::AND_TOK => {
-                after_and(&and, first_token(node))
+        K::BINDING => match (previous_element(node), node.parent()) {
+            (Some(NodeOrToken::Token(t)), _) if t.kind() == K::AND_TOK => {
+                after_and(&t, first_token(node))
             }
-            (Some(parent), _)
+            // `let!`, `use!` and `and!`.
+            (Some(NodeOrToken::Token(t)), _)
+                if matches!(t.kind(), K::BINDER_TOK | K::AND_BANG_TOK) =>
+            {
+                Vec::new()
+            }
+            (_, Some(parent))
                 if matches!(
                     parent.kind(),
                     K::LET_DECL | K::LET_OR_USE_EXPR | K::MEMBER_LET_BINDINGS | K::MEMBER_DEFN
@@ -161,8 +165,8 @@ fn is_real(token: &SyntaxToken) -> bool {
     !token.kind().is_trivia() && !token.text().is_empty()
 }
 
-/// Whether `token` is part of a `#light` or `#indent "on"`. Our tree has these as
-/// directives like any other, but F#'s lexer skips them.
+/// Whether `token` is part of a `#light` or `#indent "on"` that F#'s lexer skips.
+/// Our tree has these as directives like any other.
 fn is_light(token: &SyntaxToken) -> bool {
     // A directive's argument is an expression of one literal, so there is no need
     // to look further up.
@@ -173,18 +177,28 @@ fn is_light(token: &SyntaxToken) -> bool {
     let Some(directive) = directive else {
         return false;
     };
-    let text: String = directive
+    let tokens = directive
         .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .skip_while(|t| !is_real(t))
-        .map(|t| t.text().to_owned())
-        .collect();
-    let text = text.trim_end();
-    let on = |word| {
-        text.strip_prefix(word)
-            .is_some_and(|rest: &str| rest.starts_with([' ', '\t']) && rest.trim() == "\"on\"")
+        .filter_map(NodeOrToken::into_token);
+    let mut words = tokens.filter(is_real);
+    let (Some(hash), Some(name)) = (words.next(), words.next()) else {
+        return false;
     };
-    text == "#light" || on("#light") || on("#indent")
+    if hash.text_range().end() != name.text_range().start() {
+        return false;
+    }
+    match (name.text(), words.next(), words.next()) {
+        // Without an argument, it has to be the last thing on its line.
+        ("light", None, None) => {
+            let after = std::iter::successors(name.next_token(), SyntaxToken::next_token)
+                .find(|t| t.kind() != SyntaxKind::WHITESPACE && !t.text().is_empty());
+            after.is_some_and(|t| matches!(t.text(), "\n" | "\r\n"))
+        }
+        ("light" | "indent", Some(argument), None) => {
+            argument.text() == "\"on\"" && argument.text_range().start() > name.text_range().end()
+        }
+        _ => false,
+    }
 }
 
 fn has_token(node: &SyntaxNode, kind: SyntaxKind) -> bool {
