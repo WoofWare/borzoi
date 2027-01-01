@@ -1115,7 +1115,9 @@ fn infer_file_in(
             }
         }
     };
-    facts.into_inferred(walked)
+    let mut inferred = facts.into_inferred(walked);
+    crate::resolve::withhold_members(&mut inferred.member_resolutions, file.syntax(), env);
+    inferred
 }
 
 /// Which of the two inferences (`Assumption`) to run on a file. Only tests

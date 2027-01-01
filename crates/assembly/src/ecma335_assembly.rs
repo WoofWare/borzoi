@@ -159,6 +159,10 @@ impl EcmaView for Ecma335Assembly {
         )
     }
 
+    fn internals_visible_to(&self) -> Vec<crate::grants::Grant> {
+        crate::grants::grants(&self.image)
+    }
+
     fn enumerate_type_defs_with_skips(
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {

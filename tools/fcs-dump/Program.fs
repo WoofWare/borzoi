@@ -10232,7 +10232,12 @@ type private AssemblyEntityRow =
       RequireQualifiedAccess: bool
       Extension: bool
       UnionCases: string[]
-      Values: string[] }
+      /// Whether each of `UnionCases` is public: its own and its
+      /// representation's access.
+      PublicUnionCases: bool[]
+      Values: string[]
+      /// Whether each of `Values` is public.
+      PublicValues: bool[] }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -10403,13 +10408,15 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                let unionCases = read "UnionCases" (fun () -> [| for case in e.UnionCases -> case.Name |])
+                let unionCases =
+                    read "UnionCases" (fun () ->
+                        [| for case in e.UnionCases -> case.Name, case.Accessibility.IsPublic |])
                 let values =
                     read "Values" (fun () ->
                         [| if e.IsFSharpModule then
                                for value in e.MembersFunctionsAndValues do
                                    if not value.IsMember then
-                                       value.LogicalName |])
+                                       value.LogicalName, value.Accessibility.IsPublic |])
                 match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension, unionCases, values with
                 | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext, Some cs, Some vs ->
                     rows.Add
@@ -10422,8 +10429,10 @@ let rec private collectAssemblyEntityRows
                           AutoOpen = ao
                           RequireQualifiedAccess = rqa
                           Extension = ext
-                          UnionCases = cs
-                          Values = vs }
+                          UnionCases = Array.map fst cs
+                          PublicUnionCases = Array.map snd cs
+                          Values = Array.map fst vs
+                          PublicValues = Array.map snd vs }
                 | _ -> ()
             let nested =
                 try Ok e.NestedEntities

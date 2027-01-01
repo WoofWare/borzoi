@@ -116,13 +116,18 @@ fn pickle_ours(index: &ExistenceIndex, fsharp: bool) -> Result<Option<Vec<String
                         r.public,
                         r.auto_open,
                         r.extension,
-                        r.union_cases,
-                        r.values
+                        ours_flagged(&r.union_cases),
+                        ours_flagged(&r.values)
                     )
                 })
                 .collect(),
         )),
     }
+}
+
+/// The index's names, each with whether it is public.
+fn ours_flagged(listed: &[borzoi_assembly::Listed]) -> Vec<(&str, bool)> {
+    listed.iter().map(|l| (l.name.as_str(), l.public)).collect()
 }
 
 fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
@@ -142,8 +147,8 @@ fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
                 e.access == FcsAccess::Public,
                 e.auto_open,
                 e.extension,
-                e.union_cases,
-                e.values
+                crate::common::referenced::flagged(&e.union_cases, &e.public_union_cases),
+                crate::common::referenced::flagged(&e.values, &e.public_values)
             )
         })
         .collect()
@@ -684,7 +689,11 @@ fn a_module_has_its_values_and_a_union_its_cases() {
     let there: Vec<String> = there
         .map(|row| {
             let path = [&row.enclosing[..], std::slice::from_ref(&row.logical_name)].concat();
-            let (cases, values) = (row.union_cases.join(", "), row.values.join(", "));
+            let names = |listed: &[borzoi_assembly::Listed]| {
+                let names: Vec<&str> = listed.iter().map(|l| l.name.as_str()).collect();
+                names.join(", ")
+            };
+            let (cases, values) = (names(&row.union_cases), names(&row.values));
             format!("{}: cases [{cases}], values [{values}]", path.join("."))
         })
         .collect();

@@ -420,6 +420,7 @@ mod tests {
                     doc_id_dialect: None,
                     has_assembly_references: None,
                     qualified_names: None,
+                    grants: Vec::new(),
                 },
             ])
         }
