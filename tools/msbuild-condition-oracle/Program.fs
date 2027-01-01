@@ -50,7 +50,7 @@
 ///
 ///   {"op":"definitions","xml":s,"path":s}
 ///     -> {"ok":true,"constructs":[s, ..],"properties":[s, ..],
-///         "buildTimeProperties":[s, ..],"items":[s, ..],"itemDefinitions":[s, ..],"metadata":[s, ..],
+///         "buildTimeProperties":[s, ..],"items":[s, ..],"buildTimeItems":[s, ..],"itemDefinitions":[s, ..],"metadata":[s, ..],
 ///         "targets":[s, ..],"tasks":[s, ..],"selections":[s, ..],
 ///         "attributeMetadata":[s, ..],"outputs":[s, ..],"conditioned":b,
 ///         "operations":[s, ..],"metadataTexts":[s, ..],"texts":[s, ..]}
@@ -630,6 +630,7 @@ let private respondDefinitions (root: JsonElement) : string =
         let properties = ResizeArray<string>()
         let buildTimeProperties = ResizeArray<string>()
         let items = ResizeArray<string>()
+        let buildTimeItems = ResizeArray<string>()
         let itemDefinitions = ResizeArray<string>()
         let metadata = ResizeArray<string>()
         let targets = ResizeArray<string>()
@@ -641,14 +642,21 @@ let private respondDefinitions (root: JsonElement) : string =
         let metadataTexts = ResizeArray<string>()
         let texts = ResizeArray<string>()
 
+        let inTarget (element: Microsoft.Build.Construction.ProjectElement) =
+            element.AllParents
+            |> Seq.exists (fun p -> p :? Microsoft.Build.Construction.ProjectTargetElement)
+
         let addProperty (element: Microsoft.Build.Construction.ProjectElement) (name: string) =
             properties.Add name
 
-            if
-                element.AllParents
-                |> Seq.exists (fun p -> p :? Microsoft.Build.Construction.ProjectTargetElement)
-            then
+            if inTarget element then
                 buildTimeProperties.Add name
+
+        let addItem (element: Microsoft.Build.Construction.ProjectElement) (itemType: string) =
+            items.Add itemType
+
+            if inTarget element then
+                buildTimeItems.Add itemType
 
         // Whitespace selects nothing: an imported file's own attribute is read.
         if not (String.IsNullOrWhiteSpace project.DefaultTargets) then
@@ -665,7 +673,7 @@ let private respondDefinitions (root: JsonElement) : string =
                 addProperty e e.Name
                 texts.Add e.Value
             | :? Microsoft.Build.Construction.ProjectItemElement as e ->
-                items.Add e.ItemType
+                addItem e e.ItemType
                 operations.AddRange [ e.Include; e.Exclude; e.Remove; e.Update ]
             | :? Microsoft.Build.Construction.ProjectItemDefinitionElement as e -> itemDefinitions.Add e.ItemType
             | :? Microsoft.Build.Construction.ProjectMetadataElement as e ->
@@ -679,7 +687,7 @@ let private respondDefinitions (root: JsonElement) : string =
                 outputs.AddRange [ e.PropertyName; e.ItemType ]
 
                 if e.IsOutputProperty then addProperty e e.PropertyName
-                if e.IsOutputItem then items.Add e.ItemType
+                if e.IsOutputItem then addItem e e.ItemType
             | _ -> ()
 
         let written (values: ResizeArray<string>) =
@@ -695,6 +703,7 @@ let private respondDefinitions (root: JsonElement) : string =
                properties = written properties
                buildTimeProperties = written buildTimeProperties
                items = written items
+               buildTimeItems = written buildTimeItems
                itemDefinitions = written itemDefinitions
                metadata = written metadata
                targets = written targets

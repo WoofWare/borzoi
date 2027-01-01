@@ -135,6 +135,11 @@ fn every_definition_outside_the_sdk_is_recorded_whatever_its_condition() {
         ["compile", "notaproperty"],
         "an item group's elements and a task's item outputs define item types"
     );
+    assert_eq!(
+        names(&foreign.build_time_items),
+        ["notaproperty"],
+        "a target's writes run at build time"
+    );
     assert!(foreign.defines_item("Compile"));
     assert!(!foreign.defines_item("DisabledLanguageFeatures"));
 }

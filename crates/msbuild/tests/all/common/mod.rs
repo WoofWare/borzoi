@@ -808,6 +808,7 @@ impl Oracle {
             properties: strings("properties"),
             build_time_properties: strings("buildTimeProperties"),
             items: strings("items"),
+            build_time_items: strings("buildTimeItems"),
             item_definitions: strings("itemDefinitions"),
             metadata: strings("metadata"),
             targets: strings("targets"),
@@ -1440,6 +1441,8 @@ pub struct OracleDefinitions {
     /// The properties a target writes.
     pub build_time_properties: Vec<String>,
     pub items: Vec<String>,
+    /// The item types a target writes.
+    pub build_time_items: Vec<String>,
     pub item_definitions: Vec<String>,
     pub metadata: Vec<String>,
     pub targets: Vec<String>,

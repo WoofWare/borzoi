@@ -41,9 +41,10 @@ looks like a one-off and is the same family. Sweep all twelve at once.
    child-element and attribute forms — and case-variant duplicate attributes are
    last-write-wins (`rfind`, not `find`).
 9. Metadata **names** you don't model but the consuming protocol treats as
-   significant. For `ProjectReference`: `BuildReference`, `Targets`, and the
-   `Set*` / property-list mutators. Unrecognised names are inert (probed), so
-   this is a closed deny-list, not a catch-all.
+   significant. A task can read any metadatum by name, so for
+   `ProjectReference` every name counts unless real builds showed it to be
+   harmless (`reference_build::HARMLESS_METADATA`). `ResolveableAssembly="false"`
+   takes the reference away, and no list of the obvious names had it.
 10. **Metadata-only `<Compile Update="…">`.** It is skipped wholesale at the
     compile-order seam because it cannot change the item *set* — but it does
     change item *metadata*, whatever the document order and whichever items the
