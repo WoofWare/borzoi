@@ -1,9 +1,0 @@
-<Project>
-
-  <!-- The same library as own_module_grids_env's, but with all that the whole of
-       the two grids uses, not only what CI runs. `Generated.fs` is this
-       directory's own. -->
-
-  <Import Project="../own_module_grids_env/SemaOwnModuleGridsFixture.fsproj" />
-
-</Project>
