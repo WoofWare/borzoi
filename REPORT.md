@@ -2,7 +2,27 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its third review.** Branch `claude/directives-in-a-line-1335`, one commit, `51f597a0d`, on `main` at `8be0529e9`.
+**Ready for its fourth review.** Branch `claude/directives-in-a-line-1335`, one commit, `45101404e`, on `main` at `8be0529e9`. It merges cleanly with `3605cf154`, the newest, but I haven't tested the two together.
+
+## Since the third review
+
+**`#if !U #if V`** is now false, as in F#. I took what ends a condition from `pplex.fsl`, rule by rule:
+
+| rule | what it is | for us before | now |
+|---|---|---|---|
+| `#if`, `#elif`, with or without a space after it, so `#iffy` too | a token, which can only come first | a character that it doesn't know | a token |
+| a name, `!`, `&&`, `\|\|`, `(`, `)` | tokens | the same | |
+| a space or a tab | nothing | the same | |
+| `//` | the end | the same | |
+| `(*` | the end, with an error | the same | |
+| anything else, so `#else`, `#endif` and a bare `#` too | the end, with an error | the same | |
+| the end of the line | the end | the same | |
+
+So `#if` and `#elif` were the only rule that we had wrong. The change is one token in the lexer for conditions, and the line that you commented on is as it was.
+
+**The closed test has an ending for each rule now:** 12 kinds of token and 20 kinds of end, straight after the condition and after a space. They come after every condition of up to three tokens, in both places. With the four-token conditions from before, that's 43,520 files. No condition is true for us and false for F#, and where a condition is right up to its end, we have F#'s value. The random test also draws `#if`, `#elif`, `#else` and `#iffy` after a condition.
+
+Without the token, 20 files fail. **If the next review finds another wrong value, I'll take the rule out,** as you say, and a broken condition is false again.
 
 ## Since the second review
 
@@ -121,12 +141,12 @@ It had the code and the issues. It compared about 85,000 files with F#, among th
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`'s unit tests for directives | 255 pass |
-| `directive_run_grid`'s six tests, the random one with 60,000 draws | pass |
+| `borzoi-cst`: unit tests | 1,388 pass |
+| every test with "directive" in its name, the random one with 60,000 draws | 50 pass |
 | `borzoi-cst`: all tests but the unit tests | 4,394 pass |
 | the server's tests of `names_in_conditions` and the symbol sets | 7 pass |
 
-`borzoi-cst`'s unit tests other than those for directives last ran on `9a4a9587f`, one step earlier, and passed. All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
+All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
 
 `directive_run_grid` and `hash_in_interpolated_string_grid` move. The second loses 26 lines: valid files with a `# 1` after other code, which we now read. Ordinary tests hold both.
 
@@ -134,6 +154,7 @@ It had the code and the issues. It compared about 85,000 files with F#, among th
 
 | undone | what fails |
 |---|---|
+| `#if` and `#elif` are tokens in a condition | `we_give_a_broken_condition_the_value_that_fcs_does` and a unit test |
 | using what comes before a mistake in a condition | `we_give_a_broken_condition_the_value_that_fcs_does` and the random test |
 | the error for a line number over the limit | `we_take_the_same_line_numbers_as_fcs` and the random test |
 | looking only at `#if` and `#elif` | `a_line_of_directives_is_read_in_linear_time` |
@@ -195,6 +216,7 @@ This also fixes two things at the start of a line:
 ## Verification
 
 - `directive_run_grid`, every short run of directive lines, goes from 3,220 differences to 936, and no line gets worse. None of those left has other tokens than F#'s.
+- `we_give_a_broken_condition_the_value_that_fcs_does` compares 43,520 files with F#: every condition of up to three tokens, with an ending for each rule of F#'s lexer for conditions. We take none for true that F# takes for false.
 - Random runs of directives have the same tokens, errors and verdict as in F#: 60,000 draws, with mistakes in the directives.
-- 197,640 generated files: no valid one is newly rejected. I measured that before the last two reviews, and the changes since then only affect files that F# rejects.
+- 197,640 generated files: no valid one is newly rejected. I measured that before the last three reviews, and the changes since then only affect files that F# rejects.
 - 26 lines leave `hash_in_interpolated_string_grid`: valid files with a `# 1` after other code, which we rejected.
