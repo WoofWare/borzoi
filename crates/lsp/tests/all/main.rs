@@ -24,6 +24,7 @@ mod fcs_bridge;
 mod fcs_dump_langversion_pin;
 mod fcs_dump_request_lines;
 mod fcs_dump_special_files;
+mod fsc_arguments_diff;
 mod fsharp_name_lexes_back;
 mod goto_source_fsharp_core;
 mod goto_source_sidecar;
