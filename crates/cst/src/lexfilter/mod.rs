@@ -35,6 +35,9 @@ mod swallowed_tests;
 mod undentation_tests;
 
 use continuators::kind_is_infix;
+/// For the parser's test of how an operator split off a closing `>` reads.
+#[cfg(test)]
+pub(crate) use typars_close_op::typars_close_op_split as typars_close_op_split_for_test;
 use typars_close_op::{
     TyparScanAction, classify_typar_scan_token, is_typar_application_trigger, typars_close_op_split,
 };
@@ -1817,9 +1820,7 @@ impl<'a> Filter<'a> {
             // optional tail token (LIFO: tail delayed first).
             // FCS has a dedicated `INFIX_COMPARE_OP ">:"` arm (LexFilter.fs:
             // 1204-1207) that splits the fused operator into `GREATER res +
-            // COLON` — even though `TyparsCloseOp` rejects `>:`. Mirror that
-            // here so the post-smash stream matches FCS when a successful
-            // scan included `>:` (necessarily at n_paren > 1 via OtherToken).
+            // COLON`, where `TyparsCloseOp` alone would drop the `:`.
             TokenContent::Real(TokenKind::Op) if op_text == ">:" => {
                 self.delay_pair_split_at_1(
                     &tt,
@@ -1829,11 +1830,9 @@ impl<'a> Filter<'a> {
             }
             TokenContent::Real(TokenKind::Op) if op_text.starts_with('>') => {
                 let Some(split) = typars_close_op_split(op_text) else {
-                    // This can be reached via the `OtherToken` scan path for
-                    // other `>`-prefixed ops that `typars_close_op_split`
-                    // rejects (none currently in F# beyond `>:`, which is
-                    // handled above). Mirror FCS's catch-all `delayToken
-                    // tokenTup` (LexFilter.fs:1241): re-emit unchanged.
+                    // A tail FCS has no token for (`>:>`, `>.!`), which FCS
+                    // drops and we can't, so the scan refused it and the
+                    // operator stays whole, as a comparison.
                     self.delay_token(tt);
                     return;
                 };

@@ -4163,14 +4163,13 @@ impl<'src> Parser<'src> {
     /// args with no error.
     ///
     /// The arg list and the close `>` reuse the exact shape of the prefix
-    /// `APP_TYPE` consumer in [`Parser::parse_atomic_type`]. The close `>` is
-    /// consumed if present and otherwise left in place (no diagnostic of our
-    /// own): the LexFilter only emits `HighPrecedenceTyApp` when its balance
-    /// walk has already found the matching `>` (`peekAdjacentTypars`), so an
-    /// unclosed `f<int` never reaches here — it stays a comparison `f < int`,
-    /// markerless. The `else` is therefore defensive; a stray unconsumed `>`
-    /// flows to the enclosing context's own recovery, keeping the round-trip
-    /// lossless and the parser panic-free.
+    /// `APP_TYPE` consumer in [`Parser::parse_atomic_type`]. The LexFilter only
+    /// emits `HighPrecedenceTyApp` when its balance walk has already found the
+    /// matching `>` (`peekAdjacentTypars`), so an unclosed `f<int` never
+    /// reaches here: it stays a comparison `f < int`. But the walk passes tokens
+    /// that can't stand in a type (`f<int - x>y`), so the arguments can stop
+    /// before the `>`; that is an error, as FCS's FS0010 there, and the `>` is
+    /// left to the enclosing context.
     fn parse_type_app_tail(&mut self, cp: Checkpoint) {
         self.builder.start_node_at(cp, SyntaxKind::TYPE_APP_EXPR);
         // HPA virtual: consume as zero-width ERROR.
@@ -4198,6 +4197,18 @@ impl<'src> Parser<'src> {
             Some((Ok(FilteredToken::Raw(Token::Greater(_))), _)),
         ) {
             self.bump_into(SyntaxKind::GREATER_TOK);
+        } else {
+            // The lex filter found the `>`, so the arguments stopped at a
+            // token that can't stand in a type (`f<int - x>y`), where FCS
+            // reports FS0010.
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "expected `>` to close the type arguments".to_string(),
+                span,
+            });
         }
         self.builder.finish_node();
     }

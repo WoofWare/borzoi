@@ -1207,6 +1207,134 @@ fn adjacent_prefix_minus_not_treated_as_infix() {
     assert_lossless(source, &parse);
 }
 
+/// How an operator reads after an expression: as a prefix on what follows,
+/// or as an infix of the precedence `lbp` ([`Parser::peek_infix_op`]'s).
+#[derive(Debug, PartialEq, Eq)]
+enum OperatorReading {
+    Prefix,
+    Infix(u16),
+}
+
+/// What FCS's `TyparsCloseOp` (LexFilter.fs:543) makes of the text `after`
+/// that it splits off a run of `>`.
+#[derive(Debug)]
+enum FcsTail {
+    /// A token of its own, in our lexer's spelling.
+    Token(Token<'static>),
+    /// An operator, read so.
+    Operator(OperatorReading),
+    /// Nothing: FCS drops the text.
+    Dropped,
+}
+
+/// [`FcsTail`] for `after`, by `TyparsCloseOp`'s arms in their order: the
+/// exact ones, then `StartsWith`.
+fn fcs_typars_close_op_tail(after: &str) -> FcsTail {
+    use OperatorReading::{Infix, Prefix};
+    let token = match after {
+        "." => Some(Token::Dot),
+        "]" => Some(Token::RBrack),
+        ".." => Some(Token::DotDot),
+        "?" => Some(Token::QMark),
+        "??" => Some(Token::QMarkQMark),
+        ":=" => Some(Token::ColonEquals),
+        "::" => Some(Token::ColonColon),
+        "&" => Some(Token::Amp),
+        "->" => Some(Token::RArrow),
+        "<-" => Some(Token::LArrow),
+        "=" => Some(Token::Equals),
+        "<" => Some(Token::Less(false)),
+        "$" => Some(Token::Dollar),
+        _ => None,
+    };
+    if let Some(token) = token {
+        return FcsTail::Token(token);
+    }
+    FcsTail::Operator(match after {
+        // FCS's `MINUS`, `STAR` and `PERCENT_OP`, which our lexer spells as
+        // operators.
+        "-" => Infix(60),
+        "*" | "%" | "%%" => Infix(70),
+        _ if ["=", "!=", "<", ">", "$", "&", "|"]
+            .iter()
+            .any(|p| after.starts_with(p)) =>
+        {
+            Infix(30)
+        }
+        _ if ["!", "?", "~"].iter().any(|p| after.starts_with(p)) => Prefix,
+        _ if ["@", "^"].iter().any(|p| after.starts_with(p)) => Infix(40),
+        _ if ["+", "-"].iter().any(|p| after.starts_with(p)) => Infix(60),
+        _ if after.starts_with("**") => Infix(80),
+        _ if ["*", "/", "%"].iter().any(|p| after.starts_with(p)) => Infix(70),
+        _ => return FcsTail::Dropped,
+    })
+}
+
+/// How an operator of up to three characters reads once the lex filter
+/// splits it off the `>` closing a type application, against how FCS reads
+/// it ([`fcs_typars_close_op_tail`]). We split off exactly the tokens FCS
+/// does, and refuse exactly the tails FCS drops. FCS reads an operator by its
+/// first character, where on its own its lexer first skips a leading `.`,
+/// `$` or `?`; we read it by its text. So we follow FCS for every operator
+/// but some led by `?` or `$` (`?%` is a prefix operator in FCS and a `%`
+/// operator for us), which no real code joins to a closing `>`.
+#[test]
+fn operator_split_off_a_close_reads_as_fcs_reads_it() {
+    use crate::lexfilter::typars_close_op_split_for_test;
+    const OP_CHARS: &[u8] = b"!$%&*+-./<=>?@^|~:";
+    let mut tails: Vec<String> = vec![String::new()];
+    let mut checked = 0;
+    let mut not_followed = 0;
+    for _ in 0..3 {
+        tails = tails
+            .iter()
+            .flat_map(|t| OP_CHARS.iter().map(move |&c| format!("{t}{}", c as char)))
+            .collect();
+        for tail in tails.iter().filter(|t| !t.starts_with('>')) {
+            let op = format!(">{tail}");
+            let split = typars_close_op_split_for_test(&op);
+            checked += 1;
+            match fcs_typars_close_op_tail(tail) {
+                FcsTail::Dropped => {
+                    assert!(
+                        split.is_none(),
+                        "{op:?}: FCS drops the tail, we split {split:?}"
+                    );
+                }
+                FcsTail::Token(token) => {
+                    let tail_token = split.and_then(|s| s.tail);
+                    assert_eq!(tail_token, Some(token), "the tail of {op:?}");
+                }
+                FcsTail::Operator(fcs) => {
+                    let tail_token = split.and_then(|s| s.tail);
+                    let Some(Token::Op(text)) = tail_token else {
+                        panic!("{op:?}: FCS reads an operator, we split {tail_token:?}");
+                    };
+                    assert_eq!(text, tail);
+                    // Neither, for a text of only `.`, `$` and `?` (`?.`).
+                    let ours = if is_prefix_op_text(text) {
+                        Some(OperatorReading::Prefix)
+                    } else {
+                        classify_op_text(text).map(|(lbp, _)| OperatorReading::Infix(lbp))
+                    };
+                    if ours.as_ref() != Some(&fcs) {
+                        assert!(
+                            text.starts_with(['?', '$']),
+                            "after a closing `>` in {op:?}, we read {ours:?} and FCS {fcs:?}"
+                        );
+                        not_followed += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 5000, "only {checked} operators checked");
+    assert!(
+        not_followed > 0,
+        "we now follow FCS for every tail, so say so above"
+    );
+}
+
 /// `1 +2` — symmetric to [`adjacent_prefix_minus_not_treated_as_infix`].
 /// Same LexFilter rewrite (adjacent-right `+` becomes
 /// `ADJACENT_PREFIX_OP`), so we must not produce `1 + 2` infix.
