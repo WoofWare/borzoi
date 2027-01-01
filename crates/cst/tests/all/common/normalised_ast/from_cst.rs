@@ -2133,7 +2133,7 @@ fn normalise_const_pat(p: &ConstPat) -> NormalisedConst {
     }
 }
 
-fn normalise_named_pat(p: &NamedPat) -> String {
+pub(super) fn normalise_named_pat(p: &NamedPat) -> String {
     // A nullary active-pattern occurrence collapses to `SynPat.Named` (FCS's
     // maybe-var rule); its name is an `ACTIVE_PAT_NAME`, not an `IDENT_TOK`.
     if let Some(active) = p.active_pat_name() {
@@ -2146,7 +2146,7 @@ fn normalise_named_pat(p: &NamedPat) -> String {
 /// Rebuild FCS's single `idText` for an active-pattern name from its case
 /// tokens: `"|"` + the case texts joined by `"|"` + `"|"` (a total
 /// `(|Foo|Bar|)` → `"|Foo|Bar|"`, a partial `(|Foo|_|)` → `"|Foo|_|"`).
-fn active_pat_id_text(active: &borzoi_cst::syntax::ActivePatName) -> String {
+pub(super) fn active_pat_id_text(active: &borzoi_cst::syntax::ActivePatName) -> String {
     let cases: Vec<String> = active
         .case_tokens()
         .map(|tok| strip_backticks(tok.text()).to_string())
@@ -2170,7 +2170,7 @@ fn active_pat_id_text(active: &borzoi_cst::syntax::ActivePatName) -> String {
 /// `LONG_IDENT`, so it has no `ACTIVE_PAT_NAME` and reads through `idents()` as
 /// `["x", "+"]`. Shared by [`normalise_long_ident_pat`] and the get/set-member
 /// name projection (a dotted op/active-pattern property name uses the same head).
-fn long_ident_pat_head_segments(p: &LongIdentPat) -> Vec<String> {
+pub(super) fn long_ident_pat_head_segments(p: &LongIdentPat) -> Vec<String> {
     match (p.head(), p.active_pat_name()) {
         (head_node, Some(active)) => {
             let mut segs: Vec<String> = Vec::new();

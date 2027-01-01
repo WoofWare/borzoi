@@ -171,6 +171,9 @@ bytes of the input `schema`, and the file contains `{}`:
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.
 
+  The tree has the doc comments of the file's declarations
+  ([`syntax-wire.md`](syntax-wire.md#doc-comments)), and no other comments.
+
   If a file has neither a namespace nor a module declaration at its top, F# names its module
   after the file. A generator doesn't know that name, so it can't refer to what the file defines.
 

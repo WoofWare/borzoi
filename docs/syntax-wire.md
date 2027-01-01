@@ -62,7 +62,53 @@ What a facade's accessors answer is written as it is, but for this:
   `ActivePatName`'s `name_range`, has no field, and one that answers with a name
   and its range has the name for its field.
 
-No comment is here, and that includes doc comments.
+A comment is not here, unless it is the doc comment of a declaration.
+
+### Doc comments
+
+The field `doc` is the text of the `///` comment on a declaration, or nothing if it has none. These nodes
+have it:
+
+| node | what it is |
+| --- | --- |
+| `ModuleOrNamespace`, `NestedModuleDecl` | a module. F# ignores a comment on a namespace, so a namespace has none |
+| `TypeDefn` | a type, or an extension of one |
+| `ExceptionDefnDecl` | an exception. Its `union_case` has none |
+| `Binding` | a `let` or `use`. Each binding after an `and` has its own. Also a member, in the field `binding` of a `MemberMethod` |
+| `GetSetMember`, `AutoProperty` | a property with accessors, or a `member val` |
+| `ValSig` | an abstract slot, or a `val` or a member in a signature file. It is the field `val_sig` of those |
+| `ImplicitCtor` | the constructor in a type's header |
+| `ExternDecl` | an `extern` |
+| `RecordFieldDecl`, `ValField`, `UnionCaseField` | a field of a record, a class or struct, or a union case |
+| `UnionCase`, `EnumCase` | a case of a union or an enum |
+
+For example, `Get` has the doc ``Gets the value.\n\nThere may be none.`` here:
+
+```fsharp
+type IStore =
+    /// Gets the value.
+    ///
+    /// There may be none.
+    [<Obsolete>]
+    abstract Get : string -> string option
+```
+
+The text is the lines of the comment, with a `\n` between each two. Each line is without the `///`, and
+without one space after that if there is one. A comment of one empty line is the empty string.
+
+The `DocText` and `DocXml` of the [print tree](print-wire.md) have the same form, so a generator can copy
+a comment to what it generates. Find the first line that isn't empty or only spaces. If it starts with `<`,
+after any spaces, use `DocXml`, and otherwise `DocText`. Neither of them allows a text that is only white
+space, or one with certain control characters. So the generator has to leave out a comment like that, or
+refuse the file.
+
+The tree has a comment wherever F# attaches one, and nowhere else. So these have no effect:
+
+- a comment after the declaration's attributes, or after its first keyword. But if there is none before
+  an `and`, then one just after it counts;
+- a comment on something that isn't in the table above, such as a parameter, a `let!` or an `open`;
+- the lines of a comment before an ordinary comment, if there are more `///` lines after that;
+- a comment that starts with `////` or with `(**`.
 
 ### The accessors of a property
 
@@ -125,8 +171,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0xa922ca639bdd7e97` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xb9a353153063a935` |
-| 8.0 | `v8.txt` | `0xa4c24a5c01b4a494` |
-| 9.0, 10.0 | `v9.txt` | `0xfa935b22029c8370` |
-| 11.0 | `v11.txt` | `0x93ed4bf9f71bbd19` |
+| 4.6, 4.7 | `v4_6.txt` | `0x200a81ec8d0a991d` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xb722f7345090b4b3` |
+| 8.0 | `v8.txt` | `0xad2c6d21e977d9b6` |
+| 9.0, 10.0 | `v9.txt` | `0xd1376b4a93796c8a` |
+| 11.0 | `v11.txt` | `0xd05ff003efcbc8af` |

@@ -176,6 +176,12 @@ impl<'a> Asked<'a> for &str {
     }
 }
 
+impl<'a> Asked<'a> for String {
+    fn asked(self) -> Answer<'a> {
+        Answer::Text(self)
+    }
+}
+
 impl<'a> Asked<'a> for SyntaxToken {
     fn asked(self) -> Answer<'a> {
         Answer::Text(self.text().to_owned())

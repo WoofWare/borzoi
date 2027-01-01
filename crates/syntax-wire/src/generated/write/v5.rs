@@ -84,6 +84,7 @@ write_node!(v5::AttributesDecl = 19, |n| [list(n.attributes())]);
 write_node!(v5::AutoProperty = 20, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.expr().into_wire(),
     n.ident().into_wire(),
     n.is_static().into_wire(),
@@ -94,6 +95,7 @@ write_node!(v5::Binding = 21, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     n.ctor_self_id().into_wire(),
+    n.doc().into_wire(),
     n.expr().into_wire(),
     n.is_inline().into_wire(),
     n.is_mutable().into_wire(),
@@ -136,6 +138,7 @@ write_node!(v5::DynamicExpr = 35, |n| [
 ]);
 write_node!(v5::EnumCase = 36, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.operator_name().into_wire(),
     n.value().into_wire()
@@ -145,6 +148,7 @@ write_node!(v5::ExceptionDefnDecl = 38, |n| [
     n.abbrev_path().into_wire(),
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     list(n.members()),
     n.union_case().into_wire()
 ]);
@@ -160,6 +164,7 @@ write_node!(v5::ExternDecl = 41, |n| [
     n.access().into_wire(),
     list(n.args()),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.name().into_wire(),
     n.return_info().into_wire()
 ]);
@@ -198,6 +203,7 @@ write_node!(v5::GetSetAccessor = 48, |n| [
 write_node!(v5::GetSetMember = 49, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.getter().into_wire(),
     n.head_pat().into_wire(),
     n.is_static().into_wire(),
@@ -218,6 +224,7 @@ write_node!(v5::ImplicitCtor = 55, |n| [
     n.access().into_wire(),
     n.args().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.self_id().into_wire()
 ]);
 write_node!(v5::IndexRangeExpr = 56, |n| [
@@ -372,6 +379,7 @@ write_node!(v5::ModuleOrNamespace = 97, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
+    n.doc().into_wire(),
     n.is_anon().into_wire(),
     n.is_rec().into_wire(),
     n.kind().into_wire(),
@@ -391,6 +399,7 @@ write_node!(v5::NestedModuleDecl = 101, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
+    n.doc().into_wire(),
     n.is_rec().into_wire(),
     n.long_id().into_wire(),
     list(n.sig_decls())
@@ -454,6 +463,7 @@ write_node!(v5::RecordField = 120, |n| [
 ]);
 write_node!(v5::RecordFieldDecl = 121, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.is_mutable().into_wire(),
     n.ty().into_wire()
@@ -550,6 +560,7 @@ write_node!(v5::TypeDefn = 147, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.constraints()),
+    n.doc().into_wire(),
     n.implicit_ctor().into_wire(),
     n.long_id().into_wire(),
     list(n.members()),
@@ -571,12 +582,14 @@ write_node!(v5::TypedPat = 151, |n| [
 ]);
 write_node!(v5::UnionCase = 152, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     list(n.fields()),
     n.full_type().into_wire(),
     n.ident().into_wire(),
     n.operator_name().into_wire()
 ]);
 write_node!(v5::UnionCaseField = 153, |n| [
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.ty().into_wire()
 ]);
@@ -595,6 +608,7 @@ write_node!(v5::ValDecl = 156, |n| [
 write_node!(v5::ValField = 157, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.is_mutable().into_wire(),
     n.is_static().into_wire(),
@@ -604,6 +618,7 @@ write_node!(v5::ValSig = 158, |n| [
     n.access().into_wire(),
     n.active_pat_name().into_wire(),
     list(n.constraints()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.literal_value().into_wire(),
     n.ty().into_wire(),

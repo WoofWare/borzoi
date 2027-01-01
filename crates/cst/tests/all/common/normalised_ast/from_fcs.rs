@@ -524,7 +524,7 @@ fn fcs_ident_list_texts(idents: &Value) -> Vec<String> {
 /// without a name, and so is a tuple type extension's head (`type (int * int)
 /// with …`, the `ExtensionConstraintSolutions` syntax), which
 /// [`fcs_component_info_head_type`] reads.
-fn fcs_component_info_long_id(syn_type: &Value) -> Vec<String> {
+pub(super) fn fcs_component_info_long_id(syn_type: &Value) -> Vec<String> {
     fcs_ident_list_texts(fcs_component_info_idents(syn_type))
 }
 
@@ -558,7 +558,7 @@ fn fcs_component_info_head_type(syn_type: &Value) -> Option<NormalisedType> {
 /// `Some (IdentTrivia.OriginalNotation "+")`), so we prefer it over `idText`
 /// to round-trip operator idents. Shared by every `SynLongIdent` projection
 /// (expr / type / pat / open target).
-fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
+pub(super) fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
     let li_fields = fields(syn_long_ident);
     let idents = li_fields[0]
         .as_array()
@@ -1585,7 +1585,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
 
 /// Unwrap an F# `'a option` encoded in the AdjacentTag JSON: `null` / `{Case:
 /// "None"}` → `None`; `{Case: "Some", Fields: [inner]}` → `Some(inner)`.
-fn fcs_opt(v: &Value) -> Option<&Value> {
+pub(super) fn fcs_opt(v: &Value) -> Option<&Value> {
     if v.is_null() {
         return None;
     }
@@ -1759,7 +1759,7 @@ fn fcs_with_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedWithAcces
 /// `idText "op_Addition"` + `OriginalNotation "+"`), otherwise the
 /// backtick-stripped `idText`. The single-`SynIdent` analogue of
 /// [`fcs_syn_long_ident_segments`]' per-segment rule (`SynValSig.ident`, …).
-fn fcs_syn_ident_name(syn_ident: &Value) -> String {
+pub(super) fn fcs_syn_ident_name(syn_ident: &Value) -> String {
     let id_fields = fields(syn_ident);
     if let Some(trivia) = id_fields.get(1)
         && let Some(text) = ident_original_notation(trivia)
@@ -4268,13 +4268,13 @@ fn fcs_expr_range(v: &Value) -> Option<&Value> {
     f.iter().rev().find(is_range)
 }
 
-fn case_name(v: &Value) -> &str {
+pub(super) fn case_name(v: &Value) -> &str {
     v.get("Case")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("expected AdjacentTag DU case, got {v}"))
 }
 
-fn fields(v: &Value) -> &Vec<Value> {
+pub(super) fn fields(v: &Value) -> &Vec<Value> {
     v.get("Fields")
         .and_then(Value::as_array)
         .unwrap_or_else(|| panic!("expected AdjacentTag DU fields, got {v}"))

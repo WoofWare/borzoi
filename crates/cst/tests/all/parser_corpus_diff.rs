@@ -94,6 +94,7 @@ use crate::common::catch_unwind_silent;
 use crate::common::corpus_manifest::{
     check_manifest, corpus_count_item, corpus_relative, regenerate_ignored, sort_by_corpus_key,
 };
+use crate::common::normalised_ast::docs::compare_docs;
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{Relation, grade};
 use crate::common::{
@@ -361,6 +362,11 @@ fn classify(
     if ours_norm != fcs_norm {
         return Outcome::bucket(Bucket::AstDivergent);
     }
+    let (docs, doc_reads) = record(|| compare_docs(&ours, line, src));
+    if let Err(message) = docs {
+        panic!("{}: {message}", path.display());
+    }
+    reads.extend(doc_reads);
     match catch_unwind_silent(|| record(|| ast_ranges_match(&ours, line, src))) {
         Ok((Ok(()), range_reads)) => {
             reads.extend(range_reads);
