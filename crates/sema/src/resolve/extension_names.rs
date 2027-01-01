@@ -388,6 +388,13 @@ fn spelled_names(texts: &[&str]) -> ExtensionNames {
             // `( .. .. )` is two `..` tokens and compiles to `op_RangeStep`.
             names.add("op_RangeStep", true, true);
         }
+        if text == "<@" || text == "<@@" {
+            // `( <@ @> )` and `( <@@ @@> )` are two tokens each, and FCS names
+            // even a mismatched pair (`( <@ @@> )`) after its opener, with an
+            // error, so either opener may declare either quotation operator.
+            names.add("op_Quotation", true, true);
+            names.add("op_QuotationUntyped", true, true);
+        }
         if let Some(operator) = parenthesised_operator(&texts[i..]) {
             names.add(&operator, true, true);
         }
@@ -425,6 +432,9 @@ fn parenthesised_operator(texts: &[&str]) -> Option<String> {
     Some(match joined.as_str() {
         // `(*)` is the multiplication operator, not a comment.
         "*" => "op_Multiply".to_string(),
+        // The range-step's two tokens, joined without the space F# spells them
+        // with. The quotation names can't be told from `(<@@>)` and `(<@@@@>)`,
+        // operators of one token, once joined: [`spelled_names`] finds them.
         "...." => "op_RangeStep".to_string(),
         other => compile_op_name(other).into_owned(),
     })
@@ -941,10 +951,49 @@ type T with
 
     #[test]
     fn a_damaged_operator_member_declares_its_compiled_name() {
-        let src = "module M\ntype System.String with\n    = static member (*) (a: string, b: int) = 0L\n    static member ( .. .. ) (a: string, b: int, c: int) = 0L\n    static member ( >>= ) (a: string, b: int) = 0L\nlet mid = 1\n";
+        let src = "module M\ntype System.String with\n    = static member (*) (a: string, b: int) = 0L\n    static member ( .. .. ) (a: string, b: int, c: int) = 0L\n    static member ( >>= ) (a: string, b: int) = 0L\n    static member ( <@   @> ) (a: string) = 0L\n    static member (<@@ @@>) (a: string) = 0L\nlet mid = 1\n";
         let d = damage_of(src).expect("damaged");
-        for name in ["op_Multiply", "op_RangeStep", "op_GreaterGreaterEquals"] {
+        for name in [
+            "op_Multiply",
+            "op_RangeStep",
+            "op_GreaterGreaterEquals",
+            "op_Quotation",
+            "op_QuotationUntyped",
+        ] {
             assert!(d.names.may_have(name, true), "{name}: {d:?}");
+        }
+    }
+
+    /// FCS names a mismatched quotation pair after its opener, with an
+    /// error, so a damaged one may declare either quotation operator.
+    #[test]
+    fn a_damaged_mismatched_quotation_member_declares_both_names() {
+        for member in ["(<@ @@>)", "( <@@  @> )"] {
+            let src = format!(
+                "module M\ntype System.String with\n    = static member {member} (a: string) = 0L\nlet mid = 1\n"
+            );
+            let d = damage_of(&src).expect("damaged");
+            for name in ["op_Quotation", "op_QuotationUntyped"] {
+                assert!(d.names.may_have(name, true), "{src:?} {name}: {d:?}");
+            }
+        }
+    }
+
+    /// `(<@@>)` and `(<@@@@>)` are operators of one token, not quotations.
+    #[test]
+    fn a_damaged_quotation_lookalike_declares_its_own_name_alone() {
+        for (member, name) in [
+            ("(<@@>)", "op_LessAtAtGreater"),
+            ("( <@@@@> )", "op_LessAtAtAtAtGreater"),
+        ] {
+            let src = format!(
+                "module M\ntype System.String with\n    = static member {member} (a: string) = 0L\nlet mid = 1\n"
+            );
+            let d = damage_of(&src).expect("damaged");
+            assert!(d.names.may_have(name, true), "{src:?}: {d:?}");
+            for other in ["op_Quotation", "op_QuotationUntyped"] {
+                assert!(!d.names.may_have(other, true), "{src:?} {other}: {d:?}");
+            }
         }
     }
 
