@@ -167,14 +167,8 @@ fn known(cell: &Cell) -> Option<&'static str> {
         (Item::Let, Equal) if matches!(cell.shape, Shape::LoneCase | Shape::InlineIl) => {
             Some("#647")
         }
-        // An item indented deeper than (or on the line of) an object model's
-        // last member, before a module-level declaration. On its line a `do`
-        // agrees.
-        (Item::Member | Item::Override, Greater)
-            if cell.trailer && cell.shape == Shape::ObjectModel =>
-        {
-            Some("#647")
-        }
+        // A `do` indented deeper than an object model's last member, before a
+        // module-level declaration. On its line the `do` agrees.
         (Item::Do, Greater)
             if cell.trailer && cell.shape == Shape::ObjectModel && !cell.same_line =>
         {

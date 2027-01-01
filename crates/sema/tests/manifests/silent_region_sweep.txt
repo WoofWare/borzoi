@@ -607,6 +607,9 @@ tests/service/data/SyntaxTree/OperatorName/ActivePatternIdentifierInPrivateMembe
 tests/service/data/SyntaxTree/OperatorName/OperatorInMemberDefinition.fs member-of-augmentation x2
 tests/service/data/SyntaxTree/OperatorName/PartialActivePatternAsFunction.fs top
 tests/service/data/SyntaxTree/OperatorName/PartialActivePatternDefinitionWithoutParameters.fs let_decl
+tests/service/data/TestTP/ProvidedTypes.fs let_decl x24
+tests/service/data/TestTP/ProvidedTypes.fs member-of-augmentation x343
+tests/service/data/TestTP/ProvidedTypes.fs type_defn x63
 tests/service/data/TestTP/TestTP.fs type_defn x2
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs attribute x18
 vsintegration/src/FSharp.Editor/Build/SetGlobalPropertiesForSdkProjects.fs type_defn
