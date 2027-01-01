@@ -23,8 +23,8 @@ claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 > no answer now. So in `SpecificCall rightPipe (None, _, args)`, `rightPipe` has no answer, where it
 > used to be taken for a new name.
 >
-> **What is still wrong** is the last argument, as in #2172: a partial pattern that returns a `unit option` or a `bool`, writes fewer
-> parameters than it takes, and is used without a result. In `match n with Above x -> x`, F# takes
+> **What is still wrong** is the last argument, as in #2172. It takes a partial pattern that returns a
+> `unit option` or a `bool`, writes fewer parameters than it takes, and is used without a result. In `match n with Above x -> x`, F# takes
 > both `x` for an older value, and we take them for a new name.
 >
 > **How common it is.** Of 1,402 partial patterns in 191 DLLs of real packages, none that other code
@@ -34,9 +34,6 @@ claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 > **A fix exists and isn't merged,** because of that: `claude/library-pattern-parameters-withheld-108`
 > (`1ac20949d`), about 60 lines. It gives no answer for these names, and changes no other. All its tests
 > passed on `main` at `870379e66`. It wasn't reviewed.
->
-> If #2172 is fixed for a library's patterns too, nothing is left of this issue but what it says about
-> reading the count.
 >
 > Nor is either of these covered: #2168, and an or-pattern that repeats a name where one of the two is
 > a parameter.
