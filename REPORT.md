@@ -1,8 +1,17 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `0acee0181`, on `origin/main` `f40bd010c`.
-- **Status:** pushed, ready for Codex's ninth round. The finding of the eighth isn't fixed but written down as not claimed, as the user's rule asks.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `75464b8eb`, on `origin/main` `2c68c5eda`.
+- **Status:** pushed, ready for Codex's tenth round. The ninth said "patch is correct", with one finding about a test, which is fixed.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's ninth round
+
+**The property over whole graphs now writes each path in its own way.** Every edge and every project asked for draws a spelling, one in four of them from the hostile library. So they meet shared projects, cycles and `OutputOnly` edges. In 1,000 graphs:
+
+- the graph must be the one without the edges that the law about `ProjectName` removes;
+- and, without going by that law, no project that the entry asks for may have a node, however it's spelt.
+
+All 17 kinds of spelling reach the graph, both as an edge and as a project asked for. They're in a census of their own, `graph_spellings`. Only tests changed.
 
 ## Codex's eighth round
 
@@ -67,7 +76,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took nine rounds. That's right only if the ninth finds nothing.
+**Before you use the text below:** its last sentence says that this took ten rounds. That's right only if the tenth finds nothing.
 
 ## PR text
 
@@ -92,7 +101,7 @@ Now, if the project that you're working on asks for another build of a library, 
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took nine.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took ten.
 
 ## What was wrong
 
@@ -136,7 +145,7 @@ All but the last were wrong on `main` in real builds, and still are. The last I 
 - **A property of the graph:** what the entry asks for is left out as if nothing referenced it, and what any other project asks for changes nothing.
 - **Two paths to one Lib:** 16 more real builds. App asks for Lib's Release build by one path, and Mid finds Lib by another: through a linked folder, through each pair of twins in the hostile library as the folder's name, and as `Libẞ.fsproj` and `Libss.fsproj`. In all 16 the build has only the Release Lib. With whole paths compared, we listed the ordinary one in at least seven, on Linux.
 - **Kinds of project:** five more real builds, with Lib and Mid in F# and C#, and with an unused reference.
-- **Undo checks:** six on the rule in earlier rounds, and eleven on the final code, each caught.
+- **Undo checks:** six on the rule in earlier rounds, and twelve on the final code, each caught.
 
 ## Which real projects lose a reference
 
@@ -155,7 +164,7 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 **On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,283 unit tests of `borzoi`, and 37 of its integration tests, which are its comparisons of references with real builds.
 
-**On `c43ba3ca8`,** which differs only by comments and an older `main`: the ignored `edge_grid_matches_msbuild` (1,208 cells).
+**On `c43ba3ca8`,** with the same product code but for comments, on an older `main`: the ignored `edge_grid_matches_msbuild` (1,208 cells).
 
 **On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
