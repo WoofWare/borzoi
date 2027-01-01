@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `ee637ef` on `claude/library-module-as-written-2476`, on top of `main` at 8147280. It's pull request #2559.
+**The commits:** pull request #2559, on `claude/library-module-as-written-2476`: `e0e005d`, which has the content of my `ee637ef`, and `961ae58` on top of it, on `main` at 8147280.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -40,11 +40,12 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
 
-## After round 9, which had no findings: a manifest for CI
+## After round 9, which had no findings: two manifests for CI
 
-CI's `Whole-project resolution` failed in the tests of `borzoi-corpus-diff`. The new cause `LibraryMayHavePath` adds 14 metric paths, and `crates/corpus-diff/manifests/generator_metrics.txt` didn't list them. I hadn't run that crate's tests after I added the cause.
+- **`crates/corpus-diff/manifests/generator_metrics.txt`:** the new cause `LibraryMayHavePath` adds 14 metric paths. CI's `Whole-project resolution` failed on them, in the tests of `borzoi-corpus-diff`. I hadn't run that crate's tests after I added the cause.
+- **`crates/lsp/tests/manifests/xml_doc_source_projects.txt`:** one line goes, for the project's own `Map.merge` in WoofWare.Incremental. That's the lost answer that `project_corpus.txt` has as well. F# has no doc comment for it, so hover loses the name and no text. It would have failed a later step of the same job, and I found it by running that step.
 
-The manifest has them now, and nothing else changed. The gate's whole step `corpus-diff-tests` passes: 190 tests, those with F# included.
+No other file changed. The steps `corpus-diff-tests`, `resolution` and `project-load` pass, and `xml-doc-source` with the line gone.
 
 ## Codex's round 8 of the restart: this grid's own grader is gone
 
