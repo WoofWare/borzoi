@@ -1467,6 +1467,7 @@ impl<'src> Parser<'src> {
         } else {
             false
         };
+        let closed_early = opened_block && self.step_over_the_end_of_a_bad_block();
 
         let mut is_object_model = false;
         // Whether the repr was the explicit `class`/`struct`/`interface … end`
@@ -1680,12 +1681,13 @@ impl<'src> Parser<'src> {
         // the raw cursor stays put so trailing trivia and a following swallowed
         // `type`/`and` keyword (which shares the `OBLOCKEND`'s byte span)
         // survive for the enclosing loop / next decl.
-        let closed_block = opened_block
-            && matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-            );
-        if closed_block {
+        let closed_block = closed_early
+            || opened_block
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+                );
+        if closed_block && !closed_early {
             self.builder.token(SyntaxKind::ERROR, "");
             self.filtered.advance();
         }
@@ -1790,6 +1792,35 @@ impl<'src> Parser<'src> {
         self.parse_with_augmentation_members(false, true)
     }
 
+    /// Step over the end of the block just opened, and return whether we did, if
+    /// it has only a bad character in it and something follows it in the same
+    /// definition. A bad character further right than the members ends their
+    /// block before them (`type T() = \⏎    member …`), and FCS reads on into
+    /// them.
+    fn step_over_the_end_of_a_bad_block(&mut self) -> bool {
+        let bad = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+        ) && self.lexer_error_before_cursor().is_some()
+            && !matches!(
+                self.filtered.tokens().kind_at(self.filtered.pos() + 1),
+                None | Some(
+                    FilteredKind::Virtual(
+                        Virtual::BlockEnd | Virtual::BlockSep | Virtual::DeclEnd
+                    )
+                    // We'd read these as the start of a record or a union.
+                    | FilteredKind::Token(
+                        TokenKind::Private | TokenKind::Internal | TokenKind::Public
+                    )
+                )
+            );
+        if bad {
+            self.builder.token(SyntaxKind::ERROR, "");
+            self.filtered.advance();
+        }
+        bad
+    }
+
     /// Parse the body of a `with`-augmentation *after* the `with` keyword has
     /// already been emitted by the caller (as a [`SyntaxKind::WITH_TOK`], wrapped
     /// however the carrier needs): drain the opening `OBLOCKBEGIN`, run the
@@ -1852,6 +1883,7 @@ impl<'src> Parser<'src> {
             None
         };
         let opened_block = open_block_span.is_some();
+        let closed_early = opened_block && self.step_over_the_end_of_a_bad_block();
 
         // Members → outer slot (direct children of the open carrier node). An
         // augment with no members (`type T with` / `exception E with` then
@@ -1911,12 +1943,13 @@ impl<'src> Parser<'src> {
         // continuation, not on the stranded `ODECLEND`. Any *further* virtual (a
         // second `ODECLEND` when nested in a module body, then the body's
         // `OBLOCKSEP`) is left for the caller's loop.
-        let closed_block = opened_block
-            && matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-            );
-        if closed_block {
+        let closed_block = closed_early
+            || opened_block
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+                );
+        if closed_block && !closed_early {
             self.builder.token(SyntaxKind::ERROR, "");
             self.filtered.advance();
         }

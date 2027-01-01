@@ -681,28 +681,18 @@ impl<'src> Parser<'src> {
     /// pathOp`, where `pathOp` includes active-pattern operator names) while
     /// still rejecting a modifier before an ordinary paren pattern (`let private
     /// (x)`, whose second token is not `|`). Mirrors the raw scan in
-    /// [`Self::next_non_trivia_raw_after`], collecting two tokens; a lex error
-    /// stops it (returns `false`).
+    /// [`Self::next_non_trivia_raw_after`], collecting two tokens.
     pub(super) fn raw_active_pat_name_starts_after(&self, byte: usize) -> bool {
         // Binary-search to the first raw token at-or-after `byte` (spans are
         // sorted/contiguous) rather than rescanning from index 0 — see
         // [`Self::next_non_trivia_raw_after`].
         let start = self.raw_tokens.count_starting_before(byte);
         let mut first: Option<Token<'src>> = None;
-        for (res, _) in self.raw_tokens.items(start..) {
-            match res {
-                Ok(tt) => {
-                    if let Some(t) = raw_significant(tt) {
-                        match first {
-                            None => first = Some(t),
-                            Some(f) => {
-                                return matches!(f, Token::LParen) && matches!(t, Token::Bar);
-                            }
-                        }
-                    }
-                }
-                // A lex error stops the scan (mirrors `next_non_trivia_raw_after`).
-                Err(_) => return false,
+        let entries = self.raw_tokens.items_past_errors(start..);
+        for t in entries.filter_map(|(entry, _)| entry.ok().and_then(raw_significant)) {
+            match first {
+                None => first = Some(t),
+                Some(f) => return matches!(f, Token::LParen) && matches!(t, Token::Bar),
             }
         }
         false

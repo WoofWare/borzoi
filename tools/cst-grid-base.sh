@@ -38,6 +38,7 @@ mkdir "$scratch/out"
     parser_diff_record_field_grid:: \
     parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid:: \
     parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery \
+    lexer_error_before_keyword_grid::a_bad_character_before_a_keyword_recovers \
     >"$scratch/run.log" 2>&1
   # The ones that the recovery sweep runs.
   BORZOI_UPDATE_MANIFESTS=1 BORZOI_GRID_BASE_OUT="$scratch/out" \

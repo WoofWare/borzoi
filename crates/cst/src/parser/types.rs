@@ -2331,7 +2331,7 @@ impl<'src> Parser<'src> {
         // First non-trivia raw at-or-after `raw_pos`. A swallowed `)`
         // (or any other non-Comma raw) here means the comma is for a
         // surrounding construct, not us.
-        for (res, _) in self.raw_tokens.items(self.raw_pos..) {
+        for (res, _) in self.raw_tokens.items_past_errors(self.raw_pos..) {
             match res {
                 Ok(t) if raw_is_trivia(&t) => continue,
                 Ok(TriviaToken::Lexed(Token::Comma)) => return true,

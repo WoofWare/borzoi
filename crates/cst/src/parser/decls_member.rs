@@ -295,7 +295,7 @@ impl<'src> Parser<'src> {
         let consumed = self.raw_consumed_end;
         let raw = &self.raw_tokens;
         (self.raw_pos..raw.len())
-            .filter(move |&i| raw.span(i).start >= consumed && !raw.kind(i).is_trivia())
+            .filter(move |&i| raw.span(i).start >= consumed && !self.raw_kind_is_skipped(i))
             .filter_map(|i| raw.token(i))
     }
 
@@ -1419,7 +1419,7 @@ impl<'src> Parser<'src> {
         let consumed = self.raw_consumed_end;
         let mut sig = self
             .raw_tokens
-            .items(self.raw_pos..)
+            .items_past_errors(self.raw_pos..)
             .filter(move |(_, span)| span.start >= consumed)
             .filter_map(|(res, span)| {
                 let token = raw_significant(res.ok()?)?;

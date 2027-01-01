@@ -3187,15 +3187,12 @@ impl Filter<'_> {
             TokenContent::TyparGreater => FilteredKind::TyparGreater,
             // FCS's `returnToken` asks `isAtomicExprEndToken` of every token it
             // hands over, so a virtual one (the `DeclEnd` that stands for an
-            // `in`, say) or an error is no atomic end either.
+            // `in`, say) is no atomic end either.
             TokenContent::Virtual(v) => {
                 self.last_real_was_atomic_end = false;
                 return Some((FilteredKind::Virtual(v), span));
             }
-            TokenContent::Err(e) => {
-                self.last_real_was_atomic_end = false;
-                return Some((FilteredKind::of_error(e), span));
-            }
+            TokenContent::Err(e) => FilteredKind::of_error(e),
             TokenContent::Eof => return None,
             // hw_token_fetch's ODUMMY arm consumes dummies in-loop; one
             // reaching here means a rule above this loop bypassed it.

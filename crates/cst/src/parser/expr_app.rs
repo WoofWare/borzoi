@@ -164,7 +164,7 @@ impl<'src> Parser<'src> {
     /// The end of the last significant raw token the parser has consumed.
     fn prev_significant_raw_end(&self) -> Option<usize> {
         self.raw_tokens
-            .items(..self.raw_pos)
+            .items_past_errors(..self.raw_pos)
             .rev()
             .find_map(|(res, span)| match res {
                 Ok(tt) => raw_significant(tt).map(|_| span.end),
@@ -221,10 +221,10 @@ impl<'src> Parser<'src> {
         }
         let next_non_trivia =
             self.raw_tokens
-                .items(self.raw_pos..)
+                .items_past_errors(self.raw_pos..)
                 .find_map(|(res, span)| match res {
-                    Ok(tt) => raw_significant(tt).map(|t| (Ok(t), span)),
-                    Err(e) => Some((Err(e), span)),
+                    Ok(tt) => raw_significant(tt).map(|t| (t, span)),
+                    Err(_) => None,
                 });
         match next_non_trivia {
             // Swallowed closer: a `)` (paren expr) or `}` (computation expr)
@@ -232,7 +232,7 @@ impl<'src> Parser<'src> {
             // a following atom is the enclosing expression's, not an argument
             // of this one (`( f ) x`, `{ id } 2`, `f { 1 } x`). Recovered
             // downstream by the body's `bump_swallowed_closer`.
-            Some((Ok(Token::RParen | Token::RBrace), _)) => return false,
+            Some((Token::RParen | Token::RBrace, _)) => return false,
             // A body-trailing *operator* immediately before a swallowed closer
             // (`(1 +) x`, `(f &) x`): `peek_starts_app_arg` admits the bare
             // operator (via `op_is_adjacent_prefix`), and parsing it as an
@@ -245,7 +245,7 @@ impl<'src> Parser<'src> {
             // closer (the `x` of `(f x)`) is none of these, so this never fires
             // for well-formed bodies. Cons / infix / cast operators take their
             // own gates in `peek_*_continuation`.
-            Some((Ok(Token::Op(_) | Token::Amp | Token::AmpAmp), op_span))
+            Some((Token::Op(_) | Token::Amp | Token::AmpAmp, op_span))
                 if self.op_rhs_is_swallowed_closer(op_span.end) =>
             {
                 return false;

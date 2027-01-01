@@ -1,0 +1,103 @@
+# Written by hand; no environment variable rewrites it.
+# What `lexer_error_before_keyword_grid` is knowingly worse on than its base,
+# under docs/parser-recovery-oracle.md, "What recovery must match": all of
+# WoofWare/borzoi#2231's. `main` keeps these because it takes the bad character
+# for the end of the class, or for the keyword after it, which is also what
+# makes it panic or lose text elsewhere. Each line must still diverge. By kind:
+# - `extern`, `exception`, `open`, `module`, `type` or `namespace` in the body of
+#   a type, where none can stand;
+# - `member M : int` or `extern` after the `and` of an accessor;
+# - a line that starts with `+`, which we read as a declaration of its own, and
+#   F# as going on from the bad character;
+# - `interface J` in an object expression, where its `with` is missing.
+\ line-before abstract-class extern int f() | loses the name f
+\ line-before accessor extern int f() | an error in a later declaration
+\ line-before accessor extern int f() | loses the name f
+\ line-before accessor extern int f() | loses the name int
+\ line-before accessor member M : int | loses module[0]/Let@87
+\ line-before after-braces + x | loses module[0]/Expr@0
+\ line-before attribute namespace N | loses module[0]/Types@0
+\ line-before file + x | loses module[0]/Expr@0
+\ own-line abstract-class extern int f() | loses the name f
+\ own-line accessor extern int f() | an error in a later declaration
+\ own-line accessor extern int f() | loses the name f
+\ own-line accessor extern int f() | loses the name int
+\ own-line accessor member M : int | loses module[0]/Let@87
+\ own-line attribute namespace N | loses module[0]/Types@0
+\ own-line augmentation extern int f() | loses the name f
+\ own-line augmentation extern int f() | loses the name int
+\ own-line class-after-parens extern int f() | loses the name int
+\ own-line class-second extern int f() | loses the name f
+\ own-line class-second extern int f() | loses the name int
+\ own-line open-attribute namespace N | loses module[0]/Types@0
+\ own-line open-member extern int f() | loses the name f
+\ own-line open-member extern int f() | loses the name int
+\ own-line-left abstract-class namespace N | loses module[0]/Types@0
+\ own-line-left accessor namespace N | loses module[0]/Types@0
+\ own-line-left augmentation namespace N | loses module[0]/Types@0
+\ own-line-left class namespace N | loses module[0]/Types@0
+\ own-line-left class-after-parens namespace N | loses module[0]/Types@0
+\ own-line-left class-second namespace N | loses module[0]/Types@0
+\ own-line-left interface namespace N | loses module[0]/Types@0
+\ own-line-left open-member namespace N | loses module[0]/Types@0
+\ own-line-left record-members namespace N | loses module[0]/Types@0
+\ own-line-right abstract-class extern int f() | loses the name f
+\ own-line-right accessor extern int f() | an error in a later declaration
+\ own-line-right accessor extern int f() | loses the name f
+\ own-line-right accessor extern int f() | loses the name int
+\ own-line-right accessor member M : int | loses module[0]/Let@104
+\ own-line-right after-braces + x | loses module[0]/Expr@0
+\ own-line-right attribute namespace N | loses module[0]/Types@0
+\ own-line-right class-after-parens extern int f() | loses the name int
+\ own-line-right class-second extern int f() | loses the name f
+\ own-line-right class-second extern int f() | loses the name int
+\ own-line-right file + x | loses module[0]/Expr@0
+` line-before abstract-class extern int f() | loses the name f
+` line-before abstract-class module M = int | loses module[0]/ModuleAbbrev@36
+` line-before abstract-class module M = int | loses the name M
+` line-before abstract-class type U = int | loses module[0]/Types@36
+` line-before abstract-class type U = int | loses the name U
+` line-before accessor member M : int | an error in a later declaration
+` line-before accessor member M : int | loses module[0]/Let@87
+` line-before after-braces + x | loses module[0]/Expr@0
+` line-before file + x | loses module[0]/Expr@0
+` line-before object-expression interface J | an error in a later declaration
+` own-line abstract-class extern int f() | loses the name f
+` own-line accessor member M : int | an error in a later declaration
+` own-line accessor member M : int | loses module[0]/Let@87
+` own-line class exception E | loses module[0]/Exception@21
+` own-line class exception E | loses the name E
+` own-line class extern int f() | loses module[0]/Let@21
+` own-line class extern int f() | loses the name f
+` own-line class extern int f() | loses the name int
+` own-line class open System | loses module[0]/Open@21
+` own-line class open System | loses the name System
+` own-line class-after-parens extern int f() | loses the name int
+` own-line class-second extern int f() | loses the name f
+` own-line class-second extern int f() | loses the name int
+` own-line interface extern int f() | an error in a later declaration
+` own-line interface extern int f() | loses the name f
+` own-line interface extern int f() | loses the name int
+` own-line open-member extern int f() | loses the name f
+` own-line open-member extern int f() | loses the name int
+` own-line-left abstract-class namespace N | loses module[0]/Types@0
+` own-line-left accessor namespace N | loses module[0]/Types@0
+` own-line-left augmentation namespace N | loses module[0]/Types@0
+` own-line-left class namespace N | loses module[0]/Types@0
+` own-line-left class-after-parens namespace N | loses module[0]/Types@0
+` own-line-left class-second namespace N | loses module[0]/Types@0
+` own-line-left interface namespace N | loses module[0]/Types@0
+` own-line-left open-member namespace N | loses module[0]/Types@0
+` own-line-left record-members namespace N | loses module[0]/Types@0
+` own-line-right abstract-class extern int f() | loses the name f
+` own-line-right abstract-class module M = int | loses module[0]/ModuleAbbrev@57
+` own-line-right abstract-class module M = int | loses the name M
+` own-line-right abstract-class type U = int | loses module[0]/Types@57
+` own-line-right abstract-class type U = int | loses the name U
+` own-line-right accessor member M : int | an error in a later declaration
+` own-line-right accessor member M : int | loses module[0]/Let@104
+` own-line-right after-braces + x | loses module[0]/Expr@0
+` own-line-right class-after-parens extern int f() | loses the name int
+` own-line-right class-second extern int f() | loses the name f
+` own-line-right class-second extern int f() | loses the name int
+` own-line-right file + x | loses module[0]/Expr@0
