@@ -1778,6 +1778,19 @@ impl<'src> Parser<'src> {
             while self.peek_obj_expr_interface_follows() {
                 self.drain_close_virtuals_before_interface();
                 self.parse_interface_member(false);
+                // An `interface` further right than the `new` leaves the `with`
+                // before it open. That one's `ODECLEND` comes here, after this
+                // interface's own, and FCS takes both: `objExprInterface:
+                // interfaceMember appType opt_objExprBindings opt_declEnd`. One
+                // that starts after the `}` is what an `in` there gives, and ends
+                // a `let` around the braces.
+                if let Some((_, end)) = self.peek()
+                    && self
+                        .next_non_trivia_raw_at_pos_with_span()
+                        .is_some_and(|(_, next)| end.start <= next.start)
+                {
+                    self.eat_zero_width_virtual(Virtual::DeclEnd);
+                }
             }
             // `parse_with_augmentation_members` drains the member block's own
             // close virtuals (its `OBLOCKEND` + the `with`'s `ODECLEND`), leaving
