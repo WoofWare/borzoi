@@ -1247,12 +1247,14 @@ impl TypeDefnRepr {
     }
 }
 
-/// Which accessors an F# auto-property declares.
+/// Which accessors the `with` clause of a member names, where the member is
+/// an auto-property, an abstract slot or a member of a signature file.
 ///
-/// For example, `member val X = 1` has kind [`Self::Member`]. Adding
-/// `with get` gives [`Self::PropertyGet`], and `with get, set` gives
-/// [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
-/// as [`Self::PropertySet`], even though the type checker rejects it.
+/// For example, `member val X = 1` has kind [`Self::Member`], as it has no
+/// clause. Adding `with get` gives [`Self::PropertyGet`], and `with get, set`
+/// gives [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
+/// as [`Self::PropertySet`], even though the type checker rejects it in an
+/// auto-property.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AutoPropertyKind {
     Member,
@@ -2784,6 +2786,9 @@ impl AbstractSlot {
     pub fn is_static(&self) -> bool {
         self.0.is_static()
     }
+    pub fn prop_kind(&self) -> AutoPropertyKind {
+        AutoPropertyKind::from_union(self.0.prop_kind())
+    }
     pub fn val_sig(&self) -> Option<ValSig> {
         self.0.val_sig().and_then(ValSig::from_union)
     }
@@ -3766,6 +3771,9 @@ impl MemberSig {
     }
     pub fn leading_keyword(&self) -> MemberSigLeading {
         MemberSigLeading::from_union(self.0.leading_keyword())
+    }
+    pub fn prop_kind(&self) -> AutoPropertyKind {
+        AutoPropertyKind::from_union(self.0.prop_kind())
     }
     pub fn val_sig(&self) -> Option<ValSig> {
         self.0.val_sig().and_then(ValSig::from_union)

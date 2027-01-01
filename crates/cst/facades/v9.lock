@@ -415,6 +415,7 @@ derive	TyparDeclsForm	PartialEq
 accessor	AbstractSlot	attributes	iter node AttributeList	union.attributes
 accessor	AbstractSlot	is_abstract_member	bool	union.is_abstract_member
 accessor	AbstractSlot	is_static	bool	union.is_static
+accessor	AbstractSlot	prop_kind	value AutoPropertyKind	union.prop_kind
 accessor	AbstractSlot	val_sig	option node ValSig	union.val_sig
 accessor	ActivePatName	case_tokens	iter token	union.case_tokens
 accessor	ActivePatName	name_range	option text-range	union.name_range
@@ -645,6 +646,7 @@ accessor	MemberMethod	leading_keyword	value MemberLeading	union.leading_keyword
 accessor	MemberSig	access	option token	union.access
 accessor	MemberSig	attributes	iter node AttributeList	union.attributes
 accessor	MemberSig	leading_keyword	value MemberSigLeading	union.leading_keyword
+accessor	MemberSig	prop_kind	value AutoPropertyKind	union.prop_kind
 accessor	MemberSig	val_sig	option node ValSig	union.val_sig
 accessor	ModuleAbbrevDecl	ident	option node LongIdent	union.ident
 accessor	ModuleAbbrevDecl	long_id	option node LongIdent	union.long_id

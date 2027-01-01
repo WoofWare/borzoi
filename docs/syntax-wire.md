@@ -64,6 +64,32 @@ What a facade's accessors answer is written as it is, but for this:
 
 No comment is here, and that includes doc comments.
 
+### The accessors of a property
+
+The field `prop_kind` says which accessors a declaration names after `with`. These nodes have it:
+`AbstractSlot`; `MemberSig`, which is a member in a signature file or in a constraint; and
+`AutoProperty`, which is a `member val`. For example:
+
+| F# | `prop_kind` |
+| --- | --- |
+| `abstract P : int` | `Member` |
+| `abstract P : int with get` | `PropertyGet` |
+| `abstract P : int with set` | `PropertySet` |
+| `abstract P : int with get, set` | `PropertyGetSet` |
+| `abstract Item : int -> string with get` | `PropertyGet` |
+| `abstract M : int -> string` | `Member` |
+
+`Member` only says that there is no `with`. F# then decides by the type, which is the field `ty` of
+the node's `val_sig`. If that is a function type (a `FunType`, or a `ConstrainedType` whose `base` is
+one), the declaration is a method, or a constructor if it is a `new` in a signature file. Otherwise
+it is a property with a getter, so the first two lines of the table declare the same property. For an
+`AutoProperty`, `Member` always means a property with a getter.
+
+The tree doesn't say whether one of the accessors has an access modifier of its own, as in
+`with get, private set`.
+
+## What has no wire
+
 A file whose parse has an error has no wire. The host refuses to answer with it,
 and says what the errors are.
 
@@ -99,8 +125,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0x8774ec2ee674af43` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xd9ee52817a3e2685` |
-| 8.0 | `v8.txt` | `0x12c16f800c47506e` |
-| 9.0, 10.0 | `v9.txt` | `0x44515315598e7b22` |
-| 11.0 | `v11.txt` | `0xf47071835dbdc731` |
+| 4.6, 4.7 | `v4_6.txt` | `0xa922ca639bdd7e97` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xb9a353153063a935` |
+| 8.0 | `v8.txt` | `0xa4c24a5c01b4a494` |
+| 9.0, 10.0 | `v9.txt` | `0xfa935b22029c8370` |
+| 11.0 | `v11.txt` | `0x93ed4bf9f71bbd19` |

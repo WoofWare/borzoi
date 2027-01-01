@@ -4,7 +4,7 @@
 File = schema:digest nodes:[Node]
 
 Node =
-  | 0 AbstractSlot attributes:[&AttributeList] is_abstract_member:bool is_static:bool val_sig:&ValSig?
+  | 0 AbstractSlot attributes:[&AttributeList] is_abstract_member:bool is_static:bool prop_kind:AutoPropertyKind val_sig:&ValSig?
   | 1 ActivePatName case_tokens:[string]
   | 2 AddressOfExpr expr:&Expr? is_byref:bool
   | 3 AndsPat operands:[&Pat]
@@ -99,7 +99,7 @@ Node =
   | 92 MemberDo expr:&Expr? is_static:bool
   | 93 MemberLetBindings attributes:[&AttributeList] bindings:[&Binding] is_rec:bool is_static:bool is_use:bool
   | 94 MemberMethod attributes:[&AttributeList] binding:&Binding? is_static:bool leading_keyword:MemberLeading
-  | 95 MemberSig access:string? attributes:[&AttributeList] leading_keyword:MemberSigLeading val_sig:&ValSig?
+  | 95 MemberSig access:string? attributes:[&AttributeList] leading_keyword:MemberSigLeading prop_kind:AutoPropertyKind val_sig:&ValSig?
   | 96 ModuleAbbrevDecl ident:&LongIdent? long_id:&LongIdent?
   | 97 ModuleOrNamespace access:string? attributes:[&AttributeList] decls:[&ModuleDecl] is_anon:bool is_rec:bool kind:ModuleOrNamespaceKind long_id:&LongIdent? sig_decls:[&SigDecl]
   | 98 NamePatPair name:string? pat:&Pat?

@@ -42,10 +42,10 @@ use crate::common::normalised_ast::{
     NamedKind, NormalisedAccess, NormalisedArgPats, NormalisedAttribute, NormalisedBinding,
     NormalisedConst, NormalisedDecl, NormalisedExpr, NormalisedLeadingKeyword,
     NormalisedMatchClause, NormalisedMember, NormalisedModule, NormalisedModuleKind,
-    NormalisedOpenTarget, NormalisedPat, NormalisedRecordDeclItem, NormalisedRecordItem,
-    NormalisedRoot, NormalisedTupleSegment, NormalisedTypar, NormalisedType, NormalisedTypeDefn,
-    NormalisedTypeDefnKind, NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind,
-    fun_body_scaffold,
+    NormalisedOpenTarget, NormalisedPat, NormalisedPropKind, NormalisedRecordDeclItem,
+    NormalisedRecordItem, NormalisedRoot, NormalisedTupleSegment, NormalisedTypar, NormalisedType,
+    NormalisedTypeDefn, NormalisedTypeDefnKind, NormalisedTypeRepr, NormalisedUnionCase,
+    NormalisedUnionCaseKind, fun_body_scaffold,
 };
 
 /// Why something has no tree: the construct the tree does not model.
@@ -901,7 +901,10 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
         name,
         typars,
         is_inline,
-        accessors,
+        accessors: _,
+        prop_kind,
+        // What F# makes of the rest.
+        member_kind: _,
         ty: signature,
         leading_keyword,
         attributes,
@@ -921,7 +924,7 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
     if *is_inline {
         return decline("abstract slot: inline");
     }
-    if !accessors.is_empty() {
+    if *prop_kind != NormalisedPropKind::Member {
         return decline("abstract slot: accessors");
     }
     // No text F# accepts parses to a slot with either of these.
