@@ -93,6 +93,43 @@ module Suffixed =
 
 type Suffixed = { S: int }
 
+// Each kind of value that F# finds in a module, and of union case, public and
+// hidden.
+namespace Existence.Names
+
+module Values =
+    let plain = 1
+    let internal hidden = 2
+    let private (++) (a: int) (b: int) = a + b
+    let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+    let ``two words`` = 3
+    let first, second = 4, 5
+
+    [<Literal>]
+    let Constant = 6
+
+    [<CompiledName("Renamed")>]
+    let original = 7
+
+    // Neither member is a value of the module.
+    type System.String with
+        member s.Extended = s.Length
+
+    type Inner() =
+        member _.Member = 8
+
+type Cases =
+    | One
+    | Two of inner: int
+
+    static let count = 0
+    static member NotACase = count
+
+type HiddenCases =
+    private
+    | Three
+    | Four
+
 // An extension holder in the global namespace, whose member vals the pickle
 // keeps in the CCU root, renamed so that only the pickle knows its logical
 // name.

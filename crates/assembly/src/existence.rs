@@ -8,7 +8,8 @@
 //! [`crate::EcmaView::existence_index`] lets you check both places a type can
 //! appear. [`ExistenceIndex::il`] lists every .NET type definition, including
 //! nested types and compiler-generated types. [`ExistenceIndex::pickle`] records
-//! the declarations in the assembly's F# signature, including abbreviations.
+//! the declarations in the assembly's F# signature, including abbreviations, and
+//! the names of each module's values and each union's cases.
 //! Both include private declarations. Finding a name doesn't tell you whether
 //! the caller can use it.
 //!
@@ -24,7 +25,7 @@ use crate::ImportError;
 use crate::ecma335_assembly::MAX_NESTING_DEPTH;
 use crate::fsharp_pickle::model::{
     IsType, PickledAttribute, PickledCcu, PickledEntity, PickledExnRepr, PickledMemberKind,
-    PickledTcRef, TyparKind,
+    PickledTcRef, PickledTyconRepr, TyparKind,
 };
 use crate::fsharp_pickle_merge::FslibAttributes;
 use crate::reader::{Accessibility, Image, TypeDefId};
@@ -168,6 +169,15 @@ pub struct PickledEntityRow {
     /// class with the same full name doesn't count, as in F#.
     pub auto_open: bool,
     pub extension: bool,
+    /// The names of its union cases. F# finds none of them by any other name.
+    pub union_cases: Vec<String>,
+    /// The names of the values and functions that it declares itself. F# finds
+    /// none of them by any other name. Only a module has any.
+    ///
+    /// These aren't the .NET names that `[<CompiledName>]` can give. An active
+    /// pattern is here by its function's name alone (`|Even|Odd|`). If a
+    /// signature file declares one value twice, its name is here twice.
+    pub values: Vec<String>,
 }
 
 const AUTO_OPEN: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
@@ -563,21 +573,50 @@ pub fn pickled_rows(
     let fslib = FslibAttributes::new(pickled).map_err(|error| error.to_string())?;
     let entities = order
         .into_iter()
-        .map(|(entity, namespace, enclosing)| PickledEntityRow {
-            namespace,
-            enclosing,
-            logical_name: entity.logical_name.clone(),
-            compiled_name: entity
-                .compiled_name
-                .clone()
-                .unwrap_or_else(|| entity.logical_name.clone()),
-            kind: pickled_entity_kind(entity),
-            public: entity.access.is_empty(),
-            auto_open: fslib.find(&entity.attribs, AUTO_OPEN[3]).is_some(),
-            extension: carries(&entity.attribs, &EXTENSION),
+        .map(|(entity, namespace, enclosing)| {
+            Ok(PickledEntityRow {
+                namespace,
+                enclosing,
+                logical_name: entity.logical_name.clone(),
+                compiled_name: entity
+                    .compiled_name
+                    .clone()
+                    .unwrap_or_else(|| entity.logical_name.clone()),
+                kind: pickled_entity_kind(entity),
+                public: entity.access.is_empty(),
+                auto_open: fslib.find(&entity.attribs, AUTO_OPEN[3]).is_some(),
+                extension: carries(&entity.attribs, &EXTENSION),
+                union_cases: union_case_names(entity),
+                values: value_names(pickled, entity)?,
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     Ok((entities, extensions))
+}
+
+/// The names of `entity`'s union cases.
+fn union_case_names(entity: &PickledEntity) -> Vec<String> {
+    let cases = match &entity.repr {
+        PickledTyconRepr::Union(cases) | PickledTyconRepr::UnionWithStaticFields { cases, .. } => {
+            &cases[..]
+        }
+        _ => &[],
+    };
+    cases.iter().map(|case| case.ident.name.clone()).collect()
+}
+
+/// The names of the values and functions that `entity` declares itself.
+fn value_names(pickled: &PickledCcu, entity: &PickledEntity) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for &index in &entity.module_type.vals {
+        let val = pickled.tables.vals.get(index);
+        let val = val.map_err(|error| error.to_string())?;
+        // A module also holds the members of its types, and those with which it extends others.
+        if val.member_info.is_none() {
+            names.push(val.logical_name.clone());
+        }
+    }
+    Ok(names)
 }
 
 /// FCS's `EntityFlags.IsModuleOrNamespace` bit.

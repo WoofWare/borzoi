@@ -10050,7 +10050,9 @@ type private AssemblyEntityRow =
       Access: string
       AutoOpen: bool
       RequireQualifiedAccess: bool
-      Extension: bool }
+      Extension: bool
+      UnionCases: string[]
+      Values: string[] }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -10221,8 +10223,15 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext ->
+                let unionCases = read "UnionCases" (fun () -> [| for case in e.UnionCases -> case.Name |])
+                let values =
+                    read "Values" (fun () ->
+                        [| if e.IsFSharpModule then
+                               for value in e.MembersFunctionsAndValues do
+                                   if not value.IsMember then
+                                       value.LogicalName |])
+                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension, unionCases, values with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext, Some cs, Some vs ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10232,7 +10241,9 @@ let rec private collectAssemblyEntityRows
                           Access = a
                           AutoOpen = ao
                           RequireQualifiedAccess = rqa
-                          Extension = ext }
+                          Extension = ext
+                          UnionCases = cs
+                          Values = vs }
                 | _ -> ()
             let nested =
                 try Ok e.NestedEntities

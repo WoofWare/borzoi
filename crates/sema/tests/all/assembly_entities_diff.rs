@@ -6,7 +6,8 @@
 //!   `Extension` markers and whether some attribute's owner is unreadable.
 //! - Its pickle layer against FCS's view of the assembly
 //!   (`FSharpAssembly.Contents`), which reads the same pickle: every
-//!   non-namespace entity, at every accessibility, by kind. FCS reads a
+//!   non-namespace entity, at every accessibility, by kind, with the names of
+//!   its union cases and of the values that it declares. FCS reads a
 //!   referenced assembly's `internal` as `private`, so accessibility is
 //!   compared as public or not. FCS lists no namespace as an entity, so the
 //!   index's namespace fragments are not compared.
@@ -104,7 +105,8 @@ fn pickle_ours(index: &ExistenceIndex, fsharp: bool) -> Result<Option<Vec<String
                 .filter(|r| r.kind != PickledEntityKind::Namespace)
                 .map(|r| {
                     format!(
-                        "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
+                        "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={} \
+                         union_cases={:?} values={:?}",
                         r.namespace,
                         r.enclosing.join("+"),
                         r.logical_name,
@@ -112,7 +114,9 @@ fn pickle_ours(index: &ExistenceIndex, fsharp: bool) -> Result<Option<Vec<String
                         r.kind,
                         r.public,
                         r.auto_open,
-                        r.extension
+                        r.extension,
+                        r.union_cases,
+                        r.values
                     )
                 })
                 .collect(),
@@ -127,7 +131,8 @@ fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
         .iter()
         .map(|e| {
             format!(
-                "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
+                "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={} \
+                 union_cases={:?} values={:?}",
                 e.namespace,
                 e.enclosing.join("+"),
                 e.logical_name,
@@ -135,7 +140,9 @@ fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
                 e.kind,
                 e.access == FcsAccess::Public,
                 e.auto_open,
-                e.extension
+                e.extension,
+                e.union_cases,
+                e.values
             )
         })
         .collect()
@@ -298,7 +305,9 @@ fn places(rows: &[Listed<'_>]) -> Vec<Place> {
         .map(|row| {
             let around = (1..=row.enclosing.len()).map(|n| {
                 let chain = row.enclosing[..n].iter().map(String::as_str).collect();
-                compiled[&(row.namespace, chain)].to_string()
+                // FCS can list a type and have failed to read the one around it.
+                let name = compiled.get(&(row.namespace, chain));
+                name.unwrap_or(&"(unread)").to_string()
             });
             let names = around.chain([row.compiled.to_string()]).collect();
             (row.namespace.to_vec(), names, row.abbreviation)
@@ -649,6 +658,43 @@ fn the_existence_index_is_what_both_readers_report() {
         &Manifest::from_entries(attributes.left_out).expect("manifest entries"),
         &regenerate("assembly_entities_diff::the_existence_index_is_what_both_readers_report"),
     );
+}
+
+/// The names in the fixture's `Existence.Names`, written out here, so that one which the index
+/// and FCS's list both lack is noticed too.
+#[test]
+fn a_module_has_its_values_and_a_union_its_cases() {
+    let bytes = std::fs::read(ensure_existence_fixture_built()).expect("read the assembly");
+    let assembly = Ecma335Assembly::parse(&bytes).expect("parse the assembly");
+    let index = assembly.existence_index().expect("read the index");
+    let PickleLayer::Read { rows, .. } = index.pickle else {
+        panic!("the signature is not read: {:?}", index.pickle);
+    };
+    for (name, union_cases, values) in [
+        (
+            "Values",
+            &[][..],
+            &[
+                "plain",
+                "hidden",
+                "op_PlusPlus",
+                "|Even|Odd|",
+                "two words",
+                "second",
+                "first",
+                "Constant",
+                "original",
+            ][..],
+        ),
+        ("Inner", &[], &[]),
+        ("Cases", &["One", "Two"], &[]),
+        ("HiddenCases", &["Three", "Four"], &[]),
+    ] {
+        let mut named = rows.iter().filter(|row| row.logical_name == name);
+        let row = named.next().expect("the fixture declares it");
+        assert_eq!(row.union_cases, union_cases, "{name}");
+        assert_eq!(row.values, values, "{name}");
+    }
 }
 
 /// The DLL of a library with another one linked into it holds the types of

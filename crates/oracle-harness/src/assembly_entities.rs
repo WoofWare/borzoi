@@ -59,6 +59,11 @@ pub struct FcsEntity {
     pub require_qualified_access: bool,
     /// Carries `System.Runtime.CompilerServices.ExtensionAttribute`.
     pub extension: bool,
+    /// The names of its union cases.
+    pub union_cases: Vec<String>,
+    /// The logical names of the values and functions that it declares itself, if
+    /// it is a module.
+    pub values: Vec<String>,
 }
 
 /// FCS classifies an entity as a module, abbreviation, exception or
