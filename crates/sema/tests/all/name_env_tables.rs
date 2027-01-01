@@ -7,7 +7,7 @@
 //! which the tables show by themselves: an entry from a reference would be one
 //! that the model doesn't have.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use borzoi_oracle_harness::par_map::par_map;
@@ -121,6 +121,162 @@ const FOLLOWED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Programs about names of expressions, that the model follows in full.
+const LOCAL: &[(&str, &[&str])] = &[
+    (
+        "the name of something",
+        &[
+            "module P\nlet X = 1\nlet f s =\n    match s with\n    | nameof X -> id\n    | _ -> id\n",
+        ],
+    ),
+    (
+        "a loop over something of the same name",
+        &["module P\nlet X = [ 1 ]\nlet f () =\n    for X in [ X ] do\n        ignore X\n    id\n"],
+    ),
+    (
+        "a local group of active patterns",
+        &[
+            "module P\nlet f () =\n    let rec (|X|Y|) (a: int) = if a = 1 then X else Y\n    and (|Y|Z|) (a: int) = if a = 1 then Y else Z\n    id\n",
+        ],
+    ),
+    (
+        "a name for a whole parameter, before the next",
+        &["module P\nlet X = 1\nlet f ([ Y ] as X) (Z: int) : int -> int = id\n"],
+    ),
+    (
+        "a struct tuple before another parameter",
+        &["module P\nlet X = 1\nlet f (struct (X, Y)) (Z: int) : int -> int = id\n"],
+    ),
+    (
+        "the arguments of an enum's case",
+        &[
+            "module P\nlet Y = 1\ntype E = | X = 1\nlet f a =\n    match a with\n    | E.X Y -> id // an error\n    | _ -> id\n",
+        ],
+    ),
+    (
+        "a rejected function's group",
+        &[
+            "module P\nlet X (a: int) = a\nlet Z = 1\nlet rec (X: int -> int) = fun a -> Y a // an error\nand Y (a: int) : int = X a\nand Z (a: int) = a\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a rejected function's group, in another order",
+        &[
+            "module P\nlet X (a: int) = a\nlet Z = 1\nlet rec Y (a: int) : int = X a\nand (X: int -> int) = fun a -> Y a // an error\nand Z (a: int) = a\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a module's recursive function in parentheses, newer than another",
+        &[
+            "module P\nlet X (a: int) = a\nlet rec (X: int -> int) = fun a -> if a = 0 then 0 else X (a - 1) // an error\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a module's recursive function in bare parentheses",
+        &[
+            "module P\nlet X (a: int) = a\nlet rec (X) = fun (a: int) -> if a = 0 then 0 else X (a - 1) // an error\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a parameter and a local value",
+        &["module P\nlet X = 2\nlet q (Y: int) =\n    let X = 1\n    ignore (X + Y)\n    id\n"],
+    ),
+    (
+        "the end of a scope",
+        &["module P\nlet X = 2\nlet q () =\n    (let X = 1 in ignore X)\n    id\nlet p () = id\n"],
+    ),
+    (
+        "a local value that its own value doesn't see",
+        &["module P\nlet X = 2\nlet q () =\n    let X =\n        ignore X\n        id\n    id\n"],
+    ),
+    (
+        "a recursive function of an expression",
+        &[
+            "module P\nlet X (a: int) = a\nlet q () =\n    let rec X (a: int) : int = if a = 0 then 0 else X (a - 1)\n    ignore X\n    id\n",
+        ],
+    ),
+    (
+        "a recursive function with its type",
+        &[
+            "module P\nlet X (a: int) = a\nlet q () =\n    let rec X : int -> int = fun a -> if a = 0 then 0 else X (a - 1)\n    ignore X\n    id\n",
+        ],
+    ),
+    (
+        "a lambda's parameters",
+        &["module P\nlet X = 2\nlet q = fun X (Y, _) ->\n    ignore (X + Y + 1)\n    id\n"],
+    ),
+    (
+        "a case's arguments",
+        &[
+            "module P\ntype N = | N of int | M\nlet X = 2\nlet q a =\n    match a with\n    | N.N X ->\n        ignore (X + 1)\n        id\n    | _ ->\n        id\n",
+        ],
+    ),
+    (
+        "a name that a pattern can be",
+        &[
+            "module P\ntype N = | X | Y\nlet q a =\n    match a with\n    | X ->\n        id\n    | Z ->\n        ignore Z\n        id\n",
+        ],
+    ),
+    (
+        "both sides of an or-pattern",
+        &[
+            "module P\ntype Z = | N of int | M of int\nlet q a =\n    match a with\n    | N X | M X ->\n        ignore (X + 1)\n        id\n",
+        ],
+    ),
+    (
+        "a name for a whole pattern",
+        &[
+            "module P\ntype Z = | N of int | M\nlet q a =\n    match a with\n    | N X as Y ->\n        ignore (X + 1, Y)\n        id\n    | _ -> id\n",
+        ],
+    ),
+    (
+        "a record's and a list's patterns",
+        &[
+            "module P\ntype N = { X: int }\nlet q a =\n    match a with\n    | [ { X = Y } ] ->\n        ignore Y\n        id\n    | Z :: _ ->\n        ignore Z\n        id\n    | _ -> id\n",
+        ],
+    ),
+    (
+        "a function by cases",
+        &[
+            "module P\nlet X = 2\nlet q =\n    function\n    | X when X > 1 ->\n        id\n    | _ -> id\n",
+        ],
+    ),
+    (
+        "loops",
+        &[
+            "module P\nlet X = 2\nlet q () =\n    for X in [ 1 ] do\n        ignore X\n        ignore id\n    for X = X to X do\n        ignore X\n        ignore id\n    id\n",
+        ],
+    ),
+    (
+        "a handler's exception",
+        &[
+            "module P\nlet X = 2\nlet q () =\n    try\n        id\n    with X ->\n        ignore (X.Message)\n        id\n",
+        ],
+    ),
+    (
+        "a local active pattern",
+        &[
+            "module P\nlet q (a: int) =\n    let (|X|Y|) b = if b = 1 then X else Y\n    match a with\n    | X ->\n        id\n    | Y -> id\n",
+        ],
+    ),
+    (
+        "a local pattern",
+        &["module P\nlet X = 2\nlet q () =\n    let (X, Y) = 1, 2\n    ignore (X + Y)\n    id\n"],
+    ),
+    (
+        "a local group",
+        &[
+            "module P\nlet X = 2\nlet q () =\n    let rec X (a: int) : int = Y a\n    and Y (a: int) : int = X a\n    ignore (X, Y)\n    id\n",
+        ],
+    ),
+    (
+        "a function's own name isn't there",
+        &[
+            "module P\nlet X = 2\nlet q () =\n    let X (Y: int) =\n        ignore (X + Y)\n        id\n    ignore X\n    id\n",
+        ],
+    ),
+];
+
 /// Programs in each of which a form that the model doesn't follow gives one of the
 /// names a newer meaning than the one that the model knows of; and every place
 /// where that is so, which a mark has to say: the line, the table and the name.
@@ -131,6 +287,32 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
             "module P\nlet X = 2\nlet q =\n    { new System.IDisposable with\n        member X.Dispose() = id () }\n",
         ],
         &["F0:5 Unqualified X"],
+    ),
+    (
+        "an attribute of the project by its path",
+        &[
+            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+        ],
+        &["F0:6 Unqualified X", "F0:9 Modules M", "F0:9 Unqualified X"],
+    ),
+    (
+        "a member of an object expression",
+        &[
+            "module P\ntype I =\n    abstract F: int -> int\nlet X = 2\nlet f () =\n    { new I with\n        member _.F(X) = id X }\n",
+        ],
+        &["F0:7 Unqualified X"],
+    ),
+    (
+        "a local constant",
+        &[
+            "module P\nlet f () =\n    let [<Literal>] X = 1 // an error\n    match 1 with\n    | X -> id\n    | _ -> id\n",
+        ],
+        &[
+            "F0:5 Pattern X",
+            "F0:5 Unqualified X",
+            "F0:6 Pattern X",
+            "F0:6 Unqualified X",
+        ],
     ),
     (
         "the statics of an opened type",
@@ -257,13 +439,6 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     (
-        "an attribute of the project by its path",
-        &[
-            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
-        ],
-        &["F0:6 Unqualified X", "F0:9 Modules M", "F0:9 Unqualified X"],
-    ),
-    (
         "an attribute by another name",
         &[
             "module P\ntype AO = AutoOpenAttribute\nlet X = 2\n[<AO>]\nmodule M =\n    let X = 1\nlet p () = id\n",
@@ -321,31 +496,6 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
         &["F0:3 Types X", "F0:3 Types X by 1"],
     ),
     (
-        "a local value",
-        &["module P\nlet X = 2\nlet q () =\n    let X = 1\n    id X\n"],
-        &["F0:5 Unqualified X"],
-    ),
-    (
-        "a parameter",
-        &["module P\nlet X = 2\nlet q X = id X\n"],
-        &["F0:3 Unqualified X"],
-    ),
-    (
-        "a function's parameter",
-        &["module P\nlet X = 2\nlet q = fun X -> id X\n"],
-        &["F0:3 Unqualified X"],
-    ),
-    (
-        "a pattern's second name",
-        &["module P\nlet X = 2\nlet q (_ as X) = id X\n"],
-        &["F0:3 Unqualified X"],
-    ),
-    (
-        "a counter",
-        &["module P\nlet X = 2\nlet q () =\n    for X = 1 to 2 do\n        ignore X\n"],
-        &["F0:5 Unqualified X"],
-    ),
-    (
         "an attribute that the group declares",
         &[
             "module P\ntype StructAttribute() =\n    inherit System.Attribute()\nand [<Struct>] X = { Y: int }\nlet p () = id\n",
@@ -359,24 +509,6 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
             "F0:5 Labels Y",
             "F0:5 Types X",
             "F0:5 Types X by 0",
-        ],
-    ),
-    (
-        "a loop's name",
-        &[
-            "module P\nlet X = 2\nlet q () =\n    for X in [ 1 ] do\n        ignore X\n    for X = 1 to 2 do\n        ignore X\n",
-        ],
-        &["F0:5 Unqualified X", "F0:7 Unqualified X"],
-    ),
-    (
-        "a case's name for its value",
-        &[
-            "module P\nlet X = 2\nlet q a =\n    match a with\n    | Some X -> id X\n    | None -> 0\n",
-        ],
-        &[
-            "F0:4 Unqualified X",
-            "F0:5 Unqualified X",
-            "F0:6 Unqualified X",
         ],
     ),
     (
@@ -394,10 +526,14 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
 ];
 
 fn compare_program(what: &str, files: &[&str]) -> Compared {
-    let files: Project = files
-        .iter()
-        .map(|text| ((*text).to_owned(), BTreeSet::new()))
-        .collect();
+    let mut project = Project::new();
+    for text in files {
+        let lines = text.lines().zip(1..);
+        let may_fail = lines.filter(|(line, _)| line.ends_with("// an error"));
+        let may_fail = may_fail.map(|(_, number)| number).collect();
+        project.push(((*text).to_owned(), may_fail));
+    }
+    let files = project;
     let outcome = compare("name_env_program", &files);
     let outcome = outcome.unwrap_or_else(|| panic!("F# accepts {what}"));
     if let Some(difference) = &outcome.difference {
@@ -409,7 +545,7 @@ fn compare_program(what: &str, files: &[&str]) -> Compared {
 /// All of the tables are F#'s for each of [`FOLLOWED`].
 #[test]
 fn each_form_that_is_followed_is_as_f_sharp_has_it() {
-    for (what, files) in FOLLOWED {
+    for (what, files) in FOLLOWED.iter().chain(LOCAL) {
         let outcome = compare_program(what, files);
         assert_eq!(outcome.unknown_at_probes, 0, "{what}");
         assert!(outcome.entries > 0 || files.len() > 1, "{what}");
@@ -605,6 +741,22 @@ fn the_tables_are_f_sharp_s_over_random_projects() {
     );
 }
 
+/// So has it in the bodies of functions that bind the names again and again.
+#[test]
+fn the_tables_are_f_sharp_s_inside_random_functions() {
+    let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 100);
+    let forms = Forms {
+        locals: true,
+        ..Forms::default()
+    };
+    let sum = compare_projects("name_env_locals", seeds, forms);
+    assert!(
+        sum.compared > 50 * sum.accepted,
+        "{} entries compared",
+        sum.compared
+    );
+}
+
 /// A declaration that the model doesn't follow leaves a mark, and the marks stand
 /// for all that it may have added: what the model still says it knows is right.
 #[test]
@@ -612,7 +764,7 @@ fn a_declaration_that_is_not_followed_hides_what_it_may_add() {
     let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 100);
     let forms = Forms {
         unfollowed: true,
-        paths: false,
+        ..Forms::default()
     };
     let sum = compare_projects("name_env_forms", seeds, forms);
     assert!(

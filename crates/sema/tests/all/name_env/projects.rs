@@ -13,6 +13,8 @@ pub struct Forms {
     pub unfollowed: bool,
     /// Paths of names, each on a line of its own ([`PROBES`]).
     pub paths: bool,
+    /// Functions whose bodies bind the names again and again.
+    pub locals: bool,
 }
 
 /// What a line that reads a path begins with, for an expression, a pattern and a
@@ -164,11 +166,171 @@ impl Writer {
             depth + 1
         };
         self.line(depth, &format!("let p{} () = id", self.probes));
+        if self.forms.locals {
+            for _ in 0..self.rng.below(2) + 1 {
+                self.function(depth);
+            }
+        }
         if self.forms.paths {
             for _ in 0..self.rng.below(4) + 2 {
                 self.read_path(depth);
             }
         }
+    }
+
+    /// A function whose body binds names in every way that an expression can. Its
+    /// types seldom fit, which doesn't matter: F# looks the names up all the same.
+    fn function(&mut self, depth: usize) {
+        self.probes += 1;
+        let before = self.text.lines().count();
+        let parameters = self.parameters();
+        let returned = self.returned();
+        self.line(
+            depth,
+            &format!("let f{} {parameters}{returned} =", self.probes),
+        );
+        self.block(depth + 1, 3);
+        let lines = before + 1..=self.text.lines().count();
+        self.may_fail
+            .extend(lines.map(|n| u32::try_from(n).unwrap()));
+    }
+
+    /// One or two parameters of different names.
+    fn parameters(&mut self) -> &'static str {
+        self.rng.pick(&[
+            "(X: int)",
+            "(Y: int)",
+            "()",
+            "(X: int) (Y: int)",
+            "(Y: int, Z: int)",
+            "((Z, X): int * int)",
+            "X",
+            "(Y)",
+            "_",
+            "(X, _)",
+            "(Z as X)",
+            "(|X|_|)",
+            "(|Y|Z|) (X: int)",
+            "(Some X) (Y: int)",
+            "((X, Y)) (Z: int)",
+            "(Y: int, ()) (X: int)",
+            "(()) (Z: int)",
+            "([<Q>] X: int) (Y: int)",
+            "(Z, [<Q>] X) (Y: int)",
+            "(Some X) X",
+            "Y (X: int) (Some Y)",
+        ])
+    }
+
+    /// The type of what a function returns, or nothing.
+    fn returned(&mut self) -> &'static str {
+        self.rng
+            .pick(&["", "", " : int", " : int -> Y", " : [<Q>] int"])
+    }
+
+    /// A pattern for a value of any type, with what it binds.
+    fn local_pattern(&mut self) -> &'static str {
+        self.rng.pick(&[
+            "X",
+            "Y",
+            "Z",
+            "(X, Y)",
+            "[ Z ]",
+            "X :: _",
+            "Y as Z",
+            "Some X",
+            "(Z: int)",
+            "Choice1Of2 Y | Choice2Of2 Y",
+            "_",
+            "{ contents = X }",
+            "X.Y",
+            "Y.Z X",
+        ])
+    }
+
+    /// Statements, and `id` at the end.
+    fn block(&mut self, depth: usize, budget: usize) {
+        for _ in 0..self.rng.below(3) + usize::from(budget > 1) {
+            let name = self.name();
+            let budget = budget.saturating_sub(1);
+            match self.rng.below(if budget == 0 { 5 } else { 13 }) {
+                0 => self.line(depth, &format!("let {name} = 1")),
+                1 => {
+                    let pattern = self.rng.pick(&[
+                        "(X, Y)",
+                        "(Y, _)",
+                        "(Z, X)",
+                        "(X)",
+                        "(Y: int)",
+                        "(Z X)",
+                        "Y.Z X",
+                        "(Q (Y, X))",
+                    ]);
+                    self.line(depth, &format!("let {pattern} = failwith \"\""));
+                }
+                2 => self.line(depth, &format!("let {name}: int = 1")),
+                3 => {
+                    let inline = self.rng.pick(&["", "inline "]);
+                    self.line(depth, &format!("let {inline}{name} () = id"));
+                }
+                4 => self.line(depth, "ignore id"),
+                5 | 6 => {
+                    let rec = if self.rng.one_in(2) { "rec " } else { "" };
+                    let parameters = self.parameters();
+                    let returned = self.returned();
+                    self.line(depth, &format!("let {rec}{name} {parameters}{returned} ="));
+                    self.block(depth + 1, budget);
+                    if !rec.is_empty() && self.rng.one_in(2) {
+                        let other = CONTESTED.into_iter().find(|n| *n != name).unwrap();
+                        let parameters = self.parameters();
+                        let returned = self.returned();
+                        self.line(depth, &format!("and {other} {parameters}{returned} ="));
+                        self.block(depth + 1, budget);
+                    }
+                }
+                7 => {
+                    self.line(depth, &format!("let {name} ="));
+                    self.block(depth + 1, budget);
+                }
+                8 | 9 => {
+                    self.line(depth, "(match failwith \"\" with");
+                    let pattern = self.local_pattern();
+                    let guard = if self.rng.one_in(3) {
+                        " when ignore id = ()"
+                    } else {
+                        ""
+                    };
+                    self.line(depth, &format!(" | {pattern}{guard} ->"));
+                    self.block(depth + 2, budget);
+                    self.line(depth, " | _ -> id)");
+                    self.line(depth, "|> ignore");
+                }
+                10 => {
+                    let parameters = self.parameters();
+                    self.line(depth, &format!("(fun {parameters} ->"));
+                    self.block(depth + 1, budget);
+                    self.line(depth, ")");
+                    self.line(depth, "|> ignore");
+                }
+                11 => {
+                    let head = self.rng.pick(&["in [ 1 ]", "= 1 to 2"]);
+                    self.line(depth, &format!("for {name} {head} do"));
+                    self.line(depth + 1, &format!("let {} = 1", self.name_after(name)));
+                    self.line(depth + 1, "ignore id");
+                }
+                _ => {
+                    let other = self.name_after(name);
+                    self.line(depth, &format!("let (|{name}|{other}|) (Z: int) ="));
+                    self.line(depth + 1, &format!("if Z = 1 then {name} else {other}"));
+                }
+            }
+        }
+        self.line(depth, "id");
+    }
+
+    fn name_after(&self, name: &str) -> &'static str {
+        let at = CONTESTED.iter().position(|n| *n == name).unwrap();
+        CONTESTED[(at + 1) % 3]
     }
 
     /// Mostly the end of the path of something that was declared, and otherwise
