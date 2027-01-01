@@ -70,6 +70,8 @@ const EXPRS: &[&str] = &[
     "...a",
     "_",
     "null",
+    "1 : int when 'T : struct",
+    "1 : 'T when 'T : comparison",
     "1\n        : int",
     "(1 : int); 2",
     "1 then 2",
