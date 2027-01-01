@@ -2,7 +2,7 @@
 //! its malformed literal, `(int | xint | float) ident_char+`.
 //!
 //! fslex takes the longest match over every rule, and on a tie the one written
-//! first. Every rule that can match at an ASCII digit is a numeric one, the
+//! first. Every rule that can match at a decimal digit is a numeric one, the
 //! malformed literal last, so [`scan_numeric`] computes each rule's longest
 //! match at the digit, keeps the longest (the earlier on a tie), and lets the
 //! malformed literal win only when it is strictly longer.
@@ -16,9 +16,12 @@
 //! is one pass with no allocation. A test holds it to a reference that reads
 //! each rule as the whole set of ends its regular expression can reach.
 //!
-//! `digit` is `lex.fsl`'s `\Nd`, of which this reads the ASCII digits alone: a
-//! non-ASCII `\Nd` digit is an identifier character here, where FCS continues
-//! the literal with it (#1346).
+//! A decimal digit is any BMP character in `\Nd`, as in `lex.fsl`'s `digit`
+//! (fslex reads UTF-16 code units, so characters above U+FFFF are never
+//! digits). See [`decimal_digit_len`]. Hexadecimal, octal and binary digits
+//! are ASCII only, as `lex.fsl` spells them.
+
+use logos::Logos;
 
 use super::Token;
 use super::ident::ident_char_run;
@@ -52,8 +55,52 @@ enum NumericKind {
     Malformed,
 }
 
-/// The numeric lexeme at the start of `text`, which opens with an ASCII digit:
-/// its token and its byte length.
+/// A decimal digit, as `lex.fsl`'s `digit`: any BMP character in `\Nd`.
+#[derive(Logos)]
+enum DecimalDigit {
+    #[regex(r"[\p{Nd}&&\x{0}-\x{FFFF}]")]
+    Digit,
+}
+
+/// The byte length of the decimal digit at byte `i` of `text`. Returns
+/// `None` if there is no digit there, or if `i` is not a character boundary.
+/// ASCII digits are checked first, without Logos.
+pub(super) fn decimal_digit_len(text: &str, i: usize) -> Option<usize> {
+    let b = *text.as_bytes().get(i)?;
+    if b.is_ascii_digit() {
+        return Some(1);
+    }
+    if b.is_ascii() {
+        return None;
+    }
+    let mut lexer = DecimalDigit::lexer(text.get(i..)?);
+    match lexer.next() {
+        Some(Ok(DecimalDigit::Digit)) => Some(lexer.span().end),
+        _ => None,
+    }
+}
+
+/// Whether `c` is a decimal digit ([`decimal_digit_len`]).
+#[cfg(test)]
+fn is_decimal_digit(c: char) -> bool {
+    let mut buf = [0; 4];
+    decimal_digit_len(c.encode_utf8(&mut buf), 0).is_some()
+}
+
+/// A digit test for [`digits_end`] that accepts the ASCII bytes for which
+/// `is_digit` is true. Each such digit is one byte long.
+fn ascii_digit(is_digit: impl Fn(u8) -> bool) -> impl Fn(&str, usize) -> Option<usize> {
+    move |text, i| {
+        text.as_bytes()
+            .get(i)
+            .is_some_and(|&c| is_digit(c))
+            .then_some(1)
+    }
+}
+
+/// Read the numeric literal at the start of `text`, which must start with a
+/// decimal digit ([`decimal_digit_len`]). Returns its token and its length in
+/// bytes.
 pub(super) fn numeric_lexeme(text: &str) -> (Token<'_>, usize) {
     let (kind, len) = scan_numeric(text);
     let text = &text[..len];
@@ -78,21 +125,26 @@ pub(super) fn numeric_lexeme(text: &str) -> (Token<'_>, usize) {
 /// Pass the original spelling, including any leading sign. For
 /// example, F# reports FS1156 and reads both `0x_1` and `-1foo` as
 /// zero. Check this before decoding an integer from its text.
+///
+/// This returns `false` for a well-formed literal with a non-ASCII digit,
+/// such as `٣`. F# reads that as zero too (.NET can't parse its value), so a
+/// decoder must also check for it (the parser's `numeric_value_is_lexical`).
 pub fn is_malformed_numeric(text: &str) -> bool {
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    unsigned.as_bytes().first().is_some_and(u8::is_ascii_digit)
+    decimal_digit_len(unsigned, 0).is_some()
         && scan_numeric(unsigned) == (NumericKind::Malformed, unsigned.len())
 }
 
-/// The numeric lexeme at the start of `text`, which opens with an ASCII digit:
-/// what it lexes to and its byte length.
+/// Read the numeric literal at the start of `text`, which must start with a
+/// decimal digit ([`decimal_digit_len`]). Returns its kind and its length in
+/// bytes.
 fn scan_numeric(text: &str) -> (NumericKind, usize) {
     let b = text.as_bytes();
     let at = |i: usize| b.get(i).copied();
-    let decimal = |c: u8| c.is_ascii_digit();
+    let decimal = decimal_digit_len;
     // The longest ends of `int`, `xint` (`0`, a radix letter, then digits of
     // that radix) and `float`.
-    let int = digits_end(b, 0, decimal).expect("a numeric lexeme opens with an ASCII digit");
+    let int = digits_end(text, 0, decimal).expect("a numeric lexeme opens with a decimal digit");
     // The common case, a decimal integer followed by nothing any rule takes:
     // every radix, exponent and suffix opens with a letter or `.`, and an
     // identifier character is a letter, a digit, `_`, `'` or not ASCII.
@@ -102,9 +154,15 @@ fn scan_numeric(text: &str) -> (NumericKind, usize) {
         return (NumericKind::Int, int);
     }
     let xint = match (at(0), at(1)) {
-        (Some(b'0'), Some(b'x' | b'X')) => digits_end(b, 2, |c| c.is_ascii_hexdigit()),
-        (Some(b'0'), Some(b'o' | b'O')) => digits_end(b, 2, |c| (b'0'..=b'7').contains(&c)),
-        (Some(b'0'), Some(b'b' | b'B')) => digits_end(b, 2, |c| c == b'0' || c == b'1'),
+        (Some(b'0'), Some(b'x' | b'X')) => {
+            digits_end(text, 2, ascii_digit(|c| c.is_ascii_hexdigit()))
+        }
+        (Some(b'0'), Some(b'o' | b'O')) => {
+            digits_end(text, 2, ascii_digit(|c| (b'0'..=b'7').contains(&c)))
+        }
+        (Some(b'0'), Some(b'b' | b'B')) => {
+            digits_end(text, 2, ascii_digit(|c| c == b'0' || c == b'1'))
+        }
         _ => None,
     };
     // `floatp` = integer '.' integer?, and `floate` = integer ('.' integer?)?
@@ -112,11 +170,11 @@ fn scan_numeric(text: &str) -> (NumericKind, usize) {
     // the integer and `floatp`: a shorter one is followed by a digit, a
     // separator or `.`.
     let floatp =
-        (at(int) == Some(b'.')).then(|| digits_end(b, int + 1, decimal).unwrap_or(int + 1));
+        (at(int) == Some(b'.')).then(|| digits_end(text, int + 1, decimal).unwrap_or(int + 1));
     let mantissa = floatp.unwrap_or(int);
     let floate = if matches!(at(mantissa), Some(b'e' | b'E')) {
         let k = mantissa + 1 + usize::from(matches!(at(mantissa + 1), Some(b'+' | b'-')));
-        digits_end(b, k, decimal)
+        digits_end(text, k, decimal)
     } else {
         None
     };
@@ -185,40 +243,41 @@ fn scan_numeric(text: &str) -> (NumericKind, usize) {
             best = (kind, end);
         }
     }
-    debug_assert!(best.1 > 0, "an ASCII digit is at least an `int`");
+    debug_assert!(best.1 > 0, "a decimal digit is at least an `int`");
     best
 }
 
-/// The longest end of `digit ((digit | separator)* digit)?` from `i`, for the
-/// radix whose digits `is_digit` holds: past the last digit of the run of
-/// digits and separators that opens with a digit at `i`. `None` when no digit
-/// is at `i`.
-fn digits_end(b: &[u8], i: usize, is_digit: impl Fn(u8) -> bool) -> Option<usize> {
-    if !b.get(i).copied().is_some_and(&is_digit) {
-        return None;
-    }
-    let mut end = i + 1;
-    for (j, &c) in b.iter().enumerate().skip(i + 1) {
-        if is_digit(c) {
-            end = j + 1;
-        } else if c != b'_' {
-            break;
+/// Where the longest match of `digit ((digit | separator)* digit)?` from byte
+/// `i` of `text` ends: just after the last digit in the run of digits and
+/// separators that starts at `i`. `digit` says whether there is a digit of
+/// the right radix at a byte, and how many bytes long it is. Returns `None`
+/// if there is no digit at `i`.
+fn digits_end(text: &str, i: usize, digit: impl Fn(&str, usize) -> Option<usize>) -> Option<usize> {
+    let mut end = i + digit(text, i)?;
+    let mut j = end;
+    loop {
+        if let Some(len) = digit(text, j) {
+            j += len;
+            end = j;
+        } else if text.as_bytes().get(j) == Some(&b'_') {
+            j += 1;
+        } else {
+            return Some(end);
         }
     }
-    Some(end)
 }
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
-    use super::{NumericKind, scan_numeric};
+    use super::{NumericKind, is_decimal_digit, scan_numeric};
 
     /// The scanner [`scan_numeric`] is held to: each rule read as the whole
     /// set of ends its regular expression can reach, and the malformed
     /// literal as the identifier run after each of them.
     mod reference {
-        use super::super::{NumericKind, ident_char_run};
+        use super::super::{NumericKind, decimal_digit_len, ident_char_run};
 
         pub(super) fn scan_numeric(text: &str) -> (NumericKind, usize) {
             let b = text.as_bytes();
@@ -226,15 +285,17 @@ mod tests {
             // Ends of `integer` = digit ((digit | separator)* digit)? from `i`.
             let integer = |i: usize| -> Vec<usize> {
                 let mut ends = Vec::new();
-                if at(i).is_some_and(|c| c.is_ascii_digit()) {
+                if decimal_digit_len(text, i).is_some() {
                     let mut j = i;
-                    while let Some(c) = at(j) {
-                        match c {
-                            b'0'..=b'9' => ends.push(j + 1),
-                            b'_' if j > i => {}
-                            _ => break,
+                    loop {
+                        if let Some(len) = decimal_digit_len(text, j) {
+                            j += len;
+                            ends.push(j);
+                        } else if j > i && at(j) == Some(b'_') {
+                            j += 1;
+                        } else {
+                            break;
                         }
-                        j += 1;
                     }
                 }
                 ends
@@ -370,9 +431,9 @@ mod tests {
     /// The symbols the numeric rules are spelled in, one of each class they
     /// distinguish (binary, octal, decimal and hex-only digits, the
     /// separator, `.`, an exponent's sign, every radix, exponent and suffix
-    /// letter), an identifier character of each other kind (an ASCII letter
-    /// no rule names, `'`, a non-ASCII letter, a combining mark and a
-    /// non-ASCII digit), and two characters no rule takes.
+    /// letter, and a non-ASCII decimal digit), an identifier character of
+    /// each other kind (an ASCII letter no rule names, `'`, a non-ASCII
+    /// letter and a combining mark), and two characters no rule takes.
     const SYMBOLS: &[&str] = &[
         "0", "1", "7", "9", "a", "c", "_", ".", "+", "-", "e", "E", "x", "X", "o", "O", "b", "B",
         "y", "u", "s", "l", "n", "L", "U", "f", "F", "m", "M", "I", "N", "Z", "Q", "R", "G", "z",
@@ -381,8 +442,26 @@ mod tests {
 
     /// Literals of each shape the rules build a longer match on.
     const HEADS: &[&str] = &[
-        "0", "1", "1_0", "0x1", "0xa_F", "0o7", "0b1", "1.", "1.0", "1.e5", "1e5", "1e+5",
-        "1.0e-5", "1_0.0_1", "1__", "0x1_", "1..",
+        "0",
+        "1",
+        "1_0",
+        "0x1",
+        "0xa_F",
+        "0o7",
+        "0b1",
+        "1.",
+        "1.0",
+        "1.e5",
+        "1e5",
+        "1e+5",
+        "1.0e-5",
+        "1_0.0_1",
+        "1__",
+        "0x1_",
+        "1..",
+        "\u{663}",
+        "1\u{663}_\u{663}",
+        "1.\u{663}",
     ];
 
     fn disagreement(text: &str) -> Option<String> {
@@ -479,7 +558,7 @@ mod tests {
             | NumericKind::Decimal
             | NumericKind::Float32
             | NumericKind::Float64
-            | NumericKind::IntDotDot => separators_between_digits(lexeme, |c| c.is_ascii_digit()),
+            | NumericKind::IntDotDot => separators_between_digits(lexeme, is_decimal_digit),
         };
         (!well_placed).then(|| format!("{text:?} lexes {kind:?} {lexeme:?}"))
     }
@@ -493,7 +572,9 @@ mod tests {
 
     /// Every lexeme [`scan_numeric`] gives a kind other than the malformed
     /// literal places its separators between digits of its radix, so the
-    /// parser need not check where a separator stands. Over every text that
+    /// parser need not check where a separator stands. Both alphabets below
+    /// include non-ASCII digits (`٣`, `１`) as well as ASCII ones. Over every
+    /// text that
     /// opens with a digit and continues with up to five characters of a small
     /// alphabet, or four of a wide one that reaches every rule's separator
     /// positions (each radix prefix and its digits, `.`, both exponent letters
@@ -504,14 +585,44 @@ mod tests {
     /// digit or a letter after it.
     #[test]
     fn only_the_malformed_literal_misplaces_a_separator() {
-        const SMALL: &[char] = &['0', '1', '_', '.', 'e', 'x', 'f', 'm', 'I', 'L', 'u'];
+        const SMALL: &[char] = &[
+            '0', '1', '\u{663}', '_', '.', 'e', 'x', 'f', 'm', 'I', 'L', 'u',
+        ];
         const WIDE: &[char] = &[
-            '0', '1', '7', '9', '_', '.', 'e', 'E', '+', '-', 'x', 'X', 'o', 'O', 'b', 'B', 'a',
-            'f', 'F', 'm', 'M', 'I', 'G', 'L', 'l', 'u', 'U', 'y', 's', 'n', 'N', 'Z', 'Q', 'R',
+            '0', '1', '7', '9', '\u{663}', '\u{ff11}', '_', '.', 'e', 'E', '+', '-', 'x', 'X', 'o',
+            'O', 'b', 'B', 'a', 'f', 'F', 'm', 'M', 'I', 'G', 'L', 'l', 'u', 'U', 'y', 's', 'n',
+            'N', 'Z', 'Q', 'R',
         ];
         const HEADS: &[&str] = &[
-            "1", "1_0", "1__0", "1_", "0x1", "0x1_f", "0x1_", "0x_1", "0o7", "0o1_7", "0b1_0",
-            "0b1_", "1.5", "1_0.0_1", "1._0", "1.0_", "1e1_0", "1e_1", "1.0e-1_1", "1.0e+_1",
+            "1",
+            "1_0",
+            "1__0",
+            "1_",
+            "0x1",
+            "0x1_f",
+            "0x1_",
+            "0x_1",
+            "0o7",
+            "0o1_7",
+            "0b1_0",
+            "0b1_",
+            "1.5",
+            "1_0.0_1",
+            "1._0",
+            "1.0_",
+            "1e1_0",
+            "1e_1",
+            "1.0e-1_1",
+            "1.0e+_1",
+            "\u{663}",
+            "1_\u{663}",
+            "\u{663}_1",
+            "\u{663}_",
+            "\u{ff11}__\u{663}",
+            "1.\u{663}_",
+            "1_\u{663}.0",
+            "1e\u{663}_1",
+            "0x1_\u{663}",
         ];
         fn walk(text: &mut String, alphabet: &[char], depth: usize, misplaced: &mut Vec<String>) {
             misplaced.extend(misplaced_separator(text));
@@ -526,7 +637,7 @@ mod tests {
         }
         let mut misplaced = Vec::new();
         for (alphabet, tail) in [(SMALL, 5), (WIDE, 4)] {
-            for head in ['0', '1', '9'] {
+            for head in ['0', '1', '9', '\u{663}'] {
                 let mut text = String::from(head);
                 walk(&mut text, alphabet, tail, &mut misplaced);
             }

@@ -5,6 +5,19 @@
 
 use crate::syntax::SyntaxKind;
 
+/// Whether the lexical pass ([`super::numeric_lexeme_diagnostics`]) reports
+/// this decimal literal's value error, rather than the parser where it uses
+/// the token. That is the case when `text` (an `Int`, `IntSuffixed`,
+/// `Float64`, `Float32` or `Decimal`, with any sign the parser folded in)
+/// holds a non-ASCII digit. Apart from their digits these kinds are spelled
+/// in ASCII, so this is the same as `text` not being ASCII. F#'s lexer reads
+/// such a value with a .NET parser that accepts ASCII digits only, so it
+/// fails whatever the sign, and F# uses zero as the value
+/// ([`super::int32_exponent_is_zero`]).
+pub(super) fn numeric_value_is_lexical(text: &str) -> bool {
+    !text.is_ascii()
+}
+
 /// `Ok(())` if the lexer's decimal-int text fits in `i32`; FCS reports
 /// `lexOutsideThirtyTwoBitSigned` for out-of-range literals such as
 /// `2147483649`. Where a separator may stand is the lexer's to decide: it
@@ -123,7 +136,7 @@ fn xint_split(text: &str) -> (u32, &str) {
 /// Shared between `Token::IntSuffixed` (decimal body) and
 /// `Token::XIntSuffixed` (hex/oct/bin body); each caller pairs the
 /// suffix with its own body decoder + range check.
-fn split_int_suffix(text: &str) -> Option<(SyntaxKind, &str)> {
+pub(super) fn split_int_suffix(text: &str) -> Option<(SyntaxKind, &str)> {
     if let Some(b) = text.strip_suffix("uy") {
         Some((SyntaxKind::BYTE_LIT, b))
     } else if let Some(b) = text.strip_suffix("us") {

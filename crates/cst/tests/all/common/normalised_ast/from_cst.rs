@@ -3832,9 +3832,7 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
                 .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain an object expr");
             NormalisedExpr::LibraryOnlyUnionCaseFieldSet {
                 expr: Box::new(normalise_expr(&object, counter)),
-                field_num: g
-                    .field_num()
-                    .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"),
+                field_num: library_only_field_num(g),
                 value: Box::new(normalise_expr(&value, counter)),
             }
         }
@@ -3997,9 +3995,24 @@ fn normalise_library_only_field_get(
         .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain an object expr");
     NormalisedExpr::LibraryOnlyUnionCaseFieldGet {
         expr: Box::new(normalise_expr(&object, counter)),
-        field_num: g
-            .field_num()
-            .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"),
+        field_num: library_only_field_num(g),
+    }
+}
+
+/// The field number of `expr.( :: ).<int>`, from
+/// [`LibraryOnlyFieldGetExpr::field_num`]. If the literal has a non-ASCII
+/// digit, `field_num` returns `None`, and F# uses 0, so we return 0. If
+/// `field_num` returns `None` for any other literal, that is a bug, and we
+/// panic.
+fn library_only_field_num(g: &LibraryOnlyFieldGetExpr) -> i32 {
+    let non_ascii = g
+        .syntax()
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .any(|t| t.kind() == SyntaxKind::INT32_LIT && !t.text().is_ascii());
+    match g.field_num() {
+        None if non_ascii => 0,
+        num => num.expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"),
     }
 }
 
