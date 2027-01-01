@@ -1037,8 +1037,7 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::ERROR);
                     continue;
                 }
-                self.parse_type_defn();
-                needs_sep = true;
+                needs_sep = !self.parse_type_defn();
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1195,8 +1194,7 @@ impl<'src> Parser<'src> {
                     ) {
                         self.bump_layout_virtual();
                     }
-                    self.parse_type_defn_at(Some(cp));
-                    needs_sep = true;
+                    needs_sep = !self.parse_type_defn_at(Some(cp));
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if !matches!(

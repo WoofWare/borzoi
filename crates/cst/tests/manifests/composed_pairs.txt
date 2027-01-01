@@ -798,11 +798,8 @@ begin: record with, space, [<A>] extern | FCS accepts, we reject
 begin: record with, space, [<A>]⏎do | FCS accepts, we reject
 begin: record with, space, [<A>]⏎extern | FCS accepts, we reject
 begin: record with, space, extern | FCS accepts, we reject
-begin: struct, +1, [<A>] extern | FCS accepts, we reject
 begin: struct, +1, [<A>] let | FCS accepts, we reject
-begin: struct, +1, [<A>]⏎extern | FCS accepts, we reject
 begin: struct, +1, [<A>]⏎let | FCS accepts, we reject
-begin: struct, +1, extern | FCS accepts, we reject
 begin: struct, +1, let | FCS accepts, we reject
 begin: struct, +4, [<A>] do | FCS accepts, we reject
 begin: struct, +4, [<A>] extern | FCS accepts, we reject
@@ -814,16 +811,9 @@ begin: struct, +5, [<A>] extern | FCS accepts, we reject
 begin: struct, +5, [<A>]⏎do | FCS accepts, we reject
 begin: struct, +5, [<A>]⏎extern | FCS accepts, we reject
 begin: struct, +5, extern | FCS accepts, we reject
-begin: struct, -1, [<A>] exception | FCS accepts, we reject
-begin: struct, -1, [<A>] extern | FCS accepts, we reject
 begin: struct, -1, [<A>] let | FCS accepts, we reject
-begin: struct, -1, [<A>]⏎exception | FCS accepts, we reject
-begin: struct, -1, [<A>]⏎extern | FCS accepts, we reject
 begin: struct, -1, [<A>]⏎let | FCS accepts, we reject
-begin: struct, -1, exception | FCS accepts, we reject
-begin: struct, -1, extern | FCS accepts, we reject
 begin: struct, -1, let | FCS accepts, we reject
-begin: struct, -1, open | FCS accepts, we reject
 begin: struct, below, [<A>] let | FCS accepts, we reject
 begin: struct, blank, [<A>] let | FCS accepts, we reject
 begin: struct, space, [<A>] do | FCS accepts, we reject
@@ -1702,11 +1692,8 @@ file: record with, space, [<A>] extern | FCS accepts, we reject
 file: record with, space, [<A>]⏎do | FCS accepts, we reject
 file: record with, space, [<A>]⏎extern | FCS accepts, we reject
 file: record with, space, extern | FCS accepts, we reject
-file: struct, +1, [<A>] extern | FCS accepts, we reject
 file: struct, +1, [<A>] let | FCS accepts, we reject
-file: struct, +1, [<A>]⏎extern | FCS accepts, we reject
 file: struct, +1, [<A>]⏎let | FCS accepts, we reject
-file: struct, +1, extern | FCS accepts, we reject
 file: struct, +1, let | FCS accepts, we reject
 file: struct, +4, [<A>] do | FCS accepts, we reject
 file: struct, +4, [<A>] extern | FCS accepts, we reject
@@ -2798,11 +2785,8 @@ inner begin: record with, space, [<A>] extern | FCS accepts, we reject
 inner begin: record with, space, [<A>]⏎do | FCS accepts, we reject
 inner begin: record with, space, [<A>]⏎extern | FCS accepts, we reject
 inner begin: record with, space, extern | FCS accepts, we reject
-inner begin: struct, +1, [<A>] extern | FCS accepts, we reject
 inner begin: struct, +1, [<A>] let | FCS accepts, we reject
-inner begin: struct, +1, [<A>]⏎extern | FCS accepts, we reject
 inner begin: struct, +1, [<A>]⏎let | FCS accepts, we reject
-inner begin: struct, +1, extern | FCS accepts, we reject
 inner begin: struct, +1, let | FCS accepts, we reject
 inner begin: struct, +4, [<A>] do | FCS accepts, we reject
 inner begin: struct, +4, [<A>] extern | FCS accepts, we reject
@@ -2815,24 +2799,17 @@ inner begin: struct, +5, [<A>]⏎do | FCS accepts, we reject
 inner begin: struct, +5, [<A>]⏎extern | FCS accepts, we reject
 inner begin: struct, +5, extern | FCS accepts, we reject
 inner begin: struct, -1, [<A>] begin | FCS accepts, we reject
-inner begin: struct, -1, [<A>] exception | FCS accepts, we reject
-inner begin: struct, -1, [<A>] extern | FCS accepts, we reject
 inner begin: struct, -1, [<A>] let | FCS accepts, we reject
 inner begin: struct, -1, [<A>] type | FCS accepts, we reject
 inner begin: struct, -1, [<A>]⏎begin | FCS accepts, we reject
 inner begin: struct, -1, [<A>]⏎class | FCS accepts, we reject
-inner begin: struct, -1, [<A>]⏎exception | FCS accepts, we reject
-inner begin: struct, -1, [<A>]⏎extern | FCS accepts, we reject
 inner begin: struct, -1, [<A>]⏎let | FCS accepts, we reject
 inner begin: struct, -1, [<A>]⏎module | FCS accepts, we reject
 inner begin: struct, -1, [<A>]⏎type | FCS accepts, we reject
 inner begin: struct, -1, begin | FCS accepts, we reject
 inner begin: struct, -1, class | FCS accepts, we reject
-inner begin: struct, -1, exception | FCS accepts, we reject
-inner begin: struct, -1, extern | FCS accepts, we reject
 inner begin: struct, -1, let | FCS accepts, we reject
 inner begin: struct, -1, module | FCS accepts, we reject
-inner begin: struct, -1, open | FCS accepts, we reject
 inner begin: struct, -1, type | FCS accepts, we reject
 inner begin: struct, below, [<A>] let | FCS accepts, we reject
 inner begin: struct, blank, [<A>] let | FCS accepts, we reject
@@ -4216,9 +4193,6 @@ module: record with, space, [<A>]⏎let | FCS rejects, we accept
 module: record with, space, expression | both accept, with different trees
 module: record with, space, extern | FCS accepts, we reject
 module: record with, space, let | FCS rejects, we accept
-module: struct, +1, [<A>] extern | FCS accepts, we reject
-module: struct, +1, [<A>]⏎extern | FCS accepts, we reject
-module: struct, +1, extern | FCS accepts, we reject
 module: struct, +4, [<A>] do | FCS accepts, we reject
 module: struct, +4, [<A>] extern | FCS accepts, we reject
 module: struct, +4, [<A>] let | FCS rejects, we accept
@@ -5241,11 +5215,8 @@ namespace: record with, space, [<A>] extern | FCS accepts, we reject
 namespace: record with, space, [<A>]⏎do | FCS accepts, we reject
 namespace: record with, space, [<A>]⏎extern | FCS accepts, we reject
 namespace: record with, space, extern | FCS accepts, we reject
-namespace: struct, +1, [<A>] extern | FCS accepts, we reject
 namespace: struct, +1, [<A>] let | FCS accepts, we reject
-namespace: struct, +1, [<A>]⏎extern | FCS accepts, we reject
 namespace: struct, +1, [<A>]⏎let | FCS accepts, we reject
-namespace: struct, +1, extern | FCS accepts, we reject
 namespace: struct, +1, let | FCS accepts, we reject
 namespace: struct, +4, [<A>] do | FCS accepts, we reject
 namespace: struct, +4, [<A>] extern | FCS accepts, we reject

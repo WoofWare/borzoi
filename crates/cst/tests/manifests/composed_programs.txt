@@ -558,7 +558,6 @@
 2397 | moves NestedModule@297 from anonymous/nested@0/nested@274, we have NestedModule in anonymous: `module O = begin [<A(1)>] let f x = f x end`
 2397 | moves Open@345 from anonymous/nested@0/nested@274, we have Open in anonymous: `open System`
 24 | FCS rejects, we accept
-2403 | loses Exception@180, we have nothing: `[<A(1)>]`
 2403 | loses Open@53, we have nothing: `open System`
 2403 | loses Types@67, we have nothing: `[<A.B(X = 1)>]`
 2405 | loses Let@51, we have nothing: `let f x = "s"; let y = x`
@@ -2142,7 +2141,6 @@
 694 | loses Attributes@41, we have nothing: `[<A; B>]`
 696 | loses Attributes@44, we have nothing: `[<A(1)>]`
 699 | loses Types@26, we have nothing: `type T() = struct interface I with member _.M = 1 end`
-70 | loses Exception@200, we have nothing: `exception E of int`
 701 | loses Types@48, we have nothing: `[<A>] [<A(1)>]`
 706 | FCS accepts, we reject
 706 | loses Let@175, we have nothing: `let y = fun x ->`
