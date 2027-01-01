@@ -601,10 +601,13 @@ impl<'src> Parser<'src> {
                     )
                 )
             {
+                // A lexer error ends the lookahead as the end of the file does, and
+                // the file must not be drained past it.
                 let span = self
                     .next_non_trivia_raw_at_pos_with_span()
                     .map(|(_, s)| s)
-                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                    .or_else(|| self.next_lexer_error_span())
+                    .unwrap_or(self.source.len()..self.source.len());
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
                     span: span.clone(),
@@ -936,7 +939,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_into(SyntaxKind::VAL_TOK);
+        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Mutable)), _))
@@ -1047,10 +1050,10 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_into(SyntaxKind::MEMBER_TOK);
+                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
             }
         }
-        self.bump_into(SyntaxKind::VAL_TOK);
+        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
         // Optional accessibility modifier — FCS's `autoPropsDefnDecl` `opt_access`
         // sits after `val` (`member val private X`). Elided by the normaliser.
         if matches!(
@@ -1246,7 +1249,7 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_into(SyntaxKind::MEMBER_TOK);
+                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
             }
         }
         let after_kw = self.builder.checkpoint();
@@ -1941,7 +1944,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_into(SyntaxKind::ABSTRACT_TOK);
+        self.bump_approved_keyword(SyntaxKind::ABSTRACT_TOK, "abstract");
         // The optional `member` keyword (`abstract member M`, leading keyword
         // `AbstractMember` vs bare `abstract`'s `Abstract`).
         if matches!(
