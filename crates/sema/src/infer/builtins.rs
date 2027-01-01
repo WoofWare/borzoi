@@ -63,7 +63,13 @@ impl<'a> Gen<'a> {
             // the result and the other operand, which inference does not
             // model: an unknown one.
             let operand_expected = match builtin {
-                Builtin::Convert { .. } => Expected::Known(self.solver.table.fresh()),
+                Builtin::Convert { .. } => {
+                    let operand = self.solver.table.fresh();
+                    // In F# this type has a constraint: it must have the member
+                    // that does the conversion. We don't check that constraint.
+                    self.solver.table.mark_var(operand, VarMark::Constrained);
+                    Expected::Known(operand)
+                }
                 _ => Expected::Unknown,
             };
             match self.infer_expr(scope, operand, operand_expected).var() {
