@@ -1,16 +1,20 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `9a3e418ce`, on `origin/main` `780c3559c`.
-- **Status:** pushed, ready for Codex's second round. The one finding of the first is fixed.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `56c24786e`, on `origin/main` `1d7d33f40`.
+- **Status:** pushed, ready for Codex's third round. Both findings of the second are settled.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
 
-## Codex's first round
+## Codex's first two rounds
 
-**An entry with several frameworks listed the same reference more than once,** and out of order. Right: each framework added the edges again that had just been kept. Now the two lists are merged in one pass (`with_other_builds`): an edge that both have is kept once, and one that only a later framework has goes where the document has it.
+**Both found something in the order of the edges,** so there's no edge for this any more. The projects to leave out are a set beside the list of references (`NodeResult::Resolved::other_builds`), filled from every framework. `EdgeKind::OtherBuild`, its merge and the change in `contributions` are gone, and the list of references is `main`'s, untouched.
 
-**The test** compares the entry's whole list, in order, for one, two and three frameworks. Three references ask for another build, two of them side by side, and each is there for all frameworks, for only the first, second or third, or for none: 375 projects. It failed before the fix. It fails too if the merge ignores the place in the document.
+**Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took two rounds. That's right only if the second finds nothing.
+**One project by two paths, through a symbolic link,** is written down as not claimed, in the code and in the PR text.
+
+**I added one more to that list:** a library that's reached through a C# project. We leave what a C# project references to the sidecar, so it can still bring in the library's ordinary build. I know this from reading the code, and haven't tried it.
+
+**Before you use the text below:** its last sentence says that this took three rounds. That's right only if the third finds nothing.
 
 ## PR text
 
@@ -29,11 +33,13 @@ Now, if the project that you're working on asks for another build of a library, 
 - a property, target or item steers how references are built, such as `NuGetTargetMoniker`;
 - we couldn't read a reference, and it's a second one to the same library;
 - two references to one library differ in `ExcludeAssets` or the other asset lists;
-- a reference has other metadata that matters, such as `ResolveableAssembly`.
+- a reference has other metadata that matters, such as `ResolveableAssembly`;
+- one library is reached by two paths, one of them through a symbolic link;
+- the library is reached through a C# project.
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took two.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took three.
 
 ## What was wrong
 
@@ -54,9 +60,11 @@ This is written beside the rule, on `other_builds` in `project_deferral.rs`. I d
 - properties, targets and items that steer how references are built, such as `NuGetTargetMoniker`;
 - a reference that we couldn't read, which may be a second one to the same project;
 - two references to one project that differ in `ExcludeAssets` or the other asset lists;
-- metadata outside the ten, such as `ResolveableAssembly`.
+- metadata outside the ten, such as `ResolveableAssembly`;
+- one project reached by two paths, one of them through a symbolic link;
+- a project reached through a C# one.
 
-All of these were wrong on `main` in real builds, and still are. The parked branch has the cases.
+All but the last were wrong on `main` in real builds, and still are. The parked branch has the cases.
 
 ## How we know
 
@@ -71,8 +79,9 @@ All of these were wrong on `main` in real builds, and still are. The parked bran
 | `BuildReference`, `Targets`, `Properties`, `UndefineProperties`, `GlobalPropertiesToRemove`, `SkipGetTargetFrameworkProperties` | none |
 
   Without the rule, all ten rows fail: we listed Lib's ordinary DLL. The `SetTargetFramework` row has the shape of `FSharp.Compiler.Service.Tests`, which I didn't build itself.
-- **The graph's property test** has the new kind of edge too.
-- **Undo checks:** eight. Seven are caught, one of them only after I'd added a row for it. The other, normalising the path before comparing it, can't be seen on Unix, where the evaluator has done that already. On Windows it hasn't.
+- **Several frameworks:** 150 entries with one, two or three frameworks, where all, one or none of them ask, with the references in the project or in a file that it imports. The set of projects in the graph must be exactly right.
+- **A property of the graph:** what the entry asks for is left out as if nothing referenced it, and what any other project asks for changes nothing.
+- **Undo checks:** six, each caught, one of them only after I'd added a case for it.
 
 ## Which real projects lose a reference
 
@@ -89,11 +98,9 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, all 1,276 unit tests of `borzoi`, and its comparisons of references with real builds. All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, all 1,277 unit tests of `borzoi`, and 36 of its integration tests, which are its comparisons of references with real builds. All passed.
 
-**On `ca800841a`,** before this round's fix: all 832 integration tests of `borzoi`.
-
-It merges cleanly with `main` and with `claude/outputs-in-another-folder`.
+**On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
 **Left to CI:** the sweeps and `project-corpus-gate.sh`. Other SDKs than 10.0.401 had no real builds.
 
