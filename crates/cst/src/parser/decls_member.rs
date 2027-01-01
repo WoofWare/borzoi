@@ -1091,7 +1091,7 @@ impl<'src> Parser<'src> {
         }
         // `= <expr>` — the initialiser. Reuses the binding RHS parser, which
         // leaves the RHS-close `OBLOCKEND` at the cursor for the terminator.
-        self.parse_let_equals_rhs(false);
+        self.parse_let_equals_rhs(RhsGrammar::Typed);
         // Optional `with get[, set]`. It follows the RHS-close `OBLOCKEND`, so
         // peek *past* that close for the `OWITH`.
         let has_get_set = matches!(
@@ -1335,7 +1335,7 @@ impl<'src> Parser<'src> {
             // `parse_let_equals_rhs`'s "expected `=`" recovery) rather than
             // parsing as a divergent `GET_SET_MEMBER`.
             self.parse_binding_return_info();
-            self.parse_let_equals_rhs(false);
+            self.parse_let_equals_rhs(RhsGrammar::Typed);
             self.builder.finish_node(); // BINDING
             self.builder.finish_node(); // MEMBER_DEFN
             false
@@ -1882,7 +1882,7 @@ impl<'src> Parser<'src> {
                 });
             }
         }
-        let opened_block = self.parse_let_equals_rhs(false);
+        let opened_block = self.parse_let_equals_rhs(RhsGrammar::Typed);
         self.builder.finish_node(); // BINDING
         self.builder.finish_node(); // MEMBER_DEFN
         opened_block
