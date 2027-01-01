@@ -543,6 +543,8 @@ pub struct ParsedProject {
     /// case-insensitive (MSBuild semantics); individual segment casings
     /// are preserved (F# preprocessor symbols are case-sensitive).
     pub(crate) define_constants: Vec<String>,
+    /// See [`Self::assembly_references()`].
+    pub(crate) assembly_references: Verdict<Vec<AssemblyReference>, AssemblyReferencesUnknown>,
     /// The entries in `TargetFrameworks`, or the single `TargetFramework`
     /// when there is no list. Use [`target_frameworks`](fn@target_frameworks)
     /// to read them. Splitting the string in [`Self::properties`] can mistake
@@ -1033,6 +1035,12 @@ impl ForeignDefinitions {
         Self::matches(&self.items, name, |key, name| key == name)
     }
 
+    /// Whether a document outside the SDK may give items of type `name`
+    /// default metadata.
+    pub fn defines_item_defaults(&self, name: &str) -> bool {
+        Self::matches(&self.item_definitions, name, |key, name| key == name)
+    }
+
     /// Whether a document outside the SDK may define item metadata `name`.
     pub fn defines_metadata(&self, name: &str) -> bool {
         Self::matches(&self.item_metadata, name, |key, name| key == name)
@@ -1254,6 +1262,32 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// A `<Reference>` item, as [`ParsedProject::assembly_references()`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyReference {
+    /// An assembly's name or the path of a DLL. On Unix every backslash is a slash
+    /// here, where MSBuild keeps one in what isn't the path of anything.
+    pub name: String,
+    /// Where its DLL should be: the item's `HintPath`. `None` if it has none, if we don't
+    /// know it, and if the item has any other metadata than `Private`,
+    /// `CopyToOutputDirectory` and `Visible`, for which a build may give the compiler
+    /// something else.
+    pub hint_path: Option<String>,
+    /// The file whose element includes it. Where an item copies another list
+    /// (`@(Other)`), that's the file with the copy.
+    pub defined_in: PathBuf,
+}
+
+/// Why [`ParsedProject::assembly_references()`] couldn't give the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyReferencesUnknown {
+    /// MSBuild may have other items, or fewer.
+    Items,
+    /// A file outside the SDK may give every item metadata by default, such as a
+    /// `HintPath`, in an `<ItemDefinitionGroup>`.
+    Defaults,
+}
+
 /// What the evaluator found, including results it couldn't verify. Use this
 /// for a tentative display. To make a decision, check the verdicts from
 /// [`ParsedProject::define_constants()`] and [`ParsedProject::project_references()`].
@@ -1313,6 +1347,20 @@ impl ParsedProject {
             })
         } else {
             Verdict::Certain(&self.project_references)
+        }
+    }
+
+    /// The `<Reference>` items at the end of the evaluation, in order. `Certain`
+    /// gives every one, those of a package's build files too, such as the .NET
+    /// Standard assemblies.
+    ///
+    /// This says which items there are, and no more. What a build makes of them
+    /// depends on a great deal else, such as `AssemblySearchPaths`, and a target can
+    /// add or remove some.
+    pub fn assembly_references(&self) -> Verdict<&[AssemblyReference], AssemblyReferencesUnknown> {
+        match &self.assembly_references {
+            Verdict::Certain(items) => Verdict::Certain(items),
+            Verdict::Unknown(why) => Verdict::Unknown(*why),
         }
     }
 

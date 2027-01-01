@@ -15,6 +15,7 @@ use super::*;
 use crate::observed::reuse::same_as_reference;
 use crate::observed::{ImportDocuments, Observer};
 
+mod assembly_references;
 mod cycles_and_failures;
 mod defines_uncertain;
 mod directory_build;

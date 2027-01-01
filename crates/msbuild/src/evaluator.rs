@@ -17,6 +17,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use roxmltree::{Document, Node};
 
@@ -46,6 +47,7 @@ use super::{
     SdkPaths, SdkResolution, SdkResolveError, SdkResolver,
 };
 
+mod assembly_references;
 mod directory_build;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod executor;
@@ -1001,6 +1003,8 @@ struct State<'r> {
     /// capture can consume safe lists like `@(MIBCPackage)` without changing
     /// Compile item semantics or surfacing arbitrary item diagnostics.
     evaluated_items: HashMap<String, Vec<EvaluatedItem>>,
+    /// The file of the item group that the item pass is at.
+    item_file: Arc<Path>,
     /// Item types whose static declarations could not be fully evaluated.
     /// Consumers that reference one of these lists should keep whatever clean
     /// entries were captured, but mark their own result uncertain.
@@ -1387,18 +1391,24 @@ struct State<'r> {
 #[derive(Debug, Clone)]
 struct EvaluatedItem {
     identity: String,
+    /// The file whose element includes it (`DefiningProjectFullPath`). A copy
+    /// (`@(Other)`) is the copying element's.
+    defined_in: Arc<Path>,
     /// The identity as MSBuild holds it, still escaped (`EvaluatedIncludeEscaped`):
     /// `a%2Ex` where `identity` reads `a.x`. Every expansion of the list and
     /// every metadata derivation (`%(Extension)`) starts from it, and decoding
     /// loses it. `None` where the walk does not know it.
     #[cfg(any(test, feature = "test-support"))]
     escaped_identity: Option<String>,
-    /// NuGet's package metadata names only, each value trimmed as the
+    /// NuGet's package metadata names, and those of a `<Reference>` that we read
+    /// ([`item_pass::REFERENCE_METADATA_NAMES`]), each value trimmed as the
     /// dependency capture reads it; `None` where that reading is not MSBuild's
     /// value (padded, a value MSBuild's Unix path fixup may rewrite, an
     /// attribute it parses as XML), which a capture copying the item must treat
     /// as uncertain.
     metadata: HashMap<String, Option<String>>,
+    /// Whether it may have metadata of a name that `metadata` leaves out.
+    has_other_metadata: bool,
     /// Every metadatum, exactly as MSBuild evaluates it (untrimmed), for a
     /// reader of the item table itself ([`reads`]). `None` where that value
     /// cannot be known: a body holding more than text and comments, or a value
@@ -1786,6 +1796,7 @@ impl<'r> State<'r> {
             global_package_references: Vec::new(),
             framework_references: Vec::new(),
             evaluated_items: HashMap::new(),
+            item_file: Arc::from(project_path),
             tainted_item_lists: HashSet::new(),
             untracked_item_lists: HashSet::new(),
             helper_item_definition_defaults: HashMap::new(),
@@ -2256,6 +2267,7 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let assembly_references = self.assembly_references();
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2309,6 +2321,7 @@ impl<'r> State<'r> {
             global_package_references,
             framework_references,
             evaluated_items: _,
+            item_file: _,
             tainted_item_lists: _,
             untracked_item_lists: _,
             helper_item_definition_defaults: _,
@@ -2629,6 +2642,7 @@ impl<'r> State<'r> {
             framework_references,
             properties,
             define_constants,
+            assembly_references,
             lang_version,
             lang_version_untrimmed,
             other_flags,
