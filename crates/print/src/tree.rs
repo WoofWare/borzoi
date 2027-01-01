@@ -1967,7 +1967,7 @@ pub enum MemberBody<V: Version> {
 pub enum Accessors<V: Version> {
     Get(Getter<V>),
     Set(Setter<V>),
-    /// The printer writes the getter first.
+    /// The printer writes the getter first, so F# infers the types in it first.
     GetSet {
         get: Getter<V>,
         set: Setter<V>,

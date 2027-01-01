@@ -20,11 +20,13 @@ use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
 
+use super::check::check_standalone_errors;
 use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, accepted_at, hold, plain_with, uses_check_as_their_printings};
+use super::lower::lower_file_strict;
 use super::members::{
-    RECORD, admitted_and_accepted, arguments_kept, reads_aliases, report, spells_twice, tree_of,
-    types_of,
+    RECORD, admitted_and_accepted, arguments_kept, clean, reading, reads_aliases, report,
+    spells_twice, tree_of, types_of,
 };
 
 /// The parts of a property with accessors: its attributes, the keyword, its name, what opens the
@@ -34,6 +36,7 @@ const PROPERTY: [Part; 6] = {
     const ACCESS: Reading = Declined("member: access");
     const ONE_PAIR: Reading =
         Declined("member: a setter of a pair or `()` in one pair of parentheses");
+    const SETTER_FIRST: Reading = Declined("member: a setter before the getter");
     const OWN: Reading = Declined("member: attributes of an accessor");
     [
         &[
@@ -103,7 +106,7 @@ const PROPERTY: [Part; 6] = {
             ("set (a : int) () = ()", Kept),
             ("get () = 1 and set (a : int) = ()", Kept),
             ("get () = 1\n                 and set (a : int) = ()", Kept),
-            ("set (a : int) = () and get () = 1", Kept),
+            ("set (a : int) = () and get () = 1", SETTER_FIRST),
             (
                 "get (a : int) = a and set (a : int) (b : int) = ignore (a + b)",
                 Kept,
@@ -159,11 +162,26 @@ const SHAPES: &[(&str, Shape)] = &[
         "get (i : int) = 1 and set (i : int) (v : int) = ()",
         (Some(1), Some(1)),
     ),
-    (
-        "set (i : int) (v : int) = () and get (i : int) = 1",
-        (Some(1), Some(1)),
-    ),
 ];
+
+/// F# infers types in the order of the accessors, so a setter before its getter can't be printed
+/// after it.
+#[test]
+fn a_setter_before_its_getter_is_declined() {
+    let set = "set (v : int) = ignore<string> this.Q";
+    let get = "get () = this.Q.Length";
+    let property = |first: &str, second: &str| {
+        format!("{RECORD}    member this.P with {first} and {second}\n    member this.Q = \"\"\n")
+    };
+    let lang = DefaultVersion::LANGUAGE;
+    let setter_first = property(set, get);
+    clean(&setter_first);
+    let lowered = lower_file_strict::<DefaultVersion>(&reading(&setter_first, lang));
+    let why = lowered.expect_err("the setter is first");
+    assert_eq!(why.0, "member: a setter before the getter");
+    let errors = check_standalone_errors(&property(get, set), lang);
+    assert!(errors.iter().any(|(_, code, _)| *code == 72), "{errors:?}");
+}
 
 #[test]
 fn an_accessors_patterns_are_read_as_they_are_grouped() {

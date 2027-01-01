@@ -716,12 +716,17 @@ fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
         NormalisedMember::GetSetMember {
             name,
             is_static,
+            is_setter_first,
             leading_keyword,
             get,
             set,
         } => {
             if !matches!(leading_keyword, K::Member | K::StaticMember) {
                 return Err(member_kind(m));
+            }
+            // The printer writes the getter first, and F# infers types in the order of the text.
+            if *is_setter_first {
+                return decline("member: a setter before the getter");
             }
             (*is_static, property(name, get.as_deref(), set.as_deref())?)
         }

@@ -1386,6 +1386,9 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static: gsm.is_static(),
+                is_setter_first: gsm.getter().zip(gsm.setter()).is_some_and(|(get, set)| {
+                    set.syntax().text_range().start() < get.syntax().text_range().start()
+                }),
                 leading_keyword: if gsm.is_static() {
                     NormalisedLeadingKeyword::StaticMember
                 } else if has_token(gsm.syntax(), SyntaxKind::OVERRIDE_TOK) {

@@ -1484,6 +1484,14 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                     .get("LeadingKeyword")
                     .expect("SynBindingTrivia must have LeadingKeyword"),
             );
+            let keyword = |name: &str| {
+                let range = fcs_opt(f[3].get(name).expect("a keyword of a GetSetMember"))?;
+                let part = |part: &str| range["Start"][part].as_u64().expect("a position");
+                Some((part("Line"), part("Col")))
+            };
+            let is_setter_first = keyword("GetKeyword")
+                .zip(keyword("SetKeyword"))
+                .is_some_and(|(get, set)| set < get);
             // `SynBinding.valData` (field 6) is `SynValData(Some flags, …)`.
             let is_static = [&f[0], &f[1]]
                 .into_iter()
@@ -1500,6 +1508,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static,
+                is_setter_first,
                 leading_keyword,
                 get: get.map(|(_, a)| Box::new(a)),
                 set: set.map(|(_, a)| Box::new(a)),

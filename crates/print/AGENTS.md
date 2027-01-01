@@ -75,7 +75,8 @@ A property can have accessors, `member this.P with get (i) = … and set (i) (v)
 setter's value is always one pattern. The tree doesn't compare the two accessors, since F# reports
 an index that only one of them has, and properties can be overloaded by the type of their index.
 It doesn't hold `inline`, an access modifier or an attribute on an accessor, which F# compiles onto
-the accessor's method and not the property. The printer writes the getter first.
+the accessor's method and not the property. The printer writes the getter first. F# infers types in
+the order of the accessors, so the tests' lowering declines a text that has the setter first.
 `print_roundtrip::accessors` holds them to FCS: every property one or two spellings away from a
 plain one, as a member's head is held; every small argument of an index and of a value; the names
 that they may bind; and a list of uses, to the check-level comparison and to the checker at every

@@ -633,6 +633,9 @@ pub enum NormalisedMember {
         /// `static member P with get …` — FCS's `SynMemberFlags.IsInstance =
         /// false` on the accessor bindings.
         is_static: bool,
+        /// Whether `set` is before `get` in the source, by FCS's `SynMemberGetSetTrivia`. F#
+        /// checks the accessors in the order of the source. False if one is missing.
+        is_setter_first: bool,
         /// `SynBindingTrivia.LeadingKeyword` of the accessor bindings.
         leading_keyword: NormalisedLeadingKeyword,
         get: Option<Box<NormalisedAccessor>>,
