@@ -132,6 +132,12 @@ const RESOLVING: &[(&str, Ask, Reply, &[Oracle])] = &[
     ),
     ("uses-project", Ask::Line(path_line), Reply::Exit, CURRENT),
     (
+        "symbol-numbers-check",
+        Ask::Line(path_line),
+        Reply::Exit,
+        CURRENT,
+    ),
+    (
         "uses-census-project",
         Ask::Line(path_line),
         Reply::ExitFilesOk,
