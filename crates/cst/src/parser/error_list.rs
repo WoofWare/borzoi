@@ -1,6 +1,8 @@
 //! The parser's errors, kept so that no rule can count them: a rule asks
 //! only whether an error it did not expect was recorded since a mark.
 
+use std::ops::Range;
+
 use super::ParseError;
 
 /// Every error the productions have recorded so far, and how many of them
@@ -17,6 +19,7 @@ use super::ParseError;
 /// The fields are private to this module and nothing here counts the list,
 /// so a rule that asks whether a part of it failed can only ask
 /// [`Self::added_since`], which leaves out the errors recovered in place.
+/// ([`Self::reported_at`] is for a rule that would report one place twice.)
 #[derive(Default)]
 pub(super) struct ParseErrors {
     list: Vec<ParseError>,
@@ -53,6 +56,16 @@ impl ParseErrors {
     /// construct FCS recovers in place.
     pub(super) fn added_since(&self, mark: ErrorMark) -> bool {
         self.list.len() - self.in_place != mark.0
+    }
+
+    /// Whether an error is already at `span`, among those recorded since
+    /// parsing came there.
+    pub(super) fn reported_at(&self, span: &Range<usize>) -> bool {
+        self.list
+            .iter()
+            .rev()
+            .take_while(|error| error.span.start >= span.start)
+            .any(|error| error.span == *span)
     }
 
     /// Every error, in the order recorded, once parsing is done.

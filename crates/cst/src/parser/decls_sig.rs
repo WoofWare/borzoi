@@ -167,7 +167,7 @@ impl<'src> Parser<'src> {
         // RHS). LexFilter frames the RHS as `OBLOCKBEGIN declExpr OBLOCKEND` — the
         // same shape a `let` binding RHS uses — so reuse `parse_let_equals_rhs`: it
         // consumes the `=` + opening `OBLOCKBEGIN`, gathers the expression into the
-        // open `VAL_SIG` (a one-sided seq block), and leaves the closing
+        // open `VAL_SIG` (a single `declExpr`), and leaves the closing
         // `OBLOCKEND` for the enclosing sig-decl loop (so a following sibling spec
         // is reached). The RHS is a full `SynExpr` (usually a `Const`, but `1 + 2`
         // / `E.A` parse too).
@@ -175,7 +175,7 @@ impl<'src> Parser<'src> {
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Equals)), _))
         ) {
-            self.parse_let_equals_rhs(false);
+            self.parse_let_equals_rhs(RhsGrammar::DeclExpr);
         }
         self.builder.finish_node(); // VAL_SIG
         self.builder.finish_node(); // VAL_DECL
@@ -1649,7 +1649,7 @@ impl<'src> Parser<'src> {
                 self.peek(),
                 Some((Ok(FilteredToken::Raw(Token::Equals)), _))
             ) {
-            self.parse_let_equals_rhs(false);
+            self.parse_let_equals_rhs(RhsGrammar::DeclExpr);
             true
         } else {
             false
