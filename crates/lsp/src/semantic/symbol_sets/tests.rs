@@ -531,7 +531,7 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
         });
         let mut scanned = ScannedNames::default();
         let found = tracing::subscriber::with_default(Arc::clone(&subscriber), || {
-            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch)
+            symbol_sets(&paths, &decided, false, &docs, &mut scanned, &watch)
         });
         assert!(found.is_err(), "stopped at checkpoint {at}");
         assert_eq!(
@@ -542,9 +542,23 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
     }
     let mut scanned = ScannedNames::default();
     let watch = Watch::unwatched();
-    let first = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let first = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        false,
+        &docs,
+        &mut scanned,
+        &watch,
+    ));
     assert_eq!(scanned.scanned(), paths.len() as u64);
-    let again = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let again = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        false,
+        &docs,
+        &mut scanned,
+        &watch,
+    ));
     assert_eq!(again, first);
     assert_eq!(
         scanned.scanned(),
@@ -628,6 +642,64 @@ fn a_project_without_sets_drops_none_and_looks_at_none() {
         swept + 1,
         "the project with sets is looked through"
     );
+}
+
+/// Where the evaluation doubts the project's `LangVersion` (here, a value
+/// with surrounding whitespace, which the compiler is handed as it stands),
+/// no set is tried, and before any is read; the same project with a plain
+/// value is tried.
+#[test]
+fn no_set_is_tried_where_the_language_version_is_in_doubt() {
+    for (lang_version, tried) in [(" 8.0 ", false), ("8.0", true)] {
+        let tmp = TempDir::new().unwrap();
+        let proj = project(
+            tmp.path(),
+            &format!("<LangVersion>{lang_version}</LangVersion>"),
+            &[("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n")],
+        );
+        let mut ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let docs = Vfs::new();
+        let found = verdict(&mut sema, &mut ws, &docs, &proj);
+        assert_eq!(
+            matches!(found, Some(SymbolSetsVerdict::Tried { .. })),
+            tried,
+            "{lang_version:?}: {found:?}"
+        );
+        if !tried {
+            assert_eq!(found, None, "{lang_version:?}");
+            assert_eq!(sema.scanned_names.scanned(), 0, "nothing is scanned");
+        }
+    }
+}
+
+/// Undecided names of more than [`MOST_NAME_BYTES`] together are tried by
+/// no set: each set's parses would hold them for every file. At the bound,
+/// they are.
+#[test]
+fn names_past_the_byte_bound_are_not_tried() {
+    for (bytes, tried) in [(MOST_NAME_BYTES, true), (MOST_NAME_BYTES + 1, false)] {
+        let tmp = TempDir::new().unwrap();
+        // A name the build may add (`*_OR_GREATER`), of `bytes` bytes.
+        let name = format!("{}_OR_GREATER", "N".repeat(bytes - "_OR_GREATER".len()));
+        let proj = project(
+            tmp.path(),
+            "",
+            &[(
+                "A.fs",
+                &format!("module A\n#if {name}\n#endif\nlet a = 1\n"),
+            )],
+        );
+        let mut ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let docs = Vfs::new();
+        let found = verdict(&mut sema, &mut ws, &docs, &proj);
+        assert_eq!(
+            matches!(found, Some(SymbolSetsVerdict::Tried { .. })),
+            tried,
+            "{bytes} bytes: {found:?}"
+        );
+    }
 }
 
 /// Twenty names typed one after another: only the last one's sets are held.
