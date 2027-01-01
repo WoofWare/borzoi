@@ -1,3 +1,53 @@
+# #2473 restart, round 6
+
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
+`12bbe7d`, on `origin/main` `71dcd6d`. As you asked, it isn't rebased, so
+the #1981 parts can land first. It answers Codex round 5, which found
+nothing wrong in what we answer.
+
+## The findings
+
+1. **The spellings property now asks F#.** Every lent head gets every
+   library-shared form and all 18 forms. Each spelling is a separate use on
+   a line of its own. The spellings are plain, in backticks, with the
+   number of type parameters, and for an operator or active pattern in
+   parentheses (`Array.(+)`) and by its compiled name. Each appears in
+   every context: an expression, a type (with its type arguments), a
+   pattern with and without an argument, and a nested module's value.
+   - A line our parser refuses isn't written (for example `(x: Array.(+))`).
+   - FCS checks the rest. A use is valid where FCS reports no error on its
+     line; `FileUses::error_lines` now keeps each error's line.
+   - Only valid uses are graded against FCS, and none may get a library
+     answer.
+   - The test asserts that each kind of declaration FCS records had a valid
+     use graded: active-pattern case, field, member, module, type and union
+     case. That's 980 valid uses of 2,830.
+   - Undoing both of round 5's parts gives wrong answers there.
+2. **A broken lender is settled before its names are read.** `broken` is
+   looked at first, so a broken file's names are never collected.
+
+## Figures against main
+
+- **Project corpus:** 26,728, main's.
+- **`resolve-corpus`:** 22,894 matches.
+- **`infer-corpus-dump`:** 25,404 / 20,275, main's.
+
+## Checks
+
+On `12bbe7d`, all passed:
+
+- fmt;
+- workspace clippy;
+- featureless sema clippy;
+- strict rustdoc, both ways;
+- `hostile::`;
+- `cargo test -p borzoi-oracle-harness`;
+- `cargo test -p borzoi-sema` (2,354 tests);
+- the four sweeps;
+- the project corpus.
+
+---
+
 # #2473 restart, round 5
 
 Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
