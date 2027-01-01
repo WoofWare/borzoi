@@ -1,7 +1,7 @@
 # #2278, point 2, started again: an entry that asks for another build
 
 - **Branch:** `claude/leave-out-other-builds-2278`, one commit, `ef13af74e`, on `origin/main` `870379e66`.
-- **Status:** pushed. Both findings of the fifth round are fixed. **It waits for the user's answer before another review,** because this is a restart.
+- **Status:** pushed, ready for Codex's sixth round. Both findings of the fifth are fixed. You told me that the user has agreed to further reviews.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
 
 ## Codex's fifth round
@@ -42,7 +42,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took six rounds. That's right only if there's a sixth, and it finds nothing.
+**Before you use the text below:** its last sentence says that this took six rounds. That's right only if the sixth finds nothing.
 
 ## PR text
 
