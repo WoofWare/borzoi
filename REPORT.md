@@ -1,114 +1,145 @@
-# `175-step1`: find-references says when another project may have more uses
+# `175-step1`: the solution as the scope — the claim, before it's built
 
-**Commit:** `fd3aa8019` on `claude/say-which-projects-were-not-searched-175`. It's one commit on top of `175-maps` (`131d45904`), which is on `main` (`870379e66`). It needs the maps, and neither `hint-path` nor #2480.
+**Not ready for review.** `788a03d27` is the version whose scope is the opened folders. I'm changing it in place to what's below. Its own report is further down.
 
-## What it does
+## The claim
 
-Find-references still searches the cursor's project alone. Now it gives a list only if nothing else under the opened folders may have a use. Otherwise it answers with an error that carries the uses, in the message and in the data:
+**A plain list means that no other project in the solution has a use.** Otherwise the answer is the error that carries the uses.
 
-```
-Found 2 uses in this project, but there may be more elsewhere. Find-references doesn't search other projects.
+**Which solutions.** The one that the host names in the initialization option `solution`. Without that, I go up from the folder of the cursor's project as far as the opened folder that it's in, and stop at the first folder with a `.sln` or `.slnx` that lists the project. All in that folder that list it count together.
 
-- /w/B.fsproj has the name, and I don't check what it means there: /w/B.fs:1, /w/B.fs:2
-- /w/C.cs may use it, and needn't write its name to do so
+**Which files.** The evaluated `Compile`, `CompileBefore` and `CompileAfter` items of every project in those solutions, for each framework that it targets. That goes for C# too: our evaluator expands its globs, and is sure of the list in `CSharpExample` and in 10 of the F# compiler's 37 C# projects, and says that it isn't for the rest. So no folder is searched, but for one thing: a C# project also has every `.razor` and `.cshtml` below its folder, since those aren't `Compile` items. There's no graph, no route and no package.
 
-The uses in this project:
+**When a list is given:**
 
-- /w/A.fs:12  let x = limit
-- /w/A.fs:13
-```
+| | Kinds | A list if |
+|---|---|---|
+| A | as now | as now, with "no C# or Visual Basic project in the solution has the name" |
+| C | functions, values, union cases, types that aren't records | no file of the solution but those that we searched has the name, and C# and Visual Basic don't stand in the way |
+| B | everything else | there's no other project in the solution |
 
-It names up to 10 gaps and 50 uses, and then says how many more there are. The data has them all.
+A name in the searched files that we didn't list counts only if another project, or another framework, compiles that file too, or if the file has an `#if`. At the moment any other project makes it count.
 
-**Another F# project is ruled out** if none of its files has the name, or if it can't reach the symbol: not by project references, not through a package, and not by compiling the file that declares it. The name counts only for functions, values, types, modules, union cases and parameters. For the rest, such as members, operators and active patterns, F# also lists uses without the name. A local is ruled out everywhere unless its file is built twice and has an `#if`. A `private` one can be used only by a project that compiles its file.
+## The gaps, which give the error for B and C
 
-**What counts as another way to reach it:** a project may also get the library's DLL from a file of its own, as by a `<Reference>`. So it isn't ruled out by its references if a file outside the SDK has an item that isn't one of 26 ordinary kinds (`Compile`, `None`, `PackageReference`, …), a target that changes items, or one of three properties that can name a DLL, such as `OtherFlags`. The name still rules it out.
+1. No solution lists the project, or the file is in no project. The text says how to name one.
+2. A solution in that folder that we can't read or parse, whether or not it lists the project.
+3. A listed project that's missing, can't be evaluated, or whose `Compile` items we aren't sure of, for some framework.
+4. A listed project of a kind that we don't read: Visual Basic, C++, and anything but `.fsproj` and `.csproj`.
+5. A file of a project that we can't read.
+6. A project that may compile more than its `Compile` items say:
+   - `OtherFlags` with a source file or a response file in it;
+   - a target of its own, or of an import outside the packages, in a file that also writes `Compile` items;
+   - an `AssemblyAttribute` item, and for C# a `Using` item, since a build makes a source of both;
+   - for C#, `.razor` or `.cshtml` in a project file, as those may come from elsewhere.
 
-**A script, C#, Visual Basic or Razor file blocks the list** if it has the name, also as part of a word and by its `CompiledName`. For a kind of symbol that needn't be named, any such file blocks it.
+Gaps 3 to 5 in C# projects, and C# files with the name, also stand in the way of the second half of A.
 
-## What it doesn't cover (the module's header says so)
+## What it doesn't cover, and the documentation will say so
 
-- projects outside the folders, and folders opened later: the server doesn't handle that notification;
-- files that a package's targets add, by the owner's decision;
-- a package that a project names and hasn't restored since;
-- names in strings;
-- uses that we miss inside the cursor's own project (#2225).
+- scripts, and projects that no solution in question lists;
+- files that a package's targets add during a build (the owner's decision), and what a source generator writes;
+- uses that we miss inside the cursor's own project.
+
+## Two figures
+
+**Time.** The first question now has to evaluate the solution's projects, which the server then keeps. On this machine, with two test runs beside it and a debug build:
+
+| | Projects | First question, evaluating alone | Later ones, evaluating alone |
+|---|---|---|---|
+| PawPrint | 10 | 3.5 s | under 1 ms |
+| The F# compiler, `FSharp.slnx` | 21 | 11.3 s | under 1 ms |
+| The F# compiler, `VisualFSharp.slnx` | 75 | 29.6 s | 1 ms |
+
+Those are upper limits: in December a quiet machine with a release-like build took 0.4 s for PawPrint's projects and 0.7 s for 18 of the compiler's. Diagnostics evaluates the same projects anyway. I'll measure whole questions on the built version, on a quiet machine.
+
+**Lists kept.** I can't know before it's built, and will fill in the table then. What I expect: `TypeEquality`, `Incremental` and the test projects get many back, from the narrower rule on a file's own places. PawPrint changes little, since its projects really do use each other. The F# compiler still has none, as 27 C# projects of `VisualFSharp.slnx` are gap 3.
+
+## What I chose where you didn't say
+
+- **A file in no project gives the error for B and C.** That includes functions in a script. The uses are in the error all the same.
+- **A project outside every opened folder** has no folder to stop at, so only a named solution helps.
+- **Solution filters (`.slnf`)** aren't looked for.
+
+---
+
+# `175-step1`, restarted: a list only where no other file can have a use
+
+**Commit:** `788a03d27` on `claude/list-only-where-no-file-can-have-a-use-175`. It's one commit on `main` (`0bd00bcdc`), and needs nothing else of mine. It restarts `claude/say-which-projects-were-not-searched-175` after one round. That branch and `175-maps` are as they were.
+
+## What it promises
+
+**A list from find-references means that no other source file under the opened folders has a use.** It's a promise on files, as the verdict asked. Nothing is evaluated for it. Otherwise the answer is an error that carries the uses, in its text and in full in its data, with every file that stands in the way, why, and on which lines.
+
+| | Kinds | A list if |
+|---|---|---|
+| **A** | type parameters; locals inside an expression | always |
+| **A** | parameters of `let` functions and lambdas; a class's own `let`s; a module's `private` `let`s | no C# or Visual Basic stands in the way |
+| **C** | functions, values, union cases, types that aren't records | no F# file has the name, and no C# or Visual Basic stands in the way |
+| **B** | everything else, also all that a DLL declares | no other project or source file is there |
+
+For A, the file that declares it must have no `#if`, or none that could hide a use.
+
+**What differs from the verdict:**
+
+- **Record types are in B.** The reviewer found that F#'s find-all-references counts `{ r with Field = 2 }` as a use of the record's type. Our oracle couldn't see that, since `GetAllUsesOfAllSymbols` leaves it out. It now also asks for the related uses (`relatedUses` of `uses-project-batch`), which are of two kinds only: this one, and `x.IsCircle`.
+- **An `Extension` attribute stands in the way of C#, like `CompiledName`.** C#'s `new T { 1 }` calls an extension method `Add` without naming it. Both are also looked for in the searched project's own files, which can be outside the folders.
+- **C# doesn't stand in the way of a name that it can't write,** such as `` ``my test`` ``. That gave back 176 of 203 sampled lists in PawPrint's tests.
+- **Modules** get no answer today, so there's no rule for them.
+
+## What it leaves out (the module's header says so)
+
+- a file outside the folders, and a folder opened later;
+- a file that a build will write, until it's there. An `AssemblyAttribute` stands in the way if it's in a file with an extension that such files have, but not in an import with another name, such as `common.xml`;
+- files of other kinds, such as XAML and notebooks, and names in strings;
+- uses that we miss inside the cursor's own project (#2225). `{ r with … }` is one that I don't think we list there. I haven't looked into it.
 
 ## What it costs
 
-**Lists that are left,** over the symbols that each library exports (a sample of up to 400 for PawPrint):
+Lists / errors, over up to 300 of the symbols that each project exports:
 
-| | Lists | Errors |
-|---|---|---|
-| `WoofWare.Expect` | 52 | 21 |
-| `WoofWare.Incremental` | 293 | 283 |
-| `WoofWare.LiangHyphenation` | 22 | 15 |
-| `TypeEquality` | 25 | 10 |
-| `WoofWare.PawPrint.Domain` | 109 | 509 |
-| `WoofWare.PawPrint` | 273 | 241 |
-| The test projects of these, together | 926 | 54 |
-| The F# compiler (21 projects, a few symbols of each) | 0 | 83 |
+| Project | A | B | C | Before the restart, in all |
+|---|---|---|---|---|
+| `TypeEquality` | 0/0 | 0/0 | 0/35 | 25/10 |
+| `WoofWare.Expect` | 19/0 | 0/1 | 25/28 | 52/21 |
+| `WoofWare.Incremental` | 40/0 | 0/1 | 125/410 | 293/283 |
+| `WoofWare.LiangHyphenation` | 11/0 | 0/0 | 9/17 | 22/15 |
+| `WoofWare.WeakHashTable` | 3/0 | 0/1 | 2/12 | not measured |
+| `WoofWare.PawPrint.Domain` | 36/2 | 0/12 | 10/249 | 109/509 |
+| `WoofWare.PawPrint` | 77/3 | 0/0 | 39/189 | 273/241 |
+| The other 5 of PawPrint's | 66/1 | 0/0 | 7/23 | |
+| The 7 test projects | 142/11 | 0/0 | 594/116 | 926/54 |
+| The F# compiler (7 projects, about 20 symbols of each) | 0/18 | 0/21 | 0/89 | 0/83 |
 
-`Domain` keeps about one in six, which is the "four in five" of the design.
+- **The price of dropping the project graph:** `Expect` and `LiangHyphenation` have about a tenth fewer lists than before, and `Incremental` and `PawPrint` a third or more. An unrelated project that has the name now counts.
+- **B never gives a list in these repositories.** It needs a folder with one project and nothing else.
+- **`TypeEquality` has none at all** because it has signature files. There, each name is also in the `.fsi`, and we don't list those places. #2208 would fix that.
+- **The F# compiler has none** mainly because eight of its project files have `AssemblyAttribute` items, such as Visual Studio's `ProvideCodeBaseAttribute`.
+- **Time:** the median is 4 to 180 ms on the repositories above, and the longest was 0.9 s. On the F# compiler's sources the median is about 0.7 s, and the longest was 2.5 s, with other jobs running. It used to be 2.4 to 3.7 s for the first question.
 
-**One project can block a whole repository.** I saw it again while I measured: `WoofWare.Expect` had no list at all until I restored its `analyzers.fsproj`. Three of the six repositories have an `analyzers.fsproj` whose SDK is a package. Until that is restored we can't tell what it compiles, and hardly any public symbol gets a list. The message names it and says that restoring may help. I could take such a project to compile only files under the opened folders, and then look for the name in all of those. That would give most of the lists back, at the price of a wrong one if it compiles a file from elsewhere. **That's a choice for you or the owner, and I didn't make it.**
+**Size:** `other_files.rs` has 666 lines without comments, and the handlers about 231 more. That's over your 500 to 600.
 
-**Time:**
+## How I know
 
-| | First question | Later ones |
-|---|---|---|
-| PawPrint (9 projects, 599 other files) | 0.2 to 0.3 s | 10 to 20 ms |
-| The F# compiler (74 projects, 7,076 other files) | **2.4 to 3.7 s** | 0.3 s |
+- **Against F#:** 19 projects that may use a library in every way we know of, with MSBuild's own arguments to the compiler, and all that F#'s find-all-references has. No list leaves a use out, and the test pins which symbols get a list beside each, by A, B or C.
+- **Every kind in every place:** 18 kinds of symbol by 19 places for a use (`obj`, a linked folder, a script, an unsaved document, one in a linked folder, an `#if` of its own file, C# with an escape or an ignored character, and so on). Each must give an error if the kind can be used there, and a list if it can't.
+- **The hostile library:** every state of a file and every name. It's an error if it can't be read, and the data always serialises.
+- **Each reason is named,** in 15 small folders. Others cover a file that's open twice, an untitled document, a library outside the folders, types that are records under an `#if`, and a file of 100,000 lines with the name on each (linear time).
+- **Undone:** each of 57 parts breaks a test.
 
-So it takes more than 3 s at worst on a folder of that size, once. You said that 3 s is fine there. Nearly all of it is evaluating the projects.
+**The fresh reviewer** found seven ways to a wrong list, all real, and all fixed with a test each: the record type; a `CompiledName` outside the folders; an attribute that we took for the SDK's; `App.fsproj.user`; a name right after a byte string (`f "abc"Blimit`); a file that's called just `.fs`; one file open under two names with two texts. Also the line numbers in files with a lone `\r`. I found four more by rereading: the extension methods, an unsaved document in a linked folder, a link that we can't follow, and an untitled document.
 
-## How it's known
+Two lost lists that they named are still lost: `this` in a member (any other file has the word), and parameters of methods, which are in B though every use has the name. Both would be easy, and you asked for few rules.
 
-`references_other_projects_diff` takes about a minute:
+## Checks, on `788a03d27`
 
-- **Against F#.** 18 projects reach one library by each route that we know of, with the names of its symbols or without. MSBuild says what the compiler gets, and F# what it uses. No list may leave out a use. The test also pins which symbols get a list beside each project, so a lost one shows.
-- **By hand, where F# has no say:** scripts, files that a script loads, C#, Visual Basic, Razor, projects that are broken, unrestored or have a missing file, and folders that can't be read.
-- A file that no project in its folder compiles; names for other languages; and a file with 600,000 mentions of the name.
+Stopped, as the scope changes.
 
-I undid about 60 parts by themselves, and a test fails for each. A few needed a better test first. For the last version I repeated only the ones that had changed.
+## Two questions for the owner, still open
 
-## The fresh reviewer
+1. **Is "source files under the opened folders" the right promise?** It's what I built.
+2. **Should linked git worktrees inside a folder (`.claude/worktrees`) be skipped?** They aren't. Each has a copy of every name, so beside one, every public function, value, type and union case gets an error. `is_skipped` in `other_files.rs` is the one place to change.
 
-It saw the version before this one, which still stood on `hint-path`. **Nobody fresh has seen the rule on other ways to reach a library** (the 26 kinds of item), so that's where I'd look first.
+## Follow-ups, filed as issues
 
-It found four ways to a wrong list. All are fixed and in the test:
-
-- **A file whose own project we don't find,** as with a shared folder of linked files, skipped the check altogether. That was the likely one.
-- **Type parameters and local operators** in a file that is built twice and has an `#if`.
-- **Operators and patterns by another spelling:** `let op_MinusMinus` used as `1 -- 2`, `` ``|Big|_|`` ``, and a `(::)` case.
-- **C# and Visual Basic by other names:** `CompiledName`, and the case of letters.
-- And an assembly attribute that a task makes, which it called contrived.
-
-It also found a search whose time grew with the square of a file's size (47 s on a 1.3 MB file), a message that blamed the wrong project, and that `private` functions needlessly lost their lists. All fixed.
-
-## Worth an issue
-
-- A client that sends only the old `rootPath` has no opened folders for us, so it always gets lists.
-- Folders that are opened or closed later are ignored, here and by workspace diagnostics.
-
-## Together with #1474
-
-That branch says "no uses, but I can't be sure" for a list that's empty. Both hook in at the same place, after the search of the project. When the second lands, its check should run first for an empty list, and mine after it.
-
-## Checks
-
-All on `fd3aa8019`, in one or two runs, since my runs are cut off after two hours:
-
-| Check | Result |
-|---|---|
-| fmt, clippy and strict docs for the whole workspace | pass |
-| featureless clippy and docs for `borzoi-msbuild` | pass, before the last rebase |
-| All tests of `borzoi` | 1,278 + 839 pass, 0 fail |
-| All tests of `borzoi-msbuild`, `borzoi-corpus-diff` and `borzoi-oracle-harness` | pass, before the last rebase |
-| Sweeps `msbuild` and `lsp` | pass |
-| Project gate, all steps | pass, no manifest moved |
-
-`main` has gained two commits since (`814728031`). They merge without a conflict, and I haven't tested them together.
-
-
-**Not checked:** macOS and Windows.
+None filed yet.
