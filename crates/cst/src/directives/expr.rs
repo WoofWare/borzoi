@@ -139,6 +139,8 @@ enum Tok<'a> {
     Or,
     LParen,
     RParen,
+    /// Another `#if` or `#elif`. FCS has a token for these, which can only come first.
+    Prelude,
     Eof,
 }
 
@@ -220,6 +222,19 @@ impl<'a> Tokenizer<'a> {
                     Err(self.invalid_char_here())
                 }
             }
+            b'#' => {
+                // Neither needs a space after it: `#iffy` is an `#if` and a name.
+                let word = ["#if", "#elif"]
+                    .into_iter()
+                    .find(|word| self.rest().starts_with(word));
+                match word {
+                    Some(word) => {
+                        self.pos += word.len();
+                        Ok((Tok::Prelude, start))
+                    }
+                    None => Err(self.invalid_char_here()),
+                }
+            }
             _ => match leading_ident(self.rest()) {
                 Some(ident) => {
                     self.pos += ident.len();
@@ -286,7 +301,7 @@ pub fn parse_if_expr(input: &str) -> Result<Condition, ParseError> {
                 continue;
             }
             Tok::Eof => ParseErrorKind::UnexpectedEof,
-            Tok::And | Tok::Or | Tok::RParen => ParseErrorKind::UnexpectedToken,
+            Tok::And | Tok::Or | Tok::RParen | Tok::Prelude => ParseErrorKind::UnexpectedToken,
         };
         return Err(ParseError { at, kind });
     }
@@ -719,6 +734,29 @@ mod tests {
         let err = parse_if_expr("&& FOO").unwrap_err();
         assert_eq!(err.kind, ParseErrorKind::UnexpectedToken);
         assert_eq!(err.at, 0);
+    }
+
+    /// FCS has a token for another `#if` or `#elif`, but every other `#` is a character that
+    /// it doesn't know, which ends the condition.
+    #[test]
+    fn another_if_or_elif_is_a_token_and_another_hash_is_not() {
+        for word in ["#if", "#elif", "#iffy"] {
+            let at_start = parse_if_expr(word).unwrap_err();
+            assert_eq!(
+                (at_start.at, at_start.kind),
+                (0, ParseErrorKind::UnexpectedToken)
+            );
+            let after_a_name = parse_if_expr(&format!("A{word} B")).unwrap_err();
+            let kind = ParseErrorKind::UnexpectedTrailingTokens;
+            assert_eq!((after_a_name.at, after_a_name.kind), (1, kind));
+        }
+        for word in ["#", "#else", "#endif", "#i"] {
+            let error = parse_if_expr(&format!("A{word}")).unwrap_err();
+            assert_eq!(
+                (error.at, error.kind),
+                (1, ParseErrorKind::InvalidChar('#'))
+            );
+        }
     }
 
     #[test]

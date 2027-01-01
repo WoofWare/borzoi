@@ -80,13 +80,15 @@ exists.
   verdict changes. After `[<A>]` on one line the head context is the
   attribute's `Vanilla`, FCS's arm does not fire, and both emit the
   `OBLOCKSEP`. (#114)
-- **Mid-line `#if`, `#elif`, `#else` and `#endif` in active code** — our
-  directive recogniser fires only at the start of a line. FCS's lexer also
-  matches these after other tokens on the line, reports the directive's
-  "must appear as the first non-whitespace character on a line" error
-  (FS1163 for `#if`; `shouldStartLine`, `lex.fsl`) and still processes the
-  directive, so a mid-line `#else` starts skipping where we lex a `#` token.
-  Such input is malformed on both sides, so only its recovery differs. (#114)
+- **Some directives after other code on their line** — we read `#if`, `#elif`,
+  `#else`, `#endif`, `#nowarn`, `#warnon` and `#line` at any `#` in active
+  code, as FCS's lexer does, but not these:
+  - `#light` and `#indent "on"`, which FCS accepts there and we reject (#1865);
+  - `#!`, which FCS reports and we read as a comment (#1322);
+  - ` #elseX`, which is one token to FCS and a `#` and a word to us, and so a
+    directive right after such a word (#1335).
+- **A condition that lacks a piece is false** — FCS's parser for `#if` and `#elif`
+  puts in a false name there, so it takes `#if !` for true. Both report it.
 - **`BAR_JUST_BEFORE_NULL` is not relabelled** — from F# 9
   (`NullnessChecking`) FCS turns a `|` followed by `null` into
   `BAR_JUST_BEFORE_NULL` (`LexFilter.fs:2626`) for its grammar's
