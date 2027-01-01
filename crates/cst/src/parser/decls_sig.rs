@@ -1,6 +1,7 @@
 //! Signature-file (`.fsi`) declaration productions: `val` specifications,
 //! signature type definitions and their reprs, and signature member blocks.
 
+use super::decls_type::WithHolder;
 use super::*;
 
 impl<'src> Parser<'src> {
@@ -398,7 +399,7 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::WITH_TOK);
                     // The augment's closed-block flag drives a following `and`
                     // continuation (`type T with member … and U = …`).
-                    return self.parse_with_augmentation_members(true, true);
+                    return self.parse_with_augmentation_members(WithHolder::SignatureType);
                 }
                 Some((Ok(FilteredToken::Virtual(Virtual::With)), sp)) => {
                     let span = sp.clone();
@@ -723,7 +724,7 @@ impl<'src> Parser<'src> {
                     });
                 }
                 self.bump_into(SyntaxKind::WITH_TOK);
-                self.parse_with_augmentation_members(true, true);
+                self.parse_with_augmentation_members(WithHolder::SignatureType);
                 closed_block = true;
             }
             Some((Ok(FilteredToken::Virtual(Virtual::With)), sp)) => {
@@ -1139,7 +1140,7 @@ impl<'src> Parser<'src> {
                     if member_cp.is_some() {
                         self.push_attributed_member_sig_unsupported_error();
                     }
-                    self.parse_interface_member(true);
+                    self.parse_interface_member(WithHolder::SignatureType);
                     continue;
                 }
                 _ => {}
