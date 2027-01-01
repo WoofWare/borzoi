@@ -2,19 +2,26 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its second review.** Branch `claude/directives-in-a-line-1335`, one commit, `8c383e59d`, on `main` at `8be0529e9`.
+**Ready for its third review.** Branch `claude/directives-in-a-line-1335`, one commit, `51f597a0d`, on `main` at `8be0529e9`.
+
+## Since the second review
+
+**A condition with a comment after it.** We took it for false at the start of a line too: it's the same line of code, so I fixed both. I asked F# for the value of all 12,440 conditions of up to five tokens. It has two rules:
+
+1. **A comment, or a character that it doesn't know, ends the condition,** and F# uses what comes before. That's your file, and we now do the same. The server's list of symbols (`names_in_conditions`) includes those names too.
+2. **If the tokens don't make a condition,** F#'s parser puts in a false name for the piece that it lacks. So `#if !` is true for F#, and so is `#if ! && U`. That comes from the recovery rules of its grammar, and isn't the same code. **We still take those for false.** It's in the list of what this doesn't fix, and in `docs/fcs-divergences.md`.
+
+**The random test** now adds something that isn't allowed after a condition: a comment, a bad character, a second word, a closing bracket, a string or another directive, at the start of a line and after code. It compares tokens as well, and so which declarations stay. 60,000 draws have no difference.
+
+**A new closed test,** `we_give_a_broken_condition_the_value_that_fcs_does`, has every condition of up to four tokens, with four endings, in both places: 12,440 files. Wherever a condition is right up to the mistake, we keep the same `let` as F#. It also counts the 1,264 files that only the second rule makes true.
+
+Without the fix, both tests fail. Without the names in the list, the server's test fails. A file changes only if it has such a mistake, and F# rejects all of those, so no valid file can change.
 
 ## Since the first review
 
-**1. A line number over the limit.** `main` has the same fault at the start of a line: it accepts `# 2147483648`, and so did we in both places. It's the same code, so we now report it in both. We go on with zero, as F# does, and the error starts at the `#`. The new test `we_take_the_same_line_numbers_as_fcs` has 13 numbers in each form and place, 3,120 files in all. The random test now ends a quarter of its runs with such a line, at the start of a line or after code. Without the fix, both fail.
-
-**2. `names_in_conditions`** now only asks at the words `#if` and `#elif`. The condition's parser stops at the next `#`, so each byte is read a fixed number of times.
-
-**The count of bytes read** is in `a_line_of_directives_is_read_in_linear_time`. It has 13 repeated pieces, `#nowarn 1 ` and `#line 1 ` among them, after six beginnings of a line, and holds both the scan and the preprocessor to eight reads for each byte. Before the fix, the scan read 20 million bytes of a line of 20,000. **I kept these in the test's own list:** the shared one in `repetition_shapes` only takes sources that parse without an error, and these don't.
-
-It also closes a gap that #2152 had listed in its new test on `main`: a `#line` number past `int32`. I've taken it out of `parser_diff_directive_numbers`, with 8 files of the short grid and 16 of the full one that had a tab before such a number. No other count there moves.
-
-**3. `#light` after code needs no new issue:** #1865 covers it. F#'s lexer skips `#light` wherever it stands, and that issue asks for the same. What it lacks is that we reject valid files because of this. An example for it: F# accepts `let a = 1 #light⏎let b = 2`, and the same with `#light "on"` or `#indent "on"`, and we reject all three. I haven't commented there.
+- **A line number over the limit** is now reported, at the start of a line and after code. `we_take_the_same_line_numbers_as_fcs` has 3,120 files for it. That also closes a gap that #2152 had listed on `main`.
+- **`names_in_conditions`** only asks at `#if` and `#elif`. `a_line_of_directives_is_read_in_linear_time` counts the bytes read.
+- **`#light` after code** is #1865.
 
 ## What it fixes
 
@@ -66,6 +73,7 @@ All of these are in files that F# rejects, except the first:
 3. ` #elseX` in active code as one token, and so a directive right after such a word, as in `#ifa#endif` (#1335, as you asked).
 4. A tab in the spaces before a directive after code: we report the tab, and F# doesn't.
 5. After a directive that ends in a lone carriage return, a second directive on that line: we don't say that it should come first.
+6. A condition that lacks a piece, such as `#if !`: F# takes some of those for true, and we take all of them for false.
 
 ## How I know
 
@@ -113,19 +121,11 @@ It had the code and the issues. It compared about 85,000 files with F#, among th
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| the directive, `#if`, number and memory-bound tests of `borzoi-cst`, all its unit tests for directives | pass |
-| both grids of `parser_diff_directive_numbers` | pass |
+| `borzoi-cst`'s unit tests for directives | 255 pass |
+| `directive_run_grid`'s six tests, the random one with 60,000 draws | pass |
 | the server's tests of `names_in_conditions` and the symbol sets | 7 pass |
 
-Before this rebase, on `9a4a9587f`, which has the same parser change:
-
-| check | result |
-|---|---|
-| `borzoi-cst`: unit tests | 1,384 pass |
-| `borzoi-cst`: all other tests | 4,389 pass, 3 fail |
-| the random test with 100,000 draws | one difference, a fault in the test; none after fixing it |
-
-The three failures aren't from this change. Those tests start a copy of their own program, and I had rebuilt it while they ran ("No such file or directory"). They pass by themselves on the new base. I haven't run all the tests again there. All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
+On `8c383e59d`, before this round, the `#if`, hash, number and memory-bound tests passed too, with both grids of `parser_diff_directive_numbers`. All of `borzoi-cst`'s tests last ran on `9a4a9587f`, one step earlier: 1,384 unit tests pass, and 4,389 of the others. Three failed, because I had rebuilt the program that they start a copy of; they pass by themselves. All of the server's tests, 2,112, last passed on `69e0bcab7`, before the first review.
 
 `directive_run_grid` and `hash_in_interpolated_string_grid` move. The second loses 26 lines: valid files with a `# 1` after other code, which we now read. Ordinary tests hold both.
 
@@ -133,6 +133,7 @@ The three failures aren't from this change. Those tests start a copy of their ow
 
 | undone | what fails |
 |---|---|
+| using what comes before a mistake in a condition | `we_give_a_broken_condition_the_value_that_fcs_does` and the random test |
 | the error for a line number over the limit | `we_take_the_same_line_numbers_as_fcs` and the random test |
 | looking only at `#if` and `#elif` | `a_line_of_directives_is_read_in_linear_time` |
 | reading a conditional directive after code | `directive_run_grid` and the random test |
@@ -148,3 +149,51 @@ The three failures aren't from this change. Those tests start a copy of their ow
 - The corpus sweeps of `cst`, `sema` and `lsp`. This change moves none of their manifests, as far as I can tell: the real files above gave the same errors and trees.
 - The tests of `borzoi-sema`, the server, the generator and the printer.
 - The project gate, and macOS.
+
+## PR text
+
+TITLE: Read a directive after other code on its line (part of #1335 and #1322)
+
+F# rejects this file, and we accepted it:
+
+```fsharp
+let a = 1;; #endif
+```
+
+In active code, F# reads an `#if`, `#elif`, `#else` or `#endif` anywhere on a line. It reports that the directive should come first, and then follows it. We took it for code. So in the file below we also read the broken line, which F# skips:
+
+```fsharp
+#if !DEBUG
+let a = 1;; #else
+let b = = 2
+#endif
+```
+
+F# reads a `#line` there too, and has no error for it. So this file is valid, and we rejected it:
+
+```fsharp
+let a = 1 # 3 "a.fs"
+let b = 2
+```
+
+We now look for all of these directives at each `#` in active code, as we already did for `#nowarn` and `#warnon`.
+
+This also fixes two things at the start of a line:
+
+- F# rejects a line number over 2147483647, and goes on as if it were zero. We now report it.
+- F# ends a condition at a comment or a character that it doesn't know, and uses what comes before. So `#if !DEBUG (* c *)` is true if `DEBUG` isn't defined. We took it for false.
+
+### What this doesn't fix
+
+- `#light` after other code, which F# accepts and we reject (#1865)
+- `#!` after other code (#1322)
+- ` #elseX` in active code, and a directive right after such a word (#1335)
+- F# takes some broken conditions for true, such as `#if !`. We take them for false.
+- F# reports no tab in the spaces before a directive, and we still do.
+
+## Verification
+
+- `directive_run_grid`, every short run of directive lines, goes from 3,220 differences to 936, and no line gets worse. None of those left has other tokens than F#'s.
+- Random runs of directives have the same tokens, errors and verdict as in F#: 60,000 draws, with mistakes in the directives.
+- 197,640 generated files: no valid one is newly rejected. I measured that before the last two reviews, and the changes since then only affect files that F# rejects.
+- 26 lines leave `hash_in_interpolated_string_grid`: valid files with a `# 1` after other code, which we rejected.
