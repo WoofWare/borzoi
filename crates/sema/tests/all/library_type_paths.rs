@@ -26,9 +26,8 @@ use crate::common::{
     ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built, fixture_tree,
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
-use crate::name_env_grid::names_exactly;
 use crate::resolve_signatures::project;
-use crate::unmodelled_contributor_grid::{env_of, render_fcs};
+use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::par_map::par_map;
@@ -192,7 +191,7 @@ fn grade(
         match ours {
             None if reading.is_none() => {}
             Some(ours @ Resolution::Entity(answer))
-                if readings.any(|u| names_exactly(env, &proj, &paths, ours, u)) =>
+                if readings.any(|u| agrees(env, &proj, &paths, 0, ours, u)) =>
             {
                 answered.insert((place, format!("{:?}", env.entity(answer).kind)));
             }

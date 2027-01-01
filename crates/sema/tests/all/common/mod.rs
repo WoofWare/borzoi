@@ -4351,6 +4351,16 @@ pub struct DeclSite {
     pub end: usize,
 }
 
+/// Where FCS says that a symbol of a referenced F# library is declared, in the
+/// library's own source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryPlace {
+    pub file: String,
+    /// The line, counted from one, and the column, counted from zero.
+    pub start: (u32, u32),
+    pub end: (u32, u32),
+}
+
 /// A single symbol use reported by FCS for one project file, normalised to byte
 /// offsets. Like [`NormalisedUse`] but the declaration carries *which* project
 /// file it lives in (see [`DeclSite`]).
@@ -4366,6 +4376,8 @@ pub struct NormalisedProjectUse {
     /// FSharp.Core (out of this slice's scope), exactly as the single-file
     /// projection drops them.
     pub decl: Option<DeclSite>,
+    /// The declaration site, when it lies in any other file.
+    pub library_place: Option<LibraryPlace>,
     /// The declaring assembly's simple name, for matching a resolution *into a
     /// referenced assembly* (whose declaration range is unreliable) — the
     /// project analogue of [`NormalisedUse::assembly`]. `None` when FCS cannot
@@ -4476,6 +4488,15 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                 .uses
                 .into_iter()
                 .map(|u| {
+                    let library_place = u
+                        .decl_range
+                        .as_ref()
+                        .filter(|d| !indices.contains_key(Path::new(&d.file)))
+                        .map(|d| LibraryPlace {
+                            file: d.file.clone(),
+                            start: (d.start.line, d.start.col),
+                            end: (d.end.line, d.end.col),
+                        });
                     let decl = u.decl_range.and_then(|d| {
                         indices
                             .get_key_value(Path::new(&d.file))
@@ -4491,6 +4512,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         end: idx.offset(u.range.end.line, u.range.end.col),
                         is_from_definition: u.is_from_definition,
                         decl,
+                        library_place,
                         assembly: u.assembly,
                         full_name: u.full_name,
                         generic_arity: u.generic_arity,

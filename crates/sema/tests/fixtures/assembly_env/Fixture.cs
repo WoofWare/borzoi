@@ -391,3 +391,25 @@ namespace ExtColl
         public static long Substring(this string s, double factor) => (long)(s.Length * factor);
     }
 }
+
+// Nested types with one full name and, outer parameters included, equally many
+// type parameters.
+namespace NestedPairs
+{
+    public class A<T>
+    {
+        public class B
+        {
+            public static int M(int x) => x;
+            public static int M(int x, int y) => x + y;
+        }
+
+        public class C<U> { }
+    }
+
+    public class A
+    {
+        public class B<T> { }
+        public class C<T, U> { }
+    }
+}

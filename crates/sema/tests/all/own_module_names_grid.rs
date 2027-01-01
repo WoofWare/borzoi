@@ -52,8 +52,7 @@ use crate::common::{
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::dotted_head_order_grid::errors;
-use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
-use borzoi_assembly::doc_id::{DocIdDialect, member_doc_ids, type_doc_name};
+use crate::unmodelled_contributor_grid::{agrees, env_of, is_the_very_member, render_fcs};
 use borzoi_assembly::{
     AssemblyProjectionSkips, Ecma335Assembly, EcmaView, Entity, EntityKind, PickleLayer, UnionCases,
 };
@@ -65,7 +64,7 @@ use borzoi_sema::test_support::{
     AssemblyDecl, DeclaringEntity, StructuralName, assembly_answer_agrees, exact_leaf,
 };
 use borzoi_sema::{
-    AssemblyEnv, MemberIndex, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
     qualified_names, resolve_project_files,
 };
 
@@ -1803,6 +1802,7 @@ fn the_answers_about_one_path_are_of_one_thing() {
             end,
             is_from_definition: false,
             decl: None,
+            library_place: None,
             assembly: Some("Library".to_string()),
             full_name: Some([&[namespace], within, &[name]].concat().join(".")),
             kind: Some("module".to_string()),
@@ -1902,29 +1902,6 @@ pub(crate) fn names_but_for_parameters(
             }),
     };
     assembly_answer_agrees(env, res, &expected) && is_the_very_member(env, res, u)
-}
-
-/// Whether what FCS's record `u` names is the member `res`, if it is one, and not another
-/// of the same full name. That says neither which overload a member is nor what the
-/// metadata calls it, and its documentation comment id says both. FCS gives no id to a type's
-/// field, nor to an event that F# declares. Without one, `res` has to be the only member of
-/// its name.
-fn is_the_very_member(env: &AssemblyEnv, res: Resolution, u: &NormalisedProjectUse) -> bool {
-    let Resolution::Member { parent, idx } = res else {
-        return true;
-    };
-    let Some(id) = &u.doc_id else {
-        let is_named = |&other: &MemberIndex| {
-            env.member_display_name(parent, other) == env.member_display_name(parent, idx)
-        };
-        return env.member_indices(parent).filter(is_named).count() == 1;
-    };
-    let chain = env.enclosing_chain(parent).into_iter();
-    let holder = chain.fold(None, |within, handle| {
-        type_doc_name(env.entity(handle), within.as_ref(), DocIdDialect::FSharp)
-    });
-    let ids = holder.map(|holder| member_doc_ids(&holder, env.member_at(parent, idx)));
-    ids.is_some_and(|ids| ids.contains(id))
 }
 
 /// Whether the type that `res` is, or that it is a case of, has as many type parameters as
