@@ -1737,6 +1737,7 @@ fn rebuild_module_member_list(
     ecma: &mut Entity,
     target: &ModuleMemberTarget,
     physical: &PhysicalMethods,
+    raised: &crate::friend_view::Raised,
 ) {
     // Unanimity-of-facts per claim group (see [`GroupFacts`]).
     let mut groups: HashMap<(&str, ClaimShape), GroupFacts> = HashMap::new();
@@ -1854,9 +1855,12 @@ fn rebuild_module_member_list(
                         .as_deref()
                         .is_none_or(|c| c == v.logical_name) =>
                 {
-                    let Some(field) = pool[i].take() else {
+                    let Some(mut field) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
+                    if raised.vals.contains(&v.val_index) {
+                        crate::friend_view::raise_member(&mut field, crate::friend_view::as_friend);
+                    }
                     members.push(field);
                 }
                 _ => ecma.skipped_members.push(SkippedMember {
@@ -1884,7 +1888,10 @@ fn rebuild_module_member_list(
             let Some(Member::Method(m)) = slot else {
                 return false;
             };
-            matches!(m.access, Access::Public) == v.is_public
+            // As compiled: a val made public for a friend's view compiled to
+            // a non-public member.
+            matches!(m.access, Access::Public)
+                == (v.is_public && !raised.vals.contains(&v.val_index))
         };
         let claimed = match shape {
             // No representation to match on: claim by name only when that
@@ -2018,6 +2025,9 @@ fn rebuild_module_member_list(
                     Some(false) => {}
                     None => m.augmentation = Augmentation::Possible,
                 }
+                if raised.vals.contains(&v.val_index) {
+                    m.access = crate::friend_view::as_friend(m.access);
+                }
                 members.push(Member::Method(m));
             }
             None => ecma.skipped_members.push(SkippedMember {
@@ -2112,6 +2122,7 @@ pub(crate) fn apply_module_member_projection(
     pickled: &PickledCcu,
     join: &PickleJoin,
     physical: &PhysicalMethods,
+    raised: &crate::friend_view::Raised,
 ) -> Result<(), ImportError> {
     let rows = join.rows(entities);
     for target in collect_module_member_targets(pickled)? {
@@ -2121,7 +2132,7 @@ pub(crate) fn apply_module_member_projection(
         if !matches!(ecma.kind, EntityKind::Module) {
             continue;
         }
-        rebuild_module_member_list(ecma, &target, physical);
+        rebuild_module_member_list(ecma, &target, physical, raised);
     }
     Ok(())
 }
@@ -3563,6 +3574,12 @@ struct DocKey {
     /// Whether the val is an abstract slot or an override, which F# pickles as
     /// two vals for the one IL method a slot with its `default` compiles to.
     role: SlotRole,
+    /// Whether a friend of the assembly sees the val and others don't
+    /// ([`crate::friend_view::Raised`]).
+    raised: bool,
+    /// Whether, reading the assembly as a friend, the val is one a friend
+    /// doesn't see ([`crate::friend_view::Raised::hidden`]).
+    hidden: bool,
 }
 
 /// A member val's part in virtual dispatch, as its `MemberFlags` record it.
@@ -3615,9 +3632,16 @@ pub(crate) fn apply_type_member_overlays(
     pickled: &PickledCcu,
     join: &PickleJoin,
     physical: &PhysicalMethods,
+    raised: &crate::friend_view::Raised,
 ) -> Result<(), ImportError> {
     let rows = join.rows(entities);
-    for target in type_member_targets(pickled)? {
+    let (targets, unplaced) = type_member_targets(pickled, raised)?;
+    if let Some(name) = unplaced.first() {
+        return Err(ImportError::FriendViewUnread {
+            detail: format!("the member `{name}` belongs to no type the reader reads members of"),
+        });
+    }
+    for target in targets {
         if target.keys.is_empty() {
             continue;
         }
@@ -3627,20 +3651,174 @@ pub(crate) fn apply_type_member_overlays(
             .entity_mut(entities, target.stamp)
             .filter(|e| e.kind != EntityKind::Module)
         else {
+            if target.keys.iter().any(|k| k.raised) {
+                return Err(ImportError::FriendViewUnread {
+                    detail: format!(
+                        "the type `{}` has members a friend sees and no row of its own",
+                        target.type_chain.join(".")
+                    ),
+                });
+            }
             continue;
         };
-        overlay_type_row(ecma, &target, physical);
+        overlay_type_row(ecma, &target, physical)?;
     }
     Ok(())
 }
 
 /// The steps of [`apply_type_member_overlays`] on one located row.
-fn overlay_type_row(ecma: &mut Entity, target: &TypeMemberTarget, physical: &PhysicalMethods) {
+fn overlay_type_row(
+    ecma: &mut Entity,
+    target: &TypeMemberTarget,
+    physical: &PhysicalMethods,
+) -> Result<(), ImportError> {
     let mut reshaped = settle_compiled_shapes(ecma, target, physical);
     surface_case_maker_members(ecma, &target.keys, physical, &reshaped);
     reshaped.resize(ecma.members.len(), false);
     stamp_doc_sigs(ecma, &target.keys, physical, &reshaped);
     stamp_arg_groups(ecma, &target.keys, physical, &reshaped);
+    raise_friend_members(ecma, &target.keys, &reshaped).map_err(|detail| {
+        ImportError::FriendViewUnread {
+            detail: format!("in `{}`: {detail}", target.type_chain.join(".")),
+        }
+    })
+}
+
+/// Mark public each member of a type's row that holds the slot of a val a
+/// friend sees and others don't ([`DocKey::raised`]).
+///
+/// A slot's members are raised only where they are certainly those vals'
+/// own: every val of the slot is raised, as many members hold it as the
+/// vals compile to (an abstract slot with its `default` is one member, and
+/// two vals alike in every respect of an unindexed property are one) or none
+/// do, and no
+/// member under the slot's name was refused. Anything else leaves a member a
+/// friend may see and the reader can't point to, which is an error.
+///
+/// A slot whose vals a friend doesn't see ([`DocKey::hidden`]) has its
+/// public methods made internal: fsc compiles a `private` constructor of a
+/// non-public type as a public one, which the type's access hid until the
+/// view made the type public. A slot that also has vals others see, with a
+/// public member, is an error, as the reader can't tell whose it is.
+fn raise_friend_members(
+    entity: &mut Entity,
+    keys: &[DocKey],
+    reshaped: &[bool],
+) -> Result<(), String> {
+    let mut slots: Vec<(&DocSlot, Vec<&DocKey>)> = Vec::new();
+    for k in keys {
+        match slots.iter_mut().find(|(slot, _)| *slot == &k.slot) {
+            Some((_, group)) => group.push(k),
+            None => slots.push((&k.slot, vec![k])),
+        }
+    }
+    for (slot, group) in slots {
+        let holders: Vec<usize> = entity
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| {
+                holds(reshaped, *i, m, slot)
+                    // A `[<DefaultValue>] val` compiles to a field of its own name.
+                    || matches!((m, slot), (Member::Field(f), DocSlot::ValField(name))
+                        if f.name == *name && !f.is_static)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if group.iter().any(|k| k.hidden) {
+            let public = |i: &usize| match &entity.members[*i] {
+                Member::Method(m) => m.access == Access::Public,
+                Member::Field(f) => f.access == Access::Public,
+                Member::Property(p) => p.access == Access::Public,
+                Member::Event(e) => e.access == Access::Public,
+            };
+            if !group.iter().all(|k| k.hidden) {
+                if group.iter().any(|k| k.raised) || holders.iter().any(public) {
+                    return Err(format!(
+                        "the slot {slot:?} holds vals a friend doesn't see and vals it does"
+                    ));
+                }
+                continue;
+            }
+            // A method's: a property's access is its getter's or its setter's,
+            // whichever is wider, and a hidden setter says nothing of the
+            // getter's.
+            for i in holders {
+                if let Member::Method(m) = &mut entity.members[i]
+                    && m.access == Access::Public
+                {
+                    m.access = Access::Internal;
+                }
+            }
+            continue;
+        }
+        if !group.iter().any(|k| k.raised) {
+            continue;
+        }
+        if !group.iter().all(|k| k.raised) {
+            return Err(format!(
+                "the slot {slot:?} holds vals a friend sees and vals it doesn't"
+            ));
+        }
+        let slot_name = match slot {
+            DocSlot::Method { name, .. }
+            | DocSlot::Getter { name, .. }
+            | DocSlot::Setter { name, .. }
+            | DocSlot::ValField(name) => name,
+        };
+        if entity.skipped_members.iter().any(|s| {
+            s.name == *slot_name
+                || s.name.strip_prefix("get_").or(s.name.strip_prefix("set_")) == Some(slot_name)
+        }) {
+            return Err(format!("a member of the slot {slot:?} was refused"));
+        }
+        let dispatch = group
+            .iter()
+            .filter(|k| k.role == SlotRole::DispatchSlot)
+            .count();
+        let overrides = group
+            .iter()
+            .filter(|k| k.role == SlotRole::Override)
+            .count();
+        // A signature file can list a union's generated `Is` property twice.
+        // A property without index arguments can't be overloaded, so vals
+        // alike in the rest are one property's.
+        let mut distinct: Vec<&DocKey> = Vec::new();
+        let unindexed = matches!(
+            slot,
+            DocSlot::Getter { index_arity: 0, .. } | DocSlot::Setter { index_arity: 0, .. }
+        );
+        for k in &group {
+            let alike = |d: &&DocKey| {
+                unindexed
+                    && d.key == k.key
+                    && d.erased_typars == k.erased_typars
+                    && d.curried == k.curried
+                    && d.role == k.role
+            };
+            if !distinct.iter().any(alike) {
+                distinct.push(k);
+            }
+        }
+        let compiled = distinct.len() - dispatch.min(overrides);
+        // No member at all is the projection leaving the vals' own out, as it
+        // does in the public view (an override of `GetHashCode`).
+        if !holders.is_empty() && holders.len() != compiled {
+            return Err(format!(
+                "{} members hold the slot {slot:?}, which {compiled} vals compile to",
+                holders.len()
+            ));
+        }
+        let setter = matches!(slot, DocSlot::Setter { .. });
+        for i in holders {
+            match &mut entity.members[i] {
+                // A property's setter raises the property, not its getter.
+                Member::Property(p) if setter => p.access = crate::friend_view::as_friend(p.access),
+                member => crate::friend_view::raise_member(member, crate::friend_view::as_friend),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the `i`th member of a row holds `slot`: it occupies the slot's
@@ -3662,7 +3840,12 @@ fn holds(reshaped: &[bool], i: usize, member: &Member, slot: &DocSlot) -> bool {
 
 /// Every pickled F# type (not a module, namespace, abbreviation or
 /// measure-parameterised type) with its member vals' [`DocKey`]s.
-fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, ImportError> {
+/// `raised` says which member vals a friend sees and others don't; each of
+/// those that no target's key holds is named in the second part of the result.
+fn type_member_targets(
+    pickled: &PickledCcu,
+    raised: &crate::friend_view::Raised,
+) -> Result<(Vec<TypeMemberTarget>, Vec<String>), ImportError> {
     let fslib = FslibAttributes::new(pickled)?;
     // A type's member vals are declared in its *enclosing* module or
     // namespace's val list, each naming the type as its apparent parent (the
@@ -3671,7 +3854,7 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
     // its parent's stamp; the vals' keys are built once their parent is known,
     // because how a val compiles depends on it.
     let mut targets: HashMap<u32, (TypeMemberTarget, bool)> = HashMap::new();
-    let mut member_vals: HashMap<PickledTcRef, Vec<&PickledVal>> = HashMap::new();
+    let mut member_vals: HashMap<PickledTcRef, Vec<(u32, &PickledVal)>> = HashMap::new();
     let mut parents: HashMap<u32, u32> = HashMap::new();
     let mut logical_paths: HashMap<u32, Vec<String>> = HashMap::new();
     let mut path = Vec::new();
@@ -3689,7 +3872,7 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
                     member_vals
                         .entry(info.apparent_parent.clone())
                         .or_default()
-                        .push(v);
+                        .push((vi, v));
                 }
             }
             // The entity's logical path from the CCU root, which is how a
@@ -3723,6 +3906,8 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
                         erased_typars: 0,
                         curried: None,
                         role: SlotRole::Plain,
+                        raised: raised.fields.contains(&(stamp, field.ident.name.clone())),
+                        hidden: false,
                     });
                 }
             }
@@ -3755,6 +3940,7 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
         .iter()
         .map(|(stamp, path)| (path.as_slice(), *stamp))
         .collect();
+    let mut unplaced = Vec::new();
     for (parent, vals) in member_vals {
         let stamp = match parent {
             PickledTcRef::Local(stamp) => Some(stamp),
@@ -3782,16 +3968,30 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
         // A parent the walk did not record as a type is a module (whose
         // members the member list keys), a type this overlay skips, or an
         // entity of another CCU.
-        let Some((target, instance_members_static)) = stamp.and_then(|s| targets.get_mut(&s))
-        else {
-            continue;
-        };
-        target.keys.extend(
-            vals.into_iter()
-                .filter_map(|v| member_doc_key(pickled, &fslib, v, *instance_members_static)),
-        );
+        let mut target = stamp.and_then(|s| targets.get_mut(&s));
+        for (vi, v) in vals {
+            let is_raised = raised.vals.contains(&vi);
+            let key = target.as_ref().and_then(|(_, instance_members_static)| {
+                member_doc_key(pickled, &fslib, v, *instance_members_static)
+            });
+            match (key, target.as_deref_mut()) {
+                (Some(mut key), Some((target, _))) => {
+                    key.raised = is_raised;
+                    key.hidden = raised.hidden.contains(&vi);
+                    target.keys.push(key);
+                }
+                // An extension member compiles onto its module, whose member
+                // list raises it.
+                _ if (v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER) != 0 => {}
+                _ if is_raised => unplaced.push(v.logical_name.clone()),
+                _ => {}
+            }
+        }
     }
-    Ok(targets.into_values().map(|(target, _)| target).collect())
+    Ok((
+        targets.into_values().map(|(target, _)| target).collect(),
+        unplaced,
+    ))
 }
 
 /// The [`DocKey`] of a type's member val, or `None` for one with no
@@ -3826,6 +4026,8 @@ fn member_doc_key(
         } else {
             SlotRole::Plain
         },
+        raised: false,
+        hidden: false,
     })
 }
 
@@ -4789,7 +4991,7 @@ mod tests {
         physical: &PhysicalMethods,
     ) -> Result<(), ImportError> {
         let join = join_for(entities, ccu)?;
-        super::apply_module_member_projection(entities, ccu, &join, physical)
+        super::apply_module_member_projection(entities, ccu, &join, physical, &Default::default())
     }
 
     fn merge_measure_entities(
@@ -7262,245 +7464,249 @@ mod tests {
     }
 
     proptest! {
-        // The hazards need two items in one slot with particular fates, so the
-        // default case count reaches them only sometimes.
-        #![proptest_config(ProptestConfig::with_cases(4096))]
+           // The hazards need two items in one slot with particular fates, so the
+           // default case count reaches them only sometimes.
+           #![proptest_config(ProptestConfig::with_cases(4096))]
 
-        /// Soundness of the type-member stamp against a generated ground truth.
-        /// Whatever mix of overloads, undocumented vals, refused or silently
-        /// elided members and signature-hidden IL members a type holds, a member
-        /// that receives a key is the member of a val that carries that key.
-        /// Each val's key encodes its parameter types as fsc writes them, and no
-        /// two IL methods share an identity, as in real metadata.
-        ///
-        /// And liveness, where the answer is certain: a slot whose every method
-        /// is a documented val's kept member, with no array parameter whose key
-        /// spelling could fit two ranks and no refused member of its name,
-        /// stamps each method with its own key — overloads included, since
-        /// their keys spell different parameters.
-        #[test]
-        fn type_member_stamp_never_hands_a_member_another_vals_key(
-            items in proptest::collection::vec(doc_slot_item(), 0..8)
-        ) {
-            let mut seen = std::collections::HashSet::new();
-            let items: Vec<DocSlotItem> = items
-                .into_iter()
-                .filter(|i| seen.insert((i.name, i.params.clone(), i.is_static)))
-                .collect();
-            let ty = |p: u8| match p {
-                0 => "System.Int32",
-                1 => "System.String",
-                2 => "System.Int32[0:]",
-                _ => "System.Int32[0:, 0:]",
-            };
-            let key_of = |i: &DocSlotItem| {
-                let params: Vec<&str> = i.params.iter().map(|p| ty(*p)).collect();
-                if params.is_empty() {
-                    format!("M:N.T.M{}", i.name)
-                } else {
-                    format!("M:N.T.M{}({})", i.name, params.join(","))
-                }
-            };
-            let method_of = |i: &DocSlotItem| {
-                let mut m = make_ecma_method(&format!("M{}", i.name));
-                if let Member::Method(mm) = &mut m {
-                    mm.is_static = i.is_static;
-                    mm.signature.parameters = i
-                        .params
-                        .iter()
-                        .map(|p| Parameter {
-                            name: None,
-                            ty: match p {
-                                0 => TypeRef::Primitive(Primitive::I4),
-                                1 => TypeRef::Primitive(Primitive::String),
-                                rank => TypeRef::Array {
-                                    element: Box::new(crate::model::NullableType::oblivious(TypeRef::Primitive(
-                                        Primitive::I4,
-                                    ))),
-                                    rank: *rank,
-                                    sizes: Vec::new(),
-                                    lower_bounds: Vec::new(),
-                                },
-                            },
-                            is_byref: false,
-                            is_out: false,
-                            is_readonly_ref: false,
-                            default: crate::model::ParamDefault::None,
-                            is_param_array: false,
-                            nullability: Nullability::Oblivious,
-                        })
-                        .collect();
-                }
-                m
-            };
-            let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
-            // Every item is a physical MethodDef, whatever the projection made
-            // of it.
-            let physical: PhysicalMethods = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    (
-                        i as u32,
-                        PhysicalMethod {
-                            name: format!("M{}", item.name),
-                            params: Some(item.params.len()),
-                            is_static: item.is_static,
-                            accessor_of: None,
-                        },
-                    )
-                })
-                .collect();
-            entity.method_def_tokens = (0..items.len() as u32).collect();
-            let mut keys = Vec::new();
-            // The key each projected member truly carries: `Some(k)` for the
-            // kept member of a val keyed `k`, `None` otherwise.
-            let mut truth = Vec::new();
-            // Per projected member, the item it compiles.
-            let mut owners = Vec::new();
-            for item in &items {
-                let slot = DocSlot::Method {
-                    name: format!("M{}", item.name),
-                    arity: item.params.len(),
-                    is_static: item.is_static,
-                    compiled: Compiled::AsDeclared,
-                };
-                match item.val {
-                    Some((documented, member)) => {
-                        let key = documented.then(|| key_of(item));
-                        keys.push(DocKey {
-                            slot,
-                            key: key.clone(),
-                            erased_typars: 0,
-                            curried: None,
-                            role: SlotRole::Plain,
-                        });
-                        match member {
-                            ValMember::Kept => {
-                                entity.members.push(method_of(item));
-                                truth.push(key);
-                                owners.push(item);
-                            }
-                            ValMember::Refused => entity.skipped_members.push(SkippedMember {
-                                name: format!("M{}", item.name),
-                                reason: "refused".to_string(),
-                            }),
-                            ValMember::Elided => {}
-                        }
-                    }
-                    None => {
-                        entity.members.push(method_of(item));
-                        truth.push(None);
-                        owners.push(item);
-                    }
-                }
-            }
-            let reshaped = vec![false; entity.members.len()];
-            stamp_doc_sigs(&mut entity, &keys, &physical, &reshaped);
-            let same_slot = |a: &DocSlotItem, b: &DocSlotItem| {
-                (a.name, a.params.len(), a.is_static) == (b.name, b.params.len(), b.is_static)
-            };
-            // A refused member declines every slot of its name, whatever its
-            // arity or staticness: the record names it, nothing more.
-            let certain = |owner: &DocSlotItem| {
-                items.iter().filter(|i| same_slot(i, owner)).all(|i| {
-                    matches!(i.val, Some((true, ValMember::Kept))) && i.params.iter().all(|p| *p < 2)
-                }) && !items
-                    .iter()
-                    .any(|i| i.name == owner.name && matches!(i.val, Some((_, ValMember::Refused))))
-            };
-            for ((member, truth), owner) in entity.members.iter().zip(&truth).zip(&owners) {
-                let Member::Method(m) = member else {
-                    unreachable!("the generator builds methods only")
-                };
-                if let Some(stamped) = &m.xml_doc_sig {
-                    prop_assert_eq!(Some(stamped), truth.as_ref(), "{:?}", items);
-                }
-                if certain(owner) {
-                    prop_assert_eq!(m.xml_doc_sig.as_ref(), truth.as_ref(), "{:?}", items);
-                }
-            }
-        }
+           /// Soundness of the type-member stamp against a generated ground truth.
+           /// Whatever mix of overloads, undocumented vals, refused or silently
+           /// elided members and signature-hidden IL members a type holds, a member
+           /// that receives a key is the member of a val that carries that key.
+           /// Each val's key encodes its parameter types as fsc writes them, and no
+           /// two IL methods share an identity, as in real metadata.
+           ///
+           /// And liveness, where the answer is certain: a slot whose every method
+           /// is a documented val's kept member, with no array parameter whose key
+           /// spelling could fit two ranks and no refused member of its name,
+           /// stamps each method with its own key — overloads included, since
+           /// their keys spell different parameters.
+           #[test]
+           fn type_member_stamp_never_hands_a_member_another_vals_key(
+               items in proptest::collection::vec(doc_slot_item(), 0..8)
+           ) {
+               let mut seen = std::collections::HashSet::new();
+               let items: Vec<DocSlotItem> = items
+                   .into_iter()
+                   .filter(|i| seen.insert((i.name, i.params.clone(), i.is_static)))
+                   .collect();
+               let ty = |p: u8| match p {
+                   0 => "System.Int32",
+                   1 => "System.String",
+                   2 => "System.Int32[0:]",
+                   _ => "System.Int32[0:, 0:]",
+               };
+               let key_of = |i: &DocSlotItem| {
+                   let params: Vec<&str> = i.params.iter().map(|p| ty(*p)).collect();
+                   if params.is_empty() {
+                       format!("M:N.T.M{}", i.name)
+                   } else {
+                       format!("M:N.T.M{}({})", i.name, params.join(","))
+                   }
+               };
+               let method_of = |i: &DocSlotItem| {
+                   let mut m = make_ecma_method(&format!("M{}", i.name));
+                   if let Member::Method(mm) = &mut m {
+                       mm.is_static = i.is_static;
+                       mm.signature.parameters = i
+                           .params
+                           .iter()
+                           .map(|p| Parameter {
+                               name: None,
+                               ty: match p {
+                                   0 => TypeRef::Primitive(Primitive::I4),
+                                   1 => TypeRef::Primitive(Primitive::String),
+                                   rank => TypeRef::Array {
+                                       element: Box::new(crate::model::NullableType::oblivious(TypeRef::Primitive(
+                                           Primitive::I4,
+                                       ))),
+                                       rank: *rank,
+                                       sizes: Vec::new(),
+                                       lower_bounds: Vec::new(),
+                                   },
+                               },
+                               is_byref: false,
+                               is_out: false,
+                               is_readonly_ref: false,
+                               default: crate::model::ParamDefault::None,
+                               is_param_array: false,
+                               nullability: Nullability::Oblivious,
+                           })
+                           .collect();
+                   }
+                   m
+               };
+               let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
+               // Every item is a physical MethodDef, whatever the projection made
+               // of it.
+               let physical: PhysicalMethods = items
+                   .iter()
+                   .enumerate()
+                   .map(|(i, item)| {
+                       (
+                           i as u32,
+                           PhysicalMethod {
+                               name: format!("M{}", item.name),
+                               params: Some(item.params.len()),
+                               is_static: item.is_static,
+                               accessor_of: None,
+                           },
+                       )
+                   })
+                   .collect();
+               entity.method_def_tokens = (0..items.len() as u32).collect();
+               let mut keys = Vec::new();
+               // The key each projected member truly carries: `Some(k)` for the
+               // kept member of a val keyed `k`, `None` otherwise.
+               let mut truth = Vec::new();
+               // Per projected member, the item it compiles.
+               let mut owners = Vec::new();
+               for item in &items {
+                   let slot = DocSlot::Method {
+                       name: format!("M{}", item.name),
+                       arity: item.params.len(),
+                       is_static: item.is_static,
+                       compiled: Compiled::AsDeclared,
+                   };
+                   match item.val {
+                       Some((documented, member)) => {
+                           let key = documented.then(|| key_of(item));
+                           keys.push(DocKey {
+                               raised: false,
+    hidden: false,
+                               slot,
+                               key: key.clone(),
+                               erased_typars: 0,
+                               curried: None,
+                               role: SlotRole::Plain,
+                           });
+                           match member {
+                               ValMember::Kept => {
+                                   entity.members.push(method_of(item));
+                                   truth.push(key);
+                                   owners.push(item);
+                               }
+                               ValMember::Refused => entity.skipped_members.push(SkippedMember {
+                                   name: format!("M{}", item.name),
+                                   reason: "refused".to_string(),
+                               }),
+                               ValMember::Elided => {}
+                           }
+                       }
+                       None => {
+                           entity.members.push(method_of(item));
+                           truth.push(None);
+                           owners.push(item);
+                       }
+                   }
+               }
+               let reshaped = vec![false; entity.members.len()];
+               stamp_doc_sigs(&mut entity, &keys, &physical, &reshaped);
+               let same_slot = |a: &DocSlotItem, b: &DocSlotItem| {
+                   (a.name, a.params.len(), a.is_static) == (b.name, b.params.len(), b.is_static)
+               };
+               // A refused member declines every slot of its name, whatever its
+               // arity or staticness: the record names it, nothing more.
+               let certain = |owner: &DocSlotItem| {
+                   items.iter().filter(|i| same_slot(i, owner)).all(|i| {
+                       matches!(i.val, Some((true, ValMember::Kept))) && i.params.iter().all(|p| *p < 2)
+                   }) && !items
+                       .iter()
+                       .any(|i| i.name == owner.name && matches!(i.val, Some((_, ValMember::Refused))))
+               };
+               for ((member, truth), owner) in entity.members.iter().zip(&truth).zip(&owners) {
+                   let Member::Method(m) = member else {
+                       unreachable!("the generator builds methods only")
+                   };
+                   if let Some(stamped) = &m.xml_doc_sig {
+                       prop_assert_eq!(Some(stamped), truth.as_ref(), "{:?}", items);
+                   }
+                   if certain(owner) {
+                       prop_assert_eq!(m.xml_doc_sig.as_ref(), truth.as_ref(), "{:?}", items);
+                   }
+               }
+           }
 
-        /// Liveness of the overload pairing, which the soundness property's
-        /// generator rarely reaches: two to four documented overloads sharing a
-        /// slot, each a kept member with its own `int`/`string` parameter list,
-        /// in any order relative to their vals, are each stamped with their own
-        /// val's key.
-        #[test]
-        fn type_member_stamp_pairs_documented_overloads(
-            (arity, params, order) in (1usize..4).prop_flat_map(|arity| {
-                let lists = proptest::collection::vec(
-                    proptest::collection::vec(any::<bool>(), arity),
-                    2..5,
-                );
-                (Just(arity), lists).prop_flat_map(|(arity, lists)| {
-                    let mut seen = std::collections::HashSet::new();
-                    let lists: Vec<Vec<bool>> =
-                        lists.into_iter().filter(|l| seen.insert(l.clone())).collect();
-                    let order = Just((0..lists.len()).collect::<Vec<usize>>()).prop_shuffle();
-                    (Just(arity), Just(lists), order)
-                })
-            })
-        ) {
-            prop_assume!(params.len() >= 2);
-            let enc = |is_string: bool| if is_string { "System.String" } else { "System.Int32" };
-            let key_of = |list: &[bool]| {
-                let encoded: Vec<&str> = list.iter().map(|s| enc(*s)).collect();
-                format!("M:N.T.M({})", encoded.join(","))
-            };
-            let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
-            for list in &params {
-                let mut m = make_ecma_method_arity("M", arity);
-                if let Member::Method(mm) = &mut m {
-                    for (p, is_string) in mm.signature.parameters.iter_mut().zip(list) {
-                        if *is_string {
-                            p.ty = TypeRef::Primitive(Primitive::String);
-                        }
-                    }
-                }
-                entity.members.push(m);
-            }
-            let physical: PhysicalMethods = (0..params.len() as u32)
-                .map(|t| {
-                    (
-                        t,
-                        PhysicalMethod {
-                            name: "M".to_string(),
-                            params: Some(arity),
-                            is_static: true,
-                            accessor_of: None,
-                        },
-                    )
-                })
-                .collect();
-            entity.method_def_tokens = (0..params.len() as u32).collect();
-            // The vals in `order`: the pickle's order need not be the IL's.
-            let keys: Vec<DocKey> = order
-                .iter()
-                .map(|&i| DocKey {
-                    slot: DocSlot::Method {
-                        name: "M".to_string(),
-                        arity,
-                        is_static: true,
-                        compiled: Compiled::AsDeclared,
-                    },
-                    key: Some(key_of(&params[i])),
-                    erased_typars: 0,
-                    curried: None,
-                    role: SlotRole::Plain,
-                })
-                .collect();
-            let reshaped = vec![false; entity.members.len()];
-            stamp_doc_sigs(&mut entity, &keys, &physical, &reshaped);
-            for (member, list) in entity.members.iter().zip(&params) {
-                let Member::Method(m) = member else {
-                    unreachable!("the test builds methods only")
-                };
-                prop_assert_eq!(m.xml_doc_sig.clone(), Some(key_of(list)), "{:?}", params);
-            }
-        }
-    }
+           /// Liveness of the overload pairing, which the soundness property's
+           /// generator rarely reaches: two to four documented overloads sharing a
+           /// slot, each a kept member with its own `int`/`string` parameter list,
+           /// in any order relative to their vals, are each stamped with their own
+           /// val's key.
+           #[test]
+           fn type_member_stamp_pairs_documented_overloads(
+               (arity, params, order) in (1usize..4).prop_flat_map(|arity| {
+                   let lists = proptest::collection::vec(
+                       proptest::collection::vec(any::<bool>(), arity),
+                       2..5,
+                   );
+                   (Just(arity), lists).prop_flat_map(|(arity, lists)| {
+                       let mut seen = std::collections::HashSet::new();
+                       let lists: Vec<Vec<bool>> =
+                           lists.into_iter().filter(|l| seen.insert(l.clone())).collect();
+                       let order = Just((0..lists.len()).collect::<Vec<usize>>()).prop_shuffle();
+                       (Just(arity), Just(lists), order)
+                   })
+               })
+           ) {
+               prop_assume!(params.len() >= 2);
+               let enc = |is_string: bool| if is_string { "System.String" } else { "System.Int32" };
+               let key_of = |list: &[bool]| {
+                   let encoded: Vec<&str> = list.iter().map(|s| enc(*s)).collect();
+                   format!("M:N.T.M({})", encoded.join(","))
+               };
+               let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
+               for list in &params {
+                   let mut m = make_ecma_method_arity("M", arity);
+                   if let Member::Method(mm) = &mut m {
+                       for (p, is_string) in mm.signature.parameters.iter_mut().zip(list) {
+                           if *is_string {
+                               p.ty = TypeRef::Primitive(Primitive::String);
+                           }
+                       }
+                   }
+                   entity.members.push(m);
+               }
+               let physical: PhysicalMethods = (0..params.len() as u32)
+                   .map(|t| {
+                       (
+                           t,
+                           PhysicalMethod {
+                               name: "M".to_string(),
+                               params: Some(arity),
+                               is_static: true,
+                               accessor_of: None,
+                           },
+                       )
+                   })
+                   .collect();
+               entity.method_def_tokens = (0..params.len() as u32).collect();
+               // The vals in `order`: the pickle's order need not be the IL's.
+               let keys: Vec<DocKey> = order
+                   .iter()
+                   .map(|&i| DocKey {
+                       raised: false,
+    hidden: false,
+                       slot: DocSlot::Method {
+                           name: "M".to_string(),
+                           arity,
+                           is_static: true,
+                           compiled: Compiled::AsDeclared,
+                       },
+                       key: Some(key_of(&params[i])),
+                       erased_typars: 0,
+                       curried: None,
+                       role: SlotRole::Plain,
+                   })
+                   .collect();
+               let reshaped = vec![false; entity.members.len()];
+               stamp_doc_sigs(&mut entity, &keys, &physical, &reshaped);
+               for (member, list) in entity.members.iter().zip(&params) {
+                   let Member::Method(m) = member else {
+                       unreachable!("the test builds methods only")
+                   };
+                   prop_assert_eq!(m.xml_doc_sig.clone(), Some(key_of(list)), "{:?}", params);
+               }
+           }
+       }
 
     /// One generated type method for the argument-group stamp: its IL identity
     /// (a name, staticness, and a parameter count fixed by the grouping), and
@@ -7557,187 +7763,189 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(4096))]
+           #![proptest_config(ProptestConfig::with_cases(4096))]
 
-        /// Soundness of the argument-group stamp against a generated ground
-        /// truth: whatever mix of overloads (curried or not, named alike or
-        /// not), refused or silently elided members and signature-hidden IL
-        /// members a type holds, a method that receives a grouping is a val's,
-        /// grouped as that val groups its arguments, and named as it names them
-        /// — or, where several vals share its slot, as its own IL names its
-        /// parameters. Receiver-first vals run through the whole row overlay,
-        /// so a member reshaped from one stays that val's, and a val whose own
-        /// method was elided claims nobody else's.
-        #[test]
-        fn type_member_arg_group_stamp_hands_each_method_its_own_vals_grouping(
-            items in proptest::collection::vec(group_slot_item(), 0..8)
-        ) {
-            // Items may share a slot: those are overloads, as many as drawn.
-            let arity = |i: &GroupSlotItem| i.groups.iter().map(Vec::len).sum::<usize>();
-            let curried_of = |i: &GroupSlotItem| CurriedArgs {
-                leading_receiver: false,
-                groups: i
-                    .groups
-                    .iter()
-                    .map(|g| ArgGroup {
-                        args: g
-                            .iter()
-                            .map(|n| CurriedArg { name: n.map(|n| format!("p{n}")) })
-                            .collect(),
-                    })
-                    .collect(),
-            };
-            let receiver = TypeRef::Named {
-                assembly: None,
-                namespace: vec!["N".to_string()],
-                name: "T".to_string(),
-                type_args: Vec::new(),
-                segment_arities: vec![0],
-            };
-            // The method's IL parameter count, receiver included.
-            let il_arity = |i: &GroupSlotItem| arity(i) + usize::from(i.receiver_first);
-            let method_of = |k: usize, i: &GroupSlotItem| {
-                let mut m = make_ecma_method(&format!("M{}", i.name));
-                if let Member::Method(mm) = &mut m {
-                    mm.is_static = i.is_static;
-                    mm.arg_groups = ArgGroups::Unknowable;
-                    // Tags the member with its item, for the oracle below.
-                    mm.metadata_token = k as u32;
-                    let param = |name: String, ty: TypeRef| Parameter {
-                        name: Some(name),
-                        ty,
-                        is_byref: false,
-                        is_out: false,
-                        is_readonly_ref: false,
-                        default: crate::model::ParamDefault::None,
-                        is_param_array: false,
-                        nullability: Nullability::Oblivious,
-                    };
-                    mm.signature.parameters = i
-                        .receiver_first
-                        .then(|| param("this".to_string(), receiver.clone()))
-                        .into_iter()
-                        .chain(
-                            (0..arity(i))
-                                .map(|p| param(format!("il{k}_{p}"), TypeRef::Primitive(Primitive::I4))),
-                        )
-                        .collect();
-                }
-                m
-            };
-            let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
-            let physical: PhysicalMethods = items
-                .iter()
-                .enumerate()
-                .map(|(k, item)| {
-                    (
-                        k as u32,
-                        PhysicalMethod {
-                            name: format!("M{}", item.name),
-                            params: Some(il_arity(item)),
-                            is_static: item.is_static,
-                            accessor_of: None,
-                        },
-                    )
-                })
-                .collect();
-            entity.method_def_tokens = (0..items.len() as u32).collect();
-            let slot_of = |i: &GroupSlotItem| DocSlot::Method {
-                name: format!("M{}", i.name),
-                arity: arity(i),
-                is_static: i.is_static && !i.receiver_first,
-                compiled: if i.receiver_first {
-                    Compiled::StaticWithReceiver
-                } else {
-                    Compiled::AsDeclared
-                },
-            };
-            let mut keys = Vec::new();
-            // Per item: its own val's grouping, if it has a val.
-            let mut truth = Vec::new();
-            for (k, item) in items.iter().enumerate() {
-                match item.val {
-                    Some(member) => {
-                        let roles: &[SlotRole] = if item.paired {
-                            &[SlotRole::DispatchSlot, SlotRole::Override]
-                        } else {
-                            &[SlotRole::Plain]
-                        };
-                        for &role in roles {
-                            keys.push(DocKey {
-                                slot: slot_of(item),
-                                key: None,
-                                erased_typars: 0,
-                                curried: Some(curried_of(item)),
-                                role,
-                            });
-                        }
-                        truth.push(Some(curried_of(item)));
-                        match member {
-                            ValMember::Kept => entity.members.push(method_of(k, item)),
-                            ValMember::Refused => entity.skipped_members.push(SkippedMember {
-                                name: format!("M{}", item.name),
-                                reason: "refused".to_string(),
-                            }),
-                            ValMember::Elided => {}
-                        }
-                    }
-                    None => {
-                        entity.members.push(method_of(k, item));
-                        truth.push(None);
-                    }
-                }
-            }
-            let shared: std::collections::HashMap<DocSlot, usize> =
-                keys.iter().fold(std::collections::HashMap::new(), |mut acc, k| {
-                    *acc.entry(k.slot.clone()).or_default() += 1;
-                    acc
-                });
-            let target = TypeMemberTarget {
-                namespace: vec!["N".to_string()],
-                type_chain: vec!["T".to_string()],
-                arity: 0,
-                stamp: 0,
-                keys,
-            };
-            overlay_type_row(&mut entity, &target, &physical);
-            for member in &entity.members {
-                let Member::Method(m) = member else {
-                    unreachable!("the generator builds methods only")
-                };
-                let k = m.metadata_token as usize;
-                let (item, truth) = (&items[k], &truth[k]);
-                let ArgGroups::Read(stamped) = &m.arg_groups else {
-                    continue;
-                };
-                let Some(truth) = truth else {
-                    prop_assert!(false, "a hidden member got {:?}: {:?}", stamped, items);
-                    unreachable!();
-                };
-                let sizes = |c: &CurriedArgs| {
-                    c.groups.iter().map(|g| g.args.len()).collect::<Vec<_>>()
-                };
-                prop_assert_eq!(sizes(stamped), sizes(truth), "{:?}", items);
-                prop_assert!(stamped.split(&m.signature.parameters).is_some());
-                if **stamped != *truth {
-                    prop_assert!(
-                        shared.get(&slot_of(item)).copied().unwrap_or(0) > 1,
-                        "a lone val's method got another's names: {:?} for {:?}",
-                        stamped,
-                        truth
-                    );
-                    let il: Vec<Option<String>> =
-                        m.signature.parameters.iter().map(|p| p.name.clone()).collect();
-                    let names: Vec<Option<String>> = stamped
-                        .groups
-                        .iter()
-                        .flat_map(|g| g.args.iter().map(|a| a.name.clone()))
-                        .collect();
-                    prop_assert_eq!(names, il);
-                }
-            }
-        }
-    }
+           /// Soundness of the argument-group stamp against a generated ground
+           /// truth: whatever mix of overloads (curried or not, named alike or
+           /// not), refused or silently elided members and signature-hidden IL
+           /// members a type holds, a method that receives a grouping is a val's,
+           /// grouped as that val groups its arguments, and named as it names them
+           /// — or, where several vals share its slot, as its own IL names its
+           /// parameters. Receiver-first vals run through the whole row overlay,
+           /// so a member reshaped from one stays that val's, and a val whose own
+           /// method was elided claims nobody else's.
+           #[test]
+           fn type_member_arg_group_stamp_hands_each_method_its_own_vals_grouping(
+               items in proptest::collection::vec(group_slot_item(), 0..8)
+           ) {
+               // Items may share a slot: those are overloads, as many as drawn.
+               let arity = |i: &GroupSlotItem| i.groups.iter().map(Vec::len).sum::<usize>();
+               let curried_of = |i: &GroupSlotItem| CurriedArgs {
+                   leading_receiver: false,
+                   groups: i
+                       .groups
+                       .iter()
+                       .map(|g| ArgGroup {
+                           args: g
+                               .iter()
+                               .map(|n| CurriedArg { name: n.map(|n| format!("p{n}")) })
+                               .collect(),
+                       })
+                       .collect(),
+               };
+               let receiver = TypeRef::Named {
+                   assembly: None,
+                   namespace: vec!["N".to_string()],
+                   name: "T".to_string(),
+                   type_args: Vec::new(),
+                   segment_arities: vec![0],
+               };
+               // The method's IL parameter count, receiver included.
+               let il_arity = |i: &GroupSlotItem| arity(i) + usize::from(i.receiver_first);
+               let method_of = |k: usize, i: &GroupSlotItem| {
+                   let mut m = make_ecma_method(&format!("M{}", i.name));
+                   if let Member::Method(mm) = &mut m {
+                       mm.is_static = i.is_static;
+                       mm.arg_groups = ArgGroups::Unknowable;
+                       // Tags the member with its item, for the oracle below.
+                       mm.metadata_token = k as u32;
+                       let param = |name: String, ty: TypeRef| Parameter {
+                           name: Some(name),
+                           ty,
+                           is_byref: false,
+                           is_out: false,
+                           is_readonly_ref: false,
+                           default: crate::model::ParamDefault::None,
+                           is_param_array: false,
+                           nullability: Nullability::Oblivious,
+                       };
+                       mm.signature.parameters = i
+                           .receiver_first
+                           .then(|| param("this".to_string(), receiver.clone()))
+                           .into_iter()
+                           .chain(
+                               (0..arity(i))
+                                   .map(|p| param(format!("il{k}_{p}"), TypeRef::Primitive(Primitive::I4))),
+                           )
+                           .collect();
+                   }
+                   m
+               };
+               let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
+               let physical: PhysicalMethods = items
+                   .iter()
+                   .enumerate()
+                   .map(|(k, item)| {
+                       (
+                           k as u32,
+                           PhysicalMethod {
+                               name: format!("M{}", item.name),
+                               params: Some(il_arity(item)),
+                               is_static: item.is_static,
+                               accessor_of: None,
+                           },
+                       )
+                   })
+                   .collect();
+               entity.method_def_tokens = (0..items.len() as u32).collect();
+               let slot_of = |i: &GroupSlotItem| DocSlot::Method {
+                   name: format!("M{}", i.name),
+                   arity: arity(i),
+                   is_static: i.is_static && !i.receiver_first,
+                   compiled: if i.receiver_first {
+                       Compiled::StaticWithReceiver
+                   } else {
+                       Compiled::AsDeclared
+                   },
+               };
+               let mut keys = Vec::new();
+               // Per item: its own val's grouping, if it has a val.
+               let mut truth = Vec::new();
+               for (k, item) in items.iter().enumerate() {
+                   match item.val {
+                       Some(member) => {
+                           let roles: &[SlotRole] = if item.paired {
+                               &[SlotRole::DispatchSlot, SlotRole::Override]
+                           } else {
+                               &[SlotRole::Plain]
+                           };
+                           for &role in roles {
+                               keys.push(DocKey {
+                                   raised: false,
+    hidden: false,
+                                   slot: slot_of(item),
+                                   key: None,
+                                   erased_typars: 0,
+                                   curried: Some(curried_of(item)),
+                                   role,
+                               });
+                           }
+                           truth.push(Some(curried_of(item)));
+                           match member {
+                               ValMember::Kept => entity.members.push(method_of(k, item)),
+                               ValMember::Refused => entity.skipped_members.push(SkippedMember {
+                                   name: format!("M{}", item.name),
+                                   reason: "refused".to_string(),
+                               }),
+                               ValMember::Elided => {}
+                           }
+                       }
+                       None => {
+                           entity.members.push(method_of(k, item));
+                           truth.push(None);
+                       }
+                   }
+               }
+               let shared: std::collections::HashMap<DocSlot, usize> =
+                   keys.iter().fold(std::collections::HashMap::new(), |mut acc, k| {
+                       *acc.entry(k.slot.clone()).or_default() += 1;
+                       acc
+                   });
+               let target = TypeMemberTarget {
+                   namespace: vec!["N".to_string()],
+                   type_chain: vec!["T".to_string()],
+                   arity: 0,
+                   stamp: 0,
+                   keys,
+               };
+               overlay_type_row(&mut entity, &target, &physical).expect("no val is raised");
+               for member in &entity.members {
+                   let Member::Method(m) = member else {
+                       unreachable!("the generator builds methods only")
+                   };
+                   let k = m.metadata_token as usize;
+                   let (item, truth) = (&items[k], &truth[k]);
+                   let ArgGroups::Read(stamped) = &m.arg_groups else {
+                       continue;
+                   };
+                   let Some(truth) = truth else {
+                       prop_assert!(false, "a hidden member got {:?}: {:?}", stamped, items);
+                       unreachable!();
+                   };
+                   let sizes = |c: &CurriedArgs| {
+                       c.groups.iter().map(|g| g.args.len()).collect::<Vec<_>>()
+                   };
+                   prop_assert_eq!(sizes(stamped), sizes(truth), "{:?}", items);
+                   prop_assert!(stamped.split(&m.signature.parameters).is_some());
+                   if **stamped != *truth {
+                       prop_assert!(
+                           shared.get(&slot_of(item)).copied().unwrap_or(0) > 1,
+                           "a lone val's method got another's names: {:?} for {:?}",
+                           stamped,
+                           truth
+                       );
+                       let il: Vec<Option<String>> =
+                           m.signature.parameters.iter().map(|p| p.name.clone()).collect();
+                       let names: Vec<Option<String>> = stamped
+                           .groups
+                           .iter()
+                           .flat_map(|g| g.args.iter().map(|a| a.name.clone()))
+                           .collect();
+                       prop_assert_eq!(names, il);
+                   }
+               }
+           }
+       }
 
     /// A minimal rebranded module-value member: a zero-parameter method
     /// carrying [`ModuleValue`] (what `project_fsharp_members` emits for a
@@ -9333,163 +9541,165 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(4096))]
+           #![proptest_config(ProptestConfig::with_cases(4096))]
 
-        /// Soundness of `settle_compiled_shapes` against a generated ground
-        /// truth. Whatever mix of receiver-first statics, statics compiled
-        /// instance, plain members, signature-hidden methods, and refused or
-        /// elided projections a type holds — sharing IL slots in any way real
-        /// metadata allows — every member left standing has the shape F#
-        /// declares for it: one the pass reshaped is a receiver-first val's own
-        /// method, now its declared shape, and one it left alone is not the
-        /// method of a val compiled under another staticness. And it leaves
-        /// alone every member outside the IL slots such vals compile to.
-        #[test]
-        fn settled_members_have_their_declared_shape(
-            items in proptest::collection::vec(shape_item(), 0..8)
-        ) {
-            let mut seen = std::collections::HashSet::new();
-            let items: Vec<ShapeItem> = items
-                .into_iter()
-                .filter(|i| seen.insert((i.name, i.params.clone(), i.is_static)))
-                .collect();
-            let receiver = TypeRef::Named {
-                assembly: None,
-                namespace: vec!["N".to_string()],
-                name: "T".to_string(),
-                type_args: Vec::new(),
-                segment_arities: vec![0],
-            };
-            let ty = |p: u8| match p {
-                0 => TypeRef::Primitive(Primitive::I4),
-                1 => TypeRef::Primitive(Primitive::String),
-                _ => receiver.clone(),
-            };
-            let method_of = |i: &ShapeItem, tag: usize| {
-                let mut m = make_ecma_method(&format!("M{}", i.name));
-                if let Member::Method(mm) = &mut m {
-                    mm.is_static = i.is_static;
-                    // Tags the member with its item, for the oracle below.
-                    mm.metadata_token = tag as u32;
-                    mm.signature.parameters = i
-                        .params
-                        .iter()
-                        .map(|p| Parameter {
-                            name: None,
-                            ty: ty(*p),
-                            is_byref: false,
-                            is_out: false,
-                            is_readonly_ref: false,
-                            default: crate::model::ParamDefault::None,
-                            is_param_array: false,
-                            nullability: Nullability::Oblivious,
-                        })
-                        .collect();
-                }
-                m
-            };
-            let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
-            let physical: PhysicalMethods = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    (
-                        i as u32,
-                        PhysicalMethod {
-                            name: format!("M{}", item.name),
-                            params: Some(item.params.len()),
-                            is_static: item.is_static,
-                            accessor_of: None,
-                        },
-                    )
-                })
-                .collect();
-            entity.method_def_tokens = (0..items.len() as u32).collect();
-            let mut keys = Vec::new();
-            for (tag, item) in items.iter().enumerate() {
-                if let Some(compiled) = item.val {
-                    let (arity, is_static, compiled) = match compiled {
-                        ValCompiled::AsDeclared => {
-                            (item.params.len(), item.is_static, Compiled::AsDeclared)
-                        }
-                        ValCompiled::StaticWithReceiver | ValCompiled::Misjudged => {
-                            (item.params.len() - 1, false, Compiled::StaticWithReceiver)
-                        }
-                        ValCompiled::InstanceFromStatic => {
-                            (item.params.len() + 1, true, Compiled::InstanceFromStatic)
-                        }
-                    };
-                    keys.push(DocKey {
-                        slot: DocSlot::Method {
-                            name: format!("M{}", item.name),
-                            arity,
-                            is_static,
-                            compiled,
-                        },
-                        key: None,
-                        erased_typars: 0,
-                        curried: None,
-                        role: SlotRole::Plain,
-                    });
-                }
-                match item.member {
-                    ValMember::Kept => entity.members.push(method_of(item, tag)),
-                    ValMember::Refused => entity.skipped_members.push(SkippedMember {
-                        name: format!("M{}", item.name),
-                        reason: "refused".to_string(),
-                    }),
-                    ValMember::Elided => {}
-                }
-            }
-            // The IL slots of the vals compiled under another staticness.
-            let lying_slots: Vec<DocSlot> = keys
-                .iter()
-                .filter(|k| k.slot.compiled() != Compiled::AsDeclared)
-                .map(|k| k.slot.compiled_shape())
-                .collect();
-            let target = TypeMemberTarget {
-                namespace: vec!["N".to_string()],
-                type_chain: vec!["T".to_string()],
-                arity: 0,
-                stamp: 0,
-                keys,
-            };
-            let before = entity.members.clone();
-            settle_compiled_shapes(&mut entity, &target, &physical);
-            for member in &entity.members {
-                let Member::Method(m) = member else {
-                    unreachable!("the generator makes only methods");
-                };
-                let item = &items[m.metadata_token as usize];
-                let original = method_of(item, m.metadata_token as usize);
-                if *member == original {
-                    prop_assert!(
-                        matches!(item.val, None | Some(ValCompiled::AsDeclared)),
-                        "{item:?} kept its IL shape, which F# does not declare"
-                    );
-                } else {
-                    prop_assert!(
-                        matches!(item.val, Some(ValCompiled::StaticWithReceiver)),
-                        "{item:?} was reshaped, but is not a receiver-first val's method"
-                    );
-                    prop_assert!(!m.is_static, "{item:?} reshaped to a static");
-                    prop_assert_eq!(
-                        m.signature.parameters.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
-                        item.params[1..].iter().map(|p| ty(*p)).collect::<Vec<_>>(),
-                        "{:?} reshaped to the wrong parameters", item
-                    );
-                }
-            }
-            for member in &before {
-                if !lying_slots.iter().any(|slot| occupies(member, slot)) {
-                    prop_assert!(
-                        entity.members.contains(member),
-                        "{member:?} lies outside every reshaped slot, yet was touched"
-                    );
-                }
-            }
-        }
-    }
+           /// Soundness of `settle_compiled_shapes` against a generated ground
+           /// truth. Whatever mix of receiver-first statics, statics compiled
+           /// instance, plain members, signature-hidden methods, and refused or
+           /// elided projections a type holds — sharing IL slots in any way real
+           /// metadata allows — every member left standing has the shape F#
+           /// declares for it: one the pass reshaped is a receiver-first val's own
+           /// method, now its declared shape, and one it left alone is not the
+           /// method of a val compiled under another staticness. And it leaves
+           /// alone every member outside the IL slots such vals compile to.
+           #[test]
+           fn settled_members_have_their_declared_shape(
+               items in proptest::collection::vec(shape_item(), 0..8)
+           ) {
+               let mut seen = std::collections::HashSet::new();
+               let items: Vec<ShapeItem> = items
+                   .into_iter()
+                   .filter(|i| seen.insert((i.name, i.params.clone(), i.is_static)))
+                   .collect();
+               let receiver = TypeRef::Named {
+                   assembly: None,
+                   namespace: vec!["N".to_string()],
+                   name: "T".to_string(),
+                   type_args: Vec::new(),
+                   segment_arities: vec![0],
+               };
+               let ty = |p: u8| match p {
+                   0 => TypeRef::Primitive(Primitive::I4),
+                   1 => TypeRef::Primitive(Primitive::String),
+                   _ => receiver.clone(),
+               };
+               let method_of = |i: &ShapeItem, tag: usize| {
+                   let mut m = make_ecma_method(&format!("M{}", i.name));
+                   if let Member::Method(mm) = &mut m {
+                       mm.is_static = i.is_static;
+                       // Tags the member with its item, for the oracle below.
+                       mm.metadata_token = tag as u32;
+                       mm.signature.parameters = i
+                           .params
+                           .iter()
+                           .map(|p| Parameter {
+                               name: None,
+                               ty: ty(*p),
+                               is_byref: false,
+                               is_out: false,
+                               is_readonly_ref: false,
+                               default: crate::model::ParamDefault::None,
+                               is_param_array: false,
+                               nullability: Nullability::Oblivious,
+                           })
+                           .collect();
+                   }
+                   m
+               };
+               let mut entity = make_ecma_entity(vec!["N"], "T", EntityKind::Class);
+               let physical: PhysicalMethods = items
+                   .iter()
+                   .enumerate()
+                   .map(|(i, item)| {
+                       (
+                           i as u32,
+                           PhysicalMethod {
+                               name: format!("M{}", item.name),
+                               params: Some(item.params.len()),
+                               is_static: item.is_static,
+                               accessor_of: None,
+                           },
+                       )
+                   })
+                   .collect();
+               entity.method_def_tokens = (0..items.len() as u32).collect();
+               let mut keys = Vec::new();
+               for (tag, item) in items.iter().enumerate() {
+                   if let Some(compiled) = item.val {
+                       let (arity, is_static, compiled) = match compiled {
+                           ValCompiled::AsDeclared => {
+                               (item.params.len(), item.is_static, Compiled::AsDeclared)
+                           }
+                           ValCompiled::StaticWithReceiver | ValCompiled::Misjudged => {
+                               (item.params.len() - 1, false, Compiled::StaticWithReceiver)
+                           }
+                           ValCompiled::InstanceFromStatic => {
+                               (item.params.len() + 1, true, Compiled::InstanceFromStatic)
+                           }
+                       };
+                       keys.push(DocKey {
+                           raised: false,
+    hidden: false,
+                           slot: DocSlot::Method {
+                               name: format!("M{}", item.name),
+                               arity,
+                               is_static,
+                               compiled,
+                           },
+                           key: None,
+                           erased_typars: 0,
+                           curried: None,
+                           role: SlotRole::Plain,
+                       });
+                   }
+                   match item.member {
+                       ValMember::Kept => entity.members.push(method_of(item, tag)),
+                       ValMember::Refused => entity.skipped_members.push(SkippedMember {
+                           name: format!("M{}", item.name),
+                           reason: "refused".to_string(),
+                       }),
+                       ValMember::Elided => {}
+                   }
+               }
+               // The IL slots of the vals compiled under another staticness.
+               let lying_slots: Vec<DocSlot> = keys
+                   .iter()
+                   .filter(|k| k.slot.compiled() != Compiled::AsDeclared)
+                   .map(|k| k.slot.compiled_shape())
+                   .collect();
+               let target = TypeMemberTarget {
+                   namespace: vec!["N".to_string()],
+                   type_chain: vec!["T".to_string()],
+                   arity: 0,
+                   stamp: 0,
+                   keys,
+               };
+               let before = entity.members.clone();
+               settle_compiled_shapes(&mut entity, &target, &physical);
+               for member in &entity.members {
+                   let Member::Method(m) = member else {
+                       unreachable!("the generator makes only methods");
+                   };
+                   let item = &items[m.metadata_token as usize];
+                   let original = method_of(item, m.metadata_token as usize);
+                   if *member == original {
+                       prop_assert!(
+                           matches!(item.val, None | Some(ValCompiled::AsDeclared)),
+                           "{item:?} kept its IL shape, which F# does not declare"
+                       );
+                   } else {
+                       prop_assert!(
+                           matches!(item.val, Some(ValCompiled::StaticWithReceiver)),
+                           "{item:?} was reshaped, but is not a receiver-first val's method"
+                       );
+                       prop_assert!(!m.is_static, "{item:?} reshaped to a static");
+                       prop_assert_eq!(
+                           m.signature.parameters.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
+                           item.params[1..].iter().map(|p| ty(*p)).collect::<Vec<_>>(),
+                           "{:?} reshaped to the wrong parameters", item
+                       );
+                   }
+               }
+               for member in &before {
+                   if !lying_slots.iter().any(|slot| occupies(member, slot)) {
+                       prop_assert!(
+                           entity.members.contains(member),
+                           "{member:?} lies outside every reshaped slot, yet was touched"
+                       );
+                   }
+               }
+           }
+       }
 
     /// The common case of `settle_compiled_shapes` reshapes rather than
     /// refuses: the property above is satisfied by refusing everything.
@@ -9539,6 +9749,8 @@ mod tests {
             arity: 0,
             stamp: 0,
             keys: vec![DocKey {
+                raised: false,
+                hidden: false,
                 slot: DocSlot::Method {
                     name: "M".to_string(),
                     arity: 1,
@@ -9599,6 +9811,8 @@ mod tests {
                 .collect(),
         };
         let key = |compiled: Compiled, curried: CurriedArgs| DocKey {
+            raised: false,
+            hidden: false,
             slot: DocSlot::Method {
                 name: "M".to_string(),
                 arity: 2,
@@ -9643,7 +9857,7 @@ mod tests {
                     key(Compiled::AsDeclared, groups(&[&["x", "y"]])),
                 ],
             };
-            overlay_type_row(&mut entity, &target, &physical);
+            overlay_type_row(&mut entity, &target, &physical).expect("no val is raised");
             let [Member::Method(m)] = entity.members.as_slice() else {
                 panic!("one method: {:?}", entity.members);
             };

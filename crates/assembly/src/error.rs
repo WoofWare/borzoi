@@ -106,6 +106,11 @@ pub enum ImportError {
     /// names the declaration and explains the mismatch.
     FsharpPickleMergeMismatch { detail: String },
 
+    /// The reader can't say what a friend of the assembly sees: an F#
+    /// declaration a friend may use has no .NET declaration it can match.
+    /// `detail` names it.
+    FriendViewUnread { detail: String },
+
     /// An F# declaration contains itself, directly or indirectly. `stamp`
     /// identifies the repeated entry in the type table.
     PickleEntityCycle { stamp: u32 },
@@ -197,6 +202,9 @@ impl fmt::Display for ImportError {
                     f,
                     "u_lazy frame mismatch: header recorded {expected} bytes but inline decode consumed {actual}"
                 )
+            }
+            ImportError::FriendViewUnread { detail } => {
+                write!(f, "can't read what a friend of the assembly sees: {detail}")
             }
             ImportError::FsharpPickleMergeMismatch { detail } => {
                 write!(f, "F# pickle / ECMA merge mismatch: {detail}")
