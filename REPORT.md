@@ -1,8 +1,23 @@
 # Report: #2231, only the panic
 
-**Commit `c3d46dc`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
-`origin/main`, `71dcd6d`. `claude/backtick-attribute-panic-2231` goes on top of this. I'm
+**Commit `ee89bd1`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
+`origin/main`, `822ce00`. `claude/backtick-attribute-panic-2231` goes on top of this. I'm
 rebasing it, with round 2's two findings fixed.
+
+## Round 2
+
+Both findings are fixed, and no product code changed.
+
+1. **The manifest.** Made again on top of #2593. Two lines of `fsyacc_units_hostile.txt` move.
+   Each is the same generated text with another of the hostile long runs at its end (empty
+   lines for a comment of `é`, and `中` for `a`), and has the same verdict. I also ran the
+   other tests in `cst`, the server and the harness that draw hostile texts, with #2593's
+   new one, and they pass. Not the one in `corpus-diff`.
+2. **The timing test.** All five short runs now come first, and the long one is held to the
+   shortest of them. With the old look-ahead 717 of the 2,312 cells fail. With the new one
+   none does, also with six busy loops beside it on four cores. There's no counter of tokens
+   looked at that a test outside the crate could read, and CPU time also catches a slow scan
+   in another place.
 
 ## Round 1: the time a long run takes
 
@@ -26,12 +41,10 @@ gives for the same file without the attribute.
   a release build and with debug assertions.
 - **The grid has a run before every keyword**: 34 starts in 17 contexts, after nothing, `[<A>]`,
   `static` and `member`, 2,312 cells. A run four times as long may take up to 8 times the CPU
-  time. Linear is 4 and quadratic 16. With the old look-ahead 730 cells fail. With the new one
-  none does, and none needed a second attempt with six busy loops beside it on four cores.
+  time. Linear is 4 and quadratic 16.
 - **The hostile source texts have such a run** before a `member val`, under `long-run`. Two
   things follow. A test of the directives held that hostile text has no lexer error, and now
-  leaves out the backslash. One line of `fsyacc_units_hostile.txt` has the same text with
-  another letter in it and the same verdict, as the random draw shifts.
+  leaves out the backslash. And two lines of a manifest move, as above.
 
 **Yes, the panic can be had alone.** Nothing else changes but one kind of file, below.
 
@@ -97,17 +110,18 @@ Undoing the first fix, and each kind of the second, fails these tests.
 ## Checks
 
 On this commit:
-- The grid, the hostile texts, `parser_panic_sweep` and the quick `parser_corpus_diff` tests.
-
-Just before the rebase:
 - `cargo fmt --check`, and Clippy on `cst` and the harness, all targets and features.
-- All `cst` tests passed but three: the two that the hostile text broke, and the new timing
-  test, which then went by the clock on the wall. All three are fixed as above, and pass.
-- The `parser-corpus-diff` sweep, 4 of 4, and no manifest moves. The ignored panic sweeps, the
-  harness's own tests, and the server's three tests that draw hostile text.
+- The grid, every test in `cst` and the server that draws hostile texts, and all of the
+  harness's tests.
 
-All `cst` tests and `layout_perturbation_sweep` are running once more on this commit. I'll
-change this report if one fails.
+On the versions before, which differ in the tests and in what `main` has since:
+- All `cst` tests passed but three: the two that the hostile text broke, and the timing
+  test. All three are fixed, and pass here.
+- The `parser-corpus-diff` sweep, 4 of 4, and no manifest moves. The ignored panic sweeps.
+
+**Not run to its end: `layout_perturbation_sweep`** with the new insertions. I stopped it twice
+to change this branch. The 2.9 million parses above cover the same insertions, for panics
+and for changed trees.
 
 **Left to CI:** the other sweeps, and everything that depends on `cst`.
 
