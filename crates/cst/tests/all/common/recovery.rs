@@ -563,6 +563,39 @@ fn physical_shifts(directives: &[(i64, i64)], line: i64, last_line: i64) -> Vec<
         .collect()
 }
 
+/// What a user loses in `source`, a file that FCS rejects, and doesn't with FCS. The
+/// file is broken on line `broken` (from 0), and each declaration after that line's has
+/// its own lines. A loss is:
+///
+/// - `loses {unit}`: a module-level declaration that FCS keeps and we don't;
+/// - `an error in a later declaration`: one of ours covers a line after `broken` where
+///   none of FCS's starts. The server gives no answers in a declaration with an error.
+pub fn losses(parse: &Parse, json: &str, source: &str, broken: usize) -> Vec<String> {
+    let ours: HashSet<String> = our_units(parse)
+        .iter()
+        .map(|unit| unit.key.to_string())
+        .collect();
+    let mut losses: Vec<String> = fcs_units(json, source)
+        .iter()
+        .map(|unit| unit.key.to_string())
+        .filter(|unit| !ours.contains(unit))
+        .map(|unit| format!("loses {unit}"))
+        .collect();
+    let line = |offset: usize| source[..offset].matches('\n').count();
+    let fcs: HashSet<usize> = fcs_error_spans(json, source, parse)
+        .into_iter()
+        .map(|span| line(span.start))
+        .collect();
+    let later = parse
+        .errors
+        .iter()
+        .filter(|e| e.span.start < source.len())
+        .flat_map(|e| line(e.span.start)..=line(e.span.end.max(e.span.start + 1) - 1))
+        .any(|at| at > broken && !fcs.contains(&at));
+    losses.extend(later.then(|| "an error in a later declaration".to_string()));
+    losses
+}
+
 /// The damaged region of one file: closed byte intervals.
 #[derive(Debug, Clone, Default)]
 pub struct Damage {
