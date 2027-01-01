@@ -391,7 +391,7 @@ impl<'src> Parser<'src> {
             // atom (`parse_index_wildcard`), so it flows through as an operand
             // (`- *` → `App(~-, IndexRange(None,None))`); FCS offside-rejects the
             // top-level form, a lenient divergence (see the plan).
-            if self.peek_is_expr_start() && !self.peek_is_range_op() {
+            if self.peek_starts_operand() {
                 // The recursive operand is counted by this function's own body
                 // guard (it re-enters the public `parse_minus_expr`).
                 self.parse_minus_expr();
@@ -435,7 +435,7 @@ impl<'src> Parser<'src> {
         // `& ..3`) — guard it out of the recursion so the leading `..` records a
         // missing operand rather than the atomic const parser's stray token. The `*` wildcard is an
         // atom and flows through (lenient on the FCS-offside-rejected `& *`).
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
+        if self.peek_starts_operand() {
             self.parse_minus_expr();
         } else {
             self.push_missing_operand_error();
@@ -460,7 +460,7 @@ impl<'src> Parser<'src> {
         // (`^ if …`, `^ match …`) is an FCS error (FS0010); surface the same
         // diagnostic before recursing.
         self.maybe_warn_keyword_after_prefix();
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
+        if self.peek_starts_operand() {
             self.parse_minus_expr();
         } else {
             self.push_missing_operand_error();
@@ -493,7 +493,7 @@ impl<'src> Parser<'src> {
         // rather than feeding the leaf to the atomic const parser's
         // `unreachable!`. The `*` wildcard is an atom and flows through (lenient
         // on the FCS-offside-rejected `upcast *`).
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
+        if self.peek_starts_operand() {
             self.parse_minus_expr();
         } else {
             self.push_missing_operand_error();
@@ -858,7 +858,13 @@ impl<'src> Parser<'src> {
     /// keyword). That keeps the tree shape sensible but would otherwise
     /// *silently accept* malformed input — call this from each
     /// prefix-operand parse site to surface the diagnostic.
+    ///
+    /// A keyword past a `)` or `}` that the lex filter swallowed isn't after the
+    /// operator.
     pub(super) fn maybe_warn_keyword_after_prefix(&mut self) {
+        if self.at_swallowed_seq_closer() {
+            return;
+        }
         let Some((Ok(ft), span)) = self.peek().cloned() else {
             return;
         };

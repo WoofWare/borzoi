@@ -956,7 +956,7 @@ impl<'src> Parser<'src> {
                 // actually starts with another `..`; non-leading uppers stay as
                 // Pratt operands below.
                 self.parse_open_lower_range();
-            } else if self.peek_starts_range_bound() {
+            } else if self.peek_starts_operand() {
                 self.parse_pratt_expr(0);
             }
             self.builder.start_node_at(cp, SyntaxKind::INDEX_RANGE_EXPR);
@@ -1004,8 +1004,9 @@ impl<'src> Parser<'src> {
     }
 
     /// `true` when a range *bound* (the `parse_pratt_expr(0)` operand on either
-    /// side of `..`) can start at the cursor. It is [`Self::peek_is_expr_start`]
-    /// minus two cases that the Pratt operand cannot take:
+    /// side of `..`), or the operand of a prefix operator (FCS's `minusExpr`,
+    /// [`Self::parse_minus_expr`]), can start at the cursor. It is
+    /// [`Self::peek_is_expr_start`] minus two cases that neither can take:
     ///
     /// * a leading `..` ([`Self::peek_is_range_op`]) — an open-lower range is a
     ///   `declExpr`, not a Pratt-level operand, so feeding it to
@@ -1022,8 +1023,9 @@ impl<'src> Parser<'src> {
     ///   an open-upper range inside parens/braces (`(a..) + b`, `{ a.. } x`) the
     ///   filtered peek after `..` is already the token *past* the closer;
     ///   without this gate that outer token is wrongly taken as the upper bound
-    ///   and the closer drained as `ERROR`. Mirrors [`Self::at_range_op`].
-    fn peek_starts_range_bound(&self) -> bool {
+    ///   and the closer drained as `ERROR`. Mirrors [`Self::at_range_op`]. So it
+    ///   is for a prefix operator with no operand (`(1 = -) t`).
+    pub(super) fn peek_starts_operand(&self) -> bool {
         self.peek_is_expr_start() && !self.peek_is_range_op() && !self.at_swallowed_seq_closer()
     }
 
@@ -1041,7 +1043,7 @@ impl<'src> Parser<'src> {
     /// `true` when the next filtered token is the bare `..` range operator
     /// ([`Token::DotDot`]), ignoring the swallowed-closer nuance. Used by
     /// [`Self::at_range_op`] (the range-continuation `..`) and by the bound /
-    /// prefix-operand exclusions ([`Self::peek_starts_range_bound`],
+    /// prefix-operand exclusions ([`Self::peek_starts_operand`],
     /// [`Parser::parse_minus_expr`] / [`Parser::parse_address_of`] /
     /// [`Parser::parse_inferred_cast`]): an open-lower range `..e` is a
     /// `declExpr`, *not* a `minusExpr`, so it cannot be the operand of a unary
@@ -1596,8 +1598,13 @@ impl<'src> Parser<'src> {
     /// minus-level starter inside the parens (a paren-expr body is a
     /// full expression), but the leading-token set is the narrower
     /// atomic level. Used by recursive prefix-form parsers to recover
-    /// when the operand position lacks an atom (`!)`, `! \n`, etc.).
+    /// when the operand position lacks an atom (`!)`, `! \n`, etc.). A token
+    /// past a `)` or `}` that the lex filter swallowed is outside the bracket that
+    /// the operator is in, and starts no operand of it.
     pub(super) fn peek_starts_atomic_expr(&self) -> bool {
+        if self.at_swallowed_seq_closer() {
+            return false;
+        }
         match self.peek() {
             // Paren body is a full expression — shared `(`-after predicate
             // (see [`raw_after_lparen_starts_expr`], incl. a block `let`/`use`).

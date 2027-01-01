@@ -48,6 +48,7 @@ mod lexfilter_diff;
 mod line_index;
 mod line_table_reference;
 mod nullness_gate;
+mod operand_before_a_closer_grid;
 mod oracle_legacy_shapes;
 mod oracle_pool;
 mod parser_corpus;
