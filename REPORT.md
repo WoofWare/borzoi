@@ -1,5 +1,10 @@
 # #2171: functions that share a compiled name
 
+**On hold until 6 January. Where it stands:** `752b3d54106ff0f56856badd24ed109940eeb61a` is the version of round 6 (`3a5ab63e0`) with one line changed in a
+unit test, for its finding 2 (the reversal works on a copy). **I haven't compiled or run that line.** Still to do: put this
+on top of #2197 and `type-args`, and take the exception for rejected type arguments out of the comparison, except
+for constraints (finding 1). The rest of this report is of `3a5ab63e0`.
+
 Branch `claude/shared-compiled-names-2171`, one commit on `3605cf154`: `3a5ab63e0bfc4a076d7bd58328305f262b5cc1c2`.
 The reader is as rounds 4 and 5 read it. Since round 5, one test file and the commit message have changed.
 
