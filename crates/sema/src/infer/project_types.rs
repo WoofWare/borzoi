@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::FcsRange as _;
+use crate::type_declarations::TypeDeclarations;
 
 /// Which case of which union a [`PatShape::Case`] names: its position in the
 /// union's case list, of `siblings` cases.
@@ -59,12 +60,21 @@ pub(crate) type ProjectRecords = HashMap<(TyPath, usize), ProjectRecord>;
 pub(crate) struct ProjectRecord {
     /// The record applied to its own parameters ([`TyKind::Param`]s).
     pub(super) record: Ty,
-    /// Each field inference reads, by name, over those parameters.
-    pub(super) fields: HashMap<String, Ty>,
+    /// Each field inference reads, by name.
+    pub(super) fields: HashMap<String, ProjectField>,
     /// Where a field is read, for a `private` representation or a headerless
     /// file's record (as [`ProjectCase::scope`]); such a record is never
     /// published.
     pub(super) scope: Option<TextRange>,
+}
+
+/// A field of a [`ProjectRecord`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectField {
+    /// Its type, over the record's parameters.
+    pub(super) ty: Ty,
+    /// Its definition, in the file that declares the record.
+    pub(super) def: DefId,
 }
 
 /// `records`, their types' paths translated from `from`'s table to `to`'s.
@@ -86,7 +96,10 @@ pub(crate) fn rekey_records(
                 record: ty.rekey(from, to),
                 fields: fields
                     .iter()
-                    .map(|(name, ty)| (name.clone(), ty.rekey(from, to)))
+                    .map(|(name, field)| {
+                        let ty = field.ty.rekey(from, to);
+                        (name.clone(), ProjectField { ty, ..*field })
+                    })
                     .collect(),
                 scope: *scope,
             };
@@ -307,32 +320,6 @@ impl<'a> FileFacts<'a> {
             }
             out.insert(def, (path, arity));
         }
-        // Every definition of a container's name and arity, augmentations
-        // aside (they extend, not redeclare).
-        let mut declared: HashMap<(TextRange, String, usize), usize> = HashMap::default();
-        for defn in file.syntax().descendants_of::<TypeDefn>() {
-            if matches!(defn.repr(), Some(TypeDefnRepr::ObjectModel(om)) if om.is_augmentation()) {
-                continue;
-            }
-            let Some(container) = defn.syntax().ancestors().skip(1).find(|a| {
-                matches!(
-                    a.kind(),
-                    SyntaxKind::NESTED_MODULE_DECL | SyntaxKind::MODULE_OR_NAMESPACE
-                )
-            }) else {
-                continue;
-            };
-            let arity = defn.typar_decls().map_or(0, |t| t.typars().count());
-            for name in defn
-                .long_id()
-                .into_iter()
-                .flat_map(|li| li.idents().collect::<Vec<_>>())
-            {
-                *declared
-                    .entry((container.text_range(), ident_text(&name), arity))
-                    .or_default() += 1;
-            }
-        }
         // Two blocks of one namespace are one container: a path and arity
         // computed twice is a type declared twice.
         let mut paths: HashMap<(TyPath, usize), usize> = HashMap::default();
@@ -340,28 +327,12 @@ impl<'a> FileFacts<'a> {
             *paths.entry(key.clone()).or_default() += 1;
         }
         out.retain(|_, key| paths.get(key).is_some_and(|&n| n == 1));
+        let declared = TypeDeclarations::of(file.syntax());
         out.retain(|def, (_, arity)| {
-            let d = self.resolved.def(*def);
-            let Some(container) = file
-                .syntax()
-                .covering_element(d.range)
-                .ancestors()
-                .find(|a| {
-                    matches!(
-                        a.kind(),
-                        SyntaxKind::NESTED_MODULE_DECL | SyntaxKind::MODULE_OR_NAMESPACE
-                    )
-                })
-            else {
-                return false;
-            };
-            declared
-                .get(&(
-                    container.text_range(),
-                    d.spelling(self.env).into_owned(),
-                    *arity,
-                ))
-                .is_none_or(|&n| n == 1)
+            let def = self.resolved.def(*def);
+            let name = file.syntax().covering_element(def.range);
+            let around = name.ancestors().next();
+            around.is_some_and(|n| !declared.repeats(&n, &def.spelling(self.env), *arity))
         });
         out
     }
@@ -508,7 +479,10 @@ impl<'a> FileFacts<'a> {
                         record: self.publish(tys, declared, &mut memo),
                         fields: fields
                             .into_iter()
-                            .map(|(name, ty)| (name, self.publish(tys, ty, &mut memo)))
+                            .map(|(name, field)| {
+                                let ty = self.publish(tys, field.ty, &mut memo);
+                                (name, ProjectField { ty, ..field })
+                            })
                             .collect(),
                         scope,
                     };
@@ -592,7 +566,7 @@ impl<'a> FileFacts<'a> {
         }
     }
 
-    /// The type of each field of the record `repr` that is read, by name,
+    /// Each field of the record `repr` that is read, by name, its type
     /// read in `cx`, which holds the record's parameters. A field with an
     /// attribute (an error-level `[<Obsolete>]` rejects its use), a label
     /// declared twice, or a type the annotation bridge declines is left out:
@@ -616,7 +590,7 @@ impl<'a> FileFacts<'a> {
         cx: AnnotationCx<'_>,
         repr: &RecordRepr,
         members: Option<&HashSet<String>>,
-    ) -> HashMap<String, Ty> {
+    ) -> HashMap<String, ProjectField> {
         let Some(members) = members else {
             return HashMap::default();
         };
@@ -645,9 +619,10 @@ impl<'a> FileFacts<'a> {
                 })
             })
             .filter_map(|f| {
-                let name = ident_text(&f.ident()?);
+                let ident = f.ident()?;
                 let ty = self.annotation_ty(tys, &f.ty()?, cx)?;
-                Some((name, ty))
+                let def = self.def_at(ident.fcs_range())?;
+                Some((ident_text(&ident), ProjectField { ty, def }))
             })
             .collect()
     }

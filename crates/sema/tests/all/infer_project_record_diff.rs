@@ -19,7 +19,8 @@
 //! parameter, a parameter annotated with a generic record's type at type
 //! variables, an earlier annotated value, a case's payload, nothing at all —
 //! the label alone, through FCS's record-label table). Every node and
-//! binder inference types in any file must be FCS's; each modelled cell FCS
+//! binder inference types in any file must be FCS's, and so must each field that
+//! it says a name refers to; each modelled cell FCS
 //! checks cleanly must commit, and nothing may commit on a line FCS rejects.
 
 use crate::common::project_grade::{Cell, Tally, assert_clean, check};
@@ -456,6 +457,10 @@ fn project_record_fields_agree_with_fcs_by_declaration_and_placement() {
         for &placement in PLACEMENTS {
             let (sources, cells) = program(record, placement);
             check(&sources, &cells, &mut tally);
+            // We only say which field it is if this file declares the record.
+            let is_own = matches!(placement, Placement::InFile | Placement::Headerless);
+            let unnamed = std::mem::take(&mut tally.unnamed);
+            assert!(!is_own || unnamed.is_empty(), "{unnamed:?} name no field");
         }
     }
     assert_eq!(
@@ -487,6 +492,251 @@ const ILL_TYPED: &[(&str, &str)] = &[
     ),
     ("type R = { A: int }\n", "let f5 (r: R) = r.A.B\n"),
 ];
+
+/// Files where a field's name could mean more than one thing. Inference must say
+/// which field it is for as many of the names as the number says, and be right
+/// about each. It says nothing where the resolver doesn't say which type the
+/// parameter has: `P.R` where another `R` is nearer, an `R` that an
+/// `open` brings after the file's own, and a recursive module.
+const AMBIGUOUS: &[(&str, usize)] = &[
+    // The same field name in several records.
+    (
+        "type R = { A: int }\ntype S = { A: string }\nlet f (r: R) = r.A\nlet g (s: S) = s.A\n",
+        2,
+    ),
+    (
+        "type S = { A: string; B: int }\ntype R = { B: string; A: int }\nlet f (r: R) = (r.A, r.B)\n",
+        2,
+    ),
+    // The record's name means another type later on.
+    (
+        "module P =\n    type R = { A: int }\n    let f (r: R) = r.A\nmodule Q =\n    type R = { A: string }\n    let g (r: R) = r.A\n    let h (r: P.R) = r.A\n",
+        2,
+    ),
+    (
+        "module P =\n    type R = { A: int }\ntype R = { A: string }\nlet f (r: R) = r.A\nopen P\nlet g (r: R) = r.A\n",
+        1,
+    ),
+    // Different numbers of type parameters.
+    (
+        "type R = { A: int }\ntype R<'a> = { A: 'a }\nlet f (r: R) = r.A\nlet g (r: R<string>) = r.A\n",
+        2,
+    ),
+    // Members beside the fields.
+    (
+        "type R =\n    { A: int }\n    member this.B = this.A\n    static member C = 1\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    (
+        "type R = { A: int }\ntype R with\n    member this.B = 1\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    // In the bodies of members.
+    (
+        "type R = { A: int }\ntype C() =\n    member _.M(r: R) = r.A\n",
+        1,
+    ),
+    (
+        "type R =\n    { A: int }\n    member _.M(r: R) = r.A\n    member _.A = \"s\"\n",
+        0,
+    ),
+    (
+        "type R =\n    { A: int }\n    static member M(r: R) = r.A\n",
+        1,
+    ),
+    // An extension with a field's name. F# prefers the field.
+    (
+        "type R = { A: int }\nmodule E =\n    type R with\n        member this.A = \"s\"\nopen E\nlet f (r: R) = r.A\n",
+        0,
+    ),
+    // Other names for the record.
+    ("type R = { A: int }\ntype T = R\nlet f (r: T) = r.A\n", 0),
+    (
+        "[<RequireQualifiedAccess>]\ntype R = { A: int }\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    // Records inside each other, and names in backticks.
+    (
+        "type R = { A: int }\ntype S = { R: R; A: string }\nlet f (s: S) = (s.R.A, s.A, s.R)\n",
+        4,
+    ),
+    ("type R = { ``A b``: int }\nlet f (r: R) = r.``A b``\n", 1),
+    ("type R = { ``A``: int }\nlet f (r: R) = r.A\n", 1),
+    ("type R = { A: int }\nlet f (r: R) = r.``A``\n", 1),
+    // Names bound to values with the names of fields.
+    (
+        "type R = { A: int }\nlet A = \"s\"\nlet f (r: R) A = (r.A, A)\n",
+        1,
+    ),
+    // Types that refer to each other, and a recursive module.
+    (
+        "type R = { S: S }\nand S = { R: R; S: int }\nlet f (r: R) = (r.S.R.S.S, r.S)\n",
+        5,
+    ),
+    (
+        "module rec P =\n    let f (r: R) = r.A\n    type R = { A: int }\n",
+        0,
+    ),
+    // A union case's field, an anonymous record and a class aren't records.
+    (
+        "type U = A of B: int\ntype C() =\n    member _.A = 1\nlet f (c: C) = c.A\nlet g (r: {| A: int |}) = r.A\n",
+        0,
+    ),
+];
+
+#[test]
+fn a_field_name_with_several_meanings_is_the_receivers_field() {
+    let mut wrong = Vec::new();
+    for (text, named) in AMBIGUOUS {
+        let mut tally = Tally::default();
+        let sources = vec![("Use.fs".to_string(), format!("module M\n{text}"))];
+        check(&sources, &[], &mut tally);
+        wrong.append(&mut tally.wrong);
+        if tally.members != *named {
+            wrong.push(format!("{} names, not {named}, in\n{text}", tally.members));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Declarations of records, each with how many of its fields get a definition.
+/// F# must put each of those at the same place.
+const DECLARED: &[(&str, usize)] = &[
+    ("type R = { A: int; mutable B: string }\n", 2),
+    ("type R<'a> = { A: 'a; B: 'a list }\n", 2),
+    ("type R = private { A: int }\n", 1),
+    ("type R = { [<System.Obsolete>] A: int }\n", 1),
+    ("[<Struct>]\ntype R = { A: int }\n", 1),
+    ("type R = { S: S }\nand S = { R: R }\n", 2),
+    ("module rec P =\n    type R = { A: int }\n", 1),
+    ("type R =\n    { A: int }\n    member _.B = 1\n", 1),
+    ("type R =\n    { A: int }\n    member _.A = 1\n", 1),
+    ("type R = { ``A b``: int; ``C``: int }\n", 2),
+    // F# says that the second field of a name is the first one.
+    ("type R = { A: int; A: string }\n", 0),
+    ("type R = { A: int; B: int; ``A``: string }\n", 1),
+    ("type R = { A: int; A: string; A: int }\n", 0),
+    // A spread copies fields of other types, and a later one can replace the
+    // fields before it.
+    ("type T = { A: int }\ntype R = { ...T; B: int }\n", 2),
+    ("type T = { A: int }\ntype R = { A: string; ...T }\n", 1),
+    ("type T = { A: int }\ntype R = { ...T; A: string }\n", 2),
+    (
+        "type T = { A: int }\ntype R = { A: string; ...T; B: int }\n",
+        2,
+    ),
+    // F# rejects these, but keeps the fields.
+    ("type R = { A: Missing }\n", 1),
+    ("type R<'a, 'a> = { A: 'a }\n", 1),
+    ("type R = { A: 'a }\n", 1),
+    // F# keeps only one of two types with the same name.
+    ("type R = { A: int }\ntype R = { A: string }\n", 0),
+    ("type R = { A: int }\nand R = { B: string }\n", 0),
+    ("type R = class end\ntype R = { A: string }\n", 0),
+    ("type R = B | C\ntype R = { A: string }\n", 0),
+    ("type R = int\ntype R = { A: string }\n", 0),
+    ("type R = { A: string }\ntype R = int\n", 0),
+    ("exception R\ntype R = { A: string }\n", 0),
+    ("type R = { A: string }\nexception R\n", 0),
+    ("type R = { A: int }\ntype R with\n    member _.B = 1\n", 1),
+    (
+        "type R = { A: int }\nmodule R =\n    type R = { A: int }\n",
+        2,
+    ),
+    ("module R =\n    let x = 1\ntype R = { A: int }\n", 1),
+    ("type R = { A: int }\ntype R<'a> = { A: 'a }\n", 2),
+    ("[<Measure>]\ntype R = { A: int }\n", 1),
+    ("[<Interface>]\ntype R = { A: int }\n", 1),
+    ("[<Class>]\ntype R = { A: int }\n", 1),
+    ("[<AbstractClass>]\ntype R = { A: int }\n", 1),
+    ("type R = { A: R2 }\nand R2 = R\n", 1),
+    ("[<Missing>]\ntype R = { A: int }\n", 1),
+    (
+        "type R =\n    { A: int }\n    interface System.Missing\n",
+        1,
+    ),
+];
+
+/// Two files with a record of the same name in the same place. F# keeps both.
+#[test]
+fn the_fields_of_a_record_that_two_files_declare_are_fsharps() {
+    for head in ["namespace N", "module N.M", "module M"] {
+        let file = |name: &str, ty| {
+            let text = format!(
+                "{head}\ntype R = {{ A: {ty} }}\nmodule In{ty} =\n    let f (r: R) = r.A\n"
+            );
+            (name.to_string(), text)
+        };
+        let mut tally = Tally::default();
+        check(
+            &[file("Lib.fs", "int"), file("Use.fs", "string")],
+            &[],
+            &mut tally,
+        );
+        assert!(tally.wrong.is_empty(), "{}", tally.wrong.join("\n"));
+        assert!(tally.declared > 0, "{head}");
+    }
+}
+
+#[test]
+fn the_fields_that_a_record_declares_are_fsharps() {
+    let mut wrong = Vec::new();
+    for (text, declared) in DECLARED {
+        let mut tally = Tally::default();
+        let text = format!("module M\n{text}");
+        check(&[("Use.fs".to_string(), text.clone())], &[], &mut tally);
+        wrong.append(&mut tally.wrong);
+        if tally.declared != *declared {
+            wrong.push(format!(
+                "{} fields, not {declared}, in\n{text}",
+                tally.declared
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// F# gives no types for a file that a signature pairs with, but it does say what
+/// each name in it refers to.
+#[test]
+fn a_field_in_a_file_with_a_signature_is_fsharps() {
+    let text = "module M\ntype R = { A: int }\nlet f (r: R) = r.A\n";
+    for signature in [
+        "module M\ntype R = { A: int }\nval f: R -> int\n",
+        "module M\ntype R\nval f: R -> int\n",
+    ] {
+        let sources = [
+            ("Use.fsi".to_string(), signature.to_string()),
+            ("Use.fs".to_string(), text.to_string()),
+        ];
+        let mut tally = Tally::default();
+        check(&sources, &[], &mut tally);
+        assert!(tally.wrong.is_empty(), "{}", tally.wrong.join("\n"));
+        assert_eq!((tally.declared, tally.members), (1, 1), "{signature}");
+    }
+}
+
+/// F# doesn't look at the arguments of a method that the record doesn't have.
+#[test]
+fn a_field_in_an_argument_that_fsharp_skips_gets_no_answer() {
+    for call in [
+        "r.Missing(r.N)",
+        "r.Missing(1, r.N)",
+        "r.N.Missing(r.N)",
+        "r.Missing(r.N, fun y -> y)",
+        "r.Missing(fun (s: R) -> s.N)",
+        "r.Missing(a = r.N)",
+        "r.Missing r.N",
+        "r.Missing((r.N, 1))",
+        "r.N(r.N)",
+        "(r.Missing(r.N)).ToString()",
+    ] {
+        let text = format!("module M\ntype R = {{ N: R }}\nlet f (r: R) = {call}\n");
+        let mut tally = Tally::default();
+        check(&[("Use.fs".to_string(), text)], &[], &mut tally);
+        assert!(tally.wrong.is_empty(), "{}", tally.wrong.join("\n"));
+    }
+}
 
 #[test]
 fn ill_typed_record_field_accesses_commit_only_what_fcs_kept() {
@@ -539,6 +789,9 @@ fn a_type_declared_twice_types_nothing_of_either() {
         "type R = { A: int }\nlet f (r: R) = r.A\ntype R = { A: string }\nlet g (r: R) = r.A\n",
         "type U = UA of int | UB\nlet f () = UA 1\ntype U = UC of string\nlet g () = UC \"s\"\nlet h u = match u with UA n -> n | _ -> 0\n",
         "type R = { A: int }\ntype U = W of R\nlet f w = match w with W r -> r.A\ntype R = { A: string }\n",
+        "exception R\ntype R = { A: int }\nlet f (r: R) = r.A\n",
+        "type R = { A: int }\nexception R\nlet f (r: R) = r.A\n",
+        "exception R of int\ntype R = { A: int }\nlet f (r: R) = r.A\n",
     ] {
         let sources = vec![("Use.fs".to_string(), format!("module M\n{src}"))];
         check(&sources, &[], &mut tally);

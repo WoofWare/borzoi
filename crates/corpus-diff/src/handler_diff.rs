@@ -967,7 +967,7 @@ fn project_label_kinds(label: &str) -> Option<&'static [&'static str]> {
         "active pattern" => &["member", "activepatterncase"],
         "type" | "exception" => &["type"],
         "union case" => &["unioncase"],
-        "enum case" => &["field"],
+        "enum case" | "record field" => &["field"],
         "active pattern case" => &["activepatterncase"],
         "type parameter" => &["genericparameter"],
         _ => return None,
@@ -1143,6 +1143,11 @@ fn grade_hover(
             return final_(Outcome::Described, TypeVerdict::NotAValue);
         };
         let grade = match shown_project_type(first) {
+            Some(_) if value_label == ValueLabel::RecordField && hover_type::is_generic(u) => {
+                // F# reports the type that the field is declared with. The hover
+                // shows the type that it has in this access.
+                TypeGrade::Final(TypeVerdict::ShownUngraded)
+            }
             Some(shown) => TypeGrade::Final(hover_type::grade_shown(u, shown)?),
             None => match &u.decl {
                 UseDecl::InProject(d) if d.file == copy.paths[file] => {
@@ -1781,7 +1786,8 @@ mod tests {
         write(
             "P.fsproj",
             "<Project>\n  <ItemGroup>\n    <Compile Include=\"Lib.fs\" />\n    \
-             <Compile Include=\"Use.fs\" />\n  </ItemGroup>\n</Project>\n",
+             <Compile Include=\"Use.fs\" />\n    <Compile Include=\"Field.fs\" />\n  \
+             </ItemGroup>\n</Project>\n",
         );
         write(
             "Lib.fs",
@@ -1790,6 +1796,11 @@ mod tests {
         write(
             "Use.fs",
             "module Use\n\nlet a = Lib.answer + 1\nlet b = Lib.doubled () + 1\n",
+        );
+        write(
+            "Field.fs",
+            "module Field\n\ntype Box<'a> = { V: 'a; N: Box<'a>; C: L }\nand L = { Next: L }\n\
+             let v (b: Box<L>) = b.V\nlet c (b: Box<L>) = b.C\n",
         );
         // The workspaces name this crate's binary as their hostfxr helper,
         // as the corpus runner does: the one beside this test binary's
@@ -1863,6 +1874,15 @@ mod tests {
                 Withheld::EarlierFileTypedAtDefinition
             )])
         );
+        // F# says that `V` is an `'a`, and the hover on `b.V` says what it is there.
+        assert_eq!(
+            grades(&control, 2, "V"),
+            BTreeSet::from([TypeVerdict::ShownUngraded])
+        );
+        assert_eq!(
+            grades(&control, 2, "C"),
+            BTreeSet::from([TypeVerdict::Agrees])
+        );
 
         for (file, name, expected) in [
             (
@@ -1879,6 +1899,11 @@ mod tests {
                 1,
                 "doubled",
                 "at its declaration in an earlier file, the hover shows",
+            ),
+            (
+                2,
+                "C",
+                "the hover shows \"C\" as type \"Field.L\"; FCS's is \"string\"",
             ),
         ] {
             let mut planted = fcs.clone();

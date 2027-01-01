@@ -9,11 +9,13 @@ use borzoi::uri::UriExt as _;
 use std::fs;
 use std::path::Path;
 
-use borzoi::handlers::references;
+use borzoi::handlers::definition::{self, DefinitionOutcome};
+use borzoi::handlers::{hover, references};
 use borzoi::server::State;
 use lsp_types::{
-    Location, PartialResultParams, Position, ReferenceContext, ReferenceParams,
-    TextDocumentIdentifier, TextDocumentPositionParams, Uri, WorkDoneProgressParams,
+    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, Location, PartialResultParams,
+    Position, ReferenceContext, ReferenceParams, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri, WorkDoneProgressParams,
 };
 use tempfile::TempDir;
 
@@ -216,6 +218,125 @@ fn a_label_the_resolver_records_under_a_dotted_head_is_a_possible_label() {
         from_label,
         Err(references::UsesUnknown::PossibleLabel),
         "the label's reason"
+    );
+}
+
+/// Hover on a record's field shows the type of that field, and not that of the
+/// whole access if the field is in the middle of it.
+#[test]
+fn hover_on_a_record_field_shows_its_type() {
+    let tmp = TempDir::new().unwrap();
+    let a = tmp.path().join("A.fs");
+    write(
+        &tmp.path().join("P.fsproj"),
+        r#"<Project><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#,
+    );
+    let types = "module A\ntype L = { Next: L }\ntype S = { N: L; T: S }\ntype R = { S: S; G: L -> L }\n\
+                 type Box<'a> = { V: 'a }\n";
+    for (body, field, shown) in [
+        ("(r: R) = r.S", "S", "S : A.S"),
+        ("(r: R) = r.S.N", "S", "S : A.S"),
+        ("(r: R) = r.S.N", "N", "N : A.L"),
+        ("(r: R) = r . S . N", "S", "S : A.S"),
+        ("(r: R) = r.S.T.T.N", "T", "T : A.S"),
+        // Inference keeps no type for `r.S` itself here, so this is the one that
+        // the field is declared with.
+        ("(r: R) = (r.S).N", "S", "S : A.S"),
+        ("(r: R) = (r.S).N", "N", "N : A.L"),
+        ("(r: R) = (r.S.N, r)", "N", "N : A.L"),
+        ("(r: R) = (r.G, r)", "G", "G : A.L -> A.L"),
+        ("(r: R) = r.S.Missing", "S", "S : A.S"),
+        ("(b: Box<L>) = b.V", "V", "V : A.L"),
+        ("(b: Box<Box<L>>) = b.V.V", "V.V", "V : A.Box<A.L>"),
+        ("(b: Box<Box<L>>) = (b.V).V", "V).V", "V : 'a"),
+    ] {
+        let src = format!("{types}let f {body}\n");
+        write(&a, &src);
+        let uri = Uri::from_file_path(&a).unwrap();
+        let mut state = crate::common::state();
+        state.docs.insert(uri.clone(), src.clone());
+        let name = body.rfind(field).expect("the field");
+        let at = params(&uri, 5, ("let f ".len() + name) as u32, true).text_document_position;
+        let hover = hover::handle(
+            &mut state,
+            HoverParams {
+                text_document_position_params: at,
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            },
+        );
+        let hover = format!("{hover:?}");
+        let whole = format!("`{shown}` — record field");
+        assert!(hover.contains(&whole), "{field} in {body}: {hover}");
+    }
+}
+
+/// Go-to-definition and hover find the field of a record, both where an access
+/// names it and where the record declares it. Find-references doesn't know the
+/// uses in a record's braces, so it must refuse rather than leave them out.
+#[test]
+fn a_record_field_is_found_and_its_uses_are_not_listed() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("P.fsproj");
+    let a = tmp.path().join("A.fs");
+    write(
+        &proj,
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let src = "module A\ntype Node = { Next: Node; Other: Node }\n\
+               let f (n: Node) = n.Other\nlet g n = { Next = n; Other = n }\n";
+    write(&a, src);
+    let uri = Uri::from_file_path(&a).unwrap();
+    let mut state = crate::common::state();
+    state.docs.insert(uri.clone(), src.to_string());
+    let declared = Position {
+        line: 1,
+        character: 26,
+    };
+    let used = Position {
+        line: 2,
+        character: 22,
+    };
+    for cursor in [declared, used] {
+        let at = params(&uri, cursor.line, cursor.character, true).text_document_position;
+        let found = definition::handle(
+            &mut state,
+            GotoDefinitionParams {
+                text_document_position_params: at.clone(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        );
+        let DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(location))) = found else {
+            panic!("no single definition at {cursor:?}");
+        };
+        assert_eq!(location.range.start, declared, "from {cursor:?}");
+        let shown = hover::handle(
+            &mut state,
+            HoverParams {
+                text_document_position_params: at,
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            },
+        );
+        let shown = format!("{shown:?}");
+        assert!(shown.contains("record field"), "{shown}");
+        assert_eq!(
+            references::handle(
+                &mut state,
+                params(&uri, cursor.line, cursor.character, true)
+            ),
+            Err(references::UsesUnknown::RecordField),
+            "from {cursor:?}"
+        );
+    }
+    // On its own, the file has the same answer where the field is declared.
+    let (mut state, uri) = orphan_state(src);
+    assert_eq!(
+        references::handle(&mut state, params(&uri, 1, 26, true)),
+        Err(references::UsesUnknown::RecordField)
     );
 }
 

@@ -1,16 +1,21 @@
 //! Grading a multi-file program against FCS checking it as one project:
 //! every node and binder inference types in any implementation file must be
-//! FCS's (`types-project`), and each cell of the using file (the last) that
-//! is obligated must commit unless FCS rejects its line.
+//! FCS's (`types-project`), and so must every record field that we find, where
+//! it is declared and where it is used (`uses-project`). Each cell of the using
+//! file (the last) that is obligated must commit unless FCS rejects its line.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::{GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_types_project};
+use super::{
+    DeclSite, FileUses, GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_project,
+    invoke_fcs_dump_types_project, parse_fcs_uses_project,
+};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_sema::{
-    AssemblyEnv, InferredProject, ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery,
-    infer_project, qualified_names, resolve_project_files,
+    AssemblyEnv, DefKind, InferredProject, ProjectFile, Resolution, ResolvedProject, SourceFile,
+    SyntaxRecovery, infer_project, qualified_names, resolve_project_files,
 };
 
 /// One cell: its line in the using file, binder name, obligation and label.
@@ -68,8 +73,22 @@ pub struct Tally {
     pub committed_erroring: usize,
     pub exprs: usize,
     pub binders: usize,
+    /// How many member names inference takes to a declaration of the project.
+    pub members: usize,
+    /// How many names of record fields are in their declarations.
+    pub declared: usize,
+    /// The cells that commit, and have no such name on their line.
+    pub unnamed: Vec<String>,
     pub wrong: Vec<String>,
     pub missed: Vec<String>,
+}
+
+/// Whether a member name with this answer refers to a declaration of the project.
+fn is_in_project(res: &Resolution) -> bool {
+    matches!(
+        res,
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }
+    )
 }
 
 fn dump(files: &[(String, String)]) -> String {
@@ -102,6 +121,7 @@ pub fn check_with(
     let types = invoke_fcs_dump_types_project(&paths);
     let folded = fold(&root, sources, full_bcl_env(), allow_errors);
     let last = sources.len() - 1;
+    let named_lines = check_names(sources, &written, &folded, tally);
     let mut ours_by_name = std::collections::HashMap::new();
     let mut using_errors = Vec::new();
     for (idx, (name, src)) in sources.iter().enumerate() {
@@ -177,11 +197,89 @@ pub fn check_with(
             Some(_) => {
                 tally.committed += 1;
                 tally.committed_erroring += usize::from(erroring);
+                if !named_lines.contains(line) {
+                    tally.unnamed.push(label.clone());
+                }
             }
             None if *obligated && !erroring => tally.missed.push(label.clone()),
             None => {}
         }
     }
+}
+
+/// Compare with F# every name that inference takes to a declaration of the
+/// project, and every field that the resolver says a record declares. Returns the
+/// lines of the using file with such a name that isn't a declaration.
+///
+/// Unlike its types, F#'s uses do include a file that a signature pairs with.
+fn check_names(
+    sources: &[(String, String)],
+    written: &[(PathBuf, String)],
+    folded: &Folded,
+    tally: &mut Tally,
+) -> HashSet<u32> {
+    let mut named = Vec::new();
+    for idx in 0..sources.len() {
+        let Some(inferred) = folded.inferred.file(idx) else {
+            continue;
+        };
+        let rf = folded.resolved.file(idx);
+        let members = inferred.member_resolutions().iter();
+        named.extend(
+            members
+                .filter(|(_, res)| is_in_project(res))
+                .map(|(&range, &res)| (idx, range, res, false)),
+        );
+        let declared = rf.resolutions().iter().filter(|(range, res)| {
+            let def = rf.resolved_def(**res);
+            def.is_some_and(|d| d.kind == DefKind::RecordField && d.range == **range)
+        });
+        named.extend(declared.map(|(&range, &res)| (idx, range, res, true)));
+    }
+    let mut lines = HashSet::new();
+    if named.is_empty() {
+        return lines;
+    }
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let uses: Vec<FileUses> = parse_fcs_uses_project(&invoke_fcs_dump_project(&paths), written);
+    for (idx, range, res, declares) in named {
+        let (name, src) = &sources[idx];
+        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+        let def = folded.resolved.file(idx).resolved_def(res);
+        let def = def.expect("a definition of this file").range;
+        let ours = (usize::from(def.start()), usize::from(def.end()));
+        // F# gives `r.N` one use, which may start at `r`.
+        let theirs: Vec<_> = uses[idx]
+            .uses
+            .iter()
+            .filter(|u| u.end == end && (!declares || u.start == start))
+            .filter(|u| unquoted(&u.name) == unquoted(&src[start..end]))
+            .map(|u| u.decl.as_ref())
+            .collect();
+        let is_same = |d: &DeclSite| d.file == written[idx].0 && (d.start, d.end) == ours;
+        let line = src[..start].matches('\n').count() as u32 + 1;
+        if theirs.is_empty() || !theirs.iter().all(|d| d.is_some_and(is_same)) {
+            tally.wrong.push(format!(
+                "{name} field `{}` (line {line}): ours at {ours:?}, FCS {theirs:?}\n{}",
+                &src[start..end],
+                dump(sources)
+            ));
+        } else if declares {
+            tally.declared += 1;
+        } else {
+            tally.members += 1;
+        }
+        if !declares && idx == sources.len() - 1 {
+            lines.insert(line);
+        }
+    }
+    lines
+}
+
+/// `name` without the backticks that may be around it.
+fn unquoted(name: &str) -> &str {
+    let inner = name.strip_prefix("``").and_then(|n| n.strip_suffix("``"));
+    inner.unwrap_or(name)
 }
 
 pub fn assert_clean(tally: &Tally, floor: usize) {

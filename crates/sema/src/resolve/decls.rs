@@ -719,6 +719,7 @@ impl<'a> Resolver<'a> {
                             self.export_access_root_len(type_header_is_private(defn));
                         let arity = defn.typar_decls().map_or(0, |t| t.typars().count());
                         self.define_type(&name, arity, slot, type_access_root);
+                        self.define_record_fields(defn, &name, arity);
                         if let Some(own) = self
                             .index
                             .type_defs_by_arity

@@ -23,9 +23,9 @@ use borzoi_cst::parser::FileKind;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    AssemblyEnv, DefKind, EntityHandle, InferredFile, MemberIndex, ProjectItems, Resolution,
-    ResolvedFile, ResolvedProject, SemanticClass, SyntaxRecovery, Ty, UnionCaseIndex, infer_file,
-    resolve_file,
+    AssemblyEnv, DefKind, EntityHandle, FcsRange as _, InferredFile, MemberIndex, ProjectItems,
+    Resolution, ResolvedFile, ResolvedProject, SemanticClass, SyntaxRecovery, Ty, UnionCaseIndex,
+    infer_file, resolve_file,
 };
 use lsp_types::{Hover, HoverContents, HoverParams, MarkupContent, MarkupKind};
 
@@ -361,6 +361,14 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
                         inference.inference().item_type(id).ok()
                     }
                     _ => None,
+                })
+                .or_else(|| {
+                    let id = file.resolved_def_id(res)?;
+                    if file.def(id).kind != DefKind::RecordField {
+                        return None;
+                    }
+                    field_type_at(inferred, impl_file.syntax(), range)
+                        .or_else(|| inferred.declared_field_type(id))
                 });
             hover_body(semantic, workspace, resolved, file, res, env, ty).map(|mut body| {
                 body.documentation = source_documentation(
@@ -388,6 +396,27 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
         text,
         range,
     ))
+}
+
+/// The type of the field whose name at `range` ends an access, such as `r.N`, for
+/// this access: a field of type `'a` has the type that the record was given for
+/// `'a`. If another name follows, as it does `S` in `r.S.N`, this is what
+/// inference knows before the second dot, because the whole path has the type of
+/// the last field.
+fn field_type_at<'a>(
+    inferred: &'a InferredFile,
+    root: &SyntaxNode,
+    range: TextRange,
+) -> Option<&'a Ty> {
+    let name = root.token_at_offset(range.start()).right_biased()?;
+    let after = std::iter::successors(name.next_token(), |t| t.next_token());
+    let next = after.into_iter().find(|t| !t.kind().is_trivia());
+    if let Some(dot) = next.filter(|t| t.kind() == SyntaxKind::DOT_TOK) {
+        return inferred.receiver_type_at(dot.fcs_range());
+    }
+    let at = usize::from(range.start());
+    let (access, ty) = innermost_inferred_type_with_range(inferred, root, at)?;
+    (access.end() == range.end()).then_some(ty)
 }
 
 /// Single-file fallback for orphan / partial-project buffers. Without
@@ -1179,6 +1208,7 @@ fn format_def(env: &AssemblyEnv, name: &str, kind: DefKind, ty: Option<&Ty>) -> 
         DefKind::ActivePatternCase => "active pattern case",
         DefKind::EnumCase => "enum case",
         DefKind::Member => "static member",
+        DefKind::RecordField => "record field",
         DefKind::TypeParam => "type parameter",
     };
     let name = binder_hover_name(name, kind);

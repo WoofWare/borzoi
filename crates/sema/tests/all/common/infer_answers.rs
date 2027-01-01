@@ -2,8 +2,9 @@
 //! members and receivers.
 //!
 //! - A type or a binder must have the type that F# gives the same range.
-//! - A member must be the one that F# records there. We compare documentation
-//!   comment IDs, which tell overloads apart.
+//! - A member must be the one that F# records there. For a library's, we compare
+//!   documentation comment IDs, which tell overloads apart. For a field of one of
+//!   the program's records, we compare where it is declared.
 //! - A receiver must have the type that F# names in its record of the member
 //!   after the dot, such as `System.String` in `System.String.Length`. So don't
 //!   use inherited members in a program that this checks.
@@ -33,7 +34,7 @@ pub enum Kind {
     /// A binder's type.
     Binder,
     /// The documentation comment ID of an access's member
-    /// (`M:System.String.PadLeft(System.Int32)`).
+    /// (`M:System.String.PadLeft(System.Int32)`), or where the program declares it.
     Member,
     /// The type of what is before the dot of a member access.
     Receiver,
@@ -68,6 +69,11 @@ pub fn member_signature(env: &AssemblyEnv, parent: EntityHandle, idx: MemberInde
     member_doc_id(&decl, env.member_at(parent, idx))
 }
 
+/// What an [`Answer`] says for a member that the program itself declares at `at`.
+fn declared_at(at: Option<(usize, usize)>) -> String {
+    format!("declared at {at:?}")
+}
+
 /// Everything that we publish for `source`, compared with F#, and F#'s types.
 pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
     let parsed = parse(source);
@@ -90,11 +96,14 @@ pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
     // find it by where the member's name ends.
     let mut member_use: HashMap<usize, Vec<String>> = HashMap::new();
     let mut member_ids: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut member_decls: HashMap<usize, Vec<String>> = HashMap::new();
     for u in uses.iter().filter(|u| !u.is_from_definition) {
         let name = u.full_name.clone().unwrap_or_default();
         member_use.entry(u.end).or_default().push(name);
         let id = u.doc_id.clone().unwrap_or_default();
         member_ids.entry(u.end).or_default().push(id);
+        let decl = declared_at(u.decl);
+        member_decls.entry(u.end).or_default().push(decl);
     }
 
     let mut answers = Vec::new();
@@ -135,12 +144,18 @@ pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
         found.kind() == kind && found.as_token().is_some_and(|t| t.fcs_range() == *range)
     };
     for (range, resolution) in inferred.member_resolutions() {
-        let Resolution::Member { parent, idx } = *resolution else {
-            panic!("a member resolution is a member: {resolution:?}");
-        };
         let at = (usize::from(range.start()), usize::from(range.end()));
-        let ours = member_signature(env, parent, idx);
-        let theirs = member_ids.get(&at.1);
+        let (ours, theirs) = match *resolution {
+            Resolution::Member { parent, idx } => {
+                (member_signature(env, parent, idx), member_ids.get(&at.1))
+            }
+            _ => {
+                let def = resolved.resolved_def(*resolution);
+                let field = def.expect("a library's member or a field").range;
+                let field = (usize::from(field.start()), usize::from(field.end()));
+                (declared_at(Some(field)), member_decls.get(&at.1))
+            }
+        };
         let right =
             is_token(range, SyntaxKind::IDENT_TOK) && theirs.is_some_and(|t| t.contains(&ours));
         say(Kind::Member, at, ours, right, format!("{theirs:?}"));

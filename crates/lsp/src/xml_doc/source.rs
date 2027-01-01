@@ -139,6 +139,8 @@ pub enum DeclShape {
     /// A bar-less first union or enum case carrying attributes, which the
     /// grammar does not accept.
     AttributedBarlessCase,
+    /// A field of a record.
+    RecordField,
 }
 
 /// The token a declaration grabs its documentation at.
@@ -330,6 +332,9 @@ impl SourceDocIndex {
             DefKind::UnionCase | DefKind::EnumCase => case_rule(&element, def.range).map(Some),
             DefKind::ExceptionCase => exception_rule(&element, def.range).map(Some),
             DefKind::Member => member_rule(&element).map(Some),
+            DefKind::RecordField => Err(SourceDocDecline::UnmodelledDeclaration(
+                DeclShape::RecordField,
+            )),
         }
     }
 }

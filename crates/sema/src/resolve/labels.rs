@@ -63,10 +63,11 @@ use borzoi_cst::syntax::{
 };
 
 use super::contributors::RequireQualifiedAccess;
-use super::model::{FieldLabel, FieldLabelEntry};
+use super::model::{FieldLabel, FieldLabelEntry, Resolution};
 use super::state::Resolver;
-use crate::def::{DefId, id_text};
+use crate::def::{Def, DefId, DefKind, id_text};
 use crate::names::PathId;
+use crate::type_declarations::TypeDeclarations;
 
 /// The public members of `System.Object`, which FCS's member lookup finds on
 /// a receiver of unknown type before it consults the label table (its
@@ -107,6 +108,8 @@ pub(super) struct LabelTable {
     any_label: bool,
     /// How many type definitions' member bodies the walk is inside.
     in_type_bodies: usize,
+    /// The types that the file declares, once a record has needed them.
+    types: Option<TypeDeclarations>,
 }
 
 impl LabelTable {
@@ -185,6 +188,53 @@ impl Resolver<'_> {
                     certain: false,
                 },
             );
+        }
+    }
+
+    /// If `defn`, the type `name` of `arity` parameters, is a record, give a
+    /// definition to each of its fields that F# declares where it is written. A
+    /// field's name in the declaration resolves to that definition. Inference finds
+    /// the fields that an access names, because it knows the type before the dot.
+    ///
+    /// F# keeps only one of two types with the same name. It takes the second of
+    /// two fields with one name for the first one, and drops a field that a later
+    /// spread replaces.
+    pub(super) fn define_record_fields(
+        &mut self,
+        defn: &TypeDefn,
+        name: &SyntaxToken,
+        arity: usize,
+    ) {
+        let Some(TypeDefnRepr::Record(repr)) = defn.repr() else {
+            return;
+        };
+        let types = self.labels.types.get_or_insert_with(|| {
+            let root = defn.syntax().ancestors().last();
+            TypeDeclarations::of(&root.expect("a node is its own ancestor"))
+        });
+        if types.repeats(defn.syntax(), &id_text(name), arity) {
+            return;
+        }
+        let fields: Vec<SyntaxToken> = repr.fields().filter_map(|f| f.ident()).collect();
+        let mut times = HashMap::<_, usize>::default();
+        for field in &fields {
+            *times.entry(id_text(field)).or_default() += 1;
+        }
+        let last_spread = repr.items().filter_map(|item| match item {
+            RecordReprItem::Spread(s) => Some(s.syntax().text_range().start()),
+            RecordReprItem::Field(_) => None,
+        });
+        let last_spread = last_spread.max();
+        for field in &fields {
+            let is_replaced = last_spread.is_some_and(|at| field.fcs_range().start() < at);
+            if is_replaced || times[&id_text(field)] > 1 {
+                continue;
+            }
+            let names = self.assemblies.names();
+            let def = Def::from_token(names, field, DefKind::RecordField);
+            let range = def.range;
+            let id = self.intern(def);
+            self.record(range, Resolution::Local(id));
         }
     }
 

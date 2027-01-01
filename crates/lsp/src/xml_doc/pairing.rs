@@ -410,6 +410,7 @@ fn implementation_slot(element: &NodeOrToken<SyntaxNode, SyntaxToken>, def: &Bin
                 _ => ImplSlot::Unmodelled,
             }
         }
+        DefKind::RecordField => ImplSlot::Unmodelled,
         DefKind::ExceptionCase => {
             match ancestors(element).find(|n| n.kind() == SyntaxKind::EXCEPTION_DEFN) {
                 Some(defn) => keyed(&defn, Table::Types, Slot::Exception),
