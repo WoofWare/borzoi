@@ -1,0 +1,266 @@
+//! Both sides of a project, F#'s tables and the model's, and their comparison.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode as _, ImplFile};
+
+use super::declared::Mark;
+use super::environment::{Entries, Entry, Environment, Table};
+use super::walk::{Site, walk_project};
+use crate::common::fixture_tree;
+use crate::common::name_tables::{FileTables, Item, NameTables, Place, Wanted, name_tables};
+
+/// The names that the projects are about. The last two are of namespaces above
+/// all.
+const NAMES: [&str; 5] = ["X", "Y", "Z", "N", "M"];
+
+/// Each file's text, and the lines of it whose errors are expected.
+pub type Project = Vec<(String, BTreeSet<u32>)>;
+
+// ---- both sides -------------------------------------------------------------------
+
+/// A file of a project as F# has it and as the model does.
+struct Checked {
+    path: PathBuf,
+    text: String,
+    theirs: FileTables,
+    ours: Vec<Site>,
+}
+
+impl Checked {
+    /// The model's environment at a place of the file.
+    fn environment(&self, at: usize) -> &Environment {
+        let at = u32::try_from(at).unwrap();
+        let around = self.ours.iter().filter(|s| s.range.contains(at.into()));
+        // The innermost one, and the last if there are two of one place.
+        let site = around.rev().min_by_key(|s| s.range.len());
+        &site.expect("each place is somewhere").environment
+    }
+}
+
+/// Both sides of `files`, or `None` if F# rejects something that it should accept.
+fn check(label: &str, files: &Project) -> Option<Vec<Checked>> {
+    let named: Vec<(String, &str)> = files
+        .iter()
+        .enumerate()
+        .map(|(i, (text, _))| (format!("F{i}.fs"), text.as_str()))
+        .collect();
+    let tree: Vec<(&str, &str)> = named
+        .iter()
+        .map(|(name, text)| (name.as_str(), *text))
+        .collect();
+    let sources = fixture_tree(label, &tree).1;
+    let wanted = Wanted {
+        names: Some(&NAMES),
+        uses_per_file: None,
+    };
+    let theirs = name_tables(&sources, &[], wanted);
+    let expected = |file: &FileTables, may_fail: &BTreeSet<u32>| {
+        file.error_lines.len() == file.uses.errors.len()
+            && file.error_lines.iter().all(|l| may_fail.contains(l))
+    };
+    if !theirs
+        .iter()
+        .zip(files)
+        .all(|(file, (_, may_fail))| expected(file, may_fail))
+    {
+        return None;
+    }
+    let parsed: Vec<(PathBuf, ImplFile)> = sources
+        .iter()
+        .map(|(path, text)| {
+            let parsed = parse(text);
+            assert!(
+                parsed.errors.is_empty(),
+                "{label}: {:?}\n{text}",
+                parsed.errors
+            );
+            (
+                path.clone(),
+                ImplFile::cast(parsed.root).expect("an implementation file"),
+            )
+        })
+        .collect();
+    let ours = walk_project(&parsed, &NAMES);
+    let files = sources.into_iter().zip(theirs).zip(ours);
+    let file = |(((path, text), theirs), ours)| Checked {
+        path,
+        text,
+        theirs,
+        ours,
+    };
+    Some(files.map(file).collect())
+}
+
+/// A project in one text, for a message.
+pub fn whole_text(files: &Project) -> String {
+    let file = |(i, (text, _)): (usize, &(String, _))| format!("-- F{i}.fs\n{text}");
+    files.iter().enumerate().map(file).collect()
+}
+
+// ---- the tables ---------------------------------------------------------------------
+
+/// What came of comparing the tables at one place, or at many.
+#[derive(Default, Debug, Clone)]
+pub struct Compared {
+    /// Entries of the model that were compared with F#'s.
+    pub entries: usize,
+    /// Names in tables of which not everything is known.
+    pub unknown: usize,
+    /// Those of them at a probe, `let p () = id`.
+    pub unknown_at_probes: usize,
+    /// Where the two sides differ first: the table, the name and what each has.
+    pub difference: Option<String>,
+}
+
+impl Compared {
+    fn add(&mut self, other: Compared) {
+        self.entries += other.entries;
+        self.unknown += other.unknown;
+        self.unknown_at_probes += other.unknown_at_probes;
+        self.difference = self.difference.take().or(other.difference);
+    }
+
+    /// `ours` is all that F# has, or the newest of it if there's a mark.
+    fn list<T: PartialEq + std::fmt::Debug>(
+        &mut self,
+        what: &str,
+        ours: &[T],
+        mark: Option<&Mark>,
+        theirs: &[T],
+    ) {
+        self.entries += ours.len();
+        let agrees = match mark {
+            None => ours == theirs,
+            Some(_) => theirs.starts_with(ours),
+        };
+        if !agrees && self.difference.is_none() {
+            self.difference = Some(format!(
+                "{what}:\n  F#   {theirs:?}\n  ours {ours:?}, then {mark:?}"
+            ));
+        }
+    }
+}
+
+fn place(entry: &Entry) -> Place {
+    match entry {
+        Entry::Entity(e) | Entry::Constructor(e) | Entry::UnionCase(e) | Entry::Exception(e) => {
+            e.place.clone()
+        }
+        Entry::Value(v) | Entry::ActivePatternCase(v) => v.place.clone(),
+        Entry::ActivePatternResult => panic!("a result is declared nowhere"),
+    }
+}
+
+/// Compare the environment with F#'s tables for each of [`NAMES`].
+fn compare_tables(ours: &Environment, theirs: &NameTables) -> Compared {
+    let mut out = Compared::default();
+    for name in NAMES {
+        for (table, theirs) in [
+            (Table::Unqualified, &theirs.unqualified),
+            (Table::Pattern, &theirs.pattern),
+        ] {
+            let ours = ours.entries(table, name);
+            out.unknown += usize::from(ours.mark.is_some());
+            compare_item(
+                &mut out,
+                &format!("{table:?} {name}"),
+                &ours,
+                theirs.get(name),
+            );
+        }
+        for (table, lists, by_arity) in [
+            (Table::Modules, &theirs.modules, None),
+            (Table::RootModules, &theirs.root_modules, None),
+            (Table::Types, &theirs.types, Some(&theirs.types_by_arity)),
+            (
+                Table::RootTypes,
+                &theirs.root_types,
+                Some(&theirs.root_types_by_arity),
+            ),
+            (Table::Labels, &theirs.labels, None),
+        ] {
+            let what = format!("{table:?} {name}");
+            let Entries { known, mark } = ours.entries(table, name);
+            out.unknown += usize::from(mark.is_some());
+            // F# may keep an empty list for a name, of modules that are private to
+            // elsewhere, which is the same as none.
+            let theirs = lists.get(name).map_or(&[][..], Vec::as_slice);
+            let places: Vec<Place> = known.iter().map(place).collect();
+            out.list(&what, &places, mark.as_ref(), theirs);
+            for arity in (0..3).filter(|_| by_arity.is_some()) {
+                let has = |e: &&Entry| matches!(e, Entry::Entity(e) if e.arity == arity);
+                let newest: Vec<Place> = known.iter().find(has).map(place).into_iter().collect();
+                let theirs = by_arity.unwrap().get(&(name.to_owned(), arity));
+                let mark = mark.as_ref().filter(|_| newest.is_empty());
+                let theirs: Vec<Place> = theirs.cloned().into_iter().collect();
+                out.list(&format!("{what} by {arity}"), &newest, mark, &theirs);
+            }
+        }
+    }
+    out
+}
+
+/// The table of expressions, or of patterns, has the newest entry for a name; or
+/// the types with a constructor that come one after another from there
+/// (`AddPartsOfTyconRefToNameEnv`, 1569).
+fn compare_item(out: &mut Compared, what: &str, ours: &Entries, theirs: Option<&Item>) {
+    let item = |entry: &Entry| match entry {
+        Entry::Value(_) => Item::Value(place(entry)),
+        Entry::UnionCase(_) => Item::UnionCase(place(entry)),
+        Entry::ActivePatternCase(_) => Item::ActivePatternCase(place(entry)),
+        Entry::ActivePatternResult => Item::ActivePatternResult,
+        Entry::Exception(_) => Item::Exception(place(entry)),
+        Entry::Constructor(_) | Entry::Entity(_) => panic!("{entry:?} is no item"),
+    };
+    let is_type = |e: &&Entry| matches!(e, Entry::Constructor(_));
+    let types: Vec<Place> = ours.known.iter().take_while(is_type).map(place).collect();
+    let whole = types.len() < ours.known.len();
+    let mark = ours.mark.as_ref().filter(|_| !whole);
+    match theirs {
+        Some(Item::Types(theirs)) if !types.is_empty() => out.list(what, &types, mark, theirs),
+        _ if types.is_empty() => {
+            let ours: Vec<Item> = ours.known.first().map(item).into_iter().collect();
+            let theirs: Vec<Item> = theirs.cloned().into_iter().collect();
+            out.list(what, &ours, mark, &theirs);
+        }
+        other => {
+            let types = [Item::Types(types)];
+            out.list(
+                what,
+                &types,
+                None,
+                &other.cloned().into_iter().collect::<Vec<_>>(),
+            );
+        }
+    }
+}
+
+/// Compare the two sides at each name that F# looks up in `files`, or `None` if
+/// F# rejects them.
+pub fn compare(label: &str, files: &Project) -> Option<Compared> {
+    let checked = check(label, files)?;
+    let mut outcome = Compared::default();
+
+    for file in &checked {
+        let (path, text) = (&file.path, &file.text);
+        for lookup in &file.theirs.lookups {
+            let mut here = compare_tables(file.environment(lookup.start), &lookup.tables);
+            here.difference = here.difference.map(|difference| {
+                let line = text[..lookup.start].lines().count();
+                let file = path.file_name().unwrap().to_string_lossy();
+                format!(
+                    "{file}:{line} `{}`\n{difference}",
+                    &text[lookup.start..lookup.end]
+                )
+            });
+            if text[lookup.start..].starts_with("id\n") {
+                here.unknown_at_probes = here.unknown;
+            }
+            outcome.add(here);
+        }
+    }
+    Some(outcome)
+}
