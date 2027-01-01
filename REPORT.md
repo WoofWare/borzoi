@@ -2,6 +2,8 @@
 
 Branch `claude/derived-units-2201`, commit `80c477af0`, one commit on `origin/main` `870379e66`. This replaces `ef6d49a74`.
 
+**Where it stands (1 January, paused until the quota resets):** the branch is still `80c477af0`, which this report describes. None of the six findings of Codex's round 1 is started. It goes on top of `1945`. The plan is the rule from the review: answer a derived unit only if it's the one thing that the name can mean in all references, if possible with `claude/names-in-reach-1981`.
+
 ## In short
 
 - The reader now lists units like `[<Measure>] type T = tesla`. That includes 46 in FSharp.Core: all the symbols (`m`, `kg`, `N`) and 20 of the names. `float<T>` and `x : T` name the unit, or we give no answer.
