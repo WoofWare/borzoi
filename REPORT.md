@@ -1,32 +1,41 @@
 # #2278, points 2 and 3: a reference that asks for another build
 
-- **Branch:** `claude/reference-asks-for-a-build-2278`, one commit, `482d602b0`, on `origin/main` `26fa99d03`.
-- **Status:** rebased, pushed, ready for Codex's second round.
-- This covers Codex's first round too. The report on point 1 is an earlier commit of this branch.
+- **Branch:** `claude/reference-asks-for-a-build-2278`, one commit, `cbdddaf72`, on `origin/main` `6688e4816`.
+- **Status:** pushed, ready for Codex's third round.
+- The report on point 1 is an earlier commit of this branch.
 
-## The rebase
+## Codex's second round
 
-One conflict, in `item_pass.rs`, where #2507 put its rule for the web SDK's default beside a function that this change removes. I kept the rule and removed the function. Nothing else changed. `generic_item_verdicts.txt` needs no change any more: #2507 already made the five lines exact that this moved.
+All four findings are settled by the two shorter rules that you chose.
 
-## Your question: would a shorter rule cost much?
+**Properties (finding 2).** Nobody but the SDK may write one of the 30 that matter. The value and any condition on it don't count, and a variable of the environment is a writer too. `TargetFramework` is the 31st: only a target may not write it. The seven kinds of rule are gone. The list now says of each property that it matters, or why it doesn't.
+- **The holes that I suspected were real.** With `EnableDynamicPlatformResolution` in `Directory.Build.props` under `'$(Configuration)' == ''`, a real build takes Lib's x64 build. We evaluate with a configuration, saw no value, and called the ordinary build certain.
+- **Two writers count as the SDK,** because every restored project has them. Restore writes `ProjectAssetsFile`, and only the file at exactly `$(MSBuildProjectExtensionsPath)App.fsproj.nuget.g.props` may. The WebAssembly workload's manifest may write `TargetPlatformVersion`, and nothing else that matters.
 
-**For properties, "any listed one" can't work as it stands. A shorter rule for the ones that matter costs little, and I'd take it.** For metadata, no: it would cost more, and mostly for metadata that Visual Studio wrote.
+**Duplicates (findings 1, 3 and 4).** If two references lead to one project and differ in any of the five metadata that we read, or in having some that we don't know, we leave that project out, whichever way it's reached. One pass with a map finds them. Two paths are the same if they're equal without regard to case by Unicode's rules, on every platform; the graph uses the same comparison to keep such a project out.
+- **They may still differ in the 32 harmless names.** Each of those changes nothing in a real build.
+- **I read "all the project's references" as "every reference to that project",** and not as every reference of App's. Say so if you meant the wider one; it's a small change.
 
-I scanned the F# compiler's repository and Myriad again, going by the text of each project, the nearest `Directory.Build.*`, and what those import by a plain path. **63 projects have references, 211 in all.** This many would lose them:
+**One more hole, which the second subagent had found and I had left.** Mid can list Lib twice, first with `ExcludeAssets="compile"`, `IncludeAssets="runtime"` or `PrivateAssets="compile"`, and then plainly. A real build then doesn't give Lib to App, and we did. Now we don't take Lib through Mid, and say that the list is incomplete. If App reaches Lib another way too, it stays. I built all 30 ordered pairs of six references: those three were wrong, and the other 27 right. Most of the 27 now decline as well.
 
-| Rule | Projects of 63 |
+**A needless decline that the rule brings:** Lib plainly and then with `ExcludeAssets="compile"`, which we answered correctly before. A test from #1181 (`an_entry_intersection_compares_each_target_by_its_strongest_edge`) expected that, and I changed the case. Two identical references stay exact.
+
+**The cost, over the 63 projects again:**
+
+| | Projects of 63 that lose references |
 |---|---|
-| **As it is now** | **7** |
-| now, and every property that isn't marked "always harmless" counts, whatever its value | 10 |
-| now, and any metadata at all counts | 12 |
-| both | 15 |
-| any listed property, taken literally | 63 |
+| a property that matters (`ShouldUnsetParentConfigurationAndPlatform` 3, `AssetTargetFallback` 2) | 5 |
+| metadata that we don't know | 5 |
+| a project listed twice, and differently | **0** (two list one twice, but the same) |
+| **all together** | **10** (7 before) |
 
-- **"Any listed property" hits every project,** because `TargetFramework`, `OutputType`, `RuntimeIdentifier` and `IsTestProject` are on the list. The targets read them, but 46 of the 77 change nothing about which build is used. They're there so that the test can say that the list is complete. So a rule needs that one distinction at least.
-- **What could go is the seven kinds of rule for the other 31.** They'd become one: nobody but the SDK writes it, except `TargetFramework`. That costs 3 more projects, all of which write `ShouldUnsetParentConfigurationAndPlatform=false`. It's also sounder: on #2504 I found that judging by the value at the end is wrong where a later file puts a value back, or where a condition goes the other way in a real build. **The same holes should be here**, for `EnableDynamicPlatformResolution`, `NuGetTargetMoniker` and others. I haven't tried them.
-- **Any metadata** costs 5 more projects. What they write is `Private`, `Name`, `Project`, `ExcludeAssets` and the like. The list of 32 names is long but simple, and each name has a real build behind it.
+This goes by the text alone: a write under a condition counts, and an import by a computed path is missed.
 
-I've changed nothing for this, as you asked. The numbers are from text alone, so a write under a condition counts too, and imports by a computed path are missed. An earlier version of this report spoke of 217 files and 194 references; that count had other kinds of file in it.
+**One cost that the 63 can't show: `VisualStudioVersion`.** As far as I know, Visual Studio's Developer Command Prompt puts this variable in the environment (I can't check that here). If borzoi is started from there, every project now loses its references. Before, only `10.0` counted. I did it as you asked. To avoid it, we could let that one variable through unless it's `10.0`. **Please decide.**
+
+**`outputs-elsewhere` (#2504)** has this rule already, the environment included. Its one exception is a text that's the SDK's own default, such as `<Configuration>Debug</Configuration>`. If that's all that anybody writes, the order doesn't matter.
+
+**No fresh subagent saw this round,** to save quota. The rules are shorter than those that two of them saw.
 
 ## Codex's first round
 
@@ -40,10 +49,10 @@ All four findings were right. Each is fixed the simple way.
 **The paragraph you asked for** is at the top of `reference_build.rs`: what an ordinary project is, and what we don't claim. In short: an ordinary project leaves how its references are built to the SDK. A project that goes out of its way to steer it can still get a wrong answer in the listed cases. One is new: a project that tells restore one thing and the build another by reading `MSBuildIsRestoring`, other than through a listed property.
 
 5. **Found by a second subagent, after these four.** Two more wrong answers that we now decline:
-   - One project referenced twice, with different `ExcludeAssets` or `IncludeAssets`. Restore goes by the first reference; we took the more permissive one. If the first has neither list, both agree and nothing changes. A test from #1181 (`an_entry_intersection_compares_each_target_by_its_strongest_edge`) expected the wrong answer for the other order, and I changed that case.
+   - One project referenced twice, with different `ExcludeAssets` or `IncludeAssets`. The second round's rule replaces what I did here.
    - `TargetPlatformIdentifier` in the project. The SDK makes the platform moniker from it, and the moniker decides which build of a library is picked. The five properties that the monikers are made from are now on the list, and the test works them out too.
 
-**Cost of this round:** two projects in the F# compiler's repository set `AssetTargetFallback`, and lose their references. An earlier version of this report said that I had no checkout of that repository. I did: it's in the devshell.
+**Cost of that round:** two projects in the F# compiler's repository set `AssetTargetFallback`, and lose their references.
 
 ## What was wrong
 
@@ -87,15 +96,15 @@ The issue named two references to one project, `ReferringTargetFrameworkForProje
 
 ## Cost
 
-- **The F# compiler's repository and the Myriad corpus** (217 project files, 194 references), before Codex's round: no project tripped a rule. `ShouldUnsetParentConfigurationAndPlatform` is set to `false` in one, which is allowed. Every metadata name on a reference there is on the harmless list or was declined already.
+- **The F# compiler's repository and Myriad:** 10 of 63 projects, see above.
 - **358 NuGet packages in the devshell** (63 build files): none names any of these.
 - **Custom metadata** on a reference, which MSBuild ignores, now loses that reference. None of the above has any.
 
 ## How the tests show it
 
-- **`fsharp_references_asking_for_another_build_match_msbuild`:** 28 projects, each really built with SDK 10.0.401, with Lib's ordinary build on disk to be picked by mistake. In each the build has something else, and we leave Lib out and say so. The plain project beside them is exact. With the change undone, all 16 of the rows I had by then failed; four came from the subagent and eight from Codex's round and the second subagent.
-- **`fsharp_harmless_metadata_and_properties_match_msbuild`:** every harmless metadata name with two values, and 30 harmless properties at once. Our references are the build's, and exact.
-- **Mutations:** 17, and 15 more since, each caught.
+- **`fsharp_references_asking_for_another_build_match_msbuild`:** 30 projects, each really built with SDK 10.0.401, with Lib's ordinary build on disk to be picked by mistake. In each the build has something else, and we leave Lib out and say so. The plain project beside them is exact. With the change undone, all 16 of the rows I had by then failed; four came from the subagent and eight from Codex's round and the second subagent.
+- **`fsharp_harmless_metadata_and_properties_match_msbuild`:** every harmless metadata name with two values, and 26 harmless properties at once. Our references are the build's, and exact.
+- **Mutations:** 17, then 15, and 10 in this round, each caught.
 
 ## What the subagent found
 
@@ -103,11 +112,10 @@ It tried 110 projects and found 22 wrong ones, all wrong on `main` too. Fixed: d
 
 Not fixed, and listed above or below: the symbolic link, an item type under a computed name, and a DLL that arrives by a `Reference` with a `HintPath`.
 
-**The second subagent**, on this round's changes: 122 projects, 21 wrong. I ran them all again on the final rules. 13 now decline, and 8 are still wrong. The 8 are all on the "doesn't claim" list:
+**The second subagent**, on this round's changes: 122 projects, 21 wrong. I ran them all again on that round's rules: 13 declined, and 8 were still wrong. One of those, the duplicate reference inside Mid, is fixed now. The other 7 are all on the "doesn't claim" list:
 - a target that takes a DLL off `ReferencePath` once the references are built (3);
 - two projects with one assembly name, of which the compiler gets one (3);
-- restore and the build told apart by `ExcludeRestorePackageImports` (1);
-- the duplicate reference inside Mid rather than App (1).
+- restore and the build told apart by `ExcludeRestorePackageImports` (1).
 
 Four that were exact now decline: a platform or framework version set by hand (3), and Lib referenced twice with `ExcludeAssets` first (1).
 
@@ -117,18 +125,20 @@ Needless declines that it noted and I left: `Include="@(LocalRef)"` in a referen
 
 `a_restore_time_target_rewriting_a_reference_is_a_pinned_gap` pinned a wrong answer from #2138: a target that changes the project's references before restore. We now decline there, so I renamed the test and turned it around. The same target in Lib would still mislead us about App.
 
-`generic_item_verdicts.txt` doesn't move: see the rebase.
+`generic_item_verdicts.txt` doesn't move.
 
 ## Checks
 
-**On this commit,** which differs from the one that I tested only by a row in `boundaries.tsv`:
-- `cargo fmt --check`, clippy on all of both crates, `borzoi-msbuild`'s featureless clippy, and the hostile library's tests, which check that row;
+**On this commit:** `cargo fmt --check`, clippy and strict docs of `borzoi`, and all its 1,277 unit tests.
+
+**On `a6626edf0`,** which differs only by one test case and one link in a comment:
+- workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, and the hostile library's tests;
 - all 1,693 unit tests of `borzoi-msbuild`, and its tests for the reference build, `generic_item_verdicts`, definitions, web SDKs and `Remove`s;
-- all 1,268 unit tests of `borzoi`, and 38 of its integration tests: every comparison of references with a real build, and the web projects end to end.
+- 38 integration tests of `borzoi`: every comparison of references with a real build, and the web projects end to end.
 
-All passed.
+All passed, but for the test case and the link, which are fixed.
 
-**Left to CI:** the other integration tests of both crates, strict docs, the corpus sweeps, `project-corpus-gate.sh`, and the ignored `edge_grid_matches_msbuild`. No project that targets several frameworks was tested with real builds.
+**Left to CI:** the other integration tests of both crates, the corpus sweeps, `project-corpus-gate.sh`, and the ignored `edge_grid_matches_msbuild`. No project that targets several frameworks was tested with real builds.
 
 ## Follow-ups
 
