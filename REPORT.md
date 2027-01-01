@@ -29,9 +29,10 @@ most once per set, with at most 32 sets.
 
 ## Where it stands
 
-Branch `claude/references-over-symbol-sets-1254`, one commit (11f706cc) on
-step 4's c1a0eff6. Product code: 452 lines added, 52 removed. The full gate
-and an independent adversarial review are running. No Codex round yet.
+Branch `claude/references-over-symbol-sets-1254`, one commit (db92e959) on
+step 4's c1a0eff6. Product code: 520 lines added, 52 removed. The
+independent review is done and its findings fixed (below). The full gate is
+running on db92e959. No Codex round yet.
 
 - `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
   `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
@@ -64,6 +65,36 @@ Undo checks, each fails a test: only the last set's uses carried
 no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
+
+## The independent review (on 11f706cc)
+
+It found no list a told server wouldn't give, and no use left out of
+`found`. What it found, and what I did:
+
+1. **Dedup of `found` quadratic** (`Vec::contains` per use per set): now a
+   `HashSet` beside the list. A cost fix; no test sees it.
+2. **A set that finds nothing at the cursor passed its "not served" answer
+   on, and the handler then ran the single-file analysis**, which could
+   list uses without the other sets. The reviewer couldn't build an input
+   for it, and neither could 24 generated cases. Now that set's reason is
+   the error, and once a set has answered, a later set that can't be read
+   or located is `TargetDiffersBySymbols`, never `None`. So the single-file
+   analysis never answers once the sets are tried. Undo: nothing fails. It
+   is a guard with no test, said so here.
+3. **A target with no declaration anchor compared by per-fold `ItemId`**:
+   now `Target::Unanchored`, the same as nothing. The reviewer judged it
+   unreachable (`ExportDef::Opaque` commits no use). No test.
+4. **A set's label or "can't identify" answer ends the request** before
+   later sets are compared: a differing later set gets that error rather
+   than `TargetDiffersBySymbols`. Kept: it is still an error, as the claim
+   says.
+5. **Test gaps**: the generated test now picks `include_declaration` per
+   case (it only had `true`). Still not generated: locals, types, members
+   read by inference, referenced-assembly targets, many uses. Lists are
+   compared as sets; a list keeps the first set's order.
+
+Clippy also refused `project_resolution_over`'s 8 arguments: the first
+set and its fold are one pair now.
 
 ## Plan
 
