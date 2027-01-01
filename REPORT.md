@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `5e781c5` on `claude/library-module-as-written-2476`, on top of `main` at 780c355.
+**The commit:** `3d3ed9a` on `claude/library-module-as-written-2476`, on top of `main` at 1d7d33f.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -20,7 +20,7 @@ If the project and a library both have a module of one name, F# tries them newes
 
 Now a project's value gets no answer if a library that we've read has a module or a namespace called by a part of the path as it's written, and has the next name for anything at all. We don't look at scope or order, and we never give the library's answer instead.
 
-**Over 26 projects, 8 wrong answers go, and 45 right ones go with them.** The 8 are in FsCheck's tests. The 45 are in five projects, names like `Seq.split` that the project defines and a library has, or mentions.
+**Over 26 projects, 8 wrong answers go, and 45 right ones go with them.** The 8 are in FsCheck's tests. The 45 are 21 in FSharpPlus, 14 in FsToolkit.ErrorHandling, 7 in Prime, 2 in DiffSharp and 1 in Hedgehog. They're names like `Seq.split`, which the project defines and a library's module of that name has, or mentions. Writing the module's whole path doesn't bring these answers back, as the question is asked of every part of a path. `global.` in front does, for a module of an earlier file.
 
 **It doesn't cover** a path through a module abbreviation (#2541), a library that we couldn't read, or a path in a pattern.
 
@@ -39,6 +39,13 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **One question, asked in one place:** both ways to a project's value now end in `record_project_value`, which asks it first.
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
+
+## Codex's round 1 of the restart
+
+| finding | now |
+|---|---|
+| the scaling test built `fcs-dump` in the child | the parent finds FSharp.Core and hands its path to the child |
+| a C# library's namespace was reported as an F# module that contends | the question has a cause of its own, `LibraryMayHavePath`. In the manifests only that label changes, in every line that moves |
 
 ## What went since the parked branch
 
@@ -66,7 +73,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 - **Round 6's third finding is fixed there:** `Leaf` is compared even if F# rejects what comes after it, and the error is noted by itself. The five cells in question read `fcs=L+error ours=L`.
 - **17 programs in `other_ways_to_a_librarys_module_agree_with_fcs`.** Nine go through an abbreviation and take the project's. They're pinned under #2541, and the test fails if the list of wrong ones changes in either direction. The verdict expected eleven. The new one for `module rec` gives no answer.
 - **Every spelling that a simple model makes of a name is found** (`every_spelling_of_a_name_is_found`), and the keys take at most three times the space of the names.
-- **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 11 and 8.5 times for 8 times the input. With a lookup that reads every name, it grows 58 times and the test fails.
+- **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 10 and 7.4 times for 8 times the input. With a lookup that reads every name, it grows 58 times and the test fails.
 - **Every moved line of the five older grid manifests** goes from an answer of `main` to none. I checked that with a script, once. No standing test does it.
 
 **Lines pinned as wrong that go:** 8 under #1355 (6 in `dotted_head_order_grid`, 2 in `global_root_grid`), 2 under #1778, and the 3 that `opened_module_head_grid` called `alias-then-open`. None is left under #1355 in `global_root_grid`, nor of the last kind, so their excuses are out.
@@ -98,5 +105,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 | undoing 14 parts, one at a time | a test fails each time |
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
+
+**On 1d7d33f,** after round 1, I ran again: Clippy, formatting, the docs, the scaling test, the gate's `resolution` step, and the groups of tests whose manifests or causes move. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
