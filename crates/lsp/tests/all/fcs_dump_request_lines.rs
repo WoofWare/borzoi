@@ -391,3 +391,22 @@ fn file_batch_refuses_a_reference_that_is_not_an_assembly() {
         got[6]
     );
 }
+
+/// `symbolNumbers` is `uses-project-batch`'s field alone, which numbers the
+/// symbols of its answer: `xmldoc-batch`, which shares its request's shape,
+/// refuses it rather than ignore it.
+#[test]
+fn only_uses_project_batch_takes_symbol_numbers() {
+    let (_dir, a) = fixture();
+    let mut request = project_request(&a);
+    request["symbolNumbers"] = json!(true);
+    let line = request.to_string().into_bytes();
+    let numbered = answers("uses-project-batch", std::slice::from_ref(&line));
+    assert!(
+        !is_refusal(&numbered[0]) && numbered[0].contains("\"SymbolNumbers\""),
+        "{}",
+        numbered[0]
+    );
+    let xmldoc = answers("xmldoc-batch", &[line]);
+    assert!(is_refusal(&xmldoc[0]), "{}", xmldoc[0]);
+}
