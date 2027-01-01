@@ -5,6 +5,39 @@ Branch `claude/library-pattern-parameters-withheld-108`, one commit on `870379e`
 This restarts `claude/library-active-patterns-108`, which took three Codex rounds, with the
 claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 
+**Decided: this isn't merged, and has no review.** The branch stays as it is, and the issue open.
+
+## The comment for the issue
+
+> **What is left here is one narrow case, and we've found no real code that has it.**
+>
+> A library's active pattern can take more parameters than its definition writes:
+>
+> ```fsharp
+> let (|Above|_|) (limit: int) : int -> unit option = id (fun n -> if n > limit then Some () else None)
+> ```
+>
+> We go by what the definition writes, so we can take an argument that is a parameter for a new name.
+>
+> **#2172 covers most of it.** Every argument of such a pattern but the last gets no answer now. So in
+> `SpecificCall rightPipe (None, _, args)`, `rightPipe` has no answer, where it used to be taken for a
+> new name.
+>
+> **What is still wrong** is a partial pattern that returns a `unit option` or a `bool`, writes fewer
+> parameters than it takes, and is used without a result. In `match n with Above x -> x`, F# takes
+> both `x` for an older value, and we take them for a new name.
+>
+> **How common it is.** Of 1,402 partial patterns in 191 DLLs of real packages, none that other code
+> can use has this shape. The only public one that writes fewer parameters than it takes is
+> FSharp.Core's `SpecificCall`, and it has a result. The projects that CI checks use no such pattern.
+>
+> **A fix exists and isn't merged,** because of that: `claude/library-pattern-parameters-withheld-108`
+> (`1ac20949d`), about 60 lines. It gives no answer for these names, and changes no other. All its tests
+> passed on `main` at `870379e66`. It wasn't reviewed.
+>
+> Nor is either of these covered: #2168, and an or-pattern that repeats a name where one of the two is
+> a parameter.
+
 ## The cost first
 
 **No real project that I have gains or loses an answer,** so I'd leave the issue open and not merge
@@ -84,4 +117,4 @@ The comparison with a real build of `main` is from before the last rebases, whic
 
 **Left to CI:** the tests of the other crates, the `sema` and `lsp` sweeps, and the gate's other steps.
 
-No subagent and no Codex round has read it. I'd spend neither unless you want it merged.
+No subagent and no Codex round has read it.
