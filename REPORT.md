@@ -2,11 +2,15 @@
 
 **Commit:** `06dc47757` on `claude/references-in-build-order-2480`, one commit on `main` (`870379e66`). **It doesn't need `hint-path` any more,** so the two can land in either order. Both add a doubt at one place in `resolve_reference_dlls`, so the second has a small conflict there.
 
-## What it's worth in real projects
+**It waits, as you decided.** It changes no answer in the real projects that I have.
 
-**In none of the 50 projects that I could restore does the order change an answer today.** I compared all 222,642 resolved names, each with the DLL it goes to, with and without the sort. They're the same, and the same 19 projects are complete.
+## Text for the issue
 
-So this fixes a bug that I can only show in projects made for it. If you want to spend the review rounds elsewhere, this one can wait.
+> The order of the DLLs changes no answer in 50 real projects. I compared all 222,642 names that we resolve in them, each with the DLL it goes to, in our order and in the compiler's. They're the same. So this bug is real, but so far it shows only in projects made for it: two referenced libraries must each open a module for everybody, with the same name in both.
+>
+> The 50 are the ones that I could restore: 17 from Smaug123's and G-Research's repositories, 5 of Myriad's, and 28 of the F# compiler's own. In 31 of them our references are incomplete for other reasons, so there we give no answer that leads to a DLL, and the order can't show.
+>
+> There's a fix on `claude/references-in-build-order-2480` (`06dc47757`), on `main` of 1 January 2027 (`870379e66`). It puts the DLLs in the compiler's order, and says that the references are incomplete where the order can't be known. Its tests, the sweeps and the project gate pass. It has had two rounds of review, and the second round's three findings are fixed but not reviewed again. It's parked until a real project needs it.
 
 ## Round 2's findings
 
