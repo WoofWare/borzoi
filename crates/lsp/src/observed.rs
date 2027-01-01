@@ -362,6 +362,14 @@ pub enum Unobserved {
     /// with among it, is not this variant's: it asks through the env's
     /// observer (`semantic::plan_csharp_builds`).
     CSharpSidecar,
+    /// Asking MSBuild whether a build is current
+    /// (`crate::build_question::ask`): the child's reads (the whole build's
+    /// inputs, restore's among them) are not observed, nor are the events and
+    /// result it writes to its scratch directory, which is the caller's and
+    /// gone once it has answered. No stage routes it, and nothing in the
+    /// server asks yet: each question is fresh, and nothing it answers is
+    /// kept to confirm.
+    CSharpQuestion,
     /// The `workspace/diagnostic` sweep's walk of the workspace roots for
     /// `.fsproj` files. No stage routes it.
     WorkspaceSweep,
