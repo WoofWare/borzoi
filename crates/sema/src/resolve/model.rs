@@ -3096,6 +3096,10 @@ pub enum DeferredReason {
     /// could hide them. This guarantee covers name resolution, including
     /// members, and doesn't extend to inferred types.
     IncompleteAssemblies,
+    /// The name before a dot is a library's type that doesn't have the name after
+    /// it. An FSharp.Core may have a type or a module of that name too, and we
+    /// read none ([`AssemblyEnv::note_missing_fsharp_core`]).
+    NoFsharpCore,
 }
 
 /// What an occurrence of a name refers to. Use [`ResolvedFile::resolved_def`]

@@ -2470,6 +2470,21 @@ pub fn ensure_abbrev_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the renamed-types fixture (`tests/fixtures/core_names_env`, assembly
+/// `SemaCoreNamesFixture.dll`) once per test binary, and return its `.dll` path.
+pub fn ensure_core_names_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core_names_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build core names fixture");
+            project.join("bin/Release/net10.0/SemaCoreNamesFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the existence fixture (`tests/fixtures/existence_env`, assembly
 /// `SemaExistenceFixture.dll`), which declares every entity kind at every
 /// accessibility, once per test binary, and return its `.dll` path.
