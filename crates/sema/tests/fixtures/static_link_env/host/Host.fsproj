@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A library with another one linked into it, for assembly_entities_diff
+       (tests/all/assembly_entities_diff.rs). Its DLL holds the types of both,
+       and F# reads only its own. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaStaticLinkHost</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <!-- The compiler can't link statically and write a reference assembly too. -->
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <OtherFlags>$(OtherFlags) --staticlink:SemaStaticLinkGuest</OtherFlags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../guest/Guest.fsproj" />
+    <Compile Include="Host.fsi" />
+    <Compile Include="Host.fs" />
+  </ItemGroup>
+
+</Project>
