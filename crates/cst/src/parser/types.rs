@@ -69,8 +69,14 @@ impl<'src> Parser<'src> {
             // In `top` context an optional parameter (`?x: int`) starts with `?`,
             // and an *attributed* parameter (`[<A>] x: int`) with `[<`; neither is
             // a general type-starter, so admit both via the sig-param lookahead so
-            // the head element reaches `parse_signature_parameter`.
-            if !(p.peek_starts_type()
+            // the head element reaches `parse_signature_parameter`. `topType` has
+            // no `/`, so none can start it.
+            let starts_type = if top {
+                p.peek_starts_type_or_anon_recd()
+            } else {
+                p.peek_starts_type()
+            };
+            if !(starts_type
                 || (top && (p.peek_is_signature_parameter() || p.peek_at_type_attribute())))
             {
                 let span = p
@@ -158,10 +164,9 @@ impl<'src> Parser<'src> {
             .is_some_and(|t| matches!(t, Token::Op("/")));
         if !leading_slash {
             self.parse_top_app_type_element(top);
-            if !self
-                .next_non_trivia_raw_at_pos()
-                .is_some_and(|t| matches!(t, Token::Op("*" | "/")))
-                || !self.next_tokens_unbroken(1)
+            if !self.next_non_trivia_raw_at_pos().is_some_and(|t| {
+                matches!(t, Token::Op("*")) || (!top && matches!(t, Token::Op("/")))
+            }) || !self.next_tokens_unbroken(1)
             {
                 return;
             }
@@ -182,7 +187,8 @@ impl<'src> Parser<'src> {
         let mut separators = 0usize;
         while let Some(sep_kind) = self.next_non_trivia_raw_at_pos().and_then(|t| match t {
             Token::Op("*") => Some(SyntaxKind::STAR_TOK),
-            Token::Op("/") => Some(SyntaxKind::SLASH_TOK),
+            // `topType` has no `/`: only a `typ` can be a measure's quotient.
+            Token::Op("/") if !top => Some(SyntaxKind::SLASH_TOK),
             _ => None,
         }) && self.next_tokens_unbroken(1)
         {
