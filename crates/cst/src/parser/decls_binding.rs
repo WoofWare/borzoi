@@ -639,13 +639,13 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
         // Directive name.
-        if matches!(
-            self.peek(),
-            Some((
-                Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
-                _,
-            ))
-        ) {
+        let mut light_or_indent = false;
+        let mut named = false;
+        if let Some((Ok(FilteredToken::Raw(name @ (Token::Ident(_) | Token::QuotedIdent(_)))), _)) =
+            self.peek()
+        {
+            light_or_indent = matches!(name, Token::Ident("light" | "indent"));
+            named = true;
             self.bump_into(SyntaxKind::IDENT_TOK);
         } else {
             let span = self
@@ -660,6 +660,7 @@ impl<'src> Parser<'src> {
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
+        let mut arguments = 0usize;
         loop {
             match self.peek() {
                 Some((
@@ -672,7 +673,10 @@ impl<'src> Parser<'src> {
                         | Token::XInt(_),
                     )),
                     _,
-                )) => self.parse_const_expr(),
+                )) => {
+                    self.parse_const_expr();
+                    arguments += 1;
+                }
                 // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
                 // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
                 // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
@@ -683,9 +687,34 @@ impl<'src> Parser<'src> {
                         Token::Ident(_) | Token::QuotedIdent(_) | Token::KeywordString(_),
                     )),
                     _,
-                )) => self.bump_into(SyntaxKind::IDENT_TOK),
+                )) => {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                    arguments += 1;
+                }
                 _ => break,
             }
+        }
+        // F#'s grammar takes only an `INT32` among a directive's numbers
+        // (`hashDirectiveArg` in `pars.fsy`), and a syntax error over any
+        // other number. Where such a number is the first thing after the
+        // directive's name, on the directive's own line, remember it;
+        // `parse_tree` reports it unless another error comes first. After an
+        // argument we may have taken for one F# doesn't, or missed one F#
+        // takes (#2459), we report nothing. On a later line, layout can make
+        // the number a declaration of its own, which F# accepts; F# starts a
+        // new line at an LF only. A lone CR or a tab before the number F#
+        // reports itself, so we report nothing after either. F#'s lexer reads
+        // some forms of `#light` and `#indent` itself, so we report nothing
+        // after either name.
+        if named
+            && arguments == 0
+            && !light_or_indent
+            && let Some((Ok(FilteredToken::Raw(tok)), span)) = self.peek()
+            && fsharp_rejects_in_directive(tok)
+            && !self.source[hash_span.start..span.start].contains(['\n', '\r', '\t'])
+        {
+            let number = span.clone();
+            self.directive_numbers.push((hash_span.start, number));
         }
         self.builder.finish_node(); // HASH_DIRECTIVE_DECL
     }
@@ -1002,5 +1031,21 @@ impl<'src> Parser<'src> {
                 _ => return false,
             }
         }
+    }
+}
+
+/// `true` if F#'s grammar rejects `tok` as a directive's argument: a number
+/// that isn't an `INT32` (an integer with no suffix or with `l`, even out of
+/// range).
+fn fsharp_rejects_in_directive(tok: &Token<'_>) -> bool {
+    match tok {
+        Token::IntSuffixed(t) | Token::XIntSuffixed(t) => !(t.ends_with('l') && !t.ends_with("ul")),
+        Token::BigNum(_)
+        | Token::Decimal(_)
+        | Token::Float32(_)
+        | Token::Float64(_)
+        | Token::XIEEE32(_)
+        | Token::XIEEE64(_) => true,
+        _ => false,
     }
 }

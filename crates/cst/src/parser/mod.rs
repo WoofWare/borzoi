@@ -560,6 +560,49 @@ fn parse_inner_stopping_at(
     parse_tree(source, symbols, file_kind, lang, initial_stop)
 }
 
+/// The error for each number F# rejects as a directive's first argument
+/// (`hashDirectiveArg` in `pars.fsy` takes only an `INT32`), from
+/// `directive_numbers`, the `#`'s start and the number's span for each
+/// directive whose first argument is such a number. We report one only where no other
+/// error starts between the `#` and the number's end: a number its type can't
+/// hold, a malformed one, or one that something the lex filter swallowed
+/// before it (`#foo type 1L`) has made its own already has an error, and F#
+/// reports one there.
+fn directive_number_errors(
+    directive_numbers: &[(usize, Range<usize>)],
+    errors: &[ParseDiagnostic],
+) -> Vec<ParseDiagnostic> {
+    let mut starts: Vec<usize> = errors.iter().map(|e| e.span.start).collect();
+    starts.sort_unstable();
+    directive_numbers
+        .iter()
+        .filter(|(hash, number)| {
+            // The first error that starts at or after the `#`.
+            let first = starts.partition_point(|&start| {
+                #[cfg(test)]
+                DIRECTIVE_NUMBER_COMPARISONS.with(|c| c.set(c.get() + 1));
+                start < *hash
+            });
+            starts.get(first).is_none_or(|&start| start >= number.end)
+        })
+        .map(|(_, number)| {
+            ParseError {
+                message: "only `int32` numbers are allowed in a directive's arguments".to_string(),
+                span: number.clone(),
+            }
+            .recovery()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many error starts [`directive_number_errors`] has compared on this
+    /// thread, for the test that keeps it from growing with the square of a
+    /// file's directives.
+    static DIRECTIVE_NUMBER_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// [`parse_inner_stopping_at`]'s work.
 fn parse_tree(
     source: &str,
@@ -746,6 +789,7 @@ fn parse_tree(
     #[cfg(feature = "walk-reference")]
     assert_glued_stars_are_the_lexer_s(&root, &glued_stars);
     let gates = feature_gates::feature_gate_diagnostics(&root, lang);
+    let directive_numbers = std::mem::take(&mut parser.directive_numbers);
     // Merge the directive errors (collected in source order above), the FS1161
     // tab errors (scanned off the whitespace trivia), the `#elif` trivia gate,
     // the feature gates, the lex-filter's and the lexer's gates and the
@@ -793,6 +837,8 @@ fn parse_tree(
             OffsideSeverity::Warning => warnings.push(err),
         }
     }
+    let directive_errors = directive_number_errors(&directive_numbers, &errors);
+    errors.extend(directive_errors);
     let span_order = |a: &ParseDiagnostic, b: &ParseDiagnostic| {
         a.span
             .start
@@ -1406,6 +1452,12 @@ struct Parser<'src> {
     /// on a parse [`parse_inner`] redoes because its tree came out taller than
     /// [`MAX_TREE_HEIGHT`].
     tree_height_stop: usize,
+    /// Each directive whose first argument is a number F# rejects there: the
+    /// `#`'s start and the number's span. [`parse_tree`] decides, once every
+    /// other error is known, which of them to report
+    /// ([`directive_number_errors`]). A parse that starts over starts with
+    /// none.
+    directive_numbers: Vec<(usize, Range<usize>)>,
 }
 
 /// Maximum nesting depth of the recursive-descent productions (expression /
