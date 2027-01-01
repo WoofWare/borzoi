@@ -1,76 +1,94 @@
-# 2502: withhold internal names (plan, before building)
+# 2502-withhold, part A: pushed as b1dd7981d
 
-Branch `claude/withhold-internal-names-2502`, cut from `origin/main`
-1375e0e7a and pushed empty. The view stays on
-`claude/parked-friends-see-internal-names-2502` (round 9's finding: the
-`[<CompiledName("A")>]` extension beside an internal `A` under `--realsig-`).
+Branch `claude/withhold-internal-names-2502`, one commit on
+`claude/names-in-reach-1981` (259b04165, not yet on main). Part B (members)
+not started, per your stop until 6 January. No break-it subagent was run
+(your "no subagents").
 
 ## The claim
 
-"If a library names the project in `InternalsVisibleTo`, and has something
-that isn't public under a name that F# could look up there, that name gets
-no answer at that place. Everything else is as on main."
+If a library's `InternalsVisibleTo` may name the project, a use gets no
+answer where that library has something non-public that F# could bind along
+the use's dotted path. Everything else is as on main: an answer stays or
+goes, never changes. Narrowed from your wording in two places, because the
+literal one lost 497 right answers in PawPrint.Test (see below):
 
-- Nothing is shown and nothing raised: with the rule on, each answer is
-  main's or none. A test holds that outright (every answer of the rule-on
-  run equals the rule-off run's at the same place, or is a decline).
-- A friend is a project whose evaluated assembly name a `Named` grant
-  equals; a grant that can't be read counts as naming the project; an
-  unknown project name counts as named by every grant.
-- No library goes silent as a whole: the rule declines names, never a
-  library, whatever its `[<CompiledName>]`s are.
+- at the last name of a path: anything non-public; in a type position
+  (`x: T`, `List<T>`, an attribute) only a type;
+- before the last name: anything non-public but a module or namespace. F#
+  looks the next name up in those, and the index lists all they hold, so an
+  internal module matters only if it has the next name, which that name's
+  own lookup then finds. A type, a value or a union case still counts there
+  (a member may follow it).
 
-## Is "the index has something there that the public view doesn't" the whole rule? **No.**
+Each `open`, and each namespace/module the file declares, counts in the
+namespace or module that holds it, regardless of position there. Project
+name from the evaluation (graph entry's `output_name`), in the env's cache
+key; unknown name or unreadable grant = may name the project.
 
-What the index (`ExistenceIndex` on main, #2592's values and cases, and
-`LibraryNames::in_reach` on `claude/names-in-reach-1981`) gives:
+## What the index gives
 
-| what F# could look up | in the index? | access known? |
+As planned: a `public` flag beside each module value and union case
+(`Listed`), which `fcs-dump assembly-entities` now also reports, so
+`assembly_entities_diff` holds it to FCS over every library it reads.
+`LibraryNames` gained access (with the modules/types around), active
+pattern cases, and `along` (a dotted path, name by name).
+
+## Measured
+
+| | wrong removed | right lost |
 |---|---|---|
-| namespace, module, type, exception, abbreviation | yes (`PickledEntityRow`) | yes: `public`, and the enclosing rows |
-| module value | name only (#2592 `values`) | **no** |
-| union case | name only (#2592 `union_cases`) | **no** |
-| member of a type (method, property, field, constructor, record field, case field) | **no** | — |
-| extension member | no (names are in the public view's `extension_member_names`) | — |
-| active pattern case | no (the function's name only) | — |
+| WoofWare.PawPrint.Test | 2 (`UnaryConstIlOp.execute`, both) | 4 |
+| WoofWare.Expect.Test | 0 | 4 |
+| WoofWare.Incremental.Test | — | 0 (nothing withheld; FCS has 1974 errors there) |
+| own_module_contest_grid | 2 cells | 5 (2 cells) |
+| friend_names_diff (App) | 3 (exception, value, union case) | 0 |
 
-And `in_reach(name, reach)` answers for a name by itself or at the start of a
-path, going by the file's `open`s; a later part of a dotted path needs the
-holder's own contents (the `within` map is there, not exposed).
+Before narrowing: PawPrint 497 right lost (`ImmutableArray.Empty`,
+`x: ImmutableArray<_>`, `UnaryConstIlOp.Blt`: an internal module beside a
+public type of its name).
 
-So the rule needs, beyond the index as it stands:
-1. **Access for values and cases.** Either a `public` flag beside each name
-   in #2592's lists (the pickle has it: `PickledVal.access`,
-   `PickledUnionCase.access` and the representation's), or the difference
-   with the public view (`Entity.members`' source names, `UnionCases::Known`),
-   which is exact only where the public view is. I'd add the flag to the
-   index: a few lines in #2592's reader, and a test row.
-2. **Members of types, the common case of round 4's count.** The index has
-   none. For the rule: per type row, the names of its members that aren't
-   public (`names_of` over its member vals, plus its representation's fields
-   that aren't), from the signature, as the view's marks had them. Withheld:
-   a member lookup of such a name on that type (or any type of that library,
-   if the receiver's type isn't known for certain). Without this, the two
-   PawPrint.Test wrong answers still go (they're modules), but a public
-   overload beside an internal one would keep a wrong answer.
-3. **Extension members and active-pattern cases**, whose names aren't listed:
-   withhold by the module's names of non-public extension vals and active
-   patterns (their case names), also from the signature.
-4. A non-F# library (C#) that grants the project: its metadata has every
-   row's access (`assembly` = friend-visible), so the rule applies the same
-   way from the metadata; F# also lets a friend see its private nested types,
-   which only adds names to withhold.
+**The 8 right answers still lost** are one shape: a union case with fields,
+whose representation isn't public, named like a public module
+(`NormalisedManagedPointerSource.value`, `Diff.patience`). F# reads the
+module. Not counting union cases before the last name is unsound (the
+contest grid has a fieldless case, which is a value, bound by F#), so telling
+them apart needs each case's field count in the index. **Your call: accept
+the 8, or add the field count (small: one more field in `Listed`, and the
+oracle reports it).**
 
-## Measure
+Corpus: not run (quota). The rule only acts where a reference has an
+`InternalsVisibleTo`, and `resolve_real_project_diff` asserts "same or none"
+for every answer of any project it's run on.
 
-WoofWare.PawPrint.Test's 2 wrong answers (`UnaryConstIlOp`) go; no right
-answer lost in PawPrint.Test, Expect.Test and the corpus (round 4's count: 0
-of 3,085 and 22 type-member uses landed on an internal name; the module-level
-uses that bind to internal things, 141 and 100, have no answer on main
-either, so withholding costs nothing there).
+## Tests
 
-## Where it stands on
+- `friend_names_diff` (new, not ignored): 9 kinds × public / internal /
+  private / left out of `.fsi`, for `App` and `Other`, held to FCS told the
+  name; checks "same or none", nothing lost for `Other`, the wrong ones go
+  for `App`, and nothing goes where a module can't be meant (in a type, or
+  lacking the name).
+- `library_names` unit test of access; `grants` unit tests.
+- Undo: with the grants hidden the grid's 3 wrong answers come back.
+- Gate: fmt, workspace clippy, featureless clippy cst/assembly/msbuild/sema,
+  strict docs (assembly, sema, lsp, oracle-harness, corpus-diff; assembly and
+  sema also without features), tests of assembly, oracle-harness,
+  corpus-diff, lsp: pass. sema: all but `library_names_diff`, which times
+  out at 120s waiting on fcs-dump under load here and passes alone with
+  `BORZOI_CHILD_TIMEOUT_SECS=900`.
 
-The claim needs #2592 (values and cases) and `LibraryNames` (in reach), both
-of #1981. I'd build on `claude/names-in-reach-1981`, adding (1)-(3) to the
-index, once you confirm the wider rule.
+## Found on the way (issue text, not filed)
+
+**A union case the project can't see still binds.** If a library declares
+`type U = internal N | O` (or `private`) and a public `N` of another kind is
+opened earlier, F# binds a later `N` to the inaccessible case and reports
+"The union cases or fields of the type 'U' are not accessible from this
+code location"; we answer the public `N`. Wrong answer in a program that
+doesn't compile, for any project. `friend_names_diff` exempts those sites.
+
+## Size
+
+About 520 product lines without tests and comments (grant reader 67,
+resolver pass ~225, `LibraryNames` ~115, env ~65, LSP wiring 33, index 22),
+past your 350: the resolver pass reads dotted names and scopes from the
+tree.
