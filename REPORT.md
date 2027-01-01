@@ -1,8 +1,25 @@
 # F#'s name environment, copied for a project's own files: report
 
-31 December 2026. Branch `claude/name-table-module`, one commit, on top of `claude/name-table-oracle`: `46c167ddffaf6fa78c7e08daea61d61ba5d3fa12`. Tests only: nothing in the product changes, and nothing in it can call this.
+**Stands on `claude/name-table-oracle` (`3fc4662aa`).** Branch `claude/name-table-module`, one commit, `97c06100aab6936bc5e216b713f0bdc54acdc30e`. Tests only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
 
-**Moved.** The branch is now based on `main` at `648a77b90`. Its change is line for line what it was as `32edd3a56`. Alone on the new base, it passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The other checks below ran before the move; the last branch's report has the full ones for the stack.
+**Codex round 1, and what I did with each finding:**
+
+| Finding | Now |
+|---|---|
+| 1. The receiver of a member in an object expression | Fixed: nothing is known in such a member |
+| 2. `let (private X) = 1` | Fixed: the word may stand before the pattern |
+| 3. An own `type Literal`, `AutoOpen` or `Struct` | Fixed: FSharp.Core's `XAttribute` comes before any own `X` |
+| 4. `unknown > 0` is met by any mark | Each hidden form pins every line, table and name where F# has something else than the model knows of, so where a mark is needed. All 30 had such a place, so none had passed by luck. |
+| 5. The table of type parameters | Not covered, and the code says so. It names every table of F#'s now, so that a new one can't be forgotten. |
+| 6. Numbers of type arguments from 0 to 2 | All that either side has |
+
+**The comparison has a test of its own now**, `the_comparison_sees_each_table`: thirteen changes of one entry each, and it has to name every one. I undid it in four ways, and it noticed each.
+
+**Over real files it shows nothing new.** I ran the complete comparison at the top of the stack over F#'s own 4,137 small files. The same 17 differ as before, which the last report explains: six in code without errors. Five of those are only F#'s way of recording a label, and one uses a name that F# makes up. At the top of the stack your findings 1 and 3 were right already, and 2 doesn't occur in those files. So the small programs find such things, and real files hardly do.
+
+**I'd stop reviewing this part and those after it** until you've decided about them. The oracle's report says why.
+
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 13 tests of the oracle, the model and the hostile inputs' table pass. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
 
 **Known to be wrong here, and fixed further up the stack.** An active pattern that a class binds for itself (`claude/name-table-libraries`); and, in `claude/name-table-programs`, measures among an abbreviation's parameters, operators by their spelling, exceptions that open themselves, and two declarations of one name.
 
