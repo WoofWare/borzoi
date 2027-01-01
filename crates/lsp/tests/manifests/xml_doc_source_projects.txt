@@ -3147,7 +3147,6 @@ WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInf
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:36:35-36:40	prior Value { is_function: false } use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:36:47-36:51	next Value { is_function: false } use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:37:17-37:22	attrs Value { is_function: false } def agree-none
-WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:37:25-37:34	merge Value { is_function: true } cross-file-use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:37:35-37:40	prior Value { is_function: false } use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:37:52-37:56	next Value { is_function: false } use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:37:77-37:78	r Parameter def agree-none
