@@ -30,7 +30,7 @@
 //! which a same-module reference spells stripped), or a namespace in which
 //! some DLL dropped an undecodable type, all decline with a typed reason.
 
-use borzoi_assembly::{AssemblyIdentity, TypeRef};
+use borzoi_assembly::{AssemblyIdentity, Entity, EntityKind, TypeRef};
 
 use super::{AssemblyEnv, AssemblyKey, EntityHandle};
 
@@ -73,6 +73,24 @@ impl AssemblyEnv {
     /// `from` in the assembly containing the reference. This matters when the
     /// reference omits the assembly name.
     pub fn il_type_definition(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |_| true)
+    }
+
+    /// [`Self::il_type_definition`] of a parent of `from`. An F# abbreviation of the name
+    /// (`type B = B<int>`) isn't in the metadata, so it can't be the one that is meant.
+    pub(super) fn il_parent(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |entity| {
+            entity.kind != EntityKind::Abbreviation || entity.metadata_name.is_some()
+        })
+    }
+
+    /// [`Self::il_type_definition`], if only the types of `may_be` count.
+    fn il_type_definition_among(
+        &self,
+        from: EntityHandle,
+        ty: &TypeRef,
+        may_be: fn(&Entity) -> bool,
+    ) -> IlTypeDefinition {
         let TypeRef::Named {
             assembly,
             namespace,
@@ -102,12 +120,12 @@ impl AssemblyEnv {
             },
         };
         for _ in 0..FORWARDER_FUEL {
-            let top = match self.top_level_in(key, namespace, segments[0]) {
+            let top = match self.top_level_in(key, namespace, segments[0], may_be) {
                 Ok(top) => top,
                 Err(why) => return why,
             };
             if let Some(top) = top {
-                return self.descend(top, &segments[1..]);
+                return self.descend(top, &segments[1..], may_be);
             }
             // Not declared here: a forwarder of this assembly may say where
             // the type lives now. Forwarders are keyed by the raw metadata
@@ -212,6 +230,7 @@ impl AssemblyEnv {
         key: AssemblyKey<'_>,
         namespace: &[String],
         (bare, arity): Segment<'_>,
+        may_be: fn(&Entity) -> bool,
     ) -> Result<Option<EntityHandle>, IlTypeDefinition> {
         let types = self.types_in_namespace(namespace);
         if types.is_empty() {
@@ -220,12 +239,18 @@ impl AssemblyEnv {
         let named = types
             .iter()
             .copied()
-            .filter(|&h| self.assembly_key(h) == key && self.entity(h).name == bare);
+            .filter(|&h| self.assembly_key(h) == key && self.entity(h).name == bare)
+            .filter(|&h| may_be(self.entity(h)));
         bind_segment(self, named, arity)
     }
 
     /// Descend from `parent` through the nested segments `rest`.
-    fn descend(&self, parent: EntityHandle, rest: &[Segment<'_>]) -> IlTypeDefinition {
+    fn descend(
+        &self,
+        parent: EntityHandle,
+        rest: &[Segment<'_>],
+        may_be: fn(&Entity) -> bool,
+    ) -> IlTypeDefinition {
         let Some((&(bare, arity), rest)) = rest.split_first() else {
             return IlTypeDefinition::Resolved(parent);
         };
@@ -233,9 +258,9 @@ impl AssemblyEnv {
             .children(parent)
             .iter()
             .copied()
-            .filter(|&c| self.entity(c).name == bare);
+            .filter(|&c| self.entity(c).name == bare && may_be(self.entity(c)));
         match bind_segment(self, named, arity) {
-            Ok(Some(child)) => self.descend(child, rest),
+            Ok(Some(child)) => self.descend(child, rest, may_be),
             Ok(None) => IlTypeDefinition::NotFound,
             Err(why) => why,
         }

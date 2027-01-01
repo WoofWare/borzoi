@@ -9,7 +9,7 @@
 //! a site FCS reads as a fresh pattern binder may commit only to itself, and
 //! a site FCS leaves unbound or rejects must not commit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -84,10 +84,7 @@ fn is_accessibility_error(number: i64) -> bool {
 }
 
 /// Every error diagnostic FCS reported, as `(file name, byte range, number)`.
-fn error_diagnostics(
-    json: &str,
-    sources: &[(PathBuf, String)],
-) -> Vec<(PathBuf, usize, usize, i64)> {
+fn error_diagnostics(json: &str, sources: &[(PathBuf, String)]) -> Vec<ErrorDiagnostic> {
     let dump: serde_json::Value = serde_json::from_str(json).expect("uses-project JSON");
     let indices: Vec<LineIndex> = sources.iter().map(|(_, src)| LineIndex::new(src)).collect();
     let mut out = Vec::new();
@@ -193,7 +190,12 @@ pub struct GradedProject {
     pub paths: Vec<PathBuf>,
     /// Everything that FCS reported, file by file.
     pub uses: Vec<super::FileUses>,
+    /// Every error that it reported.
+    pub errors: Vec<ErrorDiagnostic>,
 }
+
+/// An error that FCS reports: the file's name, the byte range and the number.
+pub type ErrorDiagnostic = (PathBuf, usize, usize, i64);
 
 /// Fold `files` (Compile order, `(relative name, source)`; a `.fsi` is a
 /// signature) as one project, both through FCS and through sema, and grade
@@ -234,6 +236,7 @@ fn a_grid_cannot_discard_a_missing_binder() {
         proj: resolve_project_files(&[], &AssemblyEnv::default()),
         paths: vec![],
         uses: vec![],
+        errors: vec![],
     }
     .checked_sites();
 }
@@ -327,6 +330,17 @@ pub fn grade_project_with_refs(
         .collect();
     let completeness_failures =
         super::unmodelled_project_binder_failures(tag, &proj, &written, &fcs);
+    // By the file's place in the project, where it is and whether it is a
+    // definition: the first of each.
+    let mut uses_at: HashMap<(usize, usize, usize, bool), &NormalisedProjectUse> = HashMap::new();
+    for f in &fcs {
+        let file = written.iter().position(|(path, _)| *path == f.path);
+        let file = file.expect("a file of the project");
+        for u in &f.uses {
+            let at = (file, u.start, u.end, u.is_from_definition);
+            uses_at.entry(at).or_insert(u);
+        }
+    }
     let graded_sites = sites
         .iter()
         .map(|site| {
@@ -343,17 +357,10 @@ pub fn grade_project_with_refs(
             // A use at the site, or else a definition there: a name FCS reads
             // as a fresh binder (an unbound uppercase pattern) is declared at
             // the site itself.
-            let found = fcs
-                .iter()
-                .find(|f| f.path.file_name() == path.file_name())
-                .and_then(|f| {
-                    let at = |u: &&NormalisedProjectUse| u.start == start && u.end == end;
-                    f.uses
-                        .iter()
-                        .filter(at)
-                        .find(|u| !u.is_from_definition)
-                        .or_else(|| f.uses.iter().filter(at).find(|u| u.is_from_definition))
-                });
+            let found = [false, true].into_iter().find_map(|is_definition| {
+                let at = (site.file, start, end, is_definition);
+                uses_at.get(&at).copied()
+            });
             let record = found.and_then(|u| u.decl.as_ref().map(|d| (d, u.is_from_definition)));
             let record_at = record.map(|(d, _)| {
                 (
@@ -427,6 +434,7 @@ pub fn grade_project_with_refs(
         proj,
         paths: written.into_iter().map(|(p, _)| p).collect(),
         uses: fcs,
+        errors,
     }
 }
 
