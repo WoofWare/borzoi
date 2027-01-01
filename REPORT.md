@@ -1,8 +1,18 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `286c744e3`, on `origin/main` `4f38c3a8b`.
-- **Status:** pushed, ready for Codex's first round. It had none before.
-- **This replaces the two wider versions** that earlier commits of this report describe.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `8c45b473e`, on `origin/main` `822ce0086`, which has #2278 in it.
+- **Status:** pushed, ready for Codex's second round. Both findings of the first are fixed.
+
+## Codex's first round
+
+1. **A runtime pack that isn't there on a Mac.** The real builds use the machine's own runtime identifier everywhere now, by `host_runtime_identifier`. I couldn't run them on a Mac.
+2. **"Not built", where there is a build.** That case has a reason of its own now. Hover and find-references add this:
+
+> _The analyzer didn't read the build of a referenced project that it found, `/w/Lib/bin/Debug/net10.0/Lib.dll`. The project, `/w/Lib/Lib.fsproj`, writes an `OutputPath` of its own. So that DLL may be an old one, and the analyzer doesn't look for the current one in any other folder. This name may come from that project. Building it again doesn't change this._
+
+For the other sign it says: "has a `RuntimeIdentifier`, which gives its build a folder of its own". If we can't work out the `RuntimeIdentifier`, it says that the project *may* have one. The server's log names the project and the reason in the same way. Nobody is told that there's no build, or to build, unless there's none.
+
+**What the user sees comes from the same record as the references themselves** (`EnvInputs`). If the project changes what it says, they're resolved again, so the sentence can't be out of date. One exception: if a reference couldn't be read for a passing reason, nothing is kept, and then only the log has the names.
 
 **"Part of", not "Fixes":** the issue is done when we don't read an old build of any project that sends its output elsewhere, and five settings that do so aren't covered. Whether it can be closed all the same is for you or the user to say.
 
@@ -14,7 +24,7 @@ Part of #2504.
 
 If you give a library a `RuntimeIdentifier` or an `OutputPath` after you've built it once, its old DLL stays in `bin/Debug/net10.0`, and no later build replaces it. We went on reading that old DLL. So a project that uses the library was told that `Lib.value` is an `int`, long after it had become a string, and go-to-definition went to the wrong branch of an `#if`.
 
-Now we don't read that DLL if the library says that it builds elsewhere. You get the message that a missing build already gives. We look for two signs:
+Now we don't read that DLL if the library says that it builds elsewhere. Hover and find-references name the library, the DLL, and the reason, and don't advise building, as that wouldn't help. We look for two signs:
 
 - the library, or a file of its own that it imports, writes `OutputPath`, whatever the value or condition;
 - its `RuntimeIdentifier` isn't empty.
@@ -49,9 +59,10 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 ## How we know
 
-- **`outputs_elsewhere`:** 13 settings, each with two real builds of Lib (SDK 10.0.401). The first is ordinary. The second has the setting, and turns `Lib.value` into a string. In 7, the build goes elsewhere, and we must say that Lib isn't built. In 6, it replaces the first, and we must answer from it.
+- **`outputs_elsewhere`:** 13 settings, each with two real builds of Lib (SDK 10.0.401). The first is ordinary. The second has the setting, and turns `Lib.value` into a string. In 7, the build goes elsewhere. Then hover and find-references must name Lib, the sign and the old DLL, and not say that there's no build. With the DLL deleted, they must say just that. In 6, the second build replaces the first, and we must answer from it.
 - **A unit test** of the rule itself, with a file that we can't read, and writes under conditions and in a target.
-- **Undo checks:** three, one for each sign and one for a `RuntimeIdentifier` that we can't tell. Each is caught, the first two by the real builds as well.
+- **Two unit tests of the message:** for each sign, with a DLL and without one, what the log gets and how the reference is graded; and what the explanation says for each sign.
+- **Undo checks:** seven, each caught: three on the rule, and four on the message (graded as not built, told even if there's no build, and no names in hover or in find-references).
 
 ## Known, and not fixed here
 
@@ -61,10 +72,8 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, and all 1,276 unit tests of `borzoi`. Then 38 of its integration tests: the 13 real settings, every comparison of references with a real build, and the web projects end to end. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,294 unit tests of `borzoi` and all 855 of its integration tests. All passed.
 
-**Merged with the final `claude/leave-out-other-builds-2278` (`868e54d03`),** which changes the same structures: no conflict, and clippy is clean. All 1,284 unit tests of `borzoi` pass, and so do the real builds of both changes. So either can land first.
-
-**Left to CI:** the other integration tests of `borzoi`, the sweeps, and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
+**Left to CI:** the sweeps and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
 **No fresh subagent saw this version,** to save quota.
