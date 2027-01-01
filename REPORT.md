@@ -2,6 +2,8 @@
 
 **Commit:** `9df5f032f` on `claude/intermediate-output-path-1028`, on `cf2f47fc1`. It replaces `6eeb30a9c`.
 
+**Where it stands (1 January):** finished and waiting for its second Codex round. `9df5f032f` has all three findings of the first round fixed, and its tests pass. I've changed nothing since, and won't until the quota resets on 6 January.
+
 ## Codex's three findings, all fixed
 
 1. **A path made inside a condition** (`'obj\$(Configuration.ToLowerInvariant())\' == 'obj/debug/'`) is uncertain again, as on `main`. I turned the rule round as you said: two forms of a condition are recognised on its parsed tree, a plain `$(Name)` against `''` and `HasTrailingSlash('$(Name)')`, joined by `and`, `or` and `!`. Nothing else in a condition may use such a value, wherever it comes from.
