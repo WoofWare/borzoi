@@ -1119,6 +1119,9 @@ pub(super) struct Resolver<'a> {
     /// The file's additions to FCS's record-label table so far
     /// ([`LabelTable`]).
     pub(super) labels: LabelTable,
+    /// The names whose answers are withdrawn when the walk is over
+    /// ([`Self::withhold_if_private_case`]). Nothing the walk decides reads it.
+    pub(super) behind_private_case: Vec<TextRange>,
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,
@@ -1172,6 +1175,8 @@ impl AliasTargets {
 pub(crate) struct ImplicitSeed {
     /// In push order, each stamped with generation 0.
     entries: Vec<ScopeEntry>,
+    /// The names of the private cases among what is opened implicitly.
+    pub(super) private_cases: Vec<String>,
 }
 
 impl ImplicitSeed {
@@ -1180,6 +1185,7 @@ impl ImplicitSeed {
     pub(crate) fn build(assemblies: &AssemblyEnv) -> Self {
         ImplicitSeed {
             entries: implicit_seed_entries(assemblies, 0),
+            private_cases: assemblies.implicit_private_cases(),
         }
     }
 

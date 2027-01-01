@@ -446,6 +446,7 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
+        self.scope.add_private_cases(&entity.private_case_names);
         let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
             UnionCases::Known(cases) => cases
                 .iter()
@@ -822,6 +823,9 @@ impl<'a> Resolver<'a> {
         demote: bool,
         demote_cases: bool,
     ) {
+        for surface in &surfaces {
+            self.scope.add_private_cases(&surface.private_cases);
+        }
         let generation = self.scope.open_generation;
         // A name supplied by two *different* surfaces is a reference-order contest:
         // demote it. Within ONE surface, fold order decides (latest push wins), so
@@ -3405,6 +3409,16 @@ impl<'a> Resolver<'a> {
             })
     }
 
+    /// Note the answer just recorded for `name` at `range` for withdrawal
+    /// ([`Self::withdraw_answers_behind_private_cases`]) if a private case of the
+    /// name is open here
+    /// ([`OpenScope::private_cases`](super::open_scope::OpenScope::private_cases)).
+    pub(super) fn withhold_if_private_case(&mut self, name: &str, range: TextRange) {
+        if self.scope.private_cases.contains(name) {
+            self.behind_private_case.push(range);
+        }
+    }
+
     /// If a *constructor case* named `name` is in scope — a union case, an
     /// exception constructor, or an active-pattern case (an entry pointing at its
     /// recognizer) — return its resolution: a constructor-shaped pattern head
@@ -3443,6 +3457,7 @@ impl<'a> Resolver<'a> {
         let res = self.case_reference(name);
         if let Some(res) = res {
             self.record(range, res);
+            self.withhold_if_private_case(name, range);
         }
         if res.is_none_or(|r| matches!(r, Resolution::Deferred(_)))
             && let Some(cause) = self.bare_case_decline(name, true)

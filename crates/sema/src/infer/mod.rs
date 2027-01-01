@@ -557,6 +557,8 @@ pub(crate) use annotations::{
     case_rejected_by_attributes, constrained_parameter, error_compiler_message,
     rejected_by_attributes,
 };
+#[cfg(feature = "surface-reference")]
+pub(crate) use builtins::ignoring_operands_of_conversions;
 pub(crate) use builtins::is_conversion_target;
 #[cfg(feature = "test-support")]
 pub(crate) use project_types::rekey_records;
@@ -677,6 +679,35 @@ impl InferredFile {
             type_walks: *type_walks,
             refused_equalities: *refused_equalities,
         }
+    }
+
+    /// Each type and member that this has and `other`, an inference of the same
+    /// file, lacks or has otherwise.
+    #[cfg(feature = "surface-reference")]
+    pub(crate) fn not_in(&self, other: &InferredFile) -> Vec<String> {
+        fn differing<K: Eq + std::hash::Hash + std::fmt::Debug, V: PartialEq + std::fmt::Debug>(
+            what: &str,
+            ours: &HashMap<K, V>,
+            theirs: &HashMap<K, V>,
+            out: &mut Vec<String>,
+        ) {
+            for (key, value) in ours {
+                let other = theirs.get(key);
+                if other != Some(value) {
+                    out.push(format!(
+                        "{what} {key:?}: {value:?}, and {other:?} in the other"
+                    ));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        differing("type", &self.types, &other.types, &mut out);
+        differing("definition", &self.def_types, &other.def_types, &mut out);
+        let (ours, theirs) = (&self.receiver_types, &other.receiver_types);
+        differing("receiver", ours, theirs, &mut out);
+        let (ours, theirs) = (&self.member_resolutions, &other.member_resolutions);
+        differing("member", ours, theirs, &mut out);
+        out
     }
 
     /// Maximum number of nested expressions visited at once. Use this to

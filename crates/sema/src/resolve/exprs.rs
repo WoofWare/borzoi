@@ -1157,6 +1157,7 @@ impl<'a> Resolver<'a> {
             other => other,
         };
         self.record(tok.fcs_range(), res);
+        self.withhold_if_private_case(name, tok.fcs_range());
         matches!(res, Resolution::Deferred(_))
     }
 

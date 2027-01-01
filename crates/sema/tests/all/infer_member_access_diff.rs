@@ -1106,6 +1106,7 @@ fn env_with_substring_extension_in(namespace: &[&str]) -> AssemblyEnv {
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         ..template_ent
     };
@@ -1157,6 +1158,7 @@ fn env_with_object_derived_demo_type() -> AssemblyEnv {
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         ..string
     });
@@ -1477,6 +1479,7 @@ fn interface_receiver_method_call_defers() {
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         ..template.clone()
     };
@@ -1624,6 +1627,7 @@ fn infer_two_param_method_call(agc: Option<usize>) -> Option<String> {
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         ..template
     };
@@ -1752,6 +1756,7 @@ fn skipped_member_in_scope_defers_the_overload_gate() {
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         skipped_members: vec![SkippedMember {
             name: "MaybeExt".to_string(),
