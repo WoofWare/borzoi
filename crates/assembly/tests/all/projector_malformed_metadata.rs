@@ -342,6 +342,33 @@ fn assert_bystander_survives_the_dropped_user(shape: &str) {
     );
 }
 
+/// A type's visibility says whether it is nested, and so does the table of nested types. FCS
+/// finds the top-level types by the first and the nested ones by the second. So where the two
+/// disagree, or two types hold one, it sees a type in two places or in none.
+#[test]
+fn an_assembly_that_contradicts_itself_on_nesting_is_not_read() {
+    for visibility in 0..8 {
+        for enclosers in 0..3 {
+            let shape = format!("nesting:{visibility}:{enclosers}");
+            let read = Ecma335Assembly::parse(&common::emit_metadata_fixture(&shape));
+            let is_nested = visibility > 1;
+            let refusal = read.err().map(|e| e.to_string());
+            let expected = match enclosers == usize::from(is_nested) {
+                true => None,
+                false => Some("nested"),
+            };
+            assert_eq!(
+                refusal.is_some(),
+                expected.is_some(),
+                "{shape}: {refusal:?}"
+            );
+            if let (Some(refusal), Some(needle)) = (refusal, expected) {
+                assert!(refusal.contains(needle), "{shape}: {refusal}");
+            }
+        }
+    }
+}
+
 // ----- Custom-attribute blob shapes --------------------------------------
 //
 // Malformed CA blobs the reader decodes per the ctor signature and our
