@@ -87,6 +87,16 @@ pub fn handle_watched(
     if let Some(hover) = described {
         return Ok(Some(hover));
     }
+    // Go-to-definition may find what this single-file analysis can't, so
+    // hover doesn't say there is nothing to find.
+    if prefix.is_none()
+        && let Ok(path) = uri.to_file_path()
+        && state
+            .semantic
+            .tries_symbol_sets(&path, &mut state.workspace, watch)?
+    {
+        return Ok(None);
+    }
     // Nothing could *describe* the cursor. If it sits on a name we declined
     // to resolve, explain why instead of staying silent.
     Ok(definition_unavailable_hover(
