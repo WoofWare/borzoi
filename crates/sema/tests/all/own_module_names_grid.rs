@@ -1803,6 +1803,7 @@ fn the_answers_about_one_path_are_of_one_thing() {
             end,
             is_from_definition: false,
             decl: None,
+            library_place: None,
             assembly: Some("Library".to_string()),
             full_name: Some([&[namespace], within, &[name]].concat().join(".")),
             kind: Some("module".to_string()),
