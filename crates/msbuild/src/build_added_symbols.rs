@@ -20,7 +20,7 @@
 //! misses. The `fsc_defines_grid` test compares our answers with real builds.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::properties::escaping::unescape;
 use crate::{ParsedProject, PropertyRead};
@@ -157,16 +157,27 @@ fn any_name_added(project: &ParsedProject) -> Option<AnyNameAdded> {
     may_define.then_some(AnyNameAdded::Flags)
 }
 
-/// Find the first file that sets `name`. MSBuild ignores case in these names and
-/// decodes escapes, so `Define%43onstants` matches `DefineConstants`.
+/// Find the first file that sets `name` ([`files_that_write`]).
 pub(crate) fn first_to_write(
     table: &BTreeMap<String, BTreeSet<PathBuf>>,
     name: &str,
 ) -> Option<PathBuf> {
+    files_that_write(table, name)
+        .first()
+        .map(|file| file.to_path_buf())
+}
+
+/// Find the files that set `name`. MSBuild ignores case in these names and
+/// decodes escapes, so `Define%43onstants` matches `DefineConstants`.
+pub(crate) fn files_that_write<'a>(
+    table: &'a BTreeMap<String, BTreeSet<PathBuf>>,
+    name: &str,
+) -> Vec<&'a Path> {
     table
         .iter()
-        .find(|(key, _)| unescape(key).trim().eq_ignore_ascii_case(name))
-        .map(|(_, files)| files.first().cloned().unwrap_or_default())
+        .filter(|(key, _)| unescape(key).trim().eq_ignore_ascii_case(name))
+        .flat_map(|(_, files)| files.iter().map(PathBuf::as_path))
+        .collect()
 }
 
 /// Convert an identifier to upper case, as the SDK does when it names a symbol.
