@@ -1,8 +1,0 @@
-# Generated; do not edit by hand. One line per graded item, sorted.
-# Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib read_checks::tests::mounts::events_leave_nothing_stale_on_a_quiet_mount
-(cases) a name away at the look	20
-(cases) a name gone by the look	1092
-(cases) after a look that went wrong	1088
-(cases) an event's look failing	231
-(cases) one change	1214
