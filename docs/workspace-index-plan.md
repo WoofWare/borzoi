@@ -6,6 +6,11 @@
 > per-file consumer has yet demonstrated demand. This is a post-mortem plus a
 > ready-to-go design sketch, not a live plan.
 
+> **Since 2026-12-31** the index exists, as one of the two maps in
+> [`project_maps.rs`](../crates/lsp/src/project_maps.rs), built for
+> [`cross-project-references-plan.md`](cross-project-references-plan.md).
+> No per-file path reads it yet, so what follows is still so for those.
+
 ## What it would have solved
 
 `Workspace::owning_project` ([`workspace.rs`](../crates/lsp/src/workspace.rs))

@@ -39,6 +39,7 @@ use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnkno
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
 };
+use crate::project_maps::{EveryBuild, NotSure};
 use crate::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use crate::sdk_language::LangVersionSelection;
 use crate::semantic::ProjectId;
@@ -324,6 +325,8 @@ struct EvaluatedProject {
     /// (`select_target_framework` case 2). Distinguishes "TFM known" from
     /// "first-declared default" — `chosen_tfm` alone cannot.
     body_target_framework: Option<String>,
+    /// The builds that building the project consists of, by the first pass.
+    builds: tfm_policy::Builds,
     /// Whether the body-singular TFM's provenance is **untrusted**: the
     /// first pass's `TargetFramework` is unpinned or SDK-tainted, or its
     /// write was one the evaluator could not compute
@@ -2752,6 +2755,52 @@ impl Workspace {
         }
     }
 
+    /// What the F# project at `project` compiles and references, in the builds
+    /// of every framework it targets. The build that the server shows the
+    /// project as is cached; one of any other framework is evaluated each time.
+    pub fn every_build(&mut self, project: &Path) -> EveryBuild {
+        let Some(served) = self.evaluated(project) else {
+            return EveryBuild::UNKNOWN;
+        };
+        let frameworks = match &served.builds {
+            tfm_policy::Builds::Itself => return one_build(served),
+            tfm_policy::Builds::PerFramework(frameworks) => frameworks,
+            tfm_policy::Builds::Unknown => return EveryBuild::UNKNOWN,
+        };
+        let mut every = EveryBuild::NOTHING;
+        let mut others = Vec::new();
+        for framework in frameworks {
+            // Where the project writes a framework itself, the server shows the
+            // first pass, and that's no framework's build.
+            if served.body_target_framework.is_none()
+                && served.chosen_tfm.as_ref() == Some(framework)
+            {
+                every = every.and(one_build(served));
+            } else {
+                others.push(framework.clone());
+            }
+        }
+        for framework in others {
+            let mut properties = self.extra_build_properties.clone();
+            seed_target_framework_global(&mut properties, &framework);
+            let evaluation = evaluate_project(
+                project,
+                &self.env,
+                &properties,
+                &self.evaluated,
+                &self.documents,
+                ReadsBegan::now(&self.checker),
+            );
+            every = every.and(
+                evaluation
+                    .evaluated
+                    .as_ref()
+                    .map_or(EveryBuild::UNKNOWN, one_build),
+            );
+        }
+        every
+    }
+
     /// Find projects reachable from the F# project `entry` and record the inputs in
     /// `observer`. Use this for project diagnostics before a restore. If a reference
     /// depends on an unknown target framework, we can't safely follow it.
@@ -3009,6 +3058,26 @@ fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
             .map(|item| item.include.clone())
             .collect(),
     )
+}
+
+/// What `evaluated` compiles and references, in its own build alone. MSBuild runs
+/// this very build, even if the project overwrites the framework that it's for.
+fn one_build(evaluated: &EvaluatedProject) -> EveryBuild {
+    EveryBuild {
+        files: evaluated_compiled(evaluated).map_or(Verdict::Unknown(NotSure), Verdict::Certain),
+        references: match evaluated.evaluation() {
+            ProjectEvaluation::Evaluated {
+                references: Verdict::Certain(items),
+                ..
+            } => Verdict::Certain(
+                items
+                    .iter()
+                    .map(|item| lexically_normalize(&item.include))
+                    .collect(),
+            ),
+            _ => Verdict::Unknown(NotSure),
+        },
+    }
 }
 
 /// The graph builder's filesystem-backed resolver, evaluating each project
@@ -3888,6 +3957,7 @@ fn evaluate_project(
     let declared_tfms = target_frameworks(&parsed);
     let body_target_framework = tfm_policy::body_target_framework(&parsed);
     let pass1_untrusted = tfm_policy::tfm_untrusted(&parsed);
+    let builds = tfm_policy::builds(&parsed);
     let served = select_target_framework(
         parsed,
         &project,
@@ -3939,6 +4009,7 @@ fn evaluate_project(
             chosen_tfm,
             declared_tfms,
             body_target_framework,
+            builds,
             tfm_untrusted,
             not_an_inner_build,
             inner_build_discarded,

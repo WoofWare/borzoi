@@ -65,6 +65,7 @@ pub mod position;
 pub mod project_assets;
 pub mod project_deferral;
 pub mod project_graph;
+pub mod project_maps;
 pub mod publish;
 pub mod pull;
 pub mod read_checks;

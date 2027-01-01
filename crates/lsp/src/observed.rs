@@ -362,8 +362,10 @@ pub enum Unobserved {
     /// with among it, is not this variant's: it asks through the env's
     /// observer (`semantic::plan_csharp_builds`).
     CSharpSidecar,
-    /// The `workspace/diagnostic` sweep's walk of the workspace roots for
-    /// `.fsproj` files. No stage routes it.
+    /// The walk of the workspace roots for `.fsproj` files, by the
+    /// `workspace/diagnostic` sweep and by `crate::project_maps`, which also
+    /// asks where links among the projects' files lead. Each request walks
+    /// afresh. No stage routes it.
     WorkspaceSweep,
     /// Go-to-definition's probes of its own source cache (embedded sources
     /// and SourceLink fetches). Exempt: each is asked afresh on every plan,
@@ -448,6 +450,11 @@ impl Unobserved {
     /// [`std::fs::canonicalize`].
     pub fn canonicalize(self, path: impl AsRef<Path>) -> std::io::Result<std::path::PathBuf> {
         std::fs::canonicalize(path)
+    }
+
+    /// [`Path::is_symlink`].
+    pub fn is_link(self, path: impl AsRef<Path>) -> bool {
+        path.as_ref().is_symlink()
     }
 
     /// [`std::fs::File::open`].
