@@ -2,7 +2,7 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fifth review, once the branch under it has landed.** Branch `claude/raw-let-is-no-body-2275`, one commit, `8985a5792`, on `claude/do-block-has-an-end-2124` (`f944c07ae`), which is on `main` at `1d7d33f40`.
+**Ready for its fifth review, once the branch under it has landed.** Branch `claude/raw-let-is-no-body-2275`, one commit, `5d4a28dc1`, on `claude/do-block-has-an-end-2124` (`3fbc4dba8`), which is on `main` at `1d7d33f40`.
 
 ## Since the fourth review
 
@@ -134,7 +134,7 @@ About 1,100 lines go and 21 come. The 21 are `let`s that we lose after a `;;` in
 
 ## Checks
 
-On the pushed commit, with the `do` branch under it:
+On the pushed commit I ran the `let`, `do`, recovery, grid and nested-module tests, 633, and the `recovery` sweep. All pass. On `8985a5792`, the same commit before the fixes from the `do` branch's first review:
 
 | check | result |
 |---|---|
