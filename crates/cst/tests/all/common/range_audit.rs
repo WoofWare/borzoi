@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use borzoi_cst::parser::{Parse, parse, parse_sig};
 use borzoi_cst::syntax::{
-    AstNode, Binding, ExceptionDefnDecl, Expr, HashDirectiveDecl, ImplFile, LetDecl, MemberDefn,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigDecl, SigFile,
-    SyntaxKind, SyntaxNode, SyntaxToken, TypeDefn, TypeDefnRepr, TypeDefnsDecl, fcs_ident_range,
+    AstNode, Binding, ExceptionDefnDecl, Expr, ImplFile, LetDecl, MemberDefn, ModuleDecl,
+    ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigDecl, SigFile, SyntaxKind,
+    SyntaxNode, SyntaxToken, TypeDefn, TypeDefnRepr, TypeDefnsDecl, fcs_ident_range,
 };
 use serde_json::Value;
 use tempfile::NamedTempFile;
@@ -158,10 +158,7 @@ fn collect_cst_range_facts(parse: &Parse) -> Vec<AstRangeFact> {
 }
 
 fn collect_cst_impl_module(module: &ModuleOrNamespace, path: String, out: &mut Vec<AstRangeFact>) {
-    let decls: Vec<_> = module
-        .decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-        .collect();
+    let decls: Vec<_> = module.decls().collect();
     push_cst_module_fact(
         out,
         path.clone(),
@@ -180,10 +177,7 @@ fn collect_cst_impl_module(module: &ModuleOrNamespace, path: String, out: &mut V
 }
 
 fn collect_cst_sig_module(module: &ModuleOrNamespace, path: String, out: &mut Vec<AstRangeFact>) {
-    let decls: Vec<_> = module
-        .sig_decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-        .collect();
+    let decls: Vec<_> = module.sig_decls().collect();
     push_cst_sig_module_fact(
         out,
         path.clone(),
@@ -224,11 +218,7 @@ fn collect_cst_nested_impl_module(
     path: String,
     out: &mut Vec<AstRangeFact>,
 ) {
-    for (i, decl) in nested
-        .decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-        .enumerate()
-    {
+    for (i, decl) in nested.decls().enumerate() {
         collect_cst_impl_decl(&decl, format!("{path}.decl[{i}]"), out);
     }
 }
@@ -238,11 +228,7 @@ fn collect_cst_nested_sig_module(
     path: String,
     out: &mut Vec<AstRangeFact>,
 ) {
-    for (i, decl) in nested
-        .sig_decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-        .enumerate()
-    {
+    for (i, decl) in nested.sig_decls().enumerate() {
         collect_cst_sig_decl(&decl, format!("{path}.decl[{i}]"), out);
     }
 }
@@ -627,10 +613,7 @@ fn sig_decl_range_end_override(decl: &SigDecl) -> Option<usize> {
 
 fn nested_module_range_end_override(nested: &NestedModuleDecl) -> Option<usize> {
     let mut last = None;
-    for decl in nested
-        .decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-    {
+    for decl in nested.decls() {
         last = impl_decl_range_end_override(&decl);
     }
     last
@@ -638,10 +621,7 @@ fn nested_module_range_end_override(nested: &NestedModuleDecl) -> Option<usize> 
 
 fn nested_sig_module_range_end_override(nested: &NestedModuleDecl) -> Option<usize> {
     let mut last = None;
-    for decl in nested
-        .sig_decls()
-        .filter(|d| !is_light_hash_directive(d.syntax()))
-    {
+    for decl in nested.sig_decls() {
         last = sig_decl_range_end_override(&decl);
     }
     last
@@ -1109,23 +1089,6 @@ fn has_only_trivia_after(node: &SyntaxNode, end: usize) -> bool {
 
 fn is_xml_doc_comment(text: &str) -> bool {
     text.starts_with("///") && !text.starts_with("////")
-}
-
-pub(super) fn is_light_hash_directive(node: &SyntaxNode) -> bool {
-    if !HashDirectiveDecl::can_cast(node.kind()) {
-        return false;
-    }
-    let token = |kind| {
-        node.children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .find(move |token| token.kind() == kind)
-    };
-    match (token(SyntaxKind::HASH_TOK), token(SyntaxKind::IDENT_TOK)) {
-        (Some(hash), Some(ident)) => {
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
-        }
-        _ => false,
-    }
 }
 
 // ============================================================================

@@ -158,6 +158,7 @@ mod preprocessor_queried_symbols;
 mod print_roundtrip;
 mod recovery_sweep;
 mod shape_sensitivity;
+mod skipped_directive_grid;
 mod syntax_wire;
 mod token_table_reference;
 mod utf16_width_invariance;
