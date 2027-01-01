@@ -636,8 +636,18 @@ so it isn't a few lines. I left it.
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 334bf16a: the whole of `cargo test -p borzoi`,
-  `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
+- The full gate on 334bf16a: formatting, Clippy and rustdoc pass; 1,283 unit
+  tests of `borzoi`, the `borzoi-corpus-diff` and `borzoi-oracle-harness`
+  tests, and the `lsp` sweeps pass. Of `borzoi`'s 843 integration tests, one
+  failed: `symbol_sets_counts::a_referenced_member_is_looked_up_once`, at the
+  repeated request's comparison (line 297). It passes when run alone. My guess,
+  unconfirmed: it copies `System.Runtime.dll` into the fixture just before the
+  first request, so under the whole suite's load one fixture's repeated request
+  falls within the stamps' two-second racy window and the other's doesn't, and
+  their validation counts differ. The usual remedy here is to sleep past
+  `RACY_WINDOW` after writing the fixture. I've left it alone while step 4
+  waits for the user's answer on the new design; that design drops this test
+  anyway.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
   test of `borzoi`, `borzoi-cst` and `borzoi-oracle-harness`, and the `lsp`
