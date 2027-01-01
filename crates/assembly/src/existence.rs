@@ -337,19 +337,6 @@ const VAL_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 pub fn pickled_rows(
     pickled: &PickledCcu,
 ) -> Result<(Vec<PickledEntityRow>, Vec<ExtensionRow>), String> {
-    // An unlinked tycon slot is an attribute's class (the decoder refuses one
-    // any other reference names), whose path this scan cannot give. Rather
-    // than tell which rows' facts would need that path, the whole layer
-    // declines. That is more than it must: FCS's census lists every entity of
-    // an assembly whose only unlinked class is an assembly-level attribute's
-    // (the F# fact matrix's DLL) without error. #1365 tracks the narrowing.
-    if let Some(index) =
-        (0..pickled.tables.tycons.len() as u32).find(|&i| pickled.tables.tycons.get(i).is_err())
-    {
-        return Err(format!(
-            "the pickle's tycon slot {index} is an attribute class no declaration links"
-        ));
-    }
     // Every entity's full logical path, so an attribute whose type the
     // assembly itself declares (a `Local` tcref, as FSharp.Core's own
     // `[<AutoOpen>]` is) is read as surely as a non-local one.
@@ -438,6 +425,28 @@ pub fn pickled_rows(
             path.is_some_and(|p| p == target)
         })
     };
+    // An attribute can name a class whose slot no declaration links, and whose
+    // path this scan then cannot give. Rather than tell which rows' facts would
+    // need that path, the whole layer declines if an attribute of an entity or a
+    // val in a row does. That is more than it must: FCS's census lists every
+    // entity of an assembly whose only unlinked class is an assembly-level
+    // attribute's (the F# fact matrix's DLL) without error. #1365 tracks the
+    // narrowing.
+    let has_classes = |attribs: &[PickledAttribute]| {
+        for attribute in attribs {
+            if let PickledTcRef::Local(stamp) = attribute.tcref
+                && pickled.tables.tycons.get(stamp).is_err()
+            {
+                return Err(format!(
+                    "the pickle's tycon slot {stamp} is an attribute class no declaration links"
+                ));
+            }
+        }
+        Ok(())
+    };
+    for (entity, _, _) in &order {
+        has_classes(&entity.attribs)?;
+    }
     // Each module's or type's place as a declaring entity, by its full
     // logical path: its namespace, and its enclosers with itself.
     let mut declaring: HashMap<Vec<String>, (Vec<String>, Vec<String>)> = HashMap::new();
@@ -473,6 +482,7 @@ pub fn pickled_rows(
         .tycons
         .get(pickled.root_entity)
         .map_err(|error| error.to_string())?;
+    has_classes(&root.attribs)?;
     let root_vals = std::iter::once((root, Vec::new(), Vec::new(), true));
     let entities_vals = order.iter().map(|(entity, namespace, enclosing)| {
         (*entity, namespace.clone(), enclosing.clone(), false)
@@ -498,6 +508,7 @@ pub fn pickled_rows(
                 .vals
                 .get(index)
                 .map_err(|error| error.to_string())?;
+            has_classes(&v.attribs)?;
             let optional = v.flags & VAL_IS_EXTENSION_MEMBER != 0;
             if !optional && !carries(&v.attribs, &EXTENSION) {
                 continue;

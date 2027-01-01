@@ -102,3 +102,21 @@ namespace global
 type GlobalHolder =
     [<System.Runtime.CompilerServices.Extension; CompiledName("Physical")>]
     static member Equals(s: string, i: int) = 0
+
+// The class's signature uses `Level` in an attribute's argument without a
+// declaration of it (#2540).
+namespace Existence.Defaults
+
+open System.Runtime.InteropServices
+
+type Level =
+    | Low = 1
+    | High = 2
+
+[<Interface>]
+type IPrinter =
+    abstract Print: s: string * [<Optional; DefaultParameterValue(Level.High)>] level: Level -> unit
+
+type Printer() =
+    interface IPrinter with
+        member _.Print(s, level) = ()

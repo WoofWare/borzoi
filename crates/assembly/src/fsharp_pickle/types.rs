@@ -96,11 +96,13 @@ fn nullness_from_b_var(tag_b: u8, context: &'static str) -> Result<Nullness, Imp
 /// table, so a `PickledTcRef::NonLocal` always dereferences safely.
 ///
 /// A local stamp read here must end up linked
-/// ([`PhaseOneState::tycon_must_link`]); only [`read_attribute_class_tcref`]
-/// reads one that need not.
+/// ([`PhaseOneState::tycon_must_link`]), but for one in an attribute's
+/// arguments. [`read_attribute_class_tcref`] reads the other that need not.
 pub(crate) fn read_tcref(state: &mut PhaseOneState<'_>) -> Result<PickledTcRef, ImportError> {
     let tcref = read_attribute_class_tcref(state)?;
-    if let PickledTcRef::Local(stamp) = tcref {
+    if let PickledTcRef::Local(stamp) = tcref
+        && !state.in_attribute_arguments
+    {
         state.tycon_must_link[stamp as usize] = true;
     }
     Ok(tcref)
@@ -736,7 +738,7 @@ mod tests {
         assert!(s.reader.is_eof());
     }
 
-    /// A local entity reference anywhere but an attribute's class must name a
+    /// A local entity reference anywhere but in an attribute must name a
     /// linked slot: one left unlinked refuses the signature, since its readers
     /// (types, member parents, val references) would follow it.
     #[test]

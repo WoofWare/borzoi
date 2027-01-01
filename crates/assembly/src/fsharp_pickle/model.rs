@@ -143,8 +143,11 @@ pub type PickledVals = PickledSlots<PickledVal>;
 /// The root and every index in [`PickledModulType::entities`] have
 /// declarations. An attribute can refer to a class whose declaration the
 /// signature omits. For example, an assembly can define and use its own
-/// assembly-level attribute. A lookup of [`PickledAttribute::tcref`] can
-/// therefore fail even after decoding succeeds.
+/// assembly-level attribute. So can the types in an attribute's arguments, such
+/// as the enum behind a parameter's default. A lookup of
+/// [`PickledAttribute::tcref`], or of a type in [`PickledAttribute::args_unnamed`]
+/// or [`PickledAttribute::args_named`], can therefore fail even after decoding
+/// succeeds.
 ///
 /// The decoder rejects a signature if any other kind of local entity
 /// reference points to an empty slot.
