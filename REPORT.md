@@ -29,10 +29,13 @@ most once per set, with at most 32 sets.
 
 ## Where it stands
 
-Branch `claude/references-over-symbol-sets-1254`, one commit (db92e959) on
-step 4's c1a0eff6. Product code: 520 lines added, 52 removed. The
-independent review is done and its findings fixed (below). The full gate is
-running on db92e959. No Codex round yet.
+Branch `claude/references-over-symbol-sets-1254`, one commit (d8dd4664) on
+step 4's final 7c032699 (on main 3605cf15). The rebase was clean, and it
+brings round 6's narrower `reads` with it: step 5 already asks about the
+directive line once, before its loop. Product code: 520 lines added, 52
+removed. An independent adversarial review ran and its findings are fixed
+or answered (below). The full gate is running on d8dd4664. No Codex round
+yet.
 
 - `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
   `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
@@ -65,6 +68,18 @@ Undo checks, each fails a test: only the last set's uses carried
 no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
+
+## The sets switched off
+
+With `symbol_sets_for` returning `None` at once:
+
+- All four `symbol_sets_references` tests fail. The generated test's
+  counters all fall to 0: `lists` (a list reaching another file, which the
+  single-file analysis can't give), `differ` and `no_target` (only the sets
+  give those errors).
+- `server::tests::a_references_error_over_symbol_sets_carries_the_uses_found`
+  still passes, by design: it tests how an error value is sent (message,
+  `data`), not a request.
 
 ## The independent review (on 11f706cc)
 
