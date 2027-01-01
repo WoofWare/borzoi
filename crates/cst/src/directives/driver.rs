@@ -16,7 +16,8 @@ use std::ops::Range;
 use crate::directives::expr::Condition;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, extra_text_after,
-    recognise_directive_in_inactive_branch, recognise_up_to_extra_text,
+    recognise_directive_in_inactive_branch, recognise_light_directive,
+    recognise_line_directive_mid_line, recognise_up_to_extra_text,
     recognise_warn_directive_mid_line,
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
@@ -97,6 +98,9 @@ pub enum PreprocError {
     /// A `#nowarn` / `#warnon` after other tokens on its line (FS3874). The
     /// directive still takes the rest of the line, as in FCS.
     WarnDirectiveNotFirst { range: Range<usize> },
+    /// A `#light "off"` or `#indent "off"`. F# skips it, but has no syntax that
+    /// isn't light.
+    LightOff { range: Range<usize> },
 }
 
 impl PreprocError {
@@ -128,6 +132,10 @@ impl PreprocError {
             PreprocError::UnclosedIfAtEof { .. } => "`#if` without matching `#endif`".to_string(),
             PreprocError::WarnDirectiveNotFirst { .. } => {
                 "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
+                    .to_string()
+            }
+            PreprocError::LightOff { .. } => {
+                "the use of `#light \"off\"` or `#indent \"off\"` is no longer supported"
                     .to_string()
             }
         }
@@ -171,6 +179,9 @@ pub enum TriviaToken<'a> {
     /// `#nowarn …` / `#warnon …` — maps to
     /// [`crate::syntax::SyntaxKind::WARN_DIRECTIVE`].
     WarnDirective,
+    /// `#light`, or `#light` or `#indent` with `"on"` or `"off"` — maps to
+    /// [`crate::syntax::SyntaxKind::HASH_LIGHT`].
+    HashLight,
     /// `#if …` — maps to [`crate::syntax::SyntaxKind::HASH_IF`].
     HashIf,
     /// `#else` — maps to [`crate::syntax::SyntaxKind::HASH_ELSE`].
@@ -190,6 +201,7 @@ impl<'a> TriviaToken<'a> {
         match self {
             TriviaToken::HashLine => Some(SyntaxKind::HASH_LINE),
             TriviaToken::WarnDirective => Some(SyntaxKind::WARN_DIRECTIVE),
+            TriviaToken::HashLight => Some(SyntaxKind::HASH_LIGHT),
             TriviaToken::HashIf => Some(SyntaxKind::HASH_IF),
             TriviaToken::HashElse => Some(SyntaxKind::HASH_ELSE),
             TriviaToken::HashElif => Some(SyntaxKind::HASH_ELIF),
@@ -432,7 +444,7 @@ struct LexerState<'a> {
 /// counts as defined. The iterator reports errors alongside tokens.
 ///
 /// It skips inactive code, conditional compilation directives, line
-/// directives, `#nowarn` and `#warnon`. Other directives, such as
+/// directives, `#light`, `#nowarn` and `#warnon`. Other directives, such as
 /// `#load "a.fs"` and `#r "a.dll"`, produce ordinary tokens.
 pub fn lex_with_symbols<'a, 'b>(source: &'a str, symbols: &'b HashSet<String>) -> Driver<'a, 'b> {
     Driver(Queued::new(DriverCore::new(source, symbols, false, true)))
@@ -624,22 +636,11 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     return false;
                 };
                 let (start, end) = (span.start, span.end);
-                // A `#nowarn` / `#warnon` after other tokens on its line:
-                // FCS's warn-directive rule is a token rule, so it takes the
-                // rest of the line here too, and reports FS3874.
                 if matches!(tok, Ok(Token::Hash))
                     && self.ident_end != Some(start)
-                    && let Some(r) = recognise_warn_directive_mid_line(self.source, start)
+                    && self.take_directive_at_hash(start, out)
                 {
-                    let range = r.range.clone();
                     self.ident_end = None;
-                    self.handle_directive_result(Ok(r), out);
-                    out.push((
-                        Err(PreprocError::WarnDirectiveNotFirst {
-                            range: range.clone(),
-                        }),
-                        range,
-                    ));
                     return true;
                 }
                 self.ident_end = (self.source.as_bytes().get(end) == Some(&b'#')
@@ -738,10 +739,50 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         &self.line_directives
     }
 
+    /// The directives whose FCS rule is one for a token, so that they can be
+    /// anywhere on a line. `hash` is the start of a `#` that starts a token of
+    /// FCS's. Returns `false`, having done nothing, if there is none there.
+    fn take_directive_at_hash(&mut self, hash: usize, out: &mut impl Sink<'a>) -> bool {
+        if let Some(r) = recognise_warn_directive_mid_line(self.source, hash) {
+            // FCS reads it, and reports FS3874.
+            let range = r.range.clone();
+            self.handle_directive_result(Ok(r), out);
+            out.push((
+                Err(PreprocError::WarnDirectiveNotFirst {
+                    range: range.clone(),
+                }),
+                range,
+            ));
+            return true;
+        }
+        if let Some(r) = recognise_line_directive_mid_line(self.source, hash) {
+            self.handle_directive_result(Ok(r), out);
+            return true;
+        }
+        let Some(light) = recognise_light_directive(self.source, hash) else {
+            return false;
+        };
+        if self.trivia_mode {
+            self.emit_trivia_marker(TriviaToken::HashLight, light.range.clone(), out);
+        }
+        self.pos = light.range.end;
+        self.invalidate_lexer();
+        if light.is_off {
+            let range = light.range;
+            out.push((
+                Err(PreprocError::LightOff {
+                    range: range.clone(),
+                }),
+                range,
+            ));
+        }
+        true
+    }
+
     /// 0-based generated line of `offset`, advancing the cached scan
     /// position. `offset` must be `>= self.line_scan_offset` (callers
-    /// capture directives in source order) and must sit on a line start, so
-    /// the counted stretch never splits a `\r\n` pair. Counting only the new
+    /// capture directives in source order) and must not be inside a `\r\n`
+    /// pair, so the counted stretch never splits one. Counting only the new
     /// stretch keeps total capture work linear in the source length.
     fn generated_line_at(&mut self, offset: usize) -> u32 {
         let offset = offset.min(self.source.len());
@@ -1149,17 +1190,32 @@ mod reference {
                 continue;
             }
             let lit = conditionals.is_active();
-            // A mid-line warn directive takes the rest of its line. Every
-            // `#` in active code starts a token under the generators'
-            // alphabet (no strings, comments or operators hold one).
-            if lit && let Some(r) = recognise_warn_directive_mid_line(source, i) {
-                i = r.range.end;
+            if lit && let Some((_, range, _)) = directive_at_hash(source, i) {
+                i = range.end;
                 continue;
             }
             active[i] = lit;
             i += 1;
         }
         active
+    }
+
+    /// The directive that can be anywhere on a line whose `#` is at `at`, as its
+    /// kind, its range and the mapping it is, if it is one. Every `#` in active
+    /// code starts a token under the generators' alphabet (no strings, comments or
+    /// operators hold one).
+    fn directive_at_hash(
+        source: &str,
+        at: usize,
+    ) -> Option<(SyntaxKind, Range<usize>, Option<Directive>)> {
+        if let Some(r) = recognise_warn_directive_mid_line(source, at) {
+            return Some((SyntaxKind::WARN_DIRECTIVE, r.range, None));
+        }
+        if let Some(r) = recognise_line_directive_mid_line(source, at) {
+            return Some((SyntaxKind::HASH_LINE, r.range, Some(r.directive)));
+        }
+        let light = recognise_light_directive(source, at)?;
+        Some((SyntaxKind::HASH_LIGHT, light.range, None))
     }
 
     /// Reference lex: drive the bare Logos lexer over `source`, then drop
@@ -1208,6 +1264,19 @@ mod reference {
                     continue;
                 }
                 let (range, _) = conditionals.read(source, &d, condition(&d, symbols));
+                i = range.end;
+                continue;
+            }
+            if conditionals.is_active()
+                && let Some((_, range, directive)) = directive_at_hash(source, i)
+            {
+                if let Some(Directive::Line { number, file }) = directive {
+                    store.push(LineDirective {
+                        generated_line: line_index_ref(source, i),
+                        virtual_line: number,
+                        file,
+                    });
+                }
                 i = range.end;
                 continue;
             }
@@ -1270,12 +1339,11 @@ mod reference {
                 i = range.end;
                 continue;
             }
-            // A mid-line warn directive, as in `active_mask`.
             if conditionals.is_active()
-                && let Some(r) = recognise_warn_directive_mid_line(source, i)
+                && let Some((kind, range, _)) = directive_at_hash(source, i)
             {
-                out.push((SyntaxKind::WARN_DIRECTIVE, r.range.clone()));
-                i = r.range.end;
+                out.push((kind, range.clone()));
+                i = range.end;
                 continue;
             }
             i += 1;
@@ -1315,6 +1383,7 @@ mod reference {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directives::line_store::Remapped;
     use proptest::prelude::*;
 
     fn sym(items: &[&str]) -> HashSet<String> {
@@ -1703,6 +1772,55 @@ mod tests {
         let s = sym(&[]);
         let got = full_trivia_directives("# 1 \"fsyacclex.fsl\"\nlet x = 1\n", &s);
         assert_eq!(got, vec![(SyntaxKind::HASH_LINE, 0..19)]);
+    }
+
+    /// A line mapping after other tokens takes the rest of its line, and maps the
+    /// lines after it.
+    #[test]
+    fn mid_line_line_directive_takes_the_line() {
+        let src = "let a = 1 #line 30 \"a.fs\" \nlet b = 2\n";
+        let got = full_trivia_directives(src, &sym(&[]));
+        assert_eq!(got, vec![(SyntaxKind::HASH_LINE, 10..26)]);
+        let store = collect_store(src, &sym(&[]));
+        assert_eq!(
+            store.remap(1),
+            Some(Remapped {
+                file: Some("a.fs".to_owned()),
+                line: 29
+            })
+        );
+        assert_eq!(store.remap(0), None);
+    }
+
+    /// `#light "on"` can have more code after it on its line, and a bare `#light`
+    /// can't.
+    #[test]
+    fn light_directives_are_trivia() {
+        let light = |src| full_trivia_directives(src, &sym(&[]));
+        assert_eq!(
+            light("let a = 1\n  #light \"on\" let b = 2 #light  \n"),
+            vec![
+                (SyntaxKind::HASH_LIGHT, 12..23),
+                (SyntaxKind::HASH_LIGHT, 34..42)
+            ]
+        );
+        for src in ["#light let b = 2\n", "#indent\n", "#light", "a#light\n"] {
+            assert_eq!(light(src), vec![], "{src:?}");
+        }
+    }
+
+    /// F# has no syntax that isn't light, and says so.
+    #[test]
+    fn light_off_is_trivia_with_an_error() {
+        let src = "#indent \"off\"\nlet b = 2\n";
+        assert_eq!(
+            full_trivia_directives(src, &sym(&[])),
+            vec![(SyntaxKind::HASH_LIGHT, 0..13)]
+        );
+        assert_eq!(
+            preprocess(src, &sym(&[])).errors,
+            vec![(PreprocError::LightOff { range: 0..13 }, 0..13)]
+        );
     }
 
     #[test]
@@ -2473,7 +2591,7 @@ mod tests {
     // ---- property tests ----------------------------------------------------
 
     /// A "balanced" source: a sequence of content lines, trivia directives
-    /// (`#line` / `#nowarn` / `#warnon`), and well-formed `#if … #endif`
+    /// (`#line` / `#light` / `#nowarn` / `#warnon`), and well-formed `#if … #endif`
     /// blocks (optionally with `#else`). Generated under an alphabet that
     /// excludes `"`, `(`, `` ` ``, `'`, `#`, `\r`, `\n` inside content so we
     /// never produce multi-line tokens or stray directive-like lines.
@@ -2482,11 +2600,20 @@ mod tests {
         Content(String),
         /// A `#line` directive line. `bare` selects the `# N "f"`
         /// alternate over `#line N "f"`; both are newline-terminated by
-        /// `render`, so both parse to `Directive::Line`.
+        /// `render`, so both parse to `Directive::Line`. `lead` is as for
+        /// `Warn`.
         Line {
             number: u32,
             file: Option<String>,
             bare: bool,
+            lead: Option<String>,
+        },
+        /// A `#light` or `#indent "on"`, after `lead` as for `Warn`, and with
+        /// `after` after it, which is empty for a bare `#light`.
+        Light {
+            text: &'static str,
+            lead: Option<String>,
+            after: String,
         },
         /// A `#nowarn` / `#warnon` directive (`on` selects `#warnon`), at
         /// the start of its line, or after `lead` and a space: content
@@ -2543,8 +2670,29 @@ mod tests {
                 Just("bar.fsy".to_string()),
             ]),
             any::<bool>(),
+            prop::option::of(arb_content()),
         )
-            .prop_map(|(number, file, bare)| Block::Line { number, file, bare })
+            .prop_map(|(number, file, bare, lead)| Block::Line {
+                number,
+                file,
+                bare,
+                lead,
+            })
+    }
+
+    fn arb_light_block() -> impl Strategy<Value = Block> {
+        let text = prop::sample::select(vec!["#light", "#light \"on\"", "#indent \t\"on\""]);
+        (text, prop::option::of(arb_content()), arb_content()).prop_map(|(text, lead, after)| {
+            Block::Light {
+                text,
+                lead,
+                after: if text == "#light" {
+                    String::new()
+                } else {
+                    after
+                },
+            }
+        })
     }
 
     fn arb_warn_block() -> impl Strategy<Value = Block> {
@@ -2559,6 +2707,7 @@ mod tests {
                 arb_content().prop_map(Block::Content),
                 arb_line_block(),
                 arb_warn_block(),
+                arb_light_block(),
                 (
                     arb_ident(),
                     prop::collection::vec(inner.clone(), 0..3),
@@ -2580,7 +2729,25 @@ mod tests {
                     out.push_str(s);
                     out.push('\n');
                 }
-                Block::Line { number, file, bare } => {
+                Block::Light { text, lead, after } => {
+                    if let Some(lead) = lead {
+                        out.push_str(lead);
+                        out.push(' ');
+                    }
+                    out.push_str(text);
+                    out.push_str(after);
+                    out.push('\n');
+                }
+                Block::Line {
+                    number,
+                    file,
+                    bare,
+                    lead,
+                } => {
+                    if let Some(lead) = lead {
+                        out.push_str(lead);
+                        out.push(' ');
+                    }
                     out.push_str(if *bare { "# " } else { "#line " });
                     out.push_str(&number.to_string());
                     if let Some(f) = file {
@@ -2650,6 +2817,10 @@ mod tests {
             "#nowarn \"1\"",
             "a #nowarn \"1\"",
             "#line 3",
+            "a #line 3",
+            "#light",
+            "a #light \"on\" a",
+            "#light \"off\"",
             "a",
             "(*",
             "*)",
@@ -2996,12 +3167,10 @@ mod tests {
     /// Whether the reference reads `text` as the generator writes its
     /// programs: the reference finds a directive at any line start, so a
     /// string or a block comment that spans lines (one the generator never
-    /// writes) is out of its domain. So is a line directive with other text
-    /// before it on its line: FCS reads one there, and the reference, like
-    /// the driver, reads none (#1322). Conservatively, a text is in the
-    /// domain when no line holds a `"""`, each closes every `(*` it opens,
-    /// each holds an even number of `"` that no backslash escapes, and none
-    /// holds a [`mid_line_line_directive`].
+    /// writes) is out of its domain. So is a directive inside a string or a
+    /// comment. Conservatively, a text is in the domain when no line holds a
+    /// `"""`, each closes every `(*` it opens, each holds an even number of `"`
+    /// that no backslash escapes, and none has a [`hidden_hash`].
     fn reference_reads(text: &str) -> bool {
         // A byte order mark is no text before the first line's directive.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -3012,39 +3181,38 @@ mod tests {
             !line.contains("\"\"\"")
                 && line.matches("(*").count() == line.matches("*)").count()
                 && quotes.count() % 2 == 0
-                && !mid_line_line_directive(line)
+                && !hidden_hash(line)
         })
     }
 
-    /// Whether `line` holds, after other text, a `#` that could start FCS's
-    /// line directive (`#line 1`, `# 1`). A line that is all a `//` comment
-    /// holds none; one inside a string, or in a comment after code, counts.
-    fn mid_line_line_directive(line: &str) -> bool {
+    /// Whether `line` holds a `#` that the reference may take for the start of a
+    /// directive, and F#'s lexer doesn't: one that could be in a string or a
+    /// comment, or that is part of a name such as `a#`.
+    fn hidden_hash(line: &str) -> bool {
         const BLANK: [char; 2] = [' ', '\t'];
-        let code = line.trim_start_matches(BLANK);
-        !code.starts_with("//")
-            && code.match_indices('#').any(|(i, _)| {
-                let after = &code[i + 1..];
-                let number = after.strip_prefix("line").unwrap_or(after);
-                i > 0
-                    && number
-                        .trim_start_matches(BLANK)
-                        .starts_with(|c: char| c.is_ascii_digit())
-            })
+        line.match_indices('#').any(|(i, _)| {
+            let (before, after) = (&line[..i], &line[i + 1..]);
+            let number = after.strip_prefix("line").unwrap_or(after);
+            let is_directive = number
+                .trim_start_matches(BLANK)
+                .starts_with(|c: char| c.is_ascii_digit())
+                || ["light", "indent", "nowarn", "warnon"]
+                    .iter()
+                    .any(|word| after.starts_with(word));
+            let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'') || !c.is_ascii();
+            is_directive
+                && (["//", "\"", "(*"].iter().any(|open| before.contains(open))
+                    || before.ends_with(is_name))
+        })
     }
 
-    /// A line directive after other text on its line is outside the
-    /// reference's domain (#1322), in each spelling; one that starts its
-    /// line, one in a line comment and a warn directive are inside it.
     #[test]
-    fn the_reference_reads_no_mid_line_line_directive() {
+    fn the_reference_reads_no_hidden_directive() {
         for outside in [
-            "a = 1\n(* c *) #line 1 \"Other.fs\"\nb\n",
-            "a = 1\r(* c *) #line 1 \"Other.fs\"\rb\r",
-            "a # 1\n",
-            "a #1\n",
-            "a #line\t1\n",
-            "# 1 # 2\n",
+            "// C# 12+ and #line 1 \"Other.fs\" in a comment\n",
+            "a (* #light *)\n",
+            "\" #line 1\"\n",
+            "a#1\n",
         ] {
             assert!(!reference_reads(outside), "{outside:?}");
         }
@@ -3052,7 +3220,8 @@ mod tests {
             "#line 1 \"Other.fs\"\n",
             "\u{feff}#line 1 \"Other.fs\"\n",
             "  # 1\n",
-            "// C# 12+ and #line 1 \"Other.fs\" in a comment\n",
+            "a # 1\n",
+            "a #light \"on\" a\n",
             "a #nowarn \"40\"\n",
         ] {
             assert!(reference_reads(inside), "{inside:?}");
@@ -3076,6 +3245,7 @@ mod tests {
             "a = 1\n",
             "#if A\nx\n#else\ny\n#endif\n#line 3 \"foo.fsl\"\nb\n",
             "a #nowarn \"40\"\n#warnon \"40\"\n# 7\n",
+            "a #line 7\nb #light \"on\" c\n#light\n",
         ];
         type Property = fn(&str, &HashSet<String>) -> Result<(), TestCaseError>;
         // Properties of the driver alone, owed of every text.

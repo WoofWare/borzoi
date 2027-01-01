@@ -156,11 +156,7 @@ fn normalise_sig_module(m: &ModuleOrNamespace) -> NormalisedSigModule {
         is_rec: m.is_rec(),
         attributes: normalise_attribute_lists(m.attributes(), &mut local),
         access: access(m.access()),
-        decls: m
-            .sig_decls()
-            .filter(|d| !is_light_sig_hash_directive(d))
-            .map(|d| normalise_sig_decl(&d))
-            .collect(),
+        decls: m.sig_decls().map(|d| normalise_sig_decl(&d)).collect(),
     }
 }
 
@@ -242,10 +238,7 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
                 attributes,
                 access: access(nm.access()),
                 decls: if recurse {
-                    nm.sig_decls()
-                        .filter(|d| !is_light_sig_hash_directive(d))
-                        .map(|d| normalise_sig_decl(&d))
-                        .collect()
+                    nm.sig_decls().map(|d| normalise_sig_decl(&d)).collect()
                 } else {
                     Vec::new()
                 },
@@ -332,11 +325,7 @@ fn normalise_module(m: &ModuleOrNamespace) -> NormalisedModule {
         is_rec: m.is_rec(),
         attributes,
         access: access(m.access()),
-        decls: m
-            .decls()
-            .filter(|d| !is_light_hash_directive(d))
-            .map(|d| normalise_decl(&d))
-            .collect(),
+        decls: m.decls().map(|d| normalise_decl(&d)).collect(),
     }
 }
 
@@ -448,10 +437,7 @@ fn normalise_decl_with(d: &ModuleDecl, recurse: bool) -> NormalisedDecl {
                 attributes,
                 access: access(nm.access()),
                 decls: if recurse {
-                    nm.decls()
-                        .filter(|d| !is_light_hash_directive(d))
-                        .map(|d| normalise_decl(&d))
-                        .collect()
+                    nm.decls().map(|d| normalise_decl(&d)).collect()
                 } else {
                     Vec::new()
                 },
@@ -483,46 +469,6 @@ fn normalise_decl_with(d: &ModuleDecl, recurse: bool) -> NormalisedDecl {
             NormalisedDecl::Attributes(normalise_attribute_lists(a.attributes(), &mut counter))
         }
         ModuleDecl::HashDirective(h) => normalise_hash_directive(h),
-    }
-}
-
-/// `true` for a `#light` / `#light "off"` directive. FCS's lexer consumes the
-/// light-syntax directive and emits **no** `SynModuleDecl.HashDirective` for it
-/// (unlike ordinary directives such as `#I` / `#load`, which do reach the
-/// parser). Our lexer surfaces `#light` as `# light`, so the parser builds a
-/// `HASH_DIRECTIVE_DECL` (keeping the tree lossless); it is dropped from the
-/// projected decl list here so the result matches FCS.
-fn is_light_hash_directive(d: &ModuleDecl) -> bool {
-    let ModuleDecl::HashDirective(h) = d else {
-        return false;
-    };
-    hash_directive_is_adjacent_light(h)
-}
-
-fn is_light_sig_hash_directive(d: &SigDecl) -> bool {
-    let SigDecl::HashDirective(h) = d else {
-        return false;
-    };
-    hash_directive_is_adjacent_light(h)
-}
-
-fn hash_directive_is_adjacent_light(h: &HashDirectiveDecl) -> bool {
-    let node = h.syntax();
-    let tok = |k| {
-        node.children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(move |t| t.kind() == k)
-    };
-    match (tok(SyntaxKind::HASH_TOK), tok(SyntaxKind::IDENT_TOK)) {
-        // Only the *adjacent* `#light` spelling is the lexer-consumed light-syntax
-        // directive; a spaced `# light` is an ordinary `#`-directive that FCS keeps
-        // as a `HashDirective`, so require `#` and `light` to abut.
-        (Some(hash), Some(ident)) => {
-            // The raw text must be the bare `light` keyword (a quoted `` `light` ``
-            // is an ordinary directive), adjacent to `#`.
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
-        }
-        _ => false,
     }
 }
 

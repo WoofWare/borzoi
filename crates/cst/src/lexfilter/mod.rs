@@ -1274,6 +1274,7 @@ impl<'a> Filter<'a> {
                 RawKind::Lexed(_)
                 | RawKind::HashLine
                 | RawKind::WarnDirective
+                | RawKind::HashLight
                 | RawKind::HashIf
                 | RawKind::HashElse
                 | RawKind::HashElif

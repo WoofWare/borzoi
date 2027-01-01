@@ -37,6 +37,7 @@ macro_rules! not_lexed_variants {
 not_lexed_variants!(
     HashLine,
     WarnDirective,
+    HashLight,
     HashIf,
     HashElse,
     HashElif,

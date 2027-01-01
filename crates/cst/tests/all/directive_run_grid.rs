@@ -188,7 +188,8 @@ fn fault(error: &PreprocError) -> Fault {
             DirectiveErrorKind::MissingSeparator => Fault::MissingCondition,
         },
         PreprocError::Lex(LexError::UnterminatedString | LexError::UnterminatedComment)
-        | PreprocError::WarnDirectiveNotFirst { .. } => panic!("no line has one: {error:?}"),
+        | PreprocError::WarnDirectiveNotFirst { .. }
+        | PreprocError::LightOff { .. } => panic!("no line has one: {error:?}"),
     }
 }
 
