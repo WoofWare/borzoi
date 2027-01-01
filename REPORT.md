@@ -1,51 +1,36 @@
-# #2208: the whole-list check, after Codex round 4
+# #2208: the whole-list check, after Codex round 5
 
-**Commit:** `ab96718dc` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main` (`814728031`). It answers Codex round 4, which reviewed the change as `5fb1255de` (my `4d9c1d66b`). Earlier reports are in this branch's history.
+**Commit:** `4baa52ae4` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main`. It answers Codex round 5, which reviewed the change as `fff5021fe` (my `ab96718dc`). Earlier reports are in this branch's history.
 
 ## The two findings
 
-**1. A declaration without a number could vanish.**
-- **The fix on the Rust side:** before probing, `check` goes through F#'s records and fails the run ("F# gives a declaration of a compared kind no number") on any declaration of a compared kind that has no number. A declaration is a record from its definition that declares itself, and "compared" is decided by `kind_of`.
-- **The fix on the F# side:** `isNumberedDeclaration` no longer catches exceptions, so where FCS throws, `fcs-dump` fails.
-- **Mutation:** with union cases not numbered, `every_symbol_has_one_pinned_outcome` fails on the new divergence ("`Case1` … no number").
+**1. `symbol-numbers-check` is in the usage text and in `RESOLVING`.**
+- **Where:** the usage text is `fcs-dump`'s, and `RESOLVING` is the table in `crates/sema/tests/all/fcs_dump_unresolved_sdk.rs`, which requires every listed command to refuse when the SDK can't be found.
+- **Its row:** the same as `uses-project`'s: paths on stdin, exits nonzero.
+- **The test:** `fcs_dump_unresolved_sdk` passes (4 tests, ignored included).
 
-**2. An extension member in a module was numbered.**
-- **The fix:** a value is numbered when it isn't a member and is `IsModuleValueOrMember`. That is exactly when `uses-project` gives it the kind `module`, which `kind_of` compares.
-- **The test:** the fixed numbering projects now hold `type System.Int32 with member x.Twice`, used as `(3).Twice`. The test requires its records to have no number, and requires that it saw some.
-- **Mutation:** with the old rule, the test fails with "`Twice` … must have no number, not [15]".
+**2. Numbering is asked for.**
+- **The request field:** `uses-project-batch` takes `"symbolNumbers": true`, a new field that defaults to false. Only then is each record `projectSymbolUse`'s record extended with `SymbolNumbers` (`numberedSymbolUse`). Without it, no numbering code runs and no field is written.
+- **Who asks:** `corpus-diff`'s project oracle sets it, as the whole-list check reads it.
+- **Who doesn't:** every other path is unnumbered, as on main. That is the one-shot `uses-project`, the graph requests, the per-file requests and `check-currencies`.
+- **On the Rust side:** a record without numbers parses as unnumbered. A declaration of a compared kind without one fails the run, so a request that forgot to ask can't shrink the check quietly.
 
-## Other ways the check could count less
-
-I went through the check for every way a declaration could fail to get a line or a count. After this change, each one fails the run or has a line:
-
-| Way | What happens |
-|---|---|
-| A project FCS reports an error in | skipped, with a `skipped fcs-errors` manifest line for the project |
-| A file the server doesn't answer as this project's | `not compared: not served` |
-| A declaration of a compared kind with no number | fails the run (new) |
-| A kind `kind_of` doesn't know | fails the run |
-| FCS throws while classifying a declaration | `fcs-dump` fails (new) |
-| A compared declaration only in a signature | fails the run |
-| A declaration's file that FCS didn't report on | `expect` panics |
-| No probe position | `not compared: no probe` |
-| A records kind FCS gives no value kind (`symbol_kind` null) | not compared; not a declaration of a compared kind |
-
-The last row is the only one that counts less without a word. It covers a symbol whose kind FCS can't give. `fcs-dump`'s `symbolKind` returns null when an accessor throws. I haven't seen it happen on the corpus, as no declaration of a compared kind was left without a number.
-
-## A pinned outcome moved, for the better
-
-The rebase onto today's main brought in #2556, "Read any application as the source of an anonymous record's copy-and-update". In `every_symbol_has_one_pinned_outcome`'s Kinds fixture, `anon`'s list missed the use in `{| anon () with Beta = "c" |}` (line 82). It now has it, so the two lines saying it differed are gone from `whole_list_outcomes.txt`. The corpus manifest doesn't move.
+**Byte for byte.** I ran WoofWare.PawPrint.Domain (34 files) through `fcs-dump` built from this commit and from main. Main's build is the qualified-values branch, whose `fcs-dump` doesn't differ from main. Both gave the same bytes:
+- the one-shot `uses-project`: 26,317,046 bytes, identical;
+- a `uses-project-batch` request without `symbolNumbers`: 15,668,059 bytes, identical.
 
 ## PR text
 
 **Check find-references' whole lists against F#'s own symbol equality (#2208)**
 
-**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had four Codex rounds so far, and this is its fifth commit under review.
+**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had five Codex rounds so far, and this is its sixth commit under review.
 
 **What the check does.**
 - **The claim:** for each compared symbol declared in a project's implementation file, the corpus gate asks find-references at the declaration, without the declaration, and compares the list with every record F# counts as the same symbol (`FSharpSymbol.IsEffectivelySameAs`, the relation `GetUsesOfSymbol` filters by).
 - **The manifest:** each symbol gets a line: `same`, `differs` (with the places missing, extra, not a use, or given twice), `declined`, or `not compared: <why>`.
 - **What it changes:** it's a test gate only. It doesn't change what the server answers.
+
+**Only the check asks for numbers.** `uses-project-batch` numbers symbols only for a request that sets `symbolNumbers`, which `corpus-diff`'s oracle does. Every other request, and the one-shot `uses-project`, answers byte for byte as on main.
 
 **How records are grouped.**
 - **The numbers:** `fcs-dump uses-project` numbers the declarations of the compared kinds and their constructors, once per request, and gives each record the numbers of those it equals.
@@ -90,14 +75,16 @@ https://claude.ai/code/session_01PDQgwLtepS6KME4RYrKxuT
 
 ## Checks
 
-| Check | On | Result |
-|---|---|---|
-| `cargo fmt --check` | `7edc043a3` (the same tree but the pinned manifest) | pass |
-| Workspace clippy, `-D warnings`, all targets, all features | `7edc043a3` | pass |
-| `cargo doc -p borzoi-corpus-diff`, `-D warnings`, private items | `7edc043a3` | pass |
-| Lint job | `7edc043a3` | pass |
-| `borzoi-corpus-diff` tests, ignored included | `7edc043a3` | 111 + 80 pass; `every_symbol_has_one_pinned_outcome` failed on the moved `anon` lines; regenerated, and it passes on `ab96718dc` |
-| The numbering tests and the pinned outcomes, after the change | `ab96718dc` | pass |
-| Corpus gate, regenerated | `7edc043a3` | 0 divergences; the manifest is unchanged |
+All of these ran on `4baa52ae4`.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | pass |
+| Workspace clippy, `-D warnings`, all targets, all features | pass |
+| `cargo doc -p borzoi-corpus-diff`, `-D warnings`, private items | pass |
+| Lint job | pass |
+| `borzoi-corpus-diff` tests, ignored included | 111 + 81 + 6 pass |
+| `borzoi-sema`'s `fcs_dump_unresolved_sdk`, ignored included | 4 pass |
+| Corpus gate, regenerated | 0 divergences; the manifest is unchanged |
 
 I didn't run codex.
