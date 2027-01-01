@@ -102,6 +102,7 @@ pub fn build_env(
             cache,
             installed: &installed,
             doubted: &DoubtedDlls::default(),
+            mounts: &borzoi::vfs::Mounts::default(),
         },
         &Unobserved::Harness.dated_observer(),
     );

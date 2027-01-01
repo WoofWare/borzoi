@@ -1,6 +1,6 @@
 //! [`ReadChecks`] against a model file system with a generated clock.
 //!
-//! The model holds files, directories, absolute symlinks and hard links, on
+//! The model holds files, directories, symlinks and hard links, on
 //! one mount, or on more ([`mounts`]). A change to a directory's entries
 //! stamps the directory with the clock rounded down to a generated
 //! granularity up to [`RACY_WINDOW`], so the property covers coarse-clock
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, text_digest};
+use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, bytes_digest, text_digest};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
@@ -19,11 +19,12 @@ use super::*;
 use crate::vfs::{RACY_WINDOW, Vfs};
 
 mod mounts;
+mod routes;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
     File(Vec<u8>),
     Dir,
@@ -71,6 +72,9 @@ struct Model {
     /// passes through two states at most: the disk as it began, and as it
     /// ends.
     interleaved: Option<Interleaved>,
+    /// Moves of installed versions still to be made, each after so many more calls
+    /// of any kind ([`routes`]).
+    script: std::collections::VecDeque<(usize, routes::Move)>,
     /// Which `stat` or `lstat` from now fails with an I/O error that is no
     /// absence, once: one an event's look makes ([`Report::fails`]).
     failing: Option<usize>,
@@ -99,6 +103,7 @@ impl Model {
             quiet: Default::default(),
             unlookable: None,
             interleaved: None,
+            script: Default::default(),
             failing: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
@@ -430,14 +435,12 @@ impl Model {
                     if hops > 8 {
                         return Err(io::ErrorKind::InvalidInput);
                     }
-                    let mut target: Vec<std::ffi::OsString> = target
-                        .components()
-                        .skip(1)
-                        .map(|c| c.as_os_str().to_os_string())
-                        .collect();
-                    target.reverse();
-                    rest.extend(target);
-                    current = PathBuf::from("/");
+                    let names = target.components().rev();
+                    let names = names.filter(|c| *c != std::path::Component::RootDir);
+                    rest.extend(names.map(|c| c.as_os_str().to_os_string()));
+                    if target.is_absolute() {
+                        current = PathBuf::from("/");
+                    }
                 }
                 Some(Node::File(_)) if !rest.is_empty() => {
                     return Err(io::ErrorKind::NotADirectory);
@@ -527,6 +530,18 @@ impl Model {
         Ok(self.stamp_of(&self.entries[&target]))
     }
 
+    /// Count a call, and make the moves that are due before it.
+    fn step(&mut self) {
+        while let Some((left, _)) = self.script.front_mut() {
+            if *left > 0 {
+                *left -= 1;
+                return;
+            }
+            let (_, due) = self.script.pop_front().unwrap();
+            due.make(self);
+        }
+    }
+
     /// Fail if the call now made, a `stat` or `lstat` of `path`, is the one
     /// [`Model::failing`] names, or `path` is [`Model::unlookable`].
     fn call(&mut self, path: &Path) -> io::Result<()> {
@@ -568,6 +583,7 @@ impl Model {
 
 impl Disk for Rc<RefCell<Model>> {
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.borrow_mut().step();
         self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
@@ -577,6 +593,7 @@ impl Disk for Rc<RefCell<Model>> {
     }
 
     fn read(&self, path: &Path) -> io::Result<(Stamp, Vec<u8>)> {
+        self.borrow_mut().step();
         let model = self.borrow();
         Ok((model.stamp(path)?, model.bytes(path)?))
     }
@@ -590,23 +607,49 @@ impl Disk for Rc<RefCell<Model>> {
     }
 }
 
-/// Whether `path` ends with a separator, which makes the kernel resolve its
-/// last name as a directory: following a final symlink, and failing at a
-/// file.
+/// Whether `path` ends with a separator, or a `.` after one, which makes the
+/// kernel resolve its last name as a directory: following a final symlink, and
+/// failing at a file.
 fn spelt_as_a_directory(path: &Path) -> bool {
-    path.as_os_str().len() > 1 && path.as_os_str().as_encoded_bytes().ends_with(b"/")
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 1 && (bytes.ends_with(b"/") || bytes.ends_with(b"/."))
 }
 
 impl Probe for Rc<RefCell<Model>> {
-    fn file_stamp(&self, _path: &Path) -> Result<FileStamp, Failure> {
-        unreachable!("the model's evaluations record no stamps")
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure> {
+        self.borrow_mut().step();
+        let model = self.borrow();
+        let stamp = model.stamp(path).map_err(|error| Failure::of(&error))?;
+        let ctime = stamp.ctime.unwrap();
+        Ok(FileStamp {
+            dev: stamp.dev,
+            ino: stamp.ino,
+            len: stamp.size,
+            mtime_ns: stamp.mtime.0,
+            ctime_ns: Some(ctime.0),
+            racy: stamp.is_racy(Nanos(model.clock)),
+        })
+    }
+
+    fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
+        let stamp = self.file_stamp(path).ok()?;
+        let bytes = self.borrow().bytes(path).ok()?;
+        (bytes_digest(&bytes) == digest).then_some(stamp)
     }
 
     fn canonical_spells_as_asked(&self) -> bool {
         self.borrow().canonical_spells_as_asked
     }
 
+    fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        self.borrow_mut().step();
+        let model = self.borrow();
+        let entry = &model.entries[&model.resolve(path, true).ok()?];
+        matches!(entry.node, Node::File(_)).then(|| model.stamp_of(entry))
+    }
+
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
+        self.borrow_mut().step();
         self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
@@ -635,6 +678,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        self.borrow_mut().step();
         let model = self.borrow();
         let at = model
             .resolve(path, spelt_as_a_directory(path))
@@ -646,6 +690,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
+        self.borrow_mut().step();
         let pending = due(&mut self.borrow_mut().interleaved, false);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
