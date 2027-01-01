@@ -5472,6 +5472,55 @@ mod tests {
         assert!(err.contains("no declaration links"), "{err}");
     }
 
+    /// The existence rows decline an unlinked class on a type, on the root and
+    /// on a val, and read on past an unlinked slot that is no class of theirs:
+    /// one that only an attribute's argument names, say (#2540).
+    #[test]
+    fn the_existence_rows_decline_an_unlinked_class_wherever_they_read_attributes() {
+        let attribute = PickledAttribute {
+            tcref: PickledTcRef::Local(UNLINKED),
+            kind: crate::fsharp_pickle::model::PickledAttribKind::FSAttrib(
+                crate::fsharp_pickle::model::PickledVRef::Local(0),
+            ),
+            args_unnamed: Vec::new(),
+            args_named: Vec::new(),
+            applied_to_getter_or_setter: false,
+        };
+        let read = |on_entity: Option<usize>, on_val: bool| {
+            let mut ccu = ccu_with_unlinked_slot();
+            let mut slots: Vec<Option<PickledEntity>> = (0..4)
+                .map(|i| ccu.tables.tycons.get(i).ok().cloned())
+                .collect();
+            if let Some(index) = on_entity {
+                slots[index].as_mut().unwrap().attribs = vec![attribute.clone()];
+            }
+            slots[2].as_mut().unwrap().module_type.vals = vec![0];
+            ccu.tables.tycons = PickledTycons::new(slots);
+            let mut val = ext_test_val(None, 0, None);
+            if on_val {
+                val.attribs = vec![attribute.clone()];
+            }
+            ccu.tables.vals = PickledVals::fully_linked(vec![val]);
+            ccu.header.nvals = 1;
+            crate::existence::pickled_rows(&ccu)
+        };
+        let (rows, _) = read(None, false).expect("no attribute has the unlinked slot for a class");
+        let names: Vec<&str> = rows.iter().map(|row| row.logical_name.as_str()).collect();
+        assert_eq!(names, ["Demo", "Point"]);
+        for (on_entity, on_val) in [
+            (Some(0), false),
+            (Some(1), false),
+            (Some(2), false),
+            (None, true),
+        ] {
+            let err = read(on_entity, on_val).expect_err("an unlinked class");
+            assert!(
+                err.contains("no declaration links"),
+                "{on_entity:?} {on_val}: {err}"
+            );
+        }
+    }
+
     fn arb_nullness() -> impl Strategy<Value = Nullness> {
         prop_oneof![
             Just(Nullness::Ambivalent),

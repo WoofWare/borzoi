@@ -87,8 +87,11 @@ pub(crate) fn read_attribkind(
 pub(crate) fn read_attrib(state: &mut PhaseOneState<'_>) -> Result<PickledAttribute, ImportError> {
     let tcref = read_attribute_class_tcref(state)?;
     let kind = read_attribkind(state)?;
+    // A failed read gives the whole signature up, so nobody sees the flag then.
+    let outer = std::mem::replace(&mut state.in_attribute_arguments, true);
     let args_unnamed = state.read_array("u_attrib args_unnamed element", read_attrib_expr)?;
     let args_named = state.read_array("u_attrib args_named element", read_attrib_arg)?;
+    state.in_attribute_arguments = outer;
     let applied_to_getter_or_setter = state.reader.read_bool("u_attrib appliedToGetterOrSetter")?;
     read_dummy_range(&mut state.reader)?;
     Ok(PickledAttribute {
@@ -114,6 +117,7 @@ mod tests {
         Nullness, PickledConst, PickledExpr, PickledILType, PickledTcRef, PickledType, PickledVRef,
     };
     use crate::fsharp_pickle::reader::PickleReader;
+    use crate::fsharp_pickle::types::read_tcref;
 
     fn make_state<'a>(bytes: &'a [u8], strings: &'a [String]) -> PhaseOneState<'a> {
         let mut r = PickleReader::new(bytes);
@@ -227,6 +231,65 @@ mod tests {
             .expect("the unlinked class and constructor decode");
         assert!(tables.tycons.get(0).is_err());
         assert!(tables.vals.get(0).is_err());
+    }
+
+    /// A type in an attribute's arguments, positional or named, may name a slot
+    /// no declaration links (#2540). Once anything else names the slot, the
+    /// signature is refused, whichever comes first.
+    #[test]
+    fn a_type_in_an_attributes_arguments_may_be_unlinked() {
+        let strings: Vec<String> = vec!["Named".to_string()];
+        // u_ty tag 2 = App, u_tcref Local stamp 0, no type arguments.
+        let ty = [2u8, 0u8, 0u8, 0u8];
+        // u_expr tag Const, u_const Int32 (tag 5) 2, then the type.
+        let expr = [[0u8, 5u8, 2u8].as_slice(), &ty].concat();
+        let pair = [expr.as_slice(), &expr].concat();
+        let attribute = |named: bool| {
+            let mut bytes = vec![
+                1u8, 0u8, // u_tcref tag = NonLocal, nleref 0
+                1u8, // u_attribkind tag = FSAttrib
+                0u8, 0u8, // u_vref tag = Local, stamp 0
+            ];
+            if named {
+                bytes.extend([0u8, 1u8, 0u8]); // no positional, one named: string 0
+                bytes.extend(ty);
+                bytes.push(0u8); // isField = false
+                bytes.extend(&pair);
+            } else {
+                bytes.push(1u8);
+                bytes.extend(&pair);
+                bytes.push(0u8);
+            }
+            bytes.push(0u8); // appliedToGetterOrSetter = false
+            bytes
+        };
+        let other = [0u8, 0u8]; // u_tcref tag = Local, stamp 0
+        for named in [false, true] {
+            for (before, after) in [(false, false), (true, false), (false, true)] {
+                let mut bytes = Vec::new();
+                if before {
+                    bytes.extend(other);
+                }
+                bytes.extend(attribute(named));
+                if after {
+                    bytes.extend(other);
+                }
+                let mut r = PickleReader::new(&bytes);
+                r.attach_tables(&strings, &[]);
+                let mut s = PhaseOneState::with_capacities(r, 1, 0, 1);
+                if before {
+                    read_tcref(&mut s).unwrap();
+                }
+                let a = read_attrib(&mut s).unwrap();
+                assert_eq!(a.args_named.len(), usize::from(named));
+                if after {
+                    read_tcref(&mut s).unwrap();
+                }
+                assert!(s.reader.is_eof());
+                let read = s.finalize();
+                assert_eq!(read.is_ok(), !before && !after, "{named} {read:?}");
+            }
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use borzoi_assembly::{
     Ecma335Assembly, EcmaView, FSharpResource, ImportError, PickleLayer, ResourceKind,
     unpickle_signature,
 };
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::common::{Lang, compile_generated, corpus_root, ensure_minilib_fs_built};
@@ -461,6 +462,57 @@ fn dangling_val_references_decode_as_unlinked_slots() {
         }
     }
 
+    let existence = view.existence_index().expect("existence_index");
+    assert!(
+        matches!(existence.pickle, PickleLayer::Read { .. }),
+        "the existence index reads the pickle layer: {:?}",
+        existence.pickle
+    );
+}
+
+/// The compiler can write an attribute's argument with a type of the same
+/// assembly that it never declares in the signature, as it does here for the
+/// enum behind a parameter's default, for which it needs a class that
+/// implements the interface (#2540). FCS only warns of it
+/// (FS3186, off by default). Decoding and the existence index should succeed,
+/// with the enum's own declaration in place.
+#[test]
+fn an_undeclared_type_in_an_attributes_argument_decodes() {
+    let source = "namespace Gen.Logging\n\
+                  open System.Runtime.InteropServices\n\
+                  type Level =\n\
+                  \x20 | Low = 1\n\
+                  \x20 | High = 2\n\
+                  [<Interface>]\n\
+                  type IPrinter =\n\
+                  \x20 abstract Print:\n\
+                  \x20     s: string\n\
+                  \x20   * [<Optional; DefaultParameterValue(Level.High)>] level: Level\n\
+                  \x20   -> unit\n\
+                  type Printer() =\n\
+                  \x20 interface IPrinter with\n\
+                  \x20   member _.Print(s, level) = ()\n";
+    let dll = compile_generated(Lang::FSharp, source)
+        .unwrap_or_else(|e| panic!("compile: {e}\n--- source ---\n{source}"));
+    let bytes = std::fs::read(&dll).expect("read the compiled DLL");
+    let view = Ecma335Assembly::parse(&bytes).expect("Ecma335Assembly::parse");
+    let resources = view.fsharp_resources().expect("fsharp_resources");
+    let pickled = unpickle_signature(
+        &primary_signature(&resources).payload,
+        b_stream_signature(&resources),
+    )
+    .expect("a signature whose only defect FCS warns about must decode");
+    let tycons = &pickled.tables.tycons;
+    let undeclared = (0..tycons.len() as u32).filter(|&i| tycons.get(i).is_err());
+    assert!(
+        undeclared.count() > 0,
+        "every slot is declared, so the fixture no longer exercises an undeclared one"
+    );
+    let declared: BTreeSet<&str> = tycons.linked().map(|e| e.logical_name.as_str()).collect();
+    assert!(
+        declared.contains("Level") && declared.contains("IPrinter"),
+        "{declared:?}"
+    );
     let existence = view.existence_index().expect("existence_index");
     assert!(
         matches!(existence.pickle, PickleLayer::Read { .. }),
