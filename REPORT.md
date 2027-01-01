@@ -29,17 +29,32 @@ most once per set, with at most 32 sets.
 
 ## Where it stands
 
-Branch `claude/references-over-symbol-sets-1254`, one commit (d8dd4664) on
-step 4's final 7c032699 (on main 3605cf15). The rebase was clean, and it
-brings round 6's narrower `reads` with it: step 5 already asks about the
-directive line once, before its loop. Product code: 520 lines added, 52
-removed. An independent adversarial review ran and its findings are fixed
-or answered (below). The full gate passed on d8dd4664: fmt, workspace Clippy, strict
-rustdoc, every test of `borzoi` (1,284 unit, 856 integration),
-`borzoi-oracle-harness` and `borzoi-corpus-diff`, and the `lsp` sweeps. The whole-project corpus gate passed too: all eight steps. Four of them (`existence-index`,
-`restore-cone`, `xml-doc-source`, `project-load`) ran twice, because the
-disk filled up during the first run. They passed on the second, after I
-deleted the build's incremental cache. No Codex round yet.
+Branch `claude/references-over-symbol-sets-1254`, one commit (60c2e971)
+straight on `origin/main` 822ce008, where step 4 merged as #2593. The
+rebase was clean. Product code: 520 lines added, 52 removed. An independent
+adversarial review ran and its findings are fixed or answered (below).
+Ready for its first Codex round.
+
+Checked on 60c2e971: fmt, workspace and featureless Clippy, strict
+rustdoc, the 4 `symbol_sets_references` tests, all 53 integration and 21
+unit tests whose names hold `references`. The full gate and the
+whole-project corpus gate (all eight steps) passed on d8dd4664, the same
+change on step 4's 7c032699. I haven't rerun them since: the rebase changed
+nothing of step 5, and main's new commits are the ones CI ran.
+
+**Step 4's last rounds, taken over:**
+- The directive is asked about once, before the loop
+  (`references.rs:588`). The narrower `LocatedFile::reads` came with the
+  rebase and only answers whether an `#if` skips the code (`:650`).
+- Each counter counts only what the fallback can't give. `lists` counts
+  lists that reach another file; `differ` and `no_target` count only
+  errors the sets give. All three fall to 0 with the sets off.
+
+**Fitting in with #175:** the reason is a value, not text.
+`UsesUnknown::UsesDifferBySymbols { found: Vec<Location> }` carries the
+uses, and `server.rs` builds the message (`refusal()`) and the `data`
+(`found`) from it only when it sends. Whichever lands second can join it
+with #175's reason into one answer that carries both sets of uses.
 
 - `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
   `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
@@ -73,17 +88,23 @@ no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
 
-## The sets switched off
+## The sets switched off (on 60c2e971)
 
-With `symbol_sets_for` returning `None` at once:
+With `symbol_sets_for` returning `None` at once, every test whose name
+holds `symbol_sets_` (step 4's and step 5's), and the unit tests of
+definition and references:
 
-- All four `symbol_sets_references` tests fail. The generated test's
-  counters all fall to 0: `lists` (a list reaching another file, which the
-  single-file analysis can't give), `differ` and `no_target` (only the sets
-  give those errors).
-- `server::tests::a_references_error_over_symbol_sets_carries_the_uses_found`
-  still passes, by design: it tests how an error value is sent (message,
-  `data`), not a request.
+- Fail: all four `symbol_sets_references` tests (counters `lists`,
+  `differ`, `no_target` all 0), and, as on step 4, every other
+  `symbol_sets_*` test but one, and definition's 3 set tests.
+- Pass, by design:
+  - step 4's `hover_explains_where_definition_tries_no_set` (about files
+    where no set is tried);
+  - `server::tests::a_references_error_over_symbol_sets_carries_the_uses_found`
+    (how an error value is sent, not a request);
+  - the other 46 unit tests whose names hold `references` or
+    `handlers::definition`, which are about neither the sets nor this
+    change.
 
 ## The independent review (on 11f706cc)
 
