@@ -24,7 +24,7 @@ Node =
   | 17 Attribute arg:&Expr? target:string? type_name:&LongIdent?
   | 18 AttributeList attributes:[&Attribute]
   | 19 AttributesDecl attributes:[&AttributeList]
-  | 20 AutoProperty access:string? attributes:[&AttributeList] expr:&Expr? ident:string? is_static:bool prop_kind:AutoPropertyKind ty:&Type?
+  | 20 AutoProperty access:string? attributes:[&AttributeList] expr:&Expr? getter_access:string? ident:string? is_static:bool leading_keyword:MemberLeading prop_kind:AutoPropertyKind setter_access:string? ty:&Type?
   | 21 Binding access:string? attributes:[&AttributeList] ctor_self_id:string? expr:&Expr? is_inline:bool is_mutable:bool pat:&Pat? return_type:&Type?
   | 22 BindingReturnInfo ty:&Type?
   | 23 ComputationExpr inner:&Expr?
@@ -54,7 +54,7 @@ Node =
   | 47 FunExpr args:[&Pat] body:&Expr?
   | 48 FunType arg:&Type? ret:&Type?
   | 49 GetSetAccessor access:string? args:[&Pat] attributes:[&AttributeList] body:&Expr? is_get:bool return_type:&Type?
-  | 50 GetSetMember access:string? attributes:[&AttributeList] getter:&GetSetAccessor? head_pat:&LongIdentPat? is_static:bool name:&LongIdent? setter:&GetSetAccessor?
+  | 50 GetSetMember access:string? attributes:[&AttributeList] getter:&GetSetAccessor? head_pat:&LongIdentPat? is_static:bool leading_keyword:MemberLeading name:&LongIdent? setter:&GetSetAccessor?
   | 51 HashConstraintType inner:&Type?
   | 52 HashDirectiveDecl
   | 53 IdentExpr ident:string?
@@ -101,7 +101,7 @@ Node =
   | 94 MemberDo expr:&Expr? is_static:bool
   | 95 MemberLetBindings attributes:[&AttributeList] bindings:[&Binding] is_rec:bool is_static:bool is_use:bool
   | 96 MemberMethod attributes:[&AttributeList] binding:&Binding? is_static:bool leading_keyword:MemberLeading
-  | 97 MemberSig access:string? attributes:[&AttributeList] leading_keyword:MemberSigLeading prop_kind:AutoPropertyKind val_sig:&ValSig?
+  | 97 MemberSig access:string? attributes:[&AttributeList] getter_access:string? leading_keyword:MemberSigLeading prop_kind:AutoPropertyKind setter_access:string? val_sig:&ValSig?
   | 98 ModuleAbbrevDecl ident:&LongIdent? long_id:&LongIdent?
   | 99 ModuleOrNamespace access:string? attributes:[&AttributeList] decls:[&ModuleDecl] is_anon:bool is_rec:bool kind:ModuleOrNamespaceKind long_id:&LongIdent? sig_decls:[&SigDecl]
   | 100 NamePatPair name:string? pat:&Pat?
@@ -164,7 +164,7 @@ Node =
   | 157 UpcastExpr expr:&Expr? ty:&Type?
   | 158 ValDecl attributes:[&AttributeList] val_sig:&ValSig?
   | 159 ValField access:string? attributes:[&AttributeList] ident:string? is_mutable:bool is_static:bool ty:&Type?
-  | 160 ValSig access:string? active_pat_name:&ActivePatName? constraints:[&TyparConstraint] ident:string? literal_value:&Expr? ty:&Type? typar_decls:&TyparDecls?
+  | 160 ValSig access:string? active_pat_name:&ActivePatName? constraints:[&TyparConstraint] ident:string? is_inline:bool is_mutable:bool literal_value:&Expr? ty:&Type? typar_decls:&TyparDecls?
   | 161 VarType ident:string? is_head_type:bool
   | 162 WhileBangExpr body:&Expr? cond:&Expr?
   | 163 WhileExpr body:&Expr? cond:&Expr?

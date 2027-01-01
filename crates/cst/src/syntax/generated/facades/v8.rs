@@ -1294,9 +1294,9 @@ pub enum InterpStringPart {
     Fragment(crate::syntax::SyntaxToken),
 }
 
-/// The keywords that introduce a method or constructor.
+/// The keywords that introduce a method, a property or a constructor.
 /// For example, `static member M() = 1` starts with [`Self::StaticMember`].
-/// An explicit constructor starts with [`Self::New`].
+/// Only an explicit constructor starts with [`Self::New`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemberLeading {
     Default,
@@ -2971,14 +2971,23 @@ impl AutoProperty {
     pub fn expr(&self) -> Option<Expr> {
         self.0.expr().and_then(Expr::from_union)
     }
+    pub fn getter_access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.getter_access()
+    }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
     }
     pub fn is_static(&self) -> bool {
         self.0.is_static()
     }
+    pub fn leading_keyword(&self) -> MemberLeading {
+        MemberLeading::from_union(self.0.leading_keyword())
+    }
     pub fn prop_kind(&self) -> AutoPropertyKind {
         AutoPropertyKind::from_union(self.0.prop_kind())
+    }
+    pub fn setter_access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.setter_access()
     }
     pub fn ty(&self) -> Option<Type> {
         self.0.ty().and_then(Type::from_union)
@@ -3312,6 +3321,9 @@ impl GetSetMember {
     }
     pub fn is_static(&self) -> bool {
         self.0.is_static()
+    }
+    pub fn leading_keyword(&self) -> MemberLeading {
+        MemberLeading::from_union(self.0.leading_keyword())
     }
     pub fn name(&self) -> Option<LongIdent> {
         self.0.name().and_then(LongIdent::from_union)
@@ -3755,11 +3767,17 @@ impl MemberSig {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn getter_access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.getter_access()
+    }
     pub fn leading_keyword(&self) -> MemberSigLeading {
         MemberSigLeading::from_union(self.0.leading_keyword())
     }
     pub fn prop_kind(&self) -> AutoPropertyKind {
         AutoPropertyKind::from_union(self.0.prop_kind())
+    }
+    pub fn setter_access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.setter_access()
     }
     pub fn val_sig(&self) -> Option<ValSig> {
         self.0.val_sig().and_then(ValSig::from_union)
@@ -4428,6 +4446,12 @@ impl ValSig {
     }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
+    }
+    pub fn is_inline(&self) -> bool {
+        self.0.is_inline()
+    }
+    pub fn is_mutable(&self) -> bool {
+        self.0.is_mutable()
     }
     pub fn literal_value(&self) -> Option<Expr> {
         self.0.literal_value().and_then(Expr::from_union)

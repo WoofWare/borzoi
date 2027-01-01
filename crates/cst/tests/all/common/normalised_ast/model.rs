@@ -636,7 +636,8 @@ pub enum NormalisedMember {
         /// Whether `set` is before `get` in the source, by FCS's `SynMemberGetSetTrivia`. F#
         /// checks the accessors in the order of the source. False if one is missing.
         is_setter_first: bool,
-        /// `SynBindingTrivia.LeadingKeyword` of the accessor bindings.
+        /// `SynBindingTrivia.LeadingKeyword` of the accessor bindings: `Member`,
+        /// `StaticMember`, `Override` or `Default`.
         leading_keyword: NormalisedLeadingKeyword,
         get: Option<Box<NormalisedAccessor>>,
         set: Option<Box<NormalisedAccessor>>,
@@ -653,6 +654,9 @@ pub enum NormalisedMember {
     AutoProperty {
         name: String,
         is_static: bool,
+        /// What is before the `val`: `Member`, `StaticMember`, `Override` or
+        /// `Default`.
+        leading_keyword: NormalisedLeadingKeyword,
         ty: Option<NormalisedType>,
         prop_kind: NormalisedPropKind,
         /// What the `with` clause names, as an [`Self::AbstractSlot`]'s are.

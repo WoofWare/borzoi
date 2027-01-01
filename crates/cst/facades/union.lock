@@ -467,9 +467,12 @@ accessor	AttributesDecl	attributes	iter node AttributeList
 accessor	AutoProperty	access	option token
 accessor	AutoProperty	attributes	iter node AttributeList
 accessor	AutoProperty	expr	option enum Expr
+accessor	AutoProperty	getter_access	option token
 accessor	AutoProperty	ident	option token
 accessor	AutoProperty	is_static	bool
+accessor	AutoProperty	leading_keyword	value MemberLeading
 accessor	AutoProperty	prop_kind	value AutoPropertyKind
+accessor	AutoProperty	setter_access	option token
 accessor	AutoProperty	ty	option enum Type
 accessor	Binding	access	option token
 accessor	Binding	attributes	iter node AttributeList
@@ -551,6 +554,7 @@ accessor	GetSetMember	attributes	iter node AttributeList
 accessor	GetSetMember	getter	option node GetSetAccessor
 accessor	GetSetMember	head_pat	option node LongIdentPat
 accessor	GetSetMember	is_static	bool
+accessor	GetSetMember	leading_keyword	value MemberLeading
 accessor	GetSetMember	name	option node LongIdent
 accessor	GetSetMember	setter	option node GetSetAccessor
 accessor	HashConstraintType	inner	option enum Type
@@ -653,8 +657,10 @@ accessor	MemberMethod	is_static	bool
 accessor	MemberMethod	leading_keyword	value MemberLeading
 accessor	MemberSig	access	option token
 accessor	MemberSig	attributes	iter node AttributeList
+accessor	MemberSig	getter_access	option token
 accessor	MemberSig	leading_keyword	value MemberSigLeading
 accessor	MemberSig	prop_kind	value AutoPropertyKind
+accessor	MemberSig	setter_access	option token
 accessor	MemberSig	val_sig	option node ValSig
 accessor	ModuleAbbrevDecl	ident	option node LongIdent
 accessor	ModuleAbbrevDecl	long_id	option node LongIdent
@@ -818,6 +824,8 @@ accessor	ValSig	access	option token
 accessor	ValSig	active_pat_name	option node ActivePatName
 accessor	ValSig	constraints	iter node TyparConstraint
 accessor	ValSig	ident	option token
+accessor	ValSig	is_inline	bool
+accessor	ValSig	is_mutable	bool
 accessor	ValSig	literal_value	option enum Expr
 accessor	ValSig	ty	option enum Type
 accessor	ValSig	typar_decls	option node TyparDecls
