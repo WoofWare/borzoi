@@ -1,21 +1,17 @@
 # Report: #1864 and #2250, a quoted emoji is no character literal
 
-**Commit `85aead6`** on `claude/emoji-in-comment-2250`, one commit on
-`origin/main` `4f38c3a`. #1864 and #2250 are the same mistake, and this fixes
-both.
+**Commit `552f7cf`** on `claude/emoji-in-comment-2250`, one commit on the newest
+`origin/main`, `cf2f47f`. `callbacks.rs` is `main`'s. What's left is one pattern in
+`lexer/mod.rs`, and the grid.
+
+**It may close both issues.** They're both about block comments, which #2586 fixed. But
+each says that it's done when a test compares generated comments with F#, and this is that
+test. #1864 also asks about a literal outside a comment, which is the product change here.
 
 ## What it claims
 
-In `lex.fsl`, `char` holds one UTF-16 unit, and a character above U+FFFF is
-two. We took any one character. Now we don't, in either place:
-- **Inside a block comment**, where the comment then ended elsewhere:
-  `(* '😀'"' *)` ran on past its `*)`, and the code after it was lost with no
-  error.
-- **Outside a comment**, where we accepted `'😀'` and F# rejects it. #1864
-  asked about this, and the earlier attempt didn't look.
-
-I started from the test in `claude/comment-characters-2250`, and checked it
-again.
+In `lex.fsl`, `char` holds one UTF-16 unit, and a character above U+FFFF is two. We took any
+one character outside a comment, so we accepted `'😀'`, and F# rejects it. Now we do too.
 
 ## What it doesn't claim
 
@@ -32,15 +28,16 @@ again.
 
 - `lexer_comment_end_grid` (new): 1,624 comments, each form of literal, string
   and bracket crossed with one character of each class that F#'s rules tell
-  apart. The first token after the comment shows where it ends. On `main`, 2
-  end elsewhere.
+  apart. The first token after the comment shows where it ends. Before #2586, 2 ended
+  elsewhere.
 - The same characters in quotes, in seven places a constant can stand, 308
   sources: on `main`, 14 have the wrong verdict.
-- Each half undone on its own fails its own test, and not the other's.
+- Undoing this change fails the tests outside comments, and undoing #2586's in
+  `match_char_literal` fails the one on comments. Neither fails the other's.
 
 ## What the subagent found
 
-Nothing that the commit breaks. It compared 210,000 random comment bodies
+It read the first version, which had both halves. Nothing that the commit breaks. It compared 210,000 random comment bodies
 (where the comment ends), 105,000 comments in code, holes and `#if`s, and
 105,000 quoted characters (verdict and tree) with F#. On one seed it compared
 the parent commit too: the change fixes 325 comment ends and adds none.
@@ -72,36 +69,27 @@ them at `0b2463e`:
 
 ## Checks
 
-On this commit, which changes only the test since round 1:
+On this commit:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
-- The four tests of `lexer_comment_end_grid`: passed. Undoing the change inside comments
-  fails the first, and undoing the one outside them fails the other two that it should.
-
-On the same change at `9dddaa8`:
-- All `cst` tests: 5,654 passed and 85 failed, all in `print_roundtrip`. I had
-  overloaded the machine, and its F# process ran out of its 120 seconds. Alone,
-  all 446 `print_roundtrip` tests passed.
-- Clippy on the workspace, Clippy on `cst` without features, and both
-  documentation builds passed.
+- The four tests of `lexer_comment_end_grid`, and `lexer_diff`'s: 33 passed.
 
 **Left to CI:** the full `cst` tests on today's `main`, the sweeps, and everything that
 depends on `cst`.
 
 ## PR text
 
-TITLE: Don't read a quoted emoji as a character literal (#2250, #1864)
+TITLE: Don't read a quoted emoji as a character literal (#1864, #2250)
 
-A character literal holds one UTF-16 unit in F#, and a character above U+FFFF is two.
-We took any one character.
+A character literal holds one UTF-16 unit in F#, and a character above U+FFFF is two. We took
+any one character, so we accepted `let c = '😀'`, which F# rejects.
 
-Inside a block comment, that put the comment's end in the wrong place. In
-`(* '😀'"' *)` we skipped `'😀'`, took the `"` for the start of a string, and lost the
-code after the comment with no error. Outside a comment, we accepted `let c = '😀'`,
-which F# rejects. Now neither place reads such a character as a literal.
+Inside a block comment we already read it as F# does, since #2586. Neither issue had a test
+that compares generated comments with F#, and this adds it: 1,624 comments, each form of
+literal, string and bracket crossed with one character of each class that F#'s rules tell
+apart. It also compares the verdict on 308 quoted characters outside comments, of which 14
+were wrong.
 
-How it was checked: 1,624 comments and 308 quoted characters, generated from the
-classes of characters that F#'s rules tell apart, each compared with F#. On `main`, 2
-comments ended elsewhere and 14 quoted characters had the wrong verdict.
-
-Not covered: an attribute with such a literal in its argument is lost, as it is for any
+Not covered: an attribute with such a literal in its argument is now lost, as it is for any
 other character there that starts no token. The declarations are kept.
+
+Closes #1864. Closes #2250.
