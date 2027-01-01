@@ -19,11 +19,11 @@ claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 >
 > We go by what the definition writes, so we can take an argument that is a parameter for a new name.
 >
-> **#2172 covers most of it.** Every argument of such a pattern but the last gets no answer now. So in
-> `SpecificCall rightPipe (None, _, args)`, `rightPipe` has no answer, where it used to be taken for a
-> new name.
+> **The fix for #1989 (#2185) covers most of it.** Every argument of such a pattern but the last gets
+> no answer now. So in `SpecificCall rightPipe (None, _, args)`, `rightPipe` has no answer, where it
+> used to be taken for a new name.
 >
-> **What is still wrong** is a partial pattern that returns a `unit option` or a `bool`, writes fewer
+> **What is still wrong** is the last argument, as in #2172: a partial pattern that returns a `unit option` or a `bool`, writes fewer
 > parameters than it takes, and is used without a result. In `match n with Above x -> x`, F# takes
 > both `x` for an older value, and we take them for a new name.
 >
@@ -35,6 +35,9 @@ claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 > (`1ac20949d`), about 60 lines. It gives no answer for these names, and changes no other. All its tests
 > passed on `main` at `870379e66`. It wasn't reviewed.
 >
+> If #2172 is fixed for a library's patterns too, nothing is left of this issue but what it says about
+> reading the count.
+>
 > Nor is either of these covered: #2168, and an or-pattern that repeats a name where one of the two is
 > a parameter.
 
@@ -43,8 +46,10 @@ claim of `VERDICT.md` on `claude/cloud-notes-108-108`. It has had none yet.
 **No real project that I have gains or loses an answer,** so I'd leave the issue open and not merge
 this. It is right as far as I can tell, and small, but it serves code that I couldn't find.
 
-- **`main` already has no answer for nearly all of these names.** #2172 gives none for an argument of
-  such a pattern that comes before the last one. That covers 39 of the 45 names in the test that
+- **`main` already has no answer for nearly all of these names.** The fix for #1989 (#2185) gives none
+  for an argument of such a pattern that comes before the last one. (The commit message on the branch
+  and a comment in its test say #2172 there. **That is wrong:** #2172 is open, and is about the last
+  argument, which is what this fixes for a library's patterns.) That covers 39 of the 45 names in the test that
   may be parameters.
 - **What is left** is a partial pattern whose result is left out, for a `unit option` or a `bool`, and
   whose definition writes fewer parameters than its type takes:
