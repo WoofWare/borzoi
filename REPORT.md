@@ -1,7 +1,7 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `b2b3f910e`, on `origin/main` `d722e3827`.
-- **Status:** pushed, ready for review.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `c9729b5b1`, on `origin/main` `ee4d0671a`.
+- **Status:** rebased, pushed, ready for review. The one conflict was with a test that #2507 added at the same spot as one of mine. Both are kept, and the change itself is the same as before. It merges cleanly with `main` at `6688e4816`.
 
 ## What was wrong
 
@@ -82,10 +82,10 @@ I couldn't measure how common any of these are, as this session can't fetch othe
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,687 unit tests, all 1,263 unit tests of `borzoi`, `output_folder_register`, `definitions_diff`, and the 25 real cases of `outputs_elsewhere`. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, the hostile library's tests, which check `boundaries.tsv`, and all unit tests of `borzoi-msbuild` (1,692) and `borzoi` (1,266). Then `output_folder_register`, `definitions_diff` and the web-SDK tests, the 25 real cases of `outputs_elsewhere`, every comparison of references with a real build, and the web projects end to end. All passed.
 
-**On `df36a1cab`,** which differs by the check that's gone, a test and comments: **all 824 integration tests of `borzoi`**, strict docs of both crates, and the hostile library's tests, which check `boundaries.tsv`. All passed.
+**Before the rebase, on `df36a1cab`,** an almost identical version: all 824 integration tests of `borzoi`.
 
 **Not checked:** real builds with other SDKs than 10.0.401. The list of properties comes from all six.
 
-**Left to CI:** `borzoi-msbuild`'s other integration tests, the corpus sweeps and `project-corpus-gate.sh`. `main` has moved since `d722e3827`; I haven't rebased.
+**Left to CI:** the other integration tests of both crates on this commit, the corpus sweeps and `project-corpus-gate.sh`.
