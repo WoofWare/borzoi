@@ -1,0 +1,166 @@
+//! The names that we withhold where a host reads no FSharp.Core (#2472).
+
+use std::collections::BTreeSet;
+
+use std::path::Path;
+
+use borzoi_assembly::{Access, Ecma335Assembly, EcmaView, Entity, Member};
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
+use borzoi_sema::test_support::FSHARP_CORE_NAMES;
+use borzoi_sema::{
+    AssemblyEnv, DeferredReason, ProjectItems, Resolution, SyntaxRecovery, resolve_file,
+};
+
+use crate::common::{
+    ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+};
+
+/// The name that source writes for `entity`.
+fn written(entity: &Entity) -> &str {
+    entity.source_name.as_deref().unwrap_or(&entity.name)
+}
+
+/// The types of the assembly at `dll`.
+fn entities(dll: &Path) -> Vec<Entity> {
+    let bytes = std::fs::read(dll).unwrap();
+    let view = Ecma335Assembly::parse(&bytes).unwrap();
+    view.enumerate_type_defs().unwrap()
+}
+
+/// Add the name of each public type and module in `entities`, at any depth.
+fn collect(entities: &[Entity], out: &mut BTreeSet<String>) {
+    for entity in entities {
+        if entity.access == Access::Public {
+            out.insert(written(entity).to_string());
+            collect(&entity.nested_types, out);
+        }
+    }
+}
+
+#[test]
+fn the_list_is_fsharp_cores() {
+    let mut names = BTreeSet::new();
+    collect(&entities(&ensure_fsharp_core_dll()), &mut names);
+    let ours: Vec<&str> = names.iter().map(String::as_str).collect();
+    let listed: String = ours.iter().map(|n| format!("    {n:?},\n")).collect();
+    assert!(
+        ours == FSHARP_CORE_NAMES,
+        "FSHARP_CORE_NAMES should be:\n{listed}"
+    );
+}
+
+/// Add to `out` the names of the public static members of each type or module
+/// in `entities` that is called `name`, at any depth.
+fn members(entities: &[Entity], name: &str, out: &mut BTreeSet<String>) {
+    for entity in entities {
+        if written(entity) == name {
+            out.extend(entity.members.iter().filter_map(|member| {
+                let (access, is_static, name) = match member {
+                    Member::Method(m) => {
+                        let name = m.source_name.as_ref().unwrap_or(&m.name);
+                        (m.access, m.is_static, name)
+                    }
+                    Member::Property(p) => (p.access, p.is_static, &p.name),
+                    Member::Field(f) => (f.access, f.is_static, &f.name),
+                    Member::Event(_) => return None,
+                };
+                (access == Access::Public && is_static).then(|| name.clone())
+            }));
+        }
+        members(&entity.nested_types, name, out);
+    }
+}
+
+/// Before a dot, each name that .NET's types share with FSharp.Core's, with its
+/// namespace too, and after it each name that either has: without FSharp.Core, we name .NET's type
+/// only where F#, which has one, does too.
+#[test]
+fn a_dot_after_a_shared_name_agrees_with_fcs() {
+    let runtime = ensure_system_runtime_dll();
+    let collections = runtime.with_file_name("System.Collections.dll");
+    let net: Vec<Entity> = [&runtime, &collections]
+        .into_iter()
+        .flat_map(|dll| entities(dll))
+        .filter(|e| e.access == Access::Public && !e.namespace.is_empty())
+        .filter(|e| FSHARP_CORE_NAMES.contains(&e.name.as_str()) || e.name == "DateTime")
+        .collect();
+    let core = entities(&ensure_fsharp_core_dll());
+    let namespaces: BTreeSet<String> = net.iter().map(|e| e.namespace.join(".")).collect();
+    let heads: BTreeSet<&str> = net.iter().map(|e| e.name.as_str()).collect();
+    let mut source = "module M\n\n".to_string();
+    for namespace in &namespaces {
+        source += &format!("open {namespace}\n");
+    }
+    let mut probes = Vec::new();
+    for &head in &heads {
+        let mut names = BTreeSet::new();
+        members(&net, head, &mut names);
+        members(&core, head, &mut names);
+        names.retain(|n| n.chars().all(|c| c.is_ascii_alphanumeric()));
+        names.insert("concat".to_string());
+        let namespace = net.iter().find(|e| e.name == head).unwrap();
+        for qualifier in [String::new(), namespace.namespace.join(".") + "."] {
+            for name in &names {
+                source += &format!("let p{} = {qualifier}", probes.len());
+                // Only the first name of a path can be a module of FSharp.Core's.
+                let shared = qualifier.is_empty() && FSHARP_CORE_NAMES.contains(&head);
+                probes.push((
+                    source.len(),
+                    head,
+                    format!("{qualifier}{head}.{name}"),
+                    shared,
+                ));
+                source += &format!("{head}.{name}\n");
+            }
+        }
+    }
+
+    let (_, files) = fixture_tree("fsharp_core_names", &[("M.fs", &source)]);
+    let json = invoke_fcs_dump_project_with_refs(&[files[0].0.as_path()], &[]);
+    let fcs = parse_fcs_uses_project(&json, &files);
+
+    let bytes = [&runtime, &collections].map(|dll| std::fs::read(dll).unwrap());
+    let views = [0, 1].map(|n| Ecma335Assembly::parse(&bytes[n]).unwrap());
+    let env = AssemblyEnv::from_views(&views).unwrap();
+    let mut noted = env.clone();
+    noted.note_missing_fsharp_core();
+    let parsed = parse(&source);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let recovery = SyntaxRecovery::of(&parsed);
+    let file = ImplFile::cast(parsed.root).unwrap();
+    let [plain, noted] =
+        [env, noted].map(|env| resolve_file(&file, &ProjectItems::default(), &env, &recovery));
+
+    let mut wrong = Vec::new();
+    let (mut kept, mut mended) = (0, 0);
+    for (start, head, path, shared) in probes {
+        let end = start + head.len();
+        let range = TextRange::new(
+            u32::try_from(start).unwrap().into(),
+            u32::try_from(end).unwrap().into(),
+        );
+        let theirs: Vec<_> = fcs[0].uses.iter().filter(|u| u.end == end).collect();
+        let cores = theirs
+            .iter()
+            .any(|u| u.assembly.as_deref() == Some("FSharp.Core"));
+        let nets = !cores && !theirs.is_empty();
+        let [before, after] = [&plain, &noted]
+            .map(|file| matches!(file.resolution_at(range), Some(Resolution::Entity(_))));
+        let withheld =
+            noted.resolution_at(range) == Some(Resolution::Deferred(DeferredReason::NoFsharpCore));
+        if withheld != (before && !after) || (withheld && !shared) {
+            wrong.push(format!("{path}: {before} {after}, withheld {withheld}"));
+        }
+        kept += usize::from(nets && after);
+        mended += usize::from(cores && before && !after);
+        if (cores && after) || (nets && before && !after) {
+            wrong.push(format!(
+                "{path}: FSharp.Core's {cores}, ours .NET's {after}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(kept >= 50 && mended >= 100, "kept {kept}, mended {mended}");
+}
