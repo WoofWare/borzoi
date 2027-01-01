@@ -384,6 +384,7 @@ fn fcs_member_sig(v: &Value) -> NormalisedMember {
         },
         "Interface" => NormalisedMember::Interface {
             interface_type: fcs_type(&fields(v)[0]),
+            bindings: Vec::new(),
             members: None,
         },
         "ValField" => NormalisedMember::ValField(fcs_field(&fields(v)[0])),
@@ -1310,17 +1311,20 @@ fn fcs_type_defn_kind(v: &Value) -> NormalisedTypeDefnKind {
 /// `interface` implementations (9.11b), abstract slots, auto-properties, and
 /// get/set members (9.14). Every in-scope `SynMemberDefn` case is now handled.
 /// Project a `SynInterfaceImpl(interfaceTy, withKeyword, bindings, members,
-/// range)` — an object expression's extra interface (`SynExpr.ObjExpr.extraImpls`)
-/// — to a [`NormalisedMember::Interface`], the same shape the type-definition
-/// interface member (`SynMemberDefn.Interface`) projects to. Field 0 is the
-/// interface type; field 3 the `members` list; `withKeyword` (field 1) decides
-/// the `members: Option` (the CST side's `INTERFACE_IMPL` has the same
-/// `has_with()` discriminator — a `with` block → `Some(members)`, a bare
-/// `interface I` → `None`). The `bindings` (field 2, the deprecated value form)
-/// and range are elided.
+/// range)`, an object expression's extra interface (`SynExpr.ObjExpr.extraImpls`),
+/// to a [`NormalisedMember::Interface`], the shape that a type's interface
+/// member (`SynMemberDefn.Interface`) projects to. With `withKeyword` (field 1)
+/// `members` is `Some`, as the CST side's `has_with()` makes it, and a bare
+/// `interface I` has `None`. The range is elided.
 fn fcs_interface_impl(v: &Value) -> NormalisedMember {
     let f = fields(v);
     let interface_type = fcs_type(&f[0]);
+    let bindings = f[2]
+        .as_array()
+        .expect("SynInterfaceImpl field 2 (bindings) must be a JSON array")
+        .iter()
+        .map(fcs_binding)
+        .collect();
     let members = if f[1].is_null() {
         None
     } else {
@@ -1334,6 +1338,7 @@ fn fcs_interface_impl(v: &Value) -> NormalisedMember {
     };
     NormalisedMember::Interface {
         interface_type,
+        bindings,
         members,
     }
 }
@@ -1457,6 +1462,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             };
             NormalisedMember::Interface {
                 interface_type,
+                bindings: Vec::new(),
                 members,
             }
         }

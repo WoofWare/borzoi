@@ -1606,7 +1606,8 @@ impl<'a> Resolver<'a> {
     ///
     /// * the whole object expression when its base call carries an alias
     ///   (`{ new B() as b with … }`), a binding this does not model;
-    /// * the value-binding form's bindings (`{ new T() with X = e }`);
+    /// * the value-binding form's bindings (`{ new T() with X = e }`), and those of
+    ///   an `interface I with X = e`;
     /// * a member that cannot appear in an object expression — `static`, `new`,
     ///   `let`, `do`, `member val`, a signature — since FCS's reading of one
     ///   is error recovery.

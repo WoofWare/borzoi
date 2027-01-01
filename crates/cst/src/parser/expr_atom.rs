@@ -1601,19 +1601,11 @@ impl<'src> Parser<'src> {
     /// is parsed *for real* under a checkpoint and the node kind is chosen
     /// afterwards via the tree builder's `start_node_at`.
     ///
-    /// **Supported:** the `with member …` member form (the reported bug,
-    /// `{ new IDisposable with member x.Dispose () = () }`), the optional base
-    /// alias `as base` (`baseSpec`), the trailing `interface I with member …`
-    /// implementations (`extraImpls`, via the loop below), the interface-only
-    /// form `{ new T() interface I with … }` (FCS's `objExpr` alt 2, when the
-    /// interface immediately follows the base call), the bare no-parens form
-    /// `{ new T }` (FCS's `objExpr` alt `NEW atomType`, distinguished from the
-    /// parenthesised computation `{ new T() }` by the absence of constructor
-    /// args — see `is_bare_new` below), and any computation expression.
-    /// **Deferred** (later stage, reject without corruption): the
-    /// `with`-`localBindings` form (`{ new T() with X = e }`, which arrives as
-    /// `OWITH`/`OEND` rather than a raw `with`) — it falls through to the
-    /// computation arm, carrying `parse_new_expr`'s missing-argument note.
+    /// What follows the base call in an object expression is
+    /// [`Self::parse_obj_expr_tail`]'s. The bare form `{ new T }` (FCS's
+    /// `objExpr` alternative `NEW atomType`) has nothing after it, and is told
+    /// from the computation `{ new T() }` by having no constructor arguments
+    /// (`is_bare_new` below).
     fn parse_obj_or_computation_brace(&mut self) {
         // Checkpoint before the `{` so the chosen node (object or computation)
         // can be wrapped around the whole brace once the form is known.
@@ -1630,6 +1622,7 @@ impl<'src> Parser<'src> {
         // `new`-headed brace in a constructor argument runs this same handler).
         let saved_base_new = self.obj_brace_base_new.take();
         let saved_base_no_arg = std::mem::replace(&mut self.obj_brace_base_no_arg, false);
+        let saved_base_end = self.obj_brace_base_end.take();
         self.obj_brace_base_new = self.peek().map(|(_, s)| s.clone());
         // Checkpoint at the body's first expression, so the computation arm can
         // wrap a multi-statement body (`{ new T(); yield 1 }`) in a
@@ -1647,8 +1640,12 @@ impl<'src> Parser<'src> {
         // brace closed directly after the type. Read it before restoring the
         // saved nesting state.
         let is_bare_new = self.obj_brace_base_no_arg;
+        // Whether the expression is that `new` and its arguments, which is all
+        // that `objExprBaseCall` allows: `{ new T() + 1 with X = 1 }` has more.
+        let is_base_call = self.obj_brace_base_end == Some(self.next_non_trivia_raw_start());
         self.obj_brace_base_new = saved_base_new;
         self.obj_brace_base_no_arg = saved_base_no_arg;
+        self.obj_brace_base_end = saved_base_end;
         // An object expression iff a base alias (`as base`) or a `with`
         // bindings/members block follows the base call *in this brace*. The base
         // alias is FCS's `baseSpec` (the `Ident option` half of `argOptions`),
@@ -1700,19 +1697,24 @@ impl<'src> Parser<'src> {
             && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::As)), _)));
         // The interface-only form `{ new T() interface I with … }` (FCS's
         // `objExpr` alt 2) has no `with`/`as` — the base call is directly
-        // followed by an `OINTERFACE_MEMBER`. (The `with member …` form, by
-        // contrast, reaches its interfaces only *after* the member block, via the
-        // loop below.) The bare form `{ new T }` (FCS's `objExpr` alt `NEW
+        // followed by an `OINTERFACE_MEMBER`. The bare form `{ new T }` (FCS's `objExpr` alt `NEW
         // atomType`) has none of those followers — `is_bare_new` was set by the
         // base call's `parse_new_expr` (see above); its tail below is the same
         // no-member close as the computation arm.
         let is_obj_expr = is_member_with
             || is_value_with
             || has_base_spec
-            || self.peek_obj_expr_interface_only()
+            || self.at_obj_expr_interface()
             || is_bare_new;
         if is_obj_expr {
             self.builder.start_node_at(outer_cp, SyntaxKind::OBJ_EXPR);
+            if !is_base_call && let Some((_, span)) = self.next_non_trivia_raw_at_pos_with_span() {
+                self.errors.push(ParseError {
+                    message: "only a constructor call may come before this in an object expression"
+                        .to_string(),
+                    span,
+                });
+            }
             // The base alias `as <ident>` (`baseSpec`), if present, before the
             // `with`. Shared with `inherit … as base` — emitted as `AS_TOK` (+
             // alias `IDENT_TOK`) and elided by the normaliser (the `Ident option`
@@ -1720,91 +1722,25 @@ impl<'src> Parser<'src> {
             if has_base_spec {
                 self.parse_base_spec();
             }
-            // The `with member …` block: emit the `with` and reuse the shared
-            // offside member loop. Its members become direct children of the
-            // open `OBJ_EXPR` node (FCS's `members` slot). A bare `as base` with
-            // no `with` (rare/malformed) just closes here.
-            //
-            // Discriminated on **both** streams (re-evaluated here, since
-            // `parse_base_spec` above may have advanced past an `as base` to land
-            // on the `with`): the **raw** stream is the nesting guard, and the
-            // **filtered** `peek()` confirms the raw form. Without the raw guard,
-            // a *bare* object expression nested directly before this brace's `with`
-            // — the inner `{ new Bar }` in `{ new Foo({ new Bar }) with member … }`
-            // — would have `peek()` surface *this* (outer) `with` past the inner's
-            // swallowed `}`/`)`, and the inner brace (now itself an `OBJ_EXPR` via
-            // `is_bare_new`) would steal the outer member block. The raw stream's
-            // next significant token there is the inner `}`, so the guard fails and
-            // the `with` is left to this outer brace.
-            if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
-                && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _)))
-            {
-                self.bump_into(SyntaxKind::WITH_TOK);
-                // An object expression's member block closes with the brace `}`
-                // (a synthetic `OEND` with no raw `end`), never an explicit `end`
-                // keyword; pass `false` so an empty block does not try to claim
-                // one. The real-`Token::End` guard leaves the brace `OEND` anyway.
-                self.parse_with_augmentation_members(false, false);
-            } else if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
-                && matches!(
-                    self.peek(),
-                    Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
-                )
-            {
-                // The value-binding `with X = e [and …]` block (FCS's
-                // `objExprBindings: OWITH localBindings OEND`). The `with` is the
-                // `Virtual::With` (`OWITH`) relabel; the bindings become `BINDING`
-                // children of the open `OBJ_EXPR` (FCS's `bindings` slot, distinct
-                // from the `MEMBER_DEFN` members and the `INTERFACE_IMPL`
-                // extra-impls). Guarded by the same raw-stream nesting check as the
-                // member form so a nested brace's swallowed `with` is not stolen.
-                self.parse_obj_expr_value_bindings();
-            }
-            // Extra interface implementations (`opt_objExprInterfaces`, FCS's
-            // `objExpr` alt 1 tail): `… with member … interface I with member …
-            // interface J …`. Each is an `objExprInterface` → a
-            // `SynInterfaceImpl`, the *same* `INTERFACE_IMPL` node the
-            // type-definition interface member (9.11b) produces, so reuse
-            // `parse_interface_member`. They become `INTERFACE_IMPL` children of
-            // the open `OBJ_EXPR` (FCS's `extraImpls` slot, distinct from the
-            // `MEMBER_DEFN` member children in `members`). The `with` member block
-            // closes with FCS's `opt_declEnd` (drained by
-            // `parse_with_augmentation_members`); each interface then follows after
-            // an `opt_OBLOCKSEP` (and self-terminates the same way). Only drain the
-            // separator virtuals when an interface actually follows — otherwise
-            // they are this brace's close (left for `bump_swallowed_closer` and the
-            // enclosing loop), so draining them would steal an enclosing scope's
-            // closers (the Stage A sibling-decl discipline).
-            while self.peek_obj_expr_interface_follows() {
-                self.drain_close_virtuals_before_interface();
-                self.parse_interface_member(false);
-                // An `interface` further right than the `new` leaves the `with`
-                // before it open. That one's `ODECLEND` comes here, after this
-                // interface's own, and FCS takes both: `objExprInterface:
-                // interfaceMember appType opt_objExprBindings opt_declEnd`. One
-                // that starts after the `}` is what an `in` there gives, and ends
-                // a `let` around the braces.
-                if let Some((_, end)) = self.peek()
-                    && self
-                        .next_non_trivia_raw_at_pos_with_span()
-                        .is_some_and(|(_, next)| end.start <= next.start)
-                {
-                    self.eat_zero_width_virtual(Virtual::DeclEnd);
-                }
-            }
-            // `parse_with_augmentation_members` drains the member block's own
-            // close virtuals (its `OBLOCKEND` + the `with`'s `ODECLEND`), leaving
-            // any enclosing-scope separator for the caller — exactly as the type
-            // augmentation does. The swallowed `}` is recovered from the raw
-            // stream below; the enclosing `let`/module loop consumes the residual
-            // virtuals. (Draining them here would steal the enclosing block's
-            // close and mis-nest a following sibling declaration.)
+            let start = self.filtered.pos();
+            self.parse_obj_expr_tail();
             self.bump_swallowed_closer(
                 SyntaxKind::RBRACE_TOK,
                 |t| matches!(t, Token::RBrace),
                 "}",
                 "object expression",
             );
+            // Something unclosed inside the braces, which has been reported, can
+            // leave blocks open that end only here, or the `}` is missing. Take
+            // their ends, so that the enclosing block doesn't end on them.
+            // An `ODECLEND` or `OEND` after one ends what held that block.
+            while self.block_balance(start, self.filtered.pos()) > 0
+                && self.eat_zero_width_virtual(Virtual::BlockEnd)
+            {
+                while self.eat_zero_width_virtual(Virtual::DeclEnd)
+                    || self.eat_zero_width_virtual(Virtual::End)
+                {}
+            }
             self.builder.finish_node();
         } else {
             // A computation expression. The base call parsed above is the body's
@@ -1826,92 +1762,285 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Whether an object-expression extra interface (`Virtual::InterfaceMember`,
-    /// FCS's `OINTERFACE_MEMBER`) follows the current item *inside this brace* —
-    /// the loop guard for [`Self::parse_obj_or_computation_brace`]'s
-    /// `extraImpls`. A pure lookahead (no consumption): the loop calls this
-    /// *before* draining the separators, so a trailing close virtual that is the
-    /// brace's own (no interface after it) is left untouched for
-    /// `bump_swallowed_closer` and the enclosing loop.
+    /// Parse what follows an object expression's base call, up to its `}`: the
+    /// rest of FCS's `objExpr`, an optional `objExprBindings` and any number of
+    /// `objExprInterface`s.
     ///
-    /// Discriminated on **both** streams (like the brace-form selection): the
-    /// **raw** stream is the nesting guard — the interface's `interface` keyword
-    /// (a real raw token behind `OINTERFACE_MEMBER`) must be the next significant
-    /// raw token, i.e. it precedes this brace's LexFilter-swallowed `}`. The
-    /// filtered `peek()` skips swallowed `}`/`)` closers, so for an object
-    /// expression nested in a type member body followed by the *type's* own
-    /// `interface …` (`type T = member _.M = { new IFoo with … }⏎ interface I …`),
-    /// the filtered stream past the swallowed `}` would surface the *outer*
-    /// interface and the loop would steal it; when this brace is closed the next
-    /// raw token is its `}`, not `interface`, so the raw check fails. The
-    /// **filtered** scan (skipping close/separator virtuals) then confirms the
-    /// `OINTERFACE_MEMBER` so the drain + `parse_interface_member` land correctly.
-    fn peek_obj_expr_interface_follows(&self) -> bool {
-        if !matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Interface)) {
-            return false;
-        }
-        let mut i = self.filtered.pos();
+    /// ```text
+    /// objExpr:          objExprBaseCall objExprBindings opt_OBLOCKSEP opt_objExprInterfaces
+    ///                 | objExprBaseCall opt_OBLOCKSEP objExprInterfaces
+    /// objExprInterface: interfaceMember appType opt_objExprBindings opt_declEnd opt_OBLOCKSEP
+    /// ```
+    ///
+    /// Which layout tokens stand between these parts depends on the columns:
+    /// an `interface` to the right of the `new` leaves the first `with` open, so
+    /// two `ODECLEND`s end its own `with` block. FCS takes the ones that the
+    /// grammar names and rejects the rest, and so does this: any that are left
+    /// before an `interface` or the `}` are taken and reported.
+    fn parse_obj_expr_tail(&mut self) {
+        let errors_before = self.error_mark();
+        self.parse_obj_expr_bindings();
+        self.take_layout_token_here(|v| matches!(v, Virtual::BlockSep));
         loop {
-            match self.filtered.tokens().get(i) {
-                Some((
-                    Ok(FilteredToken::Virtual(
-                        Virtual::BlockEnd | Virtual::DeclEnd | Virtual::BlockSep,
-                    )),
-                    _,
-                )) => i += 1,
-                Some((Ok(FilteredToken::Virtual(Virtual::InterfaceMember)), _)) => return true,
-                _ => return false,
+            self.take_unclosed_obj_expr_layout(errors_before);
+            if !self.at_obj_expr_interface() {
+                break;
             }
+            self.start_interface_impl();
+            self.parse_obj_expr_bindings();
+            self.take_opt_decl_end();
+            self.builder.finish_node(); // INTERFACE_IMPL
+            self.take_layout_token_here(|v| matches!(v, Virtual::BlockSep));
         }
     }
 
-    /// Whether the base call is *directly* followed by an object-expression
-    /// interface (`Virtual::InterfaceMember`) — FCS's `objExpr` alt 2
-    /// (`objExprBaseCall opt_OBLOCKSEP objExprInterfaces`), the interface-only
-    /// form `{ new T() interface I with … }` (no preceding `with member` block).
-    /// The brace-form selector in [`Self::parse_obj_or_computation_brace`] uses
-    /// this as a third object-expression trigger beside `with`/`as`.
+    /// Parse an object expression's `with` block, if one is next: FCS's
+    /// `objExprBindings`, which follows the base call or an `interface I`. Its
+    /// members or value bindings become children of the open node.
     ///
-    /// FCS accepts the interface-only form **only** when the interface
-    /// immediately follows the base call with no intervening `OBLOCKSEP` (the
-    /// interface on the same line, or indented deeper than the brace); an offside
-    /// interface on a separate line at-or-left of the brace column leaves an
-    /// `OBLOCKSEP` before the `OINTERFACE_MEMBER` and is FCS's FS0010 error. So
-    /// gate on the cursor sitting **directly** at the `OINTERFACE_MEMBER` (no
-    /// virtual skip — contrast [`Self::peek_obj_expr_interface_follows`], which
-    /// skips the member block's closes): a preceding `OBLOCKSEP` fails this and
-    /// falls to the computation arm, which errors like FCS. The raw guard (next
-    /// raw token is the `interface` keyword) keeps a nested brace's swallowed `}`
-    /// from being mistaken for this brace's interface.
-    fn peek_obj_expr_interface_only(&self) -> bool {
+    /// ```text
+    /// objExprBindings: OWITH localBindings OEND
+    ///                | WITH localBindings
+    ///                | WITH objectImplementationBlock opt_declEnd
+    /// ```
+    ///
+    /// Both token streams have to show the `with`. The raw one says that it is
+    /// this brace's: in `{ new Foo({ new Bar }) with member … }` the filtered
+    /// stream goes from `Bar` straight to the outer `with`, since it holds no
+    /// `}` or `)`. The filtered one tells an `OWITH` from a `WITH`.
+    ///
+    /// The lex filter gives an `OWITH` before a name or an `inline`. Bindings
+    /// that start with anything else follow a `WITH`, and F# takes them only
+    /// where the `WITH` opens no block, which is when they are no further right
+    /// than their `interface`:
+    ///
+    /// ```fsharp
+    /// { new T() interface I with
+    ///     mutable X = 1 }
+    /// ```
+    fn parse_obj_expr_bindings(&mut self) {
+        if !matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With)) {
+            return;
+        }
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::With)), _)) => {
+                self.bump_into(SyntaxKind::WITH_TOK);
+                if self.at_bindings_with_no_block() {
+                    self.parse_obj_expr_value_bindings();
+                } else {
+                    self.parse_object_implementation_block();
+                }
+            }
+            Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) => {
+                let with_span = with_span.clone();
+                self.drain_raw_up_to(with_span.start);
+                self.emit_text(SyntaxKind::WITH_TOK, with_span);
+                self.raw_pos += 1;
+                self.filtered.advance();
+                self.parse_obj_expr_value_bindings();
+                if !self.take_layout_token_here(|v| matches!(v, Virtual::End)) {
+                    self.report_unclosed_obj_expr_block();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Parse the members after an object expression's `with`: FCS's
+    /// `objectImplementationBlock opt_declEnd`.
+    ///
+    /// The lex filter opens no block when the first member is no further right
+    /// than its `interface`, as here, so the block's `OBLOCKBEGIN` is optional:
+    ///
+    /// ```fsharp
+    /// { new T() interface I with
+    ///     member _.M () = 1 }
+    /// ```
+    fn parse_object_implementation_block(&mut self) {
+        let opened = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _))
+        );
+        if opened {
+            self.bump_into(SyntaxKind::ERROR);
+        }
+        if !self.peek_is_object_model_start()
+            || self.at_obj_expr_interface()
+            || matches!(self.next_non_trivia_raw_at_pos(), Some(Token::RBrace))
+        {
+            let span = self
+                .next_non_trivia_raw_at_pos_with_span()
+                .map_or_else(|| self.source.len()..self.source.len(), |(_, s)| s);
+            self.errors.push(ParseError {
+                message: "expected a member after `with`".to_string(),
+                span,
+            });
+        } else {
+            self.parse_member_block_items(MemberBlock::ObjectImplementation);
+        }
+        if opened && !self.take_layout_token_here(|v| matches!(v, Virtual::BlockEnd)) {
+            self.report_unclosed_obj_expr_block();
+        }
+        self.take_opt_decl_end();
+    }
+
+    /// Whether value bindings, and no member, start at the cursor, which is
+    /// after an object expression's `WITH`.
+    fn at_bindings_with_no_block(&self) -> bool {
+        matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
+            && !matches!(
+                self.next_non_trivia_raw_at_pos(),
+                None | Some(Token::RBrace | Token::End)
+            )
+            && self.classify_object_model_item_from_raw().is_none()
+    }
+
+    /// Parse the value bindings of an object expression, the `X = e [and Y =
+    /// e2 …]` after its `with`: FCS's `localBindings`. They become
+    /// [`SyntaxKind::BINDING`] children of the open node. FCS gives the first
+    /// the leading keyword `Synthetic` and the rest `And`; the tree holds no
+    /// token for the first.
+    ///
+    /// A binding whose right-hand side opened a block of its own ends with that
+    /// block's `OBLOCKEND`, which comes before the `and` or the `OEND`.
+    fn parse_obj_expr_value_bindings(&mut self) {
+        loop {
+            self.last_binding_owns_close = false;
+            self.parse_binding();
+            if self.last_binding_owns_close {
+                self.take_layout_token_here(|v| matches!(v, Virtual::BlockEnd));
+            }
+            // The filtered stream leaves out a `}`, so on its own it would give the
+            // `mutable` binding here the `and` of what encloses the braces:
+            // `{ new U with X = { new T() interface I with⏎ mutable Z = 1 } and Y = 2 }`.
+            if !matches!(self.next_non_trivia_raw_at_pos(), Some(Token::And))
+                || !matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _)))
+            {
+                break;
+            }
+            self.bump_into(SyntaxKind::AND_TOK);
+        }
+    }
+
+    /// Take the filtered token at the cursor if it is a layout token that `is`
+    /// accepts and that stands before the next significant raw token, and say
+    /// whether it did.
+    ///
+    /// The filtered stream leaves out a `}`, so the layout token at the cursor
+    /// may stand after the `}` of the brace being parsed, where it belongs to
+    /// what encloses the brace. [`Self::rbraces`] says which. The lex filter
+    /// puts a layout token at the start of the token that caused it, or in the
+    /// gap before that, which settles it for any other token.
+    pub(super) fn take_layout_token_here(&mut self, is: impl Fn(&Virtual) -> bool) -> bool {
+        let here = match self.peek() {
+            Some((Ok(FilteredToken::Virtual(v)), span)) if is(v) => {
+                match self.next_non_trivia_raw_at_pos_with_span() {
+                    Some((Token::RBrace, raw)) => self
+                        .rbraces
+                        .binary_search_by_key(&raw.start, |rbrace| rbrace.start)
+                        .map_or(span.start <= raw.start, |i| {
+                            self.filtered.pos() < self.rbraces[i].filtered_index
+                        }),
+                    Some((_, raw)) => span.start <= raw.start,
+                    None => true,
+                }
+            }
+            _ => false,
+        };
+        if here {
+            self.builder.token(SyntaxKind::ERROR, "");
+            self.filtered.advance();
+        }
+        here
+    }
+
+    /// FCS's `opt_declEnd`: an `ODECLEND`, an `OEND`, an `end`, or nothing.
+    ///
+    /// The lex filter gives an `end` that closes a member block as an `OEND` in
+    /// its place, and any other as itself; either becomes an `END_TOK`. It also
+    /// puts an `OEND` of its own, with the range of the `end`, before one that it
+    /// passes on, and that `OEND` is no `end`.
+    fn take_opt_decl_end(&mut self) {
+        if self.take_layout_token_here(|v| matches!(v, Virtual::DeclEnd)) {
+            return;
+        }
+        let is_end = match (self.peek(), self.next_non_trivia_raw_at_pos_with_span()) {
+            (Some((Ok(token), span)), Some((Token::End, raw))) if *span == raw => match token {
+                FilteredToken::Raw(Token::End) => true,
+                FilteredToken::Virtual(Virtual::End) => {
+                    let next = self.filtered.pos() + 1;
+                    let tokens = self.filtered.tokens();
+                    tokens.kind_at(next) != Some(FilteredKind::Token(TokenKind::End))
+                        || tokens.span(next) != raw
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if is_end {
+            let span = self.peek().map(|(_, s)| s.clone()).expect("at an `end`");
+            self.drain_raw_up_to(span.start);
+            self.emit_text(SyntaxKind::END_TOK, span);
+            self.raw_pos += 1;
+            self.filtered.advance();
+        } else {
+            self.take_layout_token_here(|v| matches!(v, Virtual::End));
+        }
+    }
+
+    /// Take the block ends and separators that are left before the `interface`
+    /// or the `}` of an object expression, where FCS's grammar has no place for
+    /// them, and report the first unless something since `errors_before` was
+    /// reported.
+    fn take_unclosed_obj_expr_layout(&mut self, errors_before: ErrorMark) {
+        if !matches!(
+            self.next_non_trivia_raw_at_pos(),
+            Some(Token::Interface | Token::RBrace)
+        ) {
+            return;
+        }
+        let is_leftover = |v: &Virtual| {
+            matches!(
+                v,
+                Virtual::BlockEnd | Virtual::DeclEnd | Virtual::End | Virtual::BlockSep
+            )
+        };
+        let mut left = false;
+        while self.take_layout_token_here(is_leftover) {
+            left = true;
+        }
+        if left && !self.errors_added_since(errors_before) {
+            self.report_unclosed_obj_expr_block();
+        }
+    }
+
+    /// Report that a block of an object expression is still open at the next
+    /// significant token.
+    fn report_unclosed_obj_expr_block(&mut self) {
+        let span = self
+            .next_non_trivia_raw_at_pos_with_span()
+            .map_or_else(|| self.source.len()..self.source.len(), |(_, s)| s);
+        self.errors.push(ParseError {
+            message: UNCLOSED_OBJECT_EXPRESSION_BLOCK.to_string(),
+            span,
+        });
+    }
+
+    /// Whether an `interface` of the brace being parsed is next in both token
+    /// streams. The raw one says that it stands before the brace's `}`, which
+    /// the filtered one leaves out.
+    ///
+    /// After the base call, this decides whether the brace is an object
+    /// expression. F# takes an `interface` there only when no `OBLOCKSEP` is
+    /// before it: on the `new`'s line, or on a later one further right than the
+    /// `new`. Elsewhere F# has started a computation expression, and rejects the
+    /// `interface`.
+    fn at_obj_expr_interface(&self) -> bool {
         matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Interface))
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::InterfaceMember)), _))
             )
-    }
-
-    /// Drain the close/separator virtuals (`BlockEnd`/`DeclEnd`/`BlockSep`) that
-    /// sit between an object expression's preceding item and the next
-    /// `Virtual::InterfaceMember`, each as a zero-width `ERROR` (advancing only
-    /// the filtered cursor — the raw trivia is captured by the interface's own
-    /// leading-trivia drain in [`Self::parse_interface_member`]). The caller has
-    /// verified an interface follows ([`Self::peek_obj_expr_interface_follows`]),
-    /// so this stops *at* the `InterfaceMember` and never over-runs into the
-    /// brace's close.
-    fn drain_close_virtuals_before_interface(&mut self) {
-        while matches!(
-            self.peek(),
-            Some((
-                Ok(FilteredToken::Virtual(
-                    Virtual::BlockEnd | Virtual::DeclEnd | Virtual::BlockSep
-                )),
-                _
-            ))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
-        }
     }
 
     /// Parse an anonymous-record expression `{| F = e; … |}`

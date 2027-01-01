@@ -162,6 +162,7 @@ InheritMember::args
 InheritMember::base_type
 InlineIlExpr::args
 InlineIlExpr::types
+InterfaceImpl::bindings
 InterfaceImpl::has_with
 InterfaceImpl::interface_type
 InterfaceImpl::members

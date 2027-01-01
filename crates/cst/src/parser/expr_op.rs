@@ -802,6 +802,19 @@ impl<'src> Parser<'src> {
             self.obj_brace_base_no_arg = true;
         } else if new_span.is_some()
             && new_span == self.obj_brace_base_new
+            && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Interface))
+            && matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
+            )
+        {
+            // `{ new T⏎  interface I }`, with the `interface` no further right than
+            // the `new`: FCS's `objExprBaseCall opt_OBLOCKSEP objExprInterfaces`.
+            // With arguments (`new T()`) FCS has read a computation expression's
+            // first statement by then, and rejects the `interface`.
+            self.obj_brace_base_no_arg = true;
+        } else if new_span.is_some()
+            && new_span == self.obj_brace_base_new
             && (matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _)))
                 || matches!(
                     self.peek(),
@@ -843,6 +856,9 @@ impl<'src> Parser<'src> {
                     .to_string(),
                 span,
             });
+        }
+        if new_span.is_some() && new_span == self.obj_brace_base_new {
+            self.obj_brace_base_end = Some(self.next_non_trivia_raw_start());
         }
         self.builder.finish_node();
     }

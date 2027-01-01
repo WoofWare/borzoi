@@ -18,6 +18,7 @@ fn a_restarted_parse_starts_with_no_directive_numbers() {
         raw,
         run.tokens,
         run.adjacent_prefix_ops,
+        run.rbraces,
         TREE_HEIGHT_STOP,
     );
     parser.parse_impl_file();

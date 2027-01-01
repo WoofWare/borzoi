@@ -656,11 +656,15 @@ fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
 fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
     let NormalisedMember::Interface {
         interface_type,
+        bindings,
         members,
     } = m
     else {
         return member(m).map(TypeMember::Member);
     };
+    if !bindings.is_empty() {
+        return decline("interface implementation: value bindings");
+    }
     // F# checks `interface I with`, of no members, against the slots of `I`, and
     // reads it beside the type's other implementations; `interface I` it does
     // neither with.

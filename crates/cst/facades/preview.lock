@@ -586,6 +586,7 @@ accessor	InheritMember	is_implicit	bool	union.is_implicit
 accessor	InlineIlExpr	args	iter enum Expr	union.args
 accessor	InlineIlExpr	instruction	option token	union.instruction
 accessor	InlineIlExpr	types	iter enum Type	union.types
+accessor	InterfaceImpl	bindings	iter node Binding	union.bindings
 accessor	InterfaceImpl	has_with	bool	union.has_with
 accessor	InterfaceImpl	interface_type	option enum Type	union.interface_type
 accessor	InterfaceImpl	members	iter enum MemberDefn	union.members

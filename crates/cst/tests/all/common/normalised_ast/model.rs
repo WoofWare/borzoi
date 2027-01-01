@@ -615,9 +615,12 @@ pub enum NormalisedMember {
     /// `interface I [with member …]`. `interface_type` is FCS's `interfaceType`
     /// (reusing [`NormalisedType`]); `members` is the `members: SynMemberDefns
     /// option` — `None` for a bare `interface I`, `Some(list)` for a `with`
-    /// block (possibly empty). `withKeyword` and trivia are elided.
+    /// block (possibly empty). `withKeyword` and trivia are elided. `bindings`
+    /// are the value bindings that only an object expression's interface can
+    /// have (`interface I with X = 1`, FCS's `SynInterfaceImpl`).
     Interface {
         interface_type: NormalisedType,
+        bindings: Vec<NormalisedBinding>,
         members: Option<Vec<NormalisedMember>>,
     },
     /// `SynMemberDefn.GetSetMember` (phase 9.14) — a property with explicit
