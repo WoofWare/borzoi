@@ -74,6 +74,8 @@ enum Fault {
     ElifAfterElse,
     /// This directive after other text on its line.
     Misplaced(DirectiveKind),
+    /// A `#nowarn` or `#warnon` after other text on its line.
+    MisplacedWarning,
     /// Something other than a comment or a newline after a directive, such as more
     /// text or a carriage return without a line feed (FS1171).
     TrailingText,
@@ -141,6 +143,10 @@ const PREPROCESSOR_MESSAGES: &[(&str, Fault)] = &[
         Fault::Misplaced(DirectiveKind::EndIf),
     ),
     (
+        "#nowarn/#warnon directives must appear as the first",
+        Fault::MisplacedWarning,
+    ),
+    (
         "Expected single line comment or end of line",
         Fault::TrailingText,
     ),
@@ -176,6 +182,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
+        PreprocError::WarnDirectiveNotFirst { .. } => Fault::MisplacedWarning,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
             DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
@@ -191,11 +198,14 @@ fn fault(error: &PreprocError) -> Fault {
             DirectiveErrorKind::MissingSeparator => Fault::MissingCondition,
         },
         // This goes by the message, so that these tests also build over a parser from
-        // before it had this error (`tools/cst-grid-base.sh`).
+        // before it had these errors (`tools/cst-grid-base.sh`).
         other => {
             let message = other.diagnostic_message();
             if message.starts_with("the line number is too large") {
                 return Fault::LineNumber;
+            }
+            if message.starts_with("expected a newline after this directive") {
+                return Fault::TrailingText;
             }
             let kinds = [
                 ("`#if` must", DirectiveKind::If),
@@ -552,6 +562,110 @@ fn we_find_the_same_elifs_as_fcs_in_an_inactive_branch() {
     );
 }
 
+/// FCS wants a newline after a `#nowarn`, `#warnon` or `#:` directive, and a carriage
+/// return without a line feed isn't one. Check that we report FS1171 where FCS does:
+/// after code on the line too, but not in an inactive branch.
+#[test]
+fn we_want_a_newline_after_warning_and_package_directives_as_fcs_does() {
+    let directives = [
+        "#nowarn \"40\"",
+        "#nowarn 40 // c",
+        "#nowarn",
+        "\t #nowarn \"40\"",
+        "#warnon \"40\"",
+        "#warnon X;;",
+        "#:",
+        "#: x",
+        "#:package A@1 // c",
+        "  #:package A@1",
+    ];
+    let before = [
+        "",
+        "let a = 1 ",
+        "let a = 1;;",
+        // FCS reads `b#` as one token.
+        "let a = b",
+        "let a = 1\n",
+        "let a = 1\r",
+        "// c\r",
+        "let a = $\"\"\"{1\n",
+        "#if !U\n",
+        "#if U\n",
+        "#if U\n#else\n",
+        "#if U\nabc\r",
+        "#nowarn 1\r",
+        "#: y\r",
+    ];
+    let ends = [
+        "",
+        "\n",
+        "\r\n",
+        "\r",
+        "\r\r",
+        "\r\r\n",
+        "\r \n",
+        "\r// c\n",
+        "\r#nowarn 1\r",
+        "\r#endif\n",
+    ];
+    let mut cases = Vec::new();
+    for before in before {
+        for directive in directives {
+            for end in ends {
+                for after in ["", "let z = 1\n"] {
+                    let mut source = format!("{before}{directive}{end}{after}");
+                    if before.contains("\"\"\"") {
+                        source.push_str("\n}\"\"\"\n");
+                    }
+                    if before.contains("#if") {
+                        source.push_str("\n#endif\n");
+                    }
+                    cases.push(source);
+                }
+            }
+        }
+    }
+
+    let errors = par_map(cases.len(), |i| extra_text_errors(&cases[i]));
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&errors)
+        .filter(|(_, (fcs, ours))| fcs != ours)
+        .map(|(source, (fcs, ours))| format!("{source:?}: FCS {fcs:?}, we {ours:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    let reported = errors.iter().filter(|(fcs, _)| !fcs.is_empty()).count();
+    assert!(
+        reported > cases.len() / 4 && reported < cases.len() * 3 / 4,
+        "FCS reports the error in {reported} of {} sources",
+        cases.len()
+    );
+}
+
+/// Where FCS and we report FS1171 in `source`.
+fn extra_text_errors(source: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let mut fcs: Vec<Range<usize>> = fcs_all_diagnostics(&fcs_ast_batch(tmp.path()), source)
+        .into_iter()
+        .filter(|(_, message, _)| message.starts_with("Expected single line comment"))
+        .map(|(span, _, _)| span)
+        .collect();
+    fcs.sort_by_key(|span| span.start);
+    let ours = lex_with_symbols(source, &HashSet::new())
+        .filter_map(|(token, span)| Some((token.err()?, span)))
+        .filter(|(e, _)| fault(e) == Fault::TrailingText)
+        .map(|(e, span)| e.reporting_span(span))
+        .collect();
+    (fcs, ours)
+}
+
 /// Lines for [`we_read_random_runs_of_directives_as_fcs_does`] that FCS accepts, at least
 /// in an inactive branch: conditional directives, text that looks like one, comments and
 /// line mappings. `NEXT` stands for the number of the next line, so that FCS's errors keep
@@ -568,13 +682,13 @@ const RANDOM_LINES: &[&str] = &[
     "#else//c",
     "#endif",
     "#endif // c",
+    "#nowarn \"40\"",
     "#endif!",
     "#else!",
     "#if(U)",
     "#elif",
     "/// #endif",
     "// #if",
-    "#nowarn \"40\"",
     "(* c *)",
     "(* #if U *)",
     "# NEXT",
@@ -583,7 +697,7 @@ const RANDOM_LINES: &[&str] = &[
     "a #line NEXT \"x\"",
 ];
 
-/// Conditional directives with a mistake: extra text, a condition that doesn't parse, or
+/// Directives with a mistake: extra text, a condition that doesn't parse, or
 /// other code before the directive on its line.
 ///
 /// There are none for which we're known to have other directives or tokens: FCS takes the
@@ -611,6 +725,7 @@ const RANDOM_MISTAKES: &[&str] = &[
     "a #elif U",
     "a\t #elif (",
     "\"\" #if(U)",
+    "a #nowarn \"40\"",
 ];
 
 /// Line mappings with a number around FCS's limit, or zero, at the start of a line and after
@@ -711,12 +826,11 @@ fn is_comment_in_a_condition(source: &str, at: usize) -> bool {
 #[test]
 fn we_read_random_runs_of_directives_as_fcs_does() {
     let good = prop::sample::select(RANDOM_LINES).prop_map(|line| format!("{line}\n"));
-    // A carriage return without a line feed is a mistake after a directive. We don't
-    // report it after a `#nowarn` or `#warnon` (#2106).
+    // A carriage return without a line feed is a mistake after a directive.
     let bad = prop_oneof![
         3 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\n")),
         1 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\r")),
-        1 => prop::sample::select(&RANDOM_LINES[..11]).prop_map(|line| format!("{line}\r")),
+        1 => prop::sample::select(&RANDOM_LINES[..12]).prop_map(|line| format!("{line}\r")),
         3 => two_directives().prop_map(|line| format!("{line}\n")),
         3 => condition_with_more().prop_map(|line| format!("{line}\n")),
     ];

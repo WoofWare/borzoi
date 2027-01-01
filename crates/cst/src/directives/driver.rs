@@ -107,6 +107,10 @@ pub enum PreprocError {
         kind: DirectiveKind,
         range: Range<usize>,
     },
+    /// A `#nowarn`, `#warnon` or `#:` directive that is followed by a carriage return
+    /// with no line feed after it (FS1171). F# doesn't count that as the end of the
+    /// line. The range covers the carriage return.
+    LoneCarriageReturn { range: Range<usize> },
 }
 
 impl PreprocError {
@@ -142,6 +146,10 @@ impl PreprocError {
             }
             PreprocError::LineNumberTooLarge { .. } => {
                 "the line number is too large: the limit is 2147483647".to_string()
+            }
+            PreprocError::LoneCarriageReturn { .. } => {
+                "expected a newline after this directive, but found a carriage return on its own"
+                    .to_string()
             }
             PreprocError::DirectiveNotFirst { kind, .. } => {
                 format!("`{}` must be the first thing on its line", directive_word(*kind))
@@ -659,7 +667,8 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                 // A directive after other tokens on its line. FCS's rules for
                 // directives are token rules, so it reads one here too. It
                 // reports that it should come first, but not for a `#line`.
-                if matches!(tok, Ok(Token::Hash)) && self.ident_end != Some(start) {
+                let is_glued_to_ident = self.ident_end == Some(start);
+                if matches!(tok, Ok(Token::Hash)) && !is_glued_to_ident {
                     // The rules take the spaces before the `#` too, but not
                     // those that the directive before it took.
                     let from = self.lexer.as_ref().map_or(start, |lexer| lexer.base);
@@ -684,7 +693,13 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     self.fill_inactive_gap(start, out);
                     self.covered_end = self.covered_end.max(end);
                 }
+                let is_colon_directive = !is_glued_to_ident
+                    && matches!(item.0, Ok(TriviaToken::Lexed(Token::Whitespace)))
+                    && self.source[start..end].starts_with("#:");
                 out.push(item);
+                if is_colon_directive {
+                    self.check_line_end(end, out);
+                }
             } else {
                 self.advance_to_next_line_start();
                 self.invalidate_lexer();
@@ -748,6 +763,19 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         let start = range.start.max(self.covered_end);
         self.covered_end = range.end;
         out.push((Ok(marker), start..range.end));
+    }
+
+    /// Report FS1171 if a carriage return without a line feed is at `end`, where a
+    /// directive that takes the rest of its line ends.
+    fn check_line_end(&self, end: usize, out: &mut impl Sink<'a>) {
+        if let Some(range) = lone_carriage_return(self.source, end) {
+            out.push((
+                Err(PreprocError::LoneCarriageReturn {
+                    range: range.clone(),
+                }),
+                range,
+            ));
+        }
     }
 
     fn at_line_start(&self) -> bool {
@@ -828,7 +856,19 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     self.emit_trivia_marker(tt, r.range.clone(), out);
                 }
                 let text = &self.source[r.range.clone()];
-                if matches!(r.directive, Directive::Line { .. }) && line_number_is_too_large(text) {
+                // A `#line` may follow other code, and is only one if a newline ends it.
+                if !matches!(r.directive, Directive::Line { .. }) {
+                    let range = r.range.clone();
+                    if after_code {
+                        out.push((
+                            Err(PreprocError::WarnDirectiveNotFirst {
+                                range: range.clone(),
+                            }),
+                            range.clone(),
+                        ));
+                    }
+                    self.check_line_end(range.end, out);
+                } else if line_number_is_too_large(text) {
                     // FCS's rule doesn't take the spaces before the `#`.
                     let hash = r.range.start + text.find('#').expect("a directive has one");
                     let range = hash..r.range.end;
@@ -839,15 +879,6 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                         range,
                     ));
                 }
-            }
-            if after_code && !matches!(r.directive, Directive::Line { .. }) {
-                let range = r.range.clone();
-                out.push((
-                    Err(PreprocError::WarnDirectiveNotFirst {
-                        range: range.clone(),
-                    }),
-                    range,
-                ));
             }
             self.pos = r.range.end;
             self.invalidate_lexer();
