@@ -725,7 +725,7 @@ impl<'src> Parser<'src> {
     /// `exconSpfn` both begin `exconCore`, identically.
     fn parse_exception_repr_core(&mut self) {
         // The `exception` keyword.
-        self.bump_into(SyntaxKind::EXCEPTION_TOK);
+        self.bump_approved_keyword(SyntaxKind::EXCEPTION_TOK, "exception");
         // After-keyword attributes (`exception [<B>] E`, FCS's `EXCEPTION
         // opt_attributes opt_access exconIntro`). They sit between `EXCEPTION_TOK`
         // and the case — before the `UNION_CASE` checkpoint below — so they are

@@ -1372,6 +1372,12 @@ struct Parser<'src> {
     /// tree.
     raw_tokens: RawTokens<'src>,
     raw_pos: usize,
+    /// For each raw entry, the index of the first one at or after it that is a
+    /// significant token, or the stream's length. Empty if the file has no lexer
+    /// error. A lookahead that passes over lexer errors
+    /// ([`Self::significant_raw_indices`]) starts again at each of them, and would
+    /// take quadratic time over a long run.
+    significant_raw_after: Vec<u32>,
     /// Trivia-free token stream as seen by the productions, with the cursor
     /// that walks it. The cursor is monotonic — we only index, never pop.
     filtered: FilteredCursor<'src>,
