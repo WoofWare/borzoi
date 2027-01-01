@@ -26,8 +26,8 @@ use std::sync::Arc;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, ImplFile, LongIdent, ModuleDecl,
-    ModuleOrNamespace, ModuleOrNamespaceKind, Pat, SigDecl, SigFile, SyntaxKind, SyntaxNode,
-    SyntaxToken, Type, TypeDefn, TypeDefnRepr,
+    ModuleOrNamespace, ModuleOrNamespaceKind, NodeOrToken, Pat, SigDecl, SigFile, SyntaxKind,
+    SyntaxNode, SyntaxToken, Type, TypeDefn, TypeDefnRepr, WalkEvent,
 };
 
 use crate::assembly_env::AssemblyEnv;
@@ -364,7 +364,7 @@ fn walk_file(
         // winning over the seed.
         let seeded = fold_phase!(IMPLICIT_SEED_SPAN, {
             let retained = r.lexical.module_frame().len();
-            let generation = r.scope.open_generation;
+            let generation = r.scope.open_generation();
             let seed: Vec<state::ScopeEntry> =
                 r.assemblies.implicit_seed().at(generation).collect();
             debug_assert_eq!(
@@ -744,7 +744,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 fn collect_auto_open_type_containers(
     container: &[String],
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     collect_auto_open_type_containers_under(&mut container.to_vec(), decls, out);
 }
@@ -755,7 +755,7 @@ fn collect_auto_open_type_containers(
 fn collect_auto_open_type_containers_under(
     container: &mut Vec<String>,
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     for decl in decls {
         match decl {
@@ -763,14 +763,18 @@ fn collect_auto_open_type_containers_under(
                 // Before any of the export walker's `continue`s: a type it
                 // skips (an accessibility modifier, a dotted name) still
                 // publishes members if it is auto-open.
-                if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
-                    out.push(container.to_vec());
+                if types.defns().any(|defn| attrs_auto_open(defn.attributes())) {
+                    out.certain.push(container.to_vec());
+                } else if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
+                    out.if_renamed.push(container.to_vec());
                 }
             }
             // An exception is a type too, and may carry static members.
             SigDecl::Exception(exn) => {
-                if may_publish_statics(exn.attributes(), exn.syntax(), false) {
-                    out.push(container.to_vec());
+                if attrs_auto_open(exn.attributes()) {
+                    out.certain.push(container.to_vec());
+                } else if may_publish_statics(exn.attributes(), exn.syntax(), false) {
+                    out.if_renamed.push(container.to_vec());
                 }
             }
             SigDecl::NestedModule(nm) => {
@@ -938,7 +942,7 @@ fn collect_sig_container_exports(
     access_floor: Option<usize>,
     defs: &mut DefArena,
     exports: &mut Vec<model::SigExport>,
-    auto_open_type_containers: &mut Vec<Vec<String>>,
+    auto_open_type_containers: &mut model::AutoOpenTypeContainers,
 ) {
     let decls: Vec<SigDecl> = decls.collect();
     // Every container shape — a named `module M.N` header, a namespace-direct
@@ -1154,11 +1158,12 @@ fn mark_under_attributed_module(
 fn signature_surface(
     sig: &SigFile,
     qnof: &QualifiedNameOfFile,
+    recovery: &SyntaxRecovery,
     names: &NameTable,
 ) -> SignatureSurface {
     let mut roots = Vec::new();
     let mut auto_open_nested = Vec::new();
-    let mut auto_open_type_containers = Vec::new();
+    let mut auto_open_type_containers = model::AutoOpenTypeContainers::default();
     let mut value_paths = Vec::new();
     let mut bare_value_paths: Vec<Vec<String>> = Vec::new();
     let mut namespaces: HashSet<Vec<String>> = HashSet::default();
@@ -1260,7 +1265,7 @@ fn signature_surface(
                             // cannot list: the namespace hides behind the
                             // barrier, as an `[<AutoOpen>]` type's does.
                             if types.defns().any(|defn| sig_has_unnamed_case(&defn)) {
-                                auto_open_type_containers.push(ns.clone());
+                                auto_open_type_containers.certain.push(ns.clone());
                             }
                             for defn in types.defns() {
                                 if let Some(ident) = sig_type_slot_name(&defn) {
@@ -1316,14 +1321,14 @@ fn signature_surface(
                                     bare_value_paths.push(path.clone());
                                     value_paths.push(path);
                                 }
-                                None => auto_open_type_containers.push(ns.clone()),
+                                None => auto_open_type_containers.certain.push(ns.clone()),
                             }
                         }
                         // A `val` cannot sit directly under a namespace (FCS
                         // rejects it); if one parses, nothing here lists
                         // the name it would bring, so the namespace is
                         // treated as publishing names it cannot list.
-                        SigDecl::Val(_) => auto_open_type_containers.push(ns.clone()),
+                        SigDecl::Val(_) => auto_open_type_containers.certain.push(ns.clone()),
                         // An `open`, a directive, and a module abbreviation
                         // (file-local) put nothing in the namespace.
                         SigDecl::Open(_) | SigDecl::HashDirective(_) | SigDecl::ModuleAbbrev(_) => {
@@ -1401,6 +1406,7 @@ fn signature_surface(
     let screen = Arc::new(model::SigScreen {
         roots,
         names: sig_token_names(sig),
+        opened_names: opened_names(sig, recovery),
         auto_open_nested,
         auto_open_type_containers,
         value_paths,
@@ -1436,6 +1442,57 @@ fn sig_token_names(sig: &SigFile) -> HashSet<String> {
             continue;
         }
         let text = &*id_text(&token);
+        names.insert(text.to_string());
+        for piece in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')) {
+            if !piece.is_empty() && piece != text {
+                names.insert(piece.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// [`model::SigScreen::opened_names`] of a signature.
+pub(crate) fn opened_names(sig: &SigFile, recovery: &SyntaxRecovery) -> Option<HashSet<String>> {
+    recovery.is_clean().then(|| sig_opened_names(sig))
+}
+
+/// The names that the signature writes outside its types and attributes, which
+/// neither of them declares one in ([`model::SigScreen::opened_names`]).
+///
+/// A name can be part of a token: an active pattern's cases, in double
+/// backticks. An operator is a name only in parentheses, as in `val (=): …`, or
+/// the `=` of `type T = …` would be one.
+fn sig_opened_names(sig: &SigFile) -> HashSet<String> {
+    let mut names = HashSet::default();
+    let mut after_paren = false;
+    let mut walk = sig.syntax().preorder_with_tokens();
+    while let Some(event) = walk.next() {
+        let token = match event {
+            WalkEvent::Enter(NodeOrToken::Token(token)) => token,
+            WalkEvent::Enter(NodeOrToken::Node(node)) => {
+                let kind = node.kind();
+                // `type T = A` may be a union with the case `A`.
+                let may_be_a_case = node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::TYPE_ABBREV);
+                if kind == SyntaxKind::ATTRIBUTE_LIST || Type::can_cast(kind) && !may_be_a_case {
+                    walk.skip_subtree();
+                }
+                continue;
+            }
+            WalkEvent::Leave(_) => continue,
+        };
+        if token.kind().is_trivia() {
+            continue;
+        }
+        let in_parentheses =
+            std::mem::replace(&mut after_paren, token.kind() == SyntaxKind::LPAREN_TOK);
+        let text = &*id_text(&token);
+        let operator = text != token.text() && text.starts_with("op_");
+        if operator && !in_parentheses {
+            continue;
+        }
         names.insert(text.to_string());
         for piece in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')) {
             if !piece.is_empty() && piece != text {
@@ -1936,7 +1993,7 @@ fn signature_slot(
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
 ) -> ResolvedFile {
-    let surface = signature_surface(sig, &pf.qnof, assemblies.names());
+    let surface = signature_surface(sig, &pf.qnof, &pf.recovery, assemblies.names());
     let mut rf = ResolvedFile::signature_slot(
         preceding.next_base(),
         surface.screen,
@@ -3158,6 +3215,7 @@ mod signature_surface_tests {
         ] {
             let parsed = parse_sig(src);
             assert!(parsed.errors.is_empty(), "{label}: {:?}", parsed.errors);
+            let recovery = SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -3166,9 +3224,13 @@ mod signature_surface_tests {
             .pop()
             .expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = signature_surface(&sig, &qnof, env.names());
+            let surface = signature_surface(&sig, &qnof, &recovery, env.names());
             assert!(
-                surface.screen.auto_open_type_containers.contains(&expected),
+                surface
+                    .screen
+                    .auto_open_type_containers
+                    .certain
+                    .contains(&expected),
                 "{label}: {expected:?} missing from {:?}",
                 surface.screen.auto_open_type_containers
             );

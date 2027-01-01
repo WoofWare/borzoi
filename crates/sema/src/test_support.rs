@@ -135,6 +135,16 @@ pub mod missing;
 pub mod names;
 pub mod unread_reference_rows;
 
+/// The names that an `open` of a module of `signature` can bring in, as
+/// resolution takes them, or `None` if it takes the file for one that it can't
+/// read them from.
+pub fn signature_opened_names(
+    signature: &borzoi_cst::syntax::SigFile,
+    recovery: &crate::SyntaxRecovery,
+) -> Option<std::collections::BTreeSet<String>> {
+    crate::resolve::opened_names(signature, recovery).map(|names| names.into_iter().collect())
+}
+
 /// The namespace and enclosing declarations that FCS reports for a symbol.
 ///
 /// Keep each compiled name as one segment. For example, `[<CompiledName

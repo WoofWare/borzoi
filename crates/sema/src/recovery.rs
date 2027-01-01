@@ -101,6 +101,13 @@ impl SyntaxRecovery {
         }
     }
 
+    /// Did the parser read the whole file without having to recover? Unlike
+    /// [`Self::clean_through`], this counts an error at the very end, where a
+    /// file breaks off.
+    pub fn is_clean(&self) -> bool {
+        matches!(self, SyntaxRecovery::Reported(spans) if spans.is_empty())
+    }
+
     /// Return the dot in an unfinished member access such as `s.` if that dot
     /// caused the first recovery in the file. Completion can still ask for the
     /// type of `s` in this case. Returns `None` for any other first error, or
