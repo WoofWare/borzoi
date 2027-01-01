@@ -39,7 +39,7 @@ use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnkno
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
 };
-use crate::project_maps::{EveryBuild, NotSure};
+use crate::project_maps::{BuildFacts, EveryBuild, NotSure};
 use crate::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use crate::sdk_language::LangVersionSelection;
 use crate::semantic::ProjectId;
@@ -2760,14 +2760,14 @@ impl Workspace {
     /// project as is cached; one of any other framework is evaluated each time.
     pub fn every_build(&mut self, project: &Path) -> EveryBuild {
         let Some(served) = self.evaluated(project) else {
-            return EveryBuild::UNKNOWN;
+            return EveryBuild::unknown();
         };
         let frameworks = match &served.builds {
-            tfm_policy::Builds::Itself => return one_build(served),
+            tfm_policy::Builds::Itself => return one_build(project, served),
             tfm_policy::Builds::PerFramework(frameworks) => frameworks,
-            tfm_policy::Builds::Unknown => return EveryBuild::UNKNOWN,
+            tfm_policy::Builds::Unknown => return EveryBuild::unknown(),
         };
-        let mut every = EveryBuild::NOTHING;
+        let mut every = EveryBuild::nothing();
         let mut others = Vec::new();
         for framework in frameworks {
             // Where the project writes a framework itself, the server shows the
@@ -2775,7 +2775,7 @@ impl Workspace {
             if served.body_target_framework.is_none()
                 && served.chosen_tfm.as_ref() == Some(framework)
             {
-                every = every.and(one_build(served));
+                every = every.and(one_build(project, served));
             } else {
                 others.push(framework.clone());
             }
@@ -2795,7 +2795,9 @@ impl Workspace {
                 evaluation
                     .evaluated
                     .as_ref()
-                    .map_or(EveryBuild::UNKNOWN, one_build),
+                    .map_or(EveryBuild::unknown(), |evaluated| {
+                        one_build(project, evaluated)
+                    }),
             );
         }
         every
@@ -3062,7 +3064,7 @@ fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
 
 /// What `evaluated` compiles and references, in its own build alone. MSBuild runs
 /// this very build, even if the project overwrites the framework that it's for.
-fn one_build(evaluated: &EvaluatedProject) -> EveryBuild {
+fn one_build(project: &Path, evaluated: &EvaluatedProject) -> EveryBuild {
     EveryBuild {
         files: evaluated_compiled(evaluated).map_or(Verdict::Unknown(NotSure), Verdict::Certain),
         references: match evaluated.evaluation() {
@@ -3077,6 +3079,10 @@ fn one_build(evaluated: &EvaluatedProject) -> EveryBuild {
             ),
             _ => Verdict::Unknown(NotSure),
         },
+        facts: BuildFacts::of(
+            &evaluated.parsed.foreign_definitions,
+            evaluated_output_name(project, evaluated),
+        ),
     }
 }
 

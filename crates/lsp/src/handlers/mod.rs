@@ -49,11 +49,17 @@ pub fn single_file_env() -> AssemblyEnv {
 /// go-to-definition read a file no project's folds serve. Each call is one
 /// `single_file.resolve` span, so a request's resolutions can be counted.
 pub(crate) fn resolve_alone(file: &ImplFile) -> ResolvedFile {
+    resolve_alone_in(file, &single_file_env())
+}
+
+/// [`resolve_alone`] in `env`, a [`single_file_env`], for a caller that reads a
+/// definition's spelling afterwards.
+pub(crate) fn resolve_alone_in(file: &ImplFile, env: &AssemblyEnv) -> ResolvedFile {
     let _span = tracing::info_span!("single_file.resolve").entered();
     resolve_file(
         file,
         &ProjectItems::default(),
-        &single_file_env(),
+        env,
         &SyntaxRecovery::without_inference(),
     )
 }

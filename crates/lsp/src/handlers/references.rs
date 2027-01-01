@@ -9,11 +9,17 @@
 //! Only count it as a reference to a value when we can rule out a label. If we can't
 //! identify the cursor's symbol, [`UsesUnknown`] explains why. The server reports
 //! `RequestFailed` so clients can distinguish a failed search from an empty result.
+//!
+//! Only the cursor's project is searched. If anything else under the client's folders
+//! may use the symbol, for all that [`crate::other_projects`] can tell, then the
+//! answer is an error too, [`UsesUnknown::MayHaveMore`], which carries the uses that
+//! we found.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
@@ -28,12 +34,14 @@ use crate::handlers::{
     served_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
+use crate::other_projects::{self, Gap};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
 use crate::position::position_to_offset;
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
+use crate::workspace::Workspace;
 
 /// Why find-references couldn't identify a list of uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +67,21 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// We found these uses in the project, but something outside it may have more.
+    MayHaveMore {
+        uses: Vec<FoundUse>,
+        /// At least one.
+        gaps: Vec<Gap>,
+    },
+}
+
+/// A use that we found, where the list may not be complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundUse {
+    pub location: Location,
+    /// The file, and the text of the line that the use starts on.
+    pub path: PathBuf,
+    pub line: String,
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -92,8 +115,60 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::MayHaveMore { uses, gaps } => may_have_more(uses, gaps),
         }
     }
+
+    /// What the message says, for a client to read: the uses that we found, and what
+    /// may have more. `None` where the message is all there is.
+    pub fn data(&self) -> Option<serde_json::Value> {
+        let UsesUnknown::MayHaveMore { uses, gaps } = self else {
+            return None;
+        };
+        let locations: Vec<&Location> = uses.iter().map(|found| &found.location).collect();
+        let gaps: Vec<serde_json::Value> = gaps
+            .iter()
+            .map(|gap| serde_json::json!({ "place": gap.place, "reason": gap.explain() }))
+            .collect();
+        Some(serde_json::json!({ "uses": locations, "gaps": gaps }))
+    }
+}
+
+/// The message of [`UsesUnknown::MayHaveMore`]. Some clients show nothing else, so it
+/// has the uses too.
+fn may_have_more(uses: &[FoundUse], gaps: &[Gap]) -> String {
+    /// The most gaps and uses that it lists.
+    const GAPS: usize = 10;
+    const USES: usize = 50;
+    /// The longest line of source that it quotes, in characters.
+    const QUOTE: usize = 120;
+    let rest = |all: usize, shown: usize| match all.checked_sub(shown) {
+        Some(rest @ 1..) => format!("\n- and {rest} more"),
+        _ => String::new(),
+    };
+    let found = match uses.len() {
+        0 => "Found no uses in this project, but there may be some elsewhere".to_owned(),
+        1 => "Found 1 use in this project, but there may be more elsewhere".to_owned(),
+        n => format!("Found {n} uses in this project, but there may be more elsewhere"),
+    };
+    let mut message = format!("{found}. Find-references doesn't search other projects.\n");
+    for gap in gaps.iter().take(GAPS) {
+        message.push_str(&format!("\n- {}", gap.explain()));
+    }
+    message.push_str(&rest(gaps.len(), GAPS));
+    if !uses.is_empty() {
+        message.push_str("\n\nThe uses in this project:\n");
+    }
+    for found in uses.iter().take(USES) {
+        let line = found.location.range.start.line + 1;
+        message.push_str(&format!("\n- {}:{line}", found.path.display()));
+        let text = found.line.trim();
+        if !text.is_empty() && text.chars().count() <= QUOTE {
+            message.push_str(&format!("  {text}"));
+        }
+    }
+    message.push_str(&rest(uses.len(), USES));
+    message
 }
 
 /// Find uses of the symbol at the cursor, or explain why the search couldn't run.
@@ -153,7 +228,8 @@ pub fn handle_watched(
             include_declaration,
             analysis,
             project_reason,
-        ),
+            watch,
+        )?,
     };
     let scan = answer.scan.as_ref().ok();
     span.record("mode", answer.mode);
@@ -198,6 +274,9 @@ enum ProjectAnswer {
 
 struct ReferenceScan {
     locations: Vec<Location>,
+    /// Every place that is the symbol's, the declaration among them: a file's index
+    /// and a range. Empty for a file that's analysed alone.
+    places: Vec<(usize, TextRange)>,
     files_scanned: usize,
     resolutions_scanned: usize,
 }
@@ -280,6 +359,7 @@ fn project_references(
         return Ok(alone);
     };
     watch.check()?;
+    let folders = state.workspace_roots().to_vec();
     let State {
         semantic,
         workspace,
@@ -311,6 +391,7 @@ fn project_references(
     // The inference fold may have run over parses rebuilt since the first, so
     // the cursor's item is found again in its own. An answer that needs
     // inference and cannot have it is none.
+    let env = Arc::clone(prefix.env());
     let fold = if reads_inference {
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
@@ -392,13 +473,95 @@ fn project_references(
         docs,
         watch,
     )?;
+    let written = &fold.parses.texts()[idx][target_range];
+    let declaration = decl_anchor.map(|(file, range)| other_projects::Declaration {
+        file: &fold.parses.paths()[file],
+        root: fold.parses.files()[file].file.syntax(),
+        range,
+        def: fold.resolved.item_def(target_res).map_or_else(
+            || fold.resolved.file(file).resolved_def(target_res),
+            |(_, def)| Some(def),
+        ),
+    });
+    let scan = all_uses(
+        workspace,
+        docs,
+        &folders,
+        Searched {
+            project: Some(&project),
+            paths: fold.parses.paths(),
+            texts: fold.parses.texts(),
+        },
+        declaration.as_ref(),
+        other_projects::Target {
+            resolution: target_res,
+            written,
+            env: &env,
+        },
+        scan,
+        watch,
+    )?;
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
+        scan,
         label_cost: labels.cost,
     }))
+}
+
+/// The files that a search read.
+struct Searched<'a> {
+    /// The project that compiles them, or `None` for a file that we know of no
+    /// project for.
+    project: Option<&'a Path>,
+    paths: &'a [PathBuf],
+    texts: &'a [Arc<str>],
+}
+
+/// `scan`, if nothing outside `searched` may have a use of the target, or else an
+/// error that carries what it found.
+#[allow(clippy::too_many_arguments)]
+fn all_uses(
+    workspace: &mut Workspace,
+    docs: &Vfs,
+    folders: &[PathBuf],
+    searched: Searched<'_>,
+    declaration: Option<&other_projects::Declaration<'_>>,
+    target: other_projects::Target<'_>,
+    scan: ReferenceScan,
+    watch: &Watch,
+) -> Result<Result<ReferenceScan, UsesUnknown>, Superseded> {
+    let symbol = other_projects::Symbol::new(searched.project, declaration, &target);
+    let mut listed = other_projects::Listed::new();
+    for (file, range) in &scan.places {
+        let ranges = listed.entry(searched.paths[*file].clone()).or_default();
+        ranges.push(*range);
+    }
+    if let Some(declaration) = declaration {
+        let ranges = listed.entry(declaration.file.to_owned()).or_default();
+        ranges.push(declaration.range);
+    }
+    let gaps = other_projects::gaps(workspace, docs, folders, &symbol, &listed, watch)?;
+    if gaps.is_empty() {
+        return Ok(Ok(scan));
+    }
+    let uses = scan
+        .locations
+        .into_iter()
+        .map(|location| {
+            let path = location.uri.to_file_path().unwrap_or_default();
+            let at = location.range.start.line as usize;
+            let file = searched.paths.iter().position(|file| *file == path);
+            let text = file.and_then(|file| searched.texts[file].lines().nth(at));
+            FoundUse {
+                line: text.unwrap_or_default().to_owned(),
+                path,
+                location,
+            }
+        })
+        .collect();
+    Ok(Err(UsesUnknown::MayHaveMore { uses, gaps }))
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -499,6 +662,7 @@ fn collect_locations(
     );
     let _guard = span.enter();
     let mut out = Vec::new();
+    let mut places = Vec::new();
     let mut resolutions_scanned = 0;
     let mut decl_emitted = false;
     for file_idx in file_range {
@@ -514,6 +678,7 @@ fn collect_locations(
             if ambiguous_labels.contains(&range) {
                 continue;
             }
+            places.push((file_idx, range));
             if matches!(decl_anchor, Some((f, r)) if f == file_idx && r == range) {
                 decl_emitted = true;
                 if !include_declaration {
@@ -542,6 +707,7 @@ fn collect_locations(
     span.record("result_count", out.len() as i64);
     Ok(ReferenceScan {
         locations: out,
+        places,
         files_scanned,
         resolutions_scanned,
     })
@@ -628,6 +794,7 @@ fn matching_in_file(
 /// cross-assembly is out of reach without project context, so this is
 /// strictly less powerful than `project_references` and never used when
 /// the project path succeeded.
+#[allow(clippy::too_many_arguments)]
 fn single_file_references(
     state: &mut State,
     uri: &Uri,
@@ -636,7 +803,8 @@ fn single_file_references(
     include_declaration: bool,
     analysis: Analysis,
     project_reason: Option<UsesUnknown>,
-) -> ReferencesAnswer {
+    watch: &Watch,
+) -> Result<ReferencesAnswer, Superseded> {
     let span = tracing::info_span!("find_references.single_file");
     let _guard = span.enter();
     // Where the folds serve the file, a cursor the single-file analysis
@@ -650,15 +818,16 @@ fn single_file_references(
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
-        return unknown("undecided_defines", UsesUnknown::UndecidedDefines);
+        return Ok(unknown("undecided_defines", UsesUnknown::UndecidedDefines));
     };
     let Some(parse) = source.parse() else {
-        return unknown("parse_error", UsesUnknown::NotAnalysed);
+        return Ok(unknown("parse_error", UsesUnknown::NotAnalysed));
     };
     let Some(file) = ImplFile::cast(parse.root.clone()) else {
-        return unknown("unsupported_file", UsesUnknown::NotAnalysed);
+        return Ok(unknown("unsupported_file", UsesUnknown::NotAnalysed));
     };
-    let resolved = super::resolve_alone(&file);
+    let env = super::single_file_env();
+    let resolved = super::resolve_alone_in(&file, &env);
     // What hover explains at the cursor, read on its own as hover reads it,
     // from this parse and resolution; not asked where the project's reason
     // answers.
@@ -675,14 +844,17 @@ fn single_file_references(
     // answer, else its deferral.
     let Some((target_range, target_res)) = served_resolution_with_range(&resolved, None, byte)
     else {
-        return unknown("none", reason());
+        return Ok(unknown("none", reason()));
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return unknown(resolution_kind(target_res), reason());
+        return Ok(unknown(resolution_kind(target_res), reason()));
     }
     let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), &mut 0, |_| false);
     if ambiguous_labels.contains(&target_range) {
-        return unknown(resolution_kind(target_res), UsesUnknown::PossibleLabel);
+        return Ok(unknown(
+            resolution_kind(target_res),
+            UsesUnknown::PossibleLabel,
+        ));
     }
     // The declaration anchor in the single-file case: a `Local` has its
     // binder in this file; an `Item` defined in this same file is also
@@ -702,6 +874,7 @@ fn single_file_references(
     let _scan_guard = scan_span.enter();
     let lines = LineIndex::new(text);
     let mut out = Vec::new();
+    let mut places = Vec::new();
     // Attribute-type occurrences live in their own map (EX-3 §2(d)) but are
     // ordinary references of the target type — `matching_in_file` chains them
     // in, exactly as for the project path.
@@ -709,6 +882,7 @@ fn single_file_references(
         if ambiguous_labels.contains(&range) {
             continue;
         }
+        places.push((0, range));
         if !include_declaration && decl_range == Some(range) {
             continue;
         }
@@ -718,17 +892,51 @@ fn single_file_references(
         });
     }
     scan_span.record("result_count", out.len() as i64);
-    ReferencesAnswer {
+    let scan = ReferenceScan {
+        locations: out,
+        places,
+        files_scanned,
+        resolutions_scanned,
+    };
+    // A project may compile the file all the same: one that isn't in its folder or
+    // above it.
+    let scan = match uri.to_file_path() {
+        Ok(path) => {
+            let folders = state.workspace_roots().to_vec();
+            let declaration = decl_range.map(|range| other_projects::Declaration {
+                file: &path,
+                root: file.syntax(),
+                range,
+                def: resolved.resolved_def(target_res),
+            });
+            all_uses(
+                &mut state.workspace,
+                &state.docs,
+                &folders,
+                Searched {
+                    project: None,
+                    paths: std::slice::from_ref(&path),
+                    texts: std::slice::from_ref(text),
+                },
+                declaration.as_ref(),
+                other_projects::Target {
+                    resolution: target_res,
+                    written: &text[target_range],
+                    env: &env,
+                },
+                scan,
+                watch,
+            )?
+        }
+        Err(_) => Ok(scan),
+    };
+    Ok(ReferencesAnswer {
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        scan,
         label_cost: LabelCost::default(),
-    }
+    })
 }
 
 /// Ranges which might be named-argument labels in a call.
@@ -1029,6 +1237,7 @@ fn ambiguous_argument_label(element: &Expr) -> Option<(TextRange, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::other_projects::Reason;
     use crate::test_trace::capture;
     use lsp_types::{
         PartialResultParams, Position, ReferenceContext, TextDocumentIdentifier,
@@ -1357,6 +1566,72 @@ mod tests {
         };
         assert!(handle(&mut state, params.clone()).is_err());
         assert_eq!(single_file_work(&mut state, params), (1, 2));
+    }
+
+    /// The message holds the uses and the reasons, up to a number of each, since
+    /// some clients show nothing else. The data holds them all.
+    #[test]
+    fn the_error_for_a_list_that_may_not_be_complete_carries_the_uses() {
+        let found = |line: u32, text: &str| FoundUse {
+            location: Location {
+                uri: Uri::parse("file:///w/A.fs").unwrap(),
+                range: lsp_types::Range {
+                    start: Position { line, character: 4 },
+                    end: Position { line, character: 9 },
+                },
+            },
+            path: PathBuf::from("/w/A.fs"),
+            line: text.to_owned(),
+        };
+        let gap = |name: &str, reason| Gap {
+            place: PathBuf::from(name),
+            reason,
+        };
+        let places = |n: usize| (1..=n).map(|line| ("/w/B.fs".into(), line)).collect();
+        let few = UsesUnknown::MayHaveMore {
+            uses: vec![
+                found(11, "    let x = limit\r"),
+                found(12, &"x".repeat(121)),
+            ],
+            gaps: vec![
+                gap("/w/B.fsproj", Reason::WritesName(places(2))),
+                gap("/w/C.cs", Reason::MayReach),
+            ],
+        };
+        assert_eq!(
+            few.refusal(),
+            "Found 2 uses in this project, but there may be more elsewhere. \
+             Find-references doesn't search other projects.\n\
+             \n- /w/B.fsproj has the name, and I don't check what it means there: /w/B.fs:1, /w/B.fs:2\
+             \n- /w/C.cs may use it, and needn't write its name to do so\
+             \n\nThe uses in this project:\n\
+             \n- /w/A.fs:12  let x = limit\
+             \n- /w/A.fs:13"
+        );
+        let many = UsesUnknown::MayHaveMore {
+            uses: (0..62).map(|line| found(line, "")).collect(),
+            gaps: vec![gap("/w/B.fsproj", Reason::WritesName(places(7))); 12],
+        };
+        let message = many.refusal();
+        assert!(message.contains("/w/B.fs:5, 2 more\n"), "{message}");
+        assert!(message.contains("\n- and 2 more\n\nThe uses"), "{message}");
+        assert!(
+            message.ends_with("\n- /w/A.fs:50\n- and 12 more"),
+            "{message}"
+        );
+        let data = many.data().unwrap();
+        assert_eq!(data["uses"].as_array().unwrap().len(), 62);
+        assert_eq!(data["gaps"].as_array().unwrap().len(), 12);
+        let none = UsesUnknown::MayHaveMore {
+            uses: Vec::new(),
+            gaps: vec![gap("/w/C.cs", Reason::MayReach)],
+        };
+        assert!(
+            none.refusal()
+                .starts_with("Found no uses in this project, but")
+        );
+        assert!(!none.refusal().contains("The uses"));
+        assert_eq!(UsesUnknown::NoName.data(), None);
     }
 
     #[test]

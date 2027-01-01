@@ -2670,9 +2670,16 @@ fn references_response(
         result_count = answer.as_ref().map_or(0, Vec::len) as i64,
     )
     .entered();
-    match references_result(answer) {
+    match answer {
         Ok(locations) => ok_response(id, &locations),
-        Err(message) => err_response(id, lsp_server::ErrorCode::RequestFailed, message),
+        Err(why) => Response {
+            id,
+            response_result: Err(lsp_server::ResponseError {
+                code: lsp_server::ErrorCode::RequestFailed as i32,
+                message: why.refusal(),
+                data: why.data(),
+            }),
+        },
     }
 }
 

@@ -60,6 +60,7 @@ mod project_load;
 mod project_maps_msbuild_diff;
 mod reference_set_msbuild_diff;
 mod references_equality_argument_grid;
+mod references_other_projects_diff;
 mod references_refusals;
 mod references_served_target_exhaustive;
 mod resolve_real_project_diff;
