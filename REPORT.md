@@ -2,6 +2,8 @@
 
 Branch `claude/inline-il-types-1945`, commit `f5194bb85`, one commit on `origin/main` `870379e66`. This replaces `310277aae`.
 
+**Where it stands (1 January, paused until the quota resets):** the branch is still `f5194bb85`, which this report describes. None of the five findings of Codex's round 1 is fixed on it. I've drafted 1, 3 and 5 and a test for 2 in my container only, and haven't run any of it. Finding 4 comes with `agrees`. It goes on top of `2207`, whose count finding 2 needs.
+
 ## In short
 
 - The reader now lists every type that F# defines by inline IL (`voidptr`, `nativeptr`, `ilsigptr`, `byref`, the array types) and every type with a unit of measure (`float<'m>`, FSharp.UMX's `string<'m>`). `main` had 96 names of FSharp.Core missing without a word: these 50, and 46 units that #2201 lists.
