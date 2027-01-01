@@ -635,6 +635,7 @@ fn a_module_functions_constraints_and_measures_come_from_its_val() {
             measures: ValMeasures::NoDirectMeasure { heads: vec![] },
             compiler_message: None,
             requires_explicit_type_arguments: false,
+            obsolete: None,
         }
     );
     // `not: bool -> bool` names FSharp.Core's own `bool` abbreviation, which a

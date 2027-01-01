@@ -13,6 +13,7 @@ use borzoi_assembly::{
 
 use crate::def::SemanticClass;
 use crate::hash::{HashMap, HashSet};
+use crate::library_pattern::LibraryPattern;
 use crate::names::{NameKey, NameTable, PathIdSet, PathKey, PathMap};
 use crate::resolve::{ActivePatternShape, DeclineCause};
 use crate::ty::TyTable;
@@ -528,10 +529,10 @@ pub struct OpenFoldName {
     pub space: OpenFoldSpace,
     /// Is this a union case, exception constructor or active pattern case?
     pub is_case: bool,
-    /// For an active pattern case, the shape of the recogniser that defines it.
-    /// For example, the pattern `|A|B|` introduces two cases with the same
-    /// shape.
-    pub ap_shape: Option<ActivePatternShape>,
+    /// For an active pattern case, what the recogniser that defines it does
+    /// with the case's arguments. For example, the pattern `|A|B|` introduces
+    /// two cases with the same reading.
+    pub active_pattern: Option<LibraryPattern>,
     /// Could this value be used as a constant pattern? For example, a literal
     /// can hide an exception constructor in a pattern.
     pub constant_pattern: bool,
@@ -618,14 +619,9 @@ pub enum OpenFoldSpace {
 /// name FCS itself demangles, so `total` / `single_case` / the case list are
 /// exactly what FCS computes.
 ///
-/// [`ActivePatternShape::arity`] is always `None`. The metadata parameter count
-/// over-counts F#'s type-derived `paramCount` under argument tupling (the
-/// flattened IL signature of an F# assembly cannot distinguish a curried group
-/// from a tupled one — its `arg_group_count` is `None` for the same reason), and
-/// an *over*-estimated arity is a wrong commit (a use at `k = paramCount + 1`
-/// would treat the result binder as a parameter). So arity stays unknown, and
-/// only a **total single-case** recognizer — whose split is `frontAndBack`, arity
-/// -free — changes behaviour; a partial one keeps today's fabricate-a-binder.
+/// The name doesn't say how many parameters the pattern takes, so
+/// [`ActivePatternShape::arity`] is `None`. The recogniser's signature does
+/// ([`LibraryPattern::of`]).
 ///
 /// Used only by the fold ([`AssemblyEnv::fold_container_into`], for `open
 /// <module>` / `open <namespace>`); the caller has already established the
@@ -4589,7 +4585,7 @@ impl AssemblyEnv {
                     target: OpenFoldTarget::Entity(child),
                     space: OpenFoldSpace::Both,
                     is_case: true,
-                    ap_shape: None,
+                    active_pattern: None,
                     constant_pattern: false,
                     from_type: Some(child),
                 });
@@ -4618,7 +4614,7 @@ impl AssemblyEnv {
                     target: OpenFoldTarget::Opaque(DeclineCause::OpenedTypeName),
                     space: OpenFoldSpace::Value,
                     is_case: false,
-                    ap_shape: None,
+                    active_pattern: None,
                     constant_pattern: false,
                     from_type: Some(child),
                 });
@@ -4657,7 +4653,7 @@ impl AssemblyEnv {
                                 },
                                 space: OpenFoldSpace::Both,
                                 is_case: true,
-                                ap_shape: None,
+                                active_pattern: None,
                                 constant_pattern: false,
                                 from_type: Some(child),
                             });
@@ -4732,23 +4728,9 @@ impl AssemblyEnv {
             if authoritative_module && name.starts_with('|') {
                 match active_pattern_banana(&name) {
                     Some((tags, shape)) => {
-                        // The banana name carries totality and the case list; the
-                        // *arity* comes from the val's argument-group count, which
-                        // the F# signature pickle supplies (`MethodLike::arg_group_count`
-                        // — FCS's own `ValReprInfo`, not the flattened IL parameter
-                        // list, which cannot tell `f a b` from `f (a, b)`). The last
-                        // group is the value being matched, so the recognizer's
-                        // parameter count is one fewer. Absent — a val the merge did
-                        // not claim, or a non-F# projection — the arity stays
-                        // unknown and only the arity-free total single-case split
-                        // applies, as before.
-                        let arity = idx
-                            .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
-                                _ => None,
-                            })
-                            .and_then(|groups| groups.checked_sub(1));
-                        let shape = ActivePatternShape { arity, ..shape };
+                        let pattern = idx.map_or(LibraryPattern::Undecided, |idx| {
+                            self.library_pattern(handle, idx, shape)
+                        });
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the
                         // split site, where the full scope is known: a same-named
@@ -4766,7 +4748,7 @@ impl AssemblyEnv {
                                 ),
                                 space: OpenFoldSpace::Pattern,
                                 is_case: true,
-                                ap_shape: Some(shape),
+                                active_pattern: Some(pattern),
                                 constant_pattern: false,
                                 from_type: None,
                             });
@@ -4788,7 +4770,7 @@ impl AssemblyEnv {
                 target,
                 space: OpenFoldSpace::Value,
                 is_case: false,
-                ap_shape: None,
+                active_pattern: None,
                 constant_pattern,
                 from_type: None,
             });
@@ -4810,6 +4792,37 @@ impl AssemblyEnv {
         for child in auto_open_children {
             self.fold_container_into(child, out, false);
         }
+    }
+
+    /// The active pattern that the member `idx` of the module `handle` defines,
+    /// whose name has this `shape`.
+    fn library_pattern(
+        &self,
+        handle: EntityHandle,
+        idx: MemberIndex,
+        shape: ActivePatternShape,
+    ) -> LibraryPattern {
+        let entity = self.entity(handle);
+        let Member::Method(m) = self.member_at(handle, idx) else {
+            return LibraryPattern::Undecided;
+        };
+        // Functions that share a compiled name may have lost their F# ones, and
+        // then the compiled name says nothing of what this function is.
+        let sharing = entity
+            .members
+            .iter()
+            .filter(|other| matches!(other, Member::Method(other) if other.name == m.name))
+            .count();
+        // F# checks the attributes of each module on the way too.
+        let module_is_rejected = self.enclosing_chain_from_root(handle).is_none_or(|chain| {
+            chain
+                .iter()
+                .any(|&h| crate::infer::rejected_by_attributes(self.entity(h)))
+        });
+        if sharing > 1 || module_is_rejected {
+            return LibraryPattern::Undecided;
+        }
+        LibraryPattern::of(m, &entity.assembly, shape.total, shape.single_case)
     }
 
     /// Names of F# instance extension members declared by this module, as

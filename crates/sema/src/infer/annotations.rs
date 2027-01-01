@@ -527,6 +527,23 @@ pub(crate) fn case_rejected_by_attributes(case: &borzoi_assembly::UnionCase) -> 
     error_obsolete(case.obsolete.as_ref()) || error_compiler_message(case.compiler_message.as_ref())
 }
 
+/// Whether F# may **reject a use** of a function or value of an F# module on
+/// account of its own attributes: the two error-level forms above
+/// (`CheckValAttributes`), and `[<RequiresExplicitTypeArguments>]`, which `TcVal`
+/// checks. The other two that F# reads, `[<Experimental>]` and
+/// `[<Unverifiable>]`, only warn, and it reads no more. F# reads them from the
+/// signature data, so a function whose signature data wasn't read may have any.
+pub(crate) fn method_may_be_rejected(method: &borzoi_assembly::MethodLike) -> bool {
+    match &method.val_facts {
+        borzoi_assembly::ValFacts::Read(facts) => {
+            error_obsolete(facts.obsolete.as_ref())
+                || error_compiler_message(facts.compiler_message.as_ref())
+                || facts.requires_explicit_type_arguments
+        }
+        borzoi_assembly::ValFacts::NotFSharp | borzoi_assembly::ValFacts::Unknowable => true,
+    }
+}
+
 /// Whether an `[<Obsolete>]` is `[<Obsolete(_, true)>]` — obsolete **as an
 /// error** rather than as a warning.
 ///

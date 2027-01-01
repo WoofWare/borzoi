@@ -7,6 +7,7 @@
 
 use super::Walk;
 use crate::hash::HashMap;
+use crate::library_pattern::LibraryPattern;
 use crate::recovery::SyntaxRecovery;
 
 use borzoi_cst::syntax::TextRange;
@@ -81,8 +82,8 @@ pub(super) enum OpenedApShape {
     /// Not an opened assembly active-pattern tag: a project entry, a value, a
     /// union or exception case.
     NotATag,
-    /// An opened assembly tag whose recognizer shape the fold trusts.
-    Known(ActivePatternShape),
+    /// An opened assembly tag whose recognizer the fold trusts.
+    Known(LibraryPattern),
     /// An opened assembly tag whose shape the fold withheld: it demoted the
     /// tag because which constructor holds the name is unknown, so how an
     /// applied use splits its arguments is unknown too.
@@ -146,11 +147,11 @@ pub(super) struct ScopeEntry {
     /// their [`DefKind`](crate::DefKind) (an opened assembly case has no def to classify).
     pub(super) opened_case: bool,
     /// For an opened **assembly active-pattern tag**
-    /// ([`OpenFoldName::ap_shape`](crate::OpenFoldName::ap_shape)), the recognizer
-    /// [`ActivePatternShape`] demangled from its `|A|B|` IL name, or that the
-    /// shape was withheld; [`OpenedApShape::NotATag`] for every other entry. An
+    /// ([`OpenFoldName::active_pattern`](crate::OpenFoldName::active_pattern)), the
+    /// recognizer's [`LibraryPattern`], or that it
+    /// was withheld; [`OpenedApShape::NotATag`] for every other entry. An
     /// assembly AP tag resolves to [`Resolution::Deferred`], which carries no
-    /// identity to key a shape on, so the applied-head split
+    /// identity to key it on, so the applied-head split
     /// ([`applied_active_pattern_case`](Resolver::applied_active_pattern_case))
     /// reads it here instead — `docs/export-decl-model-plan.md` Stage 3b.
     pub(super) opened_ap_shape: OpenedApShape,

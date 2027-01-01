@@ -1122,6 +1122,7 @@ fn module_member_vals(
             (Some(measures), Some((compiler_message, requires_explicit_type_arguments))) => {
                 crate::model::ValFacts::Read(Box::new(ReadValFacts {
                     measures,
+                    obsolete: pickled_obsolete(pickled, &v.attribs),
                     compiler_message,
                     requires_explicit_type_arguments,
                 }))
@@ -6327,6 +6328,7 @@ mod tests {
                     measure_typars: 0,
                     typar_constraints: Some(vec![]),
                     val_facts: crate::model::ValFacts::Read(Box::new(ReadValFacts {
+                        obsolete: None,
                         measures: ValMeasures::NoDirectMeasure { heads: vec![] },
                         compiler_message: None,
                         requires_explicit_type_arguments: false,
@@ -6352,6 +6354,7 @@ mod tests {
                     measure_typars: 0,
                     typar_constraints: Some(vec![]),
                     val_facts: crate::model::ValFacts::Read(Box::new(ReadValFacts {
+                        obsolete: None,
                         measures: ValMeasures::NoDirectMeasure { heads: vec![] },
                         compiler_message: None,
                         requires_explicit_type_arguments: false,
@@ -6376,6 +6379,7 @@ mod tests {
                     measure_typars: 0,
                     typar_constraints: Some(vec![]),
                     val_facts: crate::model::ValFacts::Read(Box::new(ReadValFacts {
+                        obsolete: None,
                         measures: ValMeasures::NoDirectMeasure { heads: vec![] },
                         compiler_message: None,
                         requires_explicit_type_arguments: false,
@@ -6400,6 +6404,7 @@ mod tests {
                     measure_typars: 0,
                     typar_constraints: Some(vec![]),
                     val_facts: crate::model::ValFacts::Read(Box::new(ReadValFacts {
+                        obsolete: None,
                         measures: ValMeasures::NoDirectMeasure { heads: vec![] },
                         compiler_message: None,
                         requires_explicit_type_arguments: false,
@@ -6424,6 +6429,7 @@ mod tests {
                     measure_typars: 0,
                     typar_constraints: Some(vec![]),
                     val_facts: crate::model::ValFacts::Read(Box::new(ReadValFacts {
+                        obsolete: None,
                         measures: ValMeasures::NoDirectMeasure { heads: vec![] },
                         compiler_message: None,
                         requires_explicit_type_arguments: false,
