@@ -1,6 +1,6 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `1b276aa4d`, on `origin/main` `814728031`.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `7fa9d18b2`, on `origin/main` `2c68c5eda`.
 - **Status:** pushed, ready for Codex's first round. It had none before.
 - **This replaces the two wider versions** that earlier commits of this report describe.
 
@@ -61,9 +61,9 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, and all 1,275 unit tests of `borzoi`. Then 38 of its integration tests: the 13 real settings, every comparison of references with a real build, and the web projects end to end. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, and all 1,276 unit tests of `borzoi`. Then 38 of its integration tests: the 13 real settings, every comparison of references with a real build, and the web projects end to end. All passed.
 
-**Merged with `claude/leave-out-other-builds-2278`,** which changes the same structures: no conflict, clippy is clean, and the unit tests of the graph and of both rules pass. So either can land first.
+**Merged with an earlier state of `claude/leave-out-other-builds-2278`,** which changes the same structures: clippy was clean, and the unit tests of the graph and of both rules passed. Today's states merge without a conflict.
 
 **Left to CI:** the other integration tests of `borzoi`, the sweeps, and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
