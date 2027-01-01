@@ -331,6 +331,12 @@ pub struct AssemblyDecl {
     pub structural: Option<StructuralName>,
 }
 
+/// Could an assembly that we read have the dotted path `path`? We ask this
+/// before we give a project's value for it.
+pub fn a_library_may_have(env: &AssemblyEnv, path: &[&str]) -> bool {
+    env.existence().a_read_library_may_have(path)
+}
+
 /// Does `res` refer to the assembly declaration FCS reported? Check the kind,
 /// assembly and full name together. Returns `false` for any resolution outside
 /// a referenced assembly.

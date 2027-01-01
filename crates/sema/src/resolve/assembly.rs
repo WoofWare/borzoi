@@ -213,6 +213,18 @@ impl<'a> Resolver<'a> {
             .a_module_may_take_the_path(&written)
     }
 
+    /// Whether a referenced assembly that we read may have an expression's
+    /// dotted path that the project has too, so that F# may use the assembly's
+    /// (#2476)
+    /// ([`ExistenceSet::a_read_library_may_have`](crate::assembly_env::existence::ExistenceSet)).
+    pub(super) fn a_read_library_may_have(&self, segments: &[SyntaxToken]) -> bool {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        self.assemblies
+            .existence()
+            .a_read_library_may_have(&written)
+    }
+
     /// The one owner a reading may commit, or `None` when the owners are
     /// contested.
     ///

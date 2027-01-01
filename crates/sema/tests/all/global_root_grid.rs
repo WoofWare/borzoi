@@ -390,10 +390,6 @@ struct Cell {
 /// excuses under its issue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KnownWrong {
-    /// An earlier file's `Calc.Zero` at the written qualifier from the root,
-    /// committed at the probe over the fixture's `Outer.`-relative reading,
-    /// which FCS binds.
-    EarlierRootOverEnclosing,
     /// The same-file type ``` ``global`` ``` at the head and its static
     /// member or union case `Rooty` over the path, committed where FCS reads
     /// the head as the fixture's `global` namespace.
@@ -403,7 +399,6 @@ enum KnownWrong {
 impl KnownWrong {
     fn issue(self) -> u32 {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => 1355,
             KnownWrong::SameFileTypeOverNamespace => 1357,
         }
     }
@@ -418,11 +413,6 @@ impl KnownWrong {
         decl: Option<(&str, &str)>,
     ) -> bool {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => {
-                range == probe
-                    && matches!(res, Resolution::Item(_))
-                    && decl == Some(("Earlier.fs", "Zero"))
-            }
             // The type at the head, and its member or case over the path.
             KnownWrong::SameFileTypeOverNamespace => {
                 let head =
@@ -531,12 +521,7 @@ fn cells() -> Vec<Cell> {
                             && scope == Scope::Module
                             && earlier == plain_earlier(position)
                             && rooted_path_commits(position),
-                        known_wrong: if position == Position::Value
-                            && scope == Scope::InOuter
-                            && earlier.calc_namespace() == Some(spelling.qualifier().as_str())
-                        {
-                            Some(KnownWrong::EarlierRootOverEnclosing)
-                        } else if position == Position::RootConstructor
+                        known_wrong: if position == Position::RootConstructor
                             && matches!(scope, Scope::GlobalType | Scope::GlobalUnion)
                             && spelling == Spelling::Escaped
                         {
