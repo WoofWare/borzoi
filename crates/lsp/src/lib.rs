@@ -59,6 +59,7 @@ pub mod inbox;
 pub mod logging;
 pub mod named;
 pub mod observed;
+pub mod other_projects;
 pub mod parses;
 pub mod paths;
 pub mod position;

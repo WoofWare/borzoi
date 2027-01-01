@@ -49,7 +49,7 @@ The symbol must first be of a kind that we can answer for (section 2), and its o
 **1. It can't reach the library.** All of these hold, for every framework it targets, and for every project it reaches:
 
 - we're sure of its project references;
-- it has no `<Reference>` and no package, direct or not, that could be the library under another route. Today the server doesn't look at `<Reference>` with a `HintPath` at all: it says that such a project has no references, and is certain;
+- it has no `<Reference>` and no package, direct or not, that could be the library under another route;
 - it doesn't compile the file that declares the symbol. F# joins the two copies of a linked file, even between projects that don't reference each other, so this goes for `private` symbols too.
 
 **2. It can't write the name.** All of these hold:
@@ -57,7 +57,7 @@ The symbol must first be of a kind that we can answer for (section 2), and its o
 - the symbol is a function, value, type, module or union case, and its name is an ordinary identifier;
 - we're sure of the project's list of files, and read them all. We read the raw text, so that branches of `#if` that aren't compiled count;
 - none has the name in any of its spellings, and nor has an `<AssemblyAttribute>` item, which the build turns into source;
-- none of the project's own targets adds files to compile. Today the server is certain of such a project's files.
+- none of the project's own targets adds files to compile.
 
 **3. We searched it.** All of these hold:
 
@@ -223,7 +223,7 @@ After the library is rebuilt, every dependent project has to be resolved again, 
 
 Each is one pull request and is useful by itself.
 
-**1. Stop leaving other projects out silently.** Build the two maps, and rules 1 and 2. If any project isn't settled by them, answer with the error, which carries this project's uses. This gives no new uses, but a list then means what it says. The refusals by kind in section 2 belong here, not in step 6: without them, this step would itself say "nothing uses this" wrongly.
+**1. Stop leaving other projects out silently.** (Done: `crates/lsp/src/other_projects.rs`, and `references_other_projects_diff`, which holds it to F#.) Build the two maps, and rules 1 and 2. If any project isn't settled by them, answer with the error, which carries this project's uses. This gives no new uses, but a list then means what it says. The refusals by kind in section 2 belong here, not in step 6: without them, this step would itself say "nothing uses this" wrongly.
 *Test:* no list may be given for a symbol that F# finds a use of in another project. PawPrint can't show much here, because every use in it writes the name. So the generated projects need each row of the two tables above, and consumers that use a `HintPath`, a package, an `<AssemblyAttribute>`, a linked file and a target that adds a file. Turning off each condition must fail it.
 
 **2. Read each DLL once.** Share what's read between the projects that reference it. Hover and go-to-definition get faster too.

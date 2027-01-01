@@ -123,6 +123,12 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+Find-references searches the cursor's project alone, so it gives a list only where
+nothing else under the client's folders may have a use: otherwise it answers with an
+error that carries what it found (`crates/lsp/src/other_projects.rs`, which also says
+what isn't covered; `docs/cross-project-references-plan.md` has the design and the
+owner's decisions). `references_other_projects_diff` holds each list to F#'s uses in
+projects that reach a library in every way that we know of.
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

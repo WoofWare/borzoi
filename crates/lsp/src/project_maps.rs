@@ -17,9 +17,10 @@
 //! as another configuration, or what a reference passes on in its
 //! `AdditionalProperties`.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
+use borzoi_msbuild::ForeignDefinitions;
 use borzoi_verdict::Verdict;
 
 use crate::inbox::{Superseded, Watch};
@@ -36,7 +37,112 @@ pub struct EveryBuild {
     pub files: Verdict<Vec<PathBuf>, NotSure>,
     /// `Unknown` where some build may have a reference that we didn't find.
     pub references: Verdict<Vec<PathBuf>, NotSure>,
+    pub(crate) facts: BuildFacts,
 }
+
+/// What else `crate::other_projects` asks of a project's builds. Each set is of
+/// files outside the SDK, packages' among them, whatever the conditions in them.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct BuildFacts {
+    /// The files with a target that may change what's compiled.
+    pub(crate) change_files: BTreeSet<PathBuf>,
+    /// The files with an `<AssemblyAttribute>`, which a build turns into source.
+    pub(crate) attributes: BTreeSet<PathBuf>,
+    /// The files that may bring in a DLL by another way than a project reference or
+    /// a package, as a `<Reference>` does ([`BuildFacts::may_reference`]).
+    pub(crate) other_references: BTreeSet<PathBuf>,
+    /// The names of the DLLs that the builds write, or `None` if we don't know.
+    pub(crate) outputs: Option<BTreeSet<String>>,
+}
+
+impl BuildFacts {
+    pub(crate) fn of(definitions: &ForeignDefinitions, output: Option<String>) -> BuildFacts {
+        let compiled = ["Compile", "CompileBefore", "CompileAfter"];
+        BuildFacts {
+            change_files: compiled
+                .into_iter()
+                .flat_map(|item| definitions.files_that_change_item_at_build_time(item))
+                .map(Path::to_owned)
+                .collect(),
+            attributes: definitions
+                .files_with_item("AssemblyAttribute")
+                .map(Path::to_owned)
+                .collect(),
+            other_references: BuildFacts::may_reference(definitions),
+            outputs: output.map(|name| BTreeSet::from([name])),
+        }
+    }
+
+    /// The files with an item that isn't an [`ORDINARY_ITEMS`] one, with a target
+    /// that changes items, or with a property that can name a DLL. The SDK has many
+    /// items that it makes the compiler's references from, so this lists those that
+    /// it doesn't.
+    fn may_reference(definitions: &ForeignDefinitions) -> BTreeSet<PathBuf> {
+        let items = definitions.items.iter().filter(|(item, _)| {
+            let item = item.trim();
+            !ORDINARY_ITEMS.contains(&item)
+        });
+        let properties = REFERENCING_PROPERTIES
+            .iter()
+            .filter_map(|property| definitions.properties.get_key_value(*property));
+        items
+            .chain(&definitions.build_time_items)
+            .chain(properties)
+            .flat_map(|(_, files)| files.iter().cloned())
+            .collect()
+    }
+
+    fn and(mut self, other: BuildFacts) -> BuildFacts {
+        self.change_files.extend(other.change_files);
+        self.attributes.extend(other.attributes);
+        self.other_references.extend(other.other_references);
+        self.outputs = self.outputs.zip(other.outputs).map(|(mut names, others)| {
+            names.extend(others);
+            names
+        });
+        self
+    }
+}
+
+/// The items, in lower case, that are common in a project's own files and that a
+/// build makes no reference of, or whose references we know otherwise: of projects,
+/// of packages and of frameworks.
+const ORDINARY_ITEMS: [&str; 26] = [
+    "additionalfiles",
+    "analyzer",
+    "assemblyattribute",
+    "assemblymetadata",
+    "compile",
+    "compileafter",
+    "compilebefore",
+    "content",
+    "dotnetclitoolreference",
+    "editorconfigfiles",
+    "embeddedresource",
+    "folder",
+    "frameworkreference",
+    "globalpackagereference",
+    "internalsvisibleto",
+    "none",
+    "packagedownload",
+    "packagereference",
+    "packageversion",
+    "projectreference",
+    "runtimehostconfigurationoption",
+    // NuGet writes this one into each project's `obj`.
+    "sourceroot",
+    "trimmerrootassembly",
+    "trimmerrootdescriptor",
+    "using",
+    "watch",
+];
+
+/// The properties, in lower case, that can give the compiler a DLL by themselves.
+const REFERENCING_PROPERTIES: [&str; 3] = [
+    "additionalexplicitassemblyreferences",
+    "fscotherflags",
+    "otherflags",
+];
 
 /// We can't be sure of what a project compiles or references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,16 +150,25 @@ pub struct NotSure;
 
 impl EveryBuild {
     /// A project of which we know nothing.
-    pub(crate) const UNKNOWN: EveryBuild = EveryBuild {
-        files: Verdict::Unknown(NotSure),
-        references: Verdict::Unknown(NotSure),
-    };
+    pub(crate) fn unknown() -> EveryBuild {
+        EveryBuild {
+            files: Verdict::Unknown(NotSure),
+            references: Verdict::Unknown(NotSure),
+            facts: BuildFacts::default(),
+        }
+    }
 
     /// No build at all.
-    pub(crate) const NOTHING: EveryBuild = EveryBuild {
-        files: Verdict::Certain(Vec::new()),
-        references: Verdict::Certain(Vec::new()),
-    };
+    pub(crate) fn nothing() -> EveryBuild {
+        EveryBuild {
+            files: Verdict::Certain(Vec::new()),
+            references: Verdict::Certain(Vec::new()),
+            facts: BuildFacts {
+                outputs: Some(BTreeSet::new()),
+                ..BuildFacts::default()
+            },
+        }
+    }
 
     /// What the two together hold.
     pub(crate) fn and(self, other: EveryBuild) -> EveryBuild {
@@ -67,6 +182,7 @@ impl EveryBuild {
         EveryBuild {
             files: join(self.files, other.files),
             references: join(self.references, other.references),
+            facts: self.facts.and(other.facts),
         }
     }
 }
@@ -79,6 +195,9 @@ pub struct FoundProjects {
     pub fsharp: Vec<PathBuf>,
     /// The folders that couldn't be read, which may hold more.
     pub unread: Vec<PathBuf>,
+    /// Every source file in the folders, of any project or of none: F#, its
+    /// scripts, C#, Visual Basic and Razor.
+    pub sources: Vec<PathBuf>,
 }
 
 /// The projects with some relation to a file or a project. Any other project
@@ -109,14 +228,16 @@ pub struct ProjectMaps {
 
 /// One project of the maps.
 #[derive(Debug)]
-struct Known {
-    path: PathBuf,
+pub(crate) struct Known {
+    pub(crate) path: PathBuf,
     /// Where it really is.
     real: PathKey,
     /// Whether it's one of [`FoundProjects::fsharp`].
     found: bool,
-    sure_of_files: bool,
+    /// What it compiles, or `None` if we can't be sure.
+    pub(crate) files: Option<Vec<PathBuf>>,
     sure_of_references: bool,
+    pub(crate) facts: BuildFacts,
 }
 
 impl ProjectMaps {
@@ -144,24 +265,27 @@ impl ProjectMaps {
             let every = if classify(&path) == ProjectKind::FSharp {
                 workspace.every_build(&path)
             } else {
-                EveryBuild::UNKNOWN
+                EveryBuild::unknown()
             };
+            let files = match every.files {
+                Verdict::Certain(files) => Some(files),
+                Verdict::Unknown(NotSure) => None,
+            };
+            for file in files.iter().flatten() {
+                let compilers = compiled_by.entry(names.key(file)).or_default();
+                compilers.insert(key.clone());
+            }
             projects.insert(
                 key.clone(),
                 Known {
                     real: names.key(&path),
                     path,
                     found: is_found,
-                    sure_of_files: matches!(every.files, Verdict::Certain(_)),
+                    files,
                     sure_of_references: matches!(every.references, Verdict::Certain(_)),
+                    facts: every.facts,
                 },
             );
-            if let Verdict::Certain(files) = every.files {
-                for file in files {
-                    let compilers = compiled_by.entry(names.key(&file)).or_default();
-                    compilers.insert(key.clone());
-                }
-            }
             if let Verdict::Certain(references) = every.references {
                 for target in references {
                     let referrers = referenced_by.entry(spelled(&target)).or_default();
@@ -194,7 +318,7 @@ impl ProjectMaps {
         for (key, project) in self.projects.iter().filter(|(_, project)| project.found) {
             if compilers.is_some_and(|compilers| compilers.contains(key)) {
                 related.certain.push(&project.path);
-            } else if !project.sure_of_files {
+            } else if project.files.is_none() {
                 related.unsure.push((&project.path, &project.path));
             }
         }
@@ -223,6 +347,59 @@ impl ProjectMaps {
             }
         }
         related
+    }
+
+    /// The projects that the maps are about, other than `project` itself.
+    pub(crate) fn others(&self, project: Option<&Path>) -> impl Iterator<Item = &Known> {
+        let own = project.map(|project| RealNames::default().key(project));
+        let projects = self.projects.values();
+        projects.filter(move |other| other.found && Some(&other.real) != own.as_ref())
+    }
+
+    /// The projects that may have to do with `project` or with a copy of `file`,
+    /// by path: each that is `project`, may compile `file`, may have a reference
+    /// that we don't know of, or `is_doubtful`, and each that leads to one of
+    /// those, with the path of that one.
+    pub(crate) fn involved(
+        &self,
+        project: Option<&Path>,
+        file: &Path,
+        mut is_doubtful: impl FnMut(&Known) -> bool,
+    ) -> HashMap<&Path, &Path> {
+        let mut names = RealNames::default();
+        let own = project.map(|project| names.key(project));
+        let compilers = self.compiled_by.get(&names.key(file));
+        let ends: HashSet<&Path> = self
+            .projects
+            .iter()
+            .filter(|(key, project)| {
+                Some(&project.real) == own.as_ref()
+                    || project.files.is_none()
+                    || !project.sure_of_references
+                    || compilers.is_some_and(|compilers| compilers.contains(key))
+                    || is_doubtful(project)
+            })
+            .map(|(_, project)| project.path.as_path())
+            .collect();
+        self.lead_to(|project| ends.contains(project.path.as_path()))
+            .into_iter()
+            .map(|(key, end)| (self.projects[key].path.as_path(), end))
+            .collect()
+    }
+
+    /// The projects that `project` is, and that compile `file`.
+    pub(crate) fn declaring(&self, project: Option<&Path>, file: &Path) -> Vec<&Known> {
+        let mut names = RealNames::default();
+        let own = project.map(|project| names.key(project));
+        let file = names.key(file);
+        let compilers = self.compiled_by.get(&file);
+        self.projects
+            .iter()
+            .filter(|(key, project)| {
+                Some(&project.real) == own.as_ref() || compilers.is_some_and(|c| c.contains(key))
+            })
+            .map(|(_, project)| project)
+            .collect()
     }
 
     /// The projects that are, or whose references lead to, one that `is_end` holds
@@ -255,13 +432,13 @@ fn spelled(project: &Path) -> PathKey {
 /// Names files by where they really are, so that a file has one name however a
 /// project spells it.
 #[derive(Default)]
-struct RealNames {
+pub(crate) struct RealNames {
     folders: HashMap<PathBuf, PathBuf>,
 }
 
 impl RealNames {
     /// The key of the file at `path`, whether or not there's one.
-    fn key(&mut self, path: &Path) -> PathKey {
+    pub(crate) fn key(&mut self, path: &Path) -> PathKey {
         let path = lexically_normalize(path);
         let path = match (path.parent(), path.file_name()) {
             (Some(folder), Some(name)) => self.folder(folder).join(name),
@@ -307,6 +484,8 @@ pub fn find_projects(folders: &[PathBuf], watch: &Watch) -> Result<FoundProjects
     found.fsharp.sort();
     found.fsharp.dedup();
     found.unread.sort();
+    found.sources.sort();
+    found.sources.dedup();
     Ok(found)
 }
 
@@ -332,14 +511,21 @@ pub(crate) fn find_in(folder: &Path, pending: &mut Vec<PathBuf>, found: &mut Fou
                 pending.push(path);
             }
         } else if file_type.is_file()
-            && path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("fsproj"))
+            && let Some(extension) = path.extension()
         {
-            found.fsharp.push(path);
+            if extension.eq_ignore_ascii_case("fsproj") {
+                found.fsharp.push(path);
+            } else if SOURCES.iter().any(|s| extension.eq_ignore_ascii_case(s)) {
+                found.sources.push(path);
+            }
         }
     }
 }
+
+/// The extensions of [`FoundProjects::sources`].
+const SOURCES: [&str; 9] = [
+    "fs", "fsi", "fsx", "fsscript", "cs", "vb", "cshtml", "vbhtml", "razor",
+];
 
 fn is_skipped(folder: &std::ffi::OsStr) -> bool {
     ["bin", "obj", ".git", ".direnv", "node_modules"]

@@ -782,6 +782,9 @@ pub struct ForeignDefinitions {
     /// Item types: every element directly inside an `<ItemGroup>`, wherever
     /// the group sits, and every task `<Output ItemName="…">`.
     pub items: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Item types that targets can add to, remove from or update when the
+    /// build runs.
+    pub build_time_items: BTreeMap<String, BTreeSet<PathBuf>>,
     /// Item types with default metadata in an `ItemDefinitionGroup`.
     /// A default by itself doesn't add anything to [`Self::items`].
     pub item_definitions: BTreeMap<String, BTreeSet<PathBuf>>,
@@ -1033,6 +1036,31 @@ impl ForeignDefinitions {
         Self::matches(&self.items, name, |key, name| key == name)
     }
 
+    /// The documents outside the SDK that hold an item of type `name`, or of one
+    /// that may be it, wherever that is.
+    pub fn files_with_item(&self, name: &str) -> impl Iterator<Item = &Path> {
+        Self::files(&self.items, name)
+    }
+
+    /// The documents outside the SDK that may change items of type `name` at build
+    /// time, from a target.
+    pub fn files_that_change_item_at_build_time(&self, name: &str) -> impl Iterator<Item = &Path> {
+        Self::files(&self.build_time_items, name)
+    }
+
+    /// The documents under the keys of `table` that [`Self::matches`] finds for
+    /// `name`.
+    fn files<'a>(
+        table: &'a BTreeMap<String, BTreeSet<PathBuf>>,
+        name: &str,
+    ) -> impl Iterator<Item = &'a Path> {
+        let name = name.trim().to_ascii_lowercase();
+        table
+            .iter()
+            .filter(move |(key, _)| key.trim() == name || name_may_change_after_expansion(key))
+            .flat_map(|(_, files)| files.iter().map(PathBuf::as_path))
+    }
+
     /// Whether a document outside the SDK may define item metadata `name`.
     pub fn defines_metadata(&self, name: &str) -> bool {
         Self::matches(&self.item_metadata, name, |key, name| key == name)
@@ -1206,6 +1234,9 @@ impl ForeignDefinitions {
             (Within::PropertyGroup, _) => Some(tag),
             (Within::ItemGroup, _) => {
                 record(&mut self.items, Some(tag));
+                if in_target {
+                    record(&mut self.build_time_items, Some(tag));
+                }
                 None
             }
             (Within::ItemDefinitionGroup, _) => {
@@ -1219,6 +1250,7 @@ impl ForeignDefinitions {
             // An output may name both, one of them blank.
             (_, "Output") => {
                 record(&mut self.items, attribute("ItemName"));
+                record(&mut self.build_time_items, attribute("ItemName"));
                 attribute("PropertyName")
             }
             (_, "Target") => {
