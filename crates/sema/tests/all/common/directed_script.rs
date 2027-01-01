@@ -49,6 +49,16 @@ impl DirectedScript {
     }
 }
 
+/// Whether `src` is a file of a script that is for a file's syntax errors, the
+/// only one that has any.
+pub fn breaks(src: &str) -> bool {
+    DIRECTED
+        .iter()
+        .filter(|script| script.field == FoldField::Damaged)
+        .flat_map(|script| script.snapshots)
+        .any(|snapshot| snapshot.contains(&src))
+}
+
 /// Every directed script.
 pub const DIRECTED: &[DirectedScript] = &[
     // Renaming a headerless file's nested module moves only its
@@ -91,6 +101,29 @@ pub const DIRECTED: &[DirectedScript] = &[
             &[
                 "namespace Lib\ntype R0<'a> = { F0 : 'a }\n",
                 "namespace Lib\nmodule M1 =\n    let f2 (px : R0) = 0\n",
+            ],
+        ],
+    },
+    // Leaving a stray `)` after a module's last declaration moves only its
+    // file's `Damaged`: the text the parser recovers from holds no declaration
+    // and spells no member's name. After the edit that file may declare what
+    // its tree does not show, a `String` among them, so past an `open` of its
+    // module a cold fold declines the library's `String.IsNullOrEmpty`, and the
+    // call has no type; a fold that reused the reader keeps its `bool`.
+    // The resolver's differential folds with no assemblies, so only the
+    // inference's sees it.
+    DirectedScript {
+        name: "an_opened_module_gains_a_stray_token",
+        field: FoldField::Damaged,
+        paths: &["/p/M0.fs", "/p/M1.fs"],
+        snapshots: &[
+            &[
+                "module M0\nlet inner = 0\n",
+                "module M1\nopen System\nopen M0\nlet v = String.IsNullOrEmpty \"x\"\n",
+            ],
+            &[
+                "module M0\nlet inner = 0\n)\n",
+                "module M1\nopen System\nopen M0\nlet v = String.IsNullOrEmpty \"x\"\n",
             ],
         ],
     },
@@ -171,9 +204,9 @@ pub const DIRECTED: &[DirectedScript] = &[
             ],
         ],
     },
-    // Swapping a record label with the name of a `System.String` extension
-    // that only the signature declares (a `.fsi` written ahead of its
-    // implementation) moves only its `ExtensionNames`. The names a later file
+    // Swapping a record label with the name of a C#-style extension of
+    // `System.String` that only the signature declares (a `.fsi` written ahead
+    // of its implementation) moves only its `ExtensionNames`. The names a later file
     // receives ignore scope, so after the edit `ToUpper` is one, though the
     // reader never opens `M1`: a cold fold stamps the reader with the new
     // names and its inference declines `"s".ToUpper()`, while a fold that
@@ -184,12 +217,18 @@ pub const DIRECTED: &[DirectedScript] = &[
         paths: &["/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
         snapshots: &[
             &[
-                "module M1\ntype R = { ToUpper : int }\ntype System.String with\n    member Trim : unit -> string\n",
+                "module M1\ntype R = { ToUpper : int }\n\
+                 [<System.Runtime.CompilerServices.Extension>]\ntype E =\n    \
+                 [<System.Runtime.CompilerServices.Extension>]\n    \
+                 static member Trim : s: string -> string\n",
                 "module M1\ntype R = { ToUpper : int }\n",
                 "module M2\nlet v = \"s\".ToUpper()\n",
             ],
             &[
-                "module M1\ntype R = { Trim : int }\ntype System.String with\n    member ToUpper : unit -> string\n",
+                "module M1\ntype R = { Trim : int }\n\
+                 [<System.Runtime.CompilerServices.Extension>]\ntype E =\n    \
+                 [<System.Runtime.CompilerServices.Extension>]\n    \
+                 static member ToUpper : s: string -> string\n",
                 "module M1\ntype R = { ToUpper : int }\n",
                 "module M2\nlet v = \"s\".ToUpper()\n",
             ],

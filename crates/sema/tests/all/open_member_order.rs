@@ -25,10 +25,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, resolve_project};
+use borzoi_sema::AssemblyEnv;
 
 use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 

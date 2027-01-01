@@ -108,6 +108,34 @@ module Forwarded =
     module Deeper =
         let deeper = 2
 
+// F# adds no `Module` to the name of a namespace, so these are two. It opens neither for
+// the other.
+namespace Existence.Suffix
+
+type InShort() = class end
+
+module HeldInShort =
+    let held = 1
+
+namespace Existence.SuffixModule
+
+type InLong() = class end
+
+module HeldInLong =
+    let held = 1
+
+// The attribute opens the second of these in every file, and not the first.
+namespace Existence.Lent
+
+type InShortLent() = class end
+
+namespace Existence.LentModule
+
+type InLongLent() = class end
+
+[<assembly: AutoOpen("Existence.LentModule")>]
+do ()
+
 // Wherever this namespace is open, so are the static members of the type.
 namespace Existence.OpenType
 

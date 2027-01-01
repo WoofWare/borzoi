@@ -20,14 +20,13 @@ use crate::ty::TyTable;
 pub(crate) mod existence;
 pub(crate) mod fsharp_core_names;
 mod il_types;
-mod type_index;
-
-// Name resolution doesn't ask this yet (#1981), so only the tests build it.
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod library_names;
+mod sole;
+mod type_index;
 
 pub use existence::ExistenceInput;
 use existence::ExistenceSet;
+use library_names::LibraryNames;
 
 pub use il_types::IlTypeDefinition;
 use type_index::TypeIndex;
@@ -210,6 +209,14 @@ impl ExtensionView<'_> {
     /// anywhere ([`ExistenceSet::extension_named_anywhere`]).
     pub(crate) fn extension_named_anywhere(self, name: &str, is_static: bool) -> bool {
         self.0.existence.extension_named_anywhere(name, is_static)
+    }
+
+    /// Whether any referenced assembly may declare an extension that F# finds as `name` through
+    /// a type's name ([`ExistenceSet::static_member_extension_named_anywhere`]).
+    pub(crate) fn static_member_extension_named_anywhere(self, name: &str) -> bool {
+        self.0
+            .existence
+            .static_member_extension_named_anywhere(name)
     }
 }
 
@@ -1007,6 +1014,9 @@ pub struct AssemblyEnv {
     /// read from their raw metadata: what the extension gate's existence
     /// questions read ([`existence`]).
     existence: ExistenceSet,
+    /// What they declare by each name, for the names that a file uses past an
+    /// `open` of one of the project's own modules ([`library_names`]).
+    library_names: LibraryNames,
     /// **Namespace** paths the referenced assemblies' assembly-level
     /// `[<assembly: AutoOpen("…")>]` attributes implicitly open — what drives
     /// the resolver's implicit opens (plan
@@ -1516,6 +1526,7 @@ impl AssemblyEnv {
     pub fn from_entities(roots: Vec<Entity>) -> Self {
         let mut env = AssemblyEnv::default();
         env.existence.add(&ExistenceInput::Synthetic, &roots);
+        env.library_names.mark_incomplete();
         env.index_roots(
             roots
                 .into_iter()
@@ -1656,8 +1667,15 @@ impl AssemblyEnv {
             // decline (see [`Self::assembly_identities_incomplete`]).
             env.existence.add(&existence, &roots);
             let identity = manifest_identity.or_else(|| roots.first().map(|r| r.assembly.clone()));
-            if identity.is_none() {
-                env.assembly_identities_incomplete = true;
+            match &identity {
+                Some(identity) => {
+                    env.library_names
+                        .add(&identity.name, &existence, &raw_auto_opens);
+                }
+                None => {
+                    env.assembly_identities_incomplete = true;
+                    env.library_names.mark_incomplete();
+                }
             }
             env.assembly_identities.push(identity);
             // The assembly's manifest identity name, for the FSharp.Core special
@@ -1932,10 +1950,12 @@ impl AssemblyEnv {
         let mut unreadable_namespaces: Vec<Vec<String>> = Vec::new();
         for view in views {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
-            match view.existence_index() {
-                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
-            }
+            let index = view.existence_index();
+            let declared = index.map_or(ExistenceInput::Unread, ExistenceInput::Read);
+            env.existence.add(&declared, &[]);
+            let opened = view.assembly_auto_opens()?;
+            env.library_names
+                .add(&view.identity().name, &declared, &opened);
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
             } else {
@@ -1983,11 +2003,7 @@ impl AssemblyEnv {
                     r,
                 )
             }));
-            auto_opens.push((
-                id,
-                view.identity().name.clone(),
-                view.assembly_auto_opens()?,
-            ));
+            auto_opens.push((id, view.identity().name.clone(), opened));
         }
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
@@ -4990,6 +5006,7 @@ impl AssemblyEnv {
         // The extension universe is unknown too: an unread auto-open list
         // leaves the containers in every file's scope unknown.
         self.existence.mark_unknowable();
+        self.library_names.mark_incomplete();
         self.invalidate_bare_value_index();
         self.invalidate_fold_surfaces();
     }
@@ -5083,6 +5100,7 @@ impl AssemblyEnv {
         self.assembly_identities_incomplete = true;
         // An assembly the env cannot name may declare anything.
         self.existence.mark_unknowable();
+        self.library_names.mark_incomplete();
         // Chase results depend on this flag (a `CcuRef` hop declines on an
         // incomplete identity set), so memoised entries computed before the
         // mark are stale for THIS env — replace the whole cache handle. A
@@ -8480,7 +8498,7 @@ pub(crate) mod from_views_tests {
         }
     }
 
-    fn type_parameter(index: usize) -> TypeParameter {
+    pub(crate) fn type_parameter(index: usize) -> TypeParameter {
         TypeParameter {
             name: format!("T{index}"),
             variance: Variance::Invariant,
@@ -9623,8 +9641,8 @@ pub(crate) mod from_views_tests {
         );
     }
 
-    /// One `AssemblyProjectionInput` for the forwarder unit tests below.
-    fn forwarder_input(
+    /// One `AssemblyProjectionInput`, of the assembly `dll`.
+    pub(crate) fn forwarder_input(
         dll: &str,
         roots: Vec<Entity>,
         forwarders: Vec<borzoi_assembly::TypeForwarder>,
@@ -9696,7 +9714,7 @@ pub(crate) mod from_views_tests {
         }
     }
 
-    fn system_ref(assembly: &str, name: &str) -> TypeRef {
+    pub(crate) fn system_ref(assembly: &str, name: &str) -> TypeRef {
         TypeRef::Named {
             assembly: Some(ident(assembly)),
             namespace: vec!["System".to_string()],

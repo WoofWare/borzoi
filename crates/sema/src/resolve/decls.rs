@@ -500,6 +500,14 @@ impl<'a> Resolver<'a> {
                 ));
             return;
         }
+        // A nested module's declarations come through here one by one.
+        let read_through = match decl {
+            ModuleDecl::NestedModule(nm) => nm.syntax().text_range().start(),
+            _ => decl.syntax().text_range().end(),
+        };
+        if !self.declarations_read_through(read_through) {
+            self.scope.opacity.raise_unread();
+        }
         match decl {
             ModuleDecl::Expr(e) => {
                 if let Some(expr) = e.expr() {
@@ -1219,6 +1227,17 @@ impl<'a> Resolver<'a> {
                         ),
                         Err(BareMarker) => (false, Vec::new()),
                     };
+                    let is_an_abbreviation = |name| {
+                        self.prescan
+                            .own_module_abbreviations
+                            .contains::<String>(name)
+                    };
+                    if !rooted && path.first().is_some_and(is_an_abbreviation) {
+                        self.scope.opacity.raise_unread();
+                    }
+                    if !path.is_empty() {
+                        self.scope.written_opens.push(path.clone());
+                    }
                     // `open <path>` opens **every** entity its path names — these are
                     // not mutually exclusive (FCS): project modules and namespace
                     // readings (relative *and* as-written root, project and/or

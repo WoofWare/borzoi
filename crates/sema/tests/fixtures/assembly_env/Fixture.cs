@@ -391,3 +391,144 @@ namespace ExtColl
         public static long Substring(this string s, double factor) => (long)(s.Length * factor);
     }
 }
+
+// What tests/all/own_module_cases.rs needs that F# cannot declare in its library: a
+// protected member, beside a public one of its name, and a class in a class, which has
+// the name of one in the global namespace.
+namespace Guarded
+{
+    public class Outer
+    {
+        public class InRoot
+        {
+            public static int Lf = 1;
+        }
+    }
+
+    public class Heir : Outer
+    {
+    }
+}
+
+namespace Guarded.Shown
+{
+    public class Hd
+    {
+        public static int Lf = 1;
+    }
+}
+
+namespace Guarded.Kept
+{
+    public class Hd
+    {
+        protected static int Lf = 1;
+    }
+}
+
+// Two classes of a name in one namespace, where F# may read the next name in the first,
+// and the second has it for all to see; and one class with two members of the next name.
+namespace Guarded.Together
+{
+    public class Hd
+    {
+        protected static int Lf = 1;
+    }
+
+    public class Hd<T>
+    {
+        public static int Lf = 1;
+    }
+}
+
+namespace Guarded.TogetherInherited
+{
+    public class BaseOfHd
+    {
+        protected static int Lf = 1;
+    }
+
+    public class Hd : BaseOfHd
+    {
+    }
+
+    public class Hd<T>
+    {
+        public static int Lf = 1;
+    }
+}
+
+namespace Guarded.Overloaded
+{
+    public class Hd
+    {
+        public static int Lf(int x) { return x; }
+        protected static string Lf(string x) { return x; }
+    }
+}
+
+namespace Guarded.TogetherAccessed
+{
+    public class Hd
+    {
+        public static int Lf { get { return 1; } }
+    }
+
+    public class Hd<T>
+    {
+        public static int get_Lf() { return 1; }
+    }
+}
+
+public class InRoot
+{
+    public static int Lf = 1;
+}
+
+// Classes in classes of the global namespace, for tests/all/own_module_cases.rs.
+public class RootHd
+{
+    public enum Mode { Lf }
+
+    // F# tells these apart by the type arguments, or by what it can construct.
+    public class Lf { public static int Th = 1; }
+    public class Lf<T> { public static int Th = 1; }
+
+    public static class Static { public static int Lf = 1; }
+
+    public class Overloaded
+    {
+        public static int Lf(int x) { return x; }
+        protected static string Lf(string x) { return x; }
+    }
+
+    [System.Obsolete("", true)]
+    public class Refused { public static int Lf = 1; }
+}
+
+public class RootBaseOfRenewed
+{
+    public class Lf { }
+}
+
+public class RootRenewed : RootBaseOfRenewed
+{
+    public new static class Lf { public static int Th = 1; }
+}
+
+public class RootBaseOfPrivate
+{
+    public static int Lf = 1;
+}
+
+public class RootPrivate : RootBaseOfPrivate
+{
+    private class Lf { }
+}
+
+public class RootGn { }
+
+public class RootGn<T>
+{
+    public enum Mode { Lf }
+}
