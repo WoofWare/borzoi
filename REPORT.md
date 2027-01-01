@@ -27,6 +27,44 @@ sets (step 4's rule: refused only for undecided names, the sets tried,
 other folds over its env (`fold_over`), and the whole project is folded at
 most once per set, with at most 32 sets.
 
+## Where it stands
+
+Branch `claude/references-over-symbol-sets-1254`, one commit (11f706cc) on
+step 4's c1a0eff6. Product code: 452 lines added, 52 removed. The full gate
+and an independent adversarial review are running. No Codex round yet.
+
+- `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
+  `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
+- `references_over_symbol_sets` (`handlers/references.rs`) runs where the
+  project's own fold is refused. It folds the whole project per set: the
+  first through `project_resolution_under` (the ordinary entry; a
+  retryable env leaves the sets, as definition does), the rest through
+  `project_resolution_over` (over the first's env), with inference where
+  the cursor may name a member. Each set's answer is its fold's
+  (`answer_in_fold`, split from `project_references` unchanged). Targets
+  are compared as `Target`: a declaration's path and range, or a handle
+  in the same env.
+- `fold_set_over` (`file_folds.rs`) is step 4's cache-or-`fold_over` body,
+  now shared by definition's per-file folds and references' whole-project
+  ones.
+
+Tests (`symbol_sets_references.rs`):
+- At every position of 24 generated two-file projects (declarations under
+  `NET8_0`/`TRACE`, uses some under `#if`), against servers told each of
+  the 4 assignments: a list equals every told server's list. An error with
+  uses carries exactly their union, and the lists do differ. Reached: 16
+  cross-file lists, 38 errors with uses, 1,808 with no target. 17 s.
+- Fixed: a use under `TRACE` only (error, 3 uses); a cursor in code
+  `NET8_0` skips (no target); a use naming a different declaration in each
+  set (no target).
+- `server.rs`: the error's message and that `data` holds the uses.
+
+Undo checks, each fails a test: only the last set's uses carried
+(generative); differing uses answered as a list (generative and fixed);
+no check for code a set skips (fixed); no target comparison (the
+differing-declaration case, added for this after the undo first failed
+nothing: the generative oracle's union can't see it).
+
 ## Plan
 
 Built on `claude/definition-over-symbol-sets-rebuilt-1254` (step 4), on the
