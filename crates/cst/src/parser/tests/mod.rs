@@ -6,6 +6,7 @@
 mod bindings;
 mod control_flow;
 mod depth_latch;
+mod directive_numbers;
 mod expressions;
 mod interp;
 mod literals;
