@@ -36,8 +36,10 @@ directive line once, before its loop. Product code: 520 lines added, 52
 removed. An independent adversarial review ran and its findings are fixed
 or answered (below). The full gate passed on d8dd4664: fmt, workspace Clippy, strict
 rustdoc, every test of `borzoi` (1,284 unit, 856 integration),
-`borzoi-oracle-harness` and `borzoi-corpus-diff`, and the `lsp` sweeps. The
-whole-project corpus gate is running. No Codex round yet.
+`borzoi-oracle-harness` and `borzoi-corpus-diff`, and the `lsp` sweeps. The whole-project corpus gate passed too: all eight steps. Four of them (`existence-index`,
+`restore-cone`, `xml-doc-source`, `project-load`) ran twice, because the
+disk filled up during the first run. They passed on the second, after I
+deleted the build's incremental cache. No Codex round yet.
 
 - `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
   `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
