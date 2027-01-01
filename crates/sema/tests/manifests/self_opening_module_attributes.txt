@@ -1,0 +1,35 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all self_opening_module_grid::every_attribute_cell
+Alias/Alias/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+Alias/Alias/Array.map | fcs Earlier.fs:97:N.Helpers.Array.map:member | ours decline
+Alias/AutoOpen/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+Alias/AutoOpen/Array.map | fcs Earlier.fs:97:N.Helpers.Array.map:member | ours decline
+Alias/None/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+Alias/None/Array.map | fcs Earlier.fs:97:N.Helpers.Array.map:member | ours decline
+Alias/RequireQualifiedAccess/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+Alias/RequireQualifiedAccess/Array.map | fcs Earlier.fs:97:N.Helpers.Array.map:member | ours decline
+AutoOpen/Alias/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+AutoOpen/Alias/Array.map | fcs Earlier.fs:103:N.Helpers.Array.map:member | ours decline
+AutoOpen/AutoOpen/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+AutoOpen/AutoOpen/Array.map | fcs Earlier.fs:74:N.Helpers.Array.map:member | ours decline
+AutoOpen/None/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+AutoOpen/None/Array.map | fcs Earlier.fs:74:N.Helpers.Array.map:member | ours decline
+AutoOpen/RequireQualifiedAccess/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+AutoOpen/RequireQualifiedAccess/Array.map | fcs Earlier.fs:74:N.Helpers.Array.map:member | ours decline
+None/Alias/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+None/Alias/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+None/AutoOpen/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+None/AutoOpen/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+None/None/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+None/None/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+None/RequireQualifiedAccess/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+None/RequireQualifiedAccess/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+RequireQualifiedAccess/Alias/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours decline
+RequireQualifiedAccess/Alias/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours decline
+RequireQualifiedAccess/AutoOpen/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+RequireQualifiedAccess/AutoOpen/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+RequireQualifiedAccess/None/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+RequireQualifiedAccess/None/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer
+RequireQualifiedAccess/RequireQualifiedAccess/Array.length | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.length:member | ours answer
+RequireQualifiedAccess/RequireQualifiedAccess/Array.map | fcs FSharp.Core:Microsoft.FSharp.Collections.Array.map:member | ours answer

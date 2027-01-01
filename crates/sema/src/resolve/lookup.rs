@@ -739,6 +739,22 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// Whether a module that a project module that may open itself lends
+    /// under the written `head` may hold `next`, so that F# may read
+    /// `head.next…` through it.
+    ///
+    /// F# tries every module of the name in scope, newest first, and takes the
+    /// first that has the rest of the path, before it tries types
+    /// (`ResolveExprLongIdentPrim`). A library's answer for such a path is
+    /// therefore not certain. Read from each file's syntax
+    /// ([`LentModules`](super::contributors::LentModules)), so blind to
+    /// position and scope, which can only over-decline.
+    pub(super) fn auto_open_may_lend_module(&self, head: &str, next: &str) -> bool {
+        let may_open = |spellings: &[String]| self.may_auto_open_spelled(spellings);
+        self.prescan.lent_modules.lends(head, next, may_open)
+            || self.preceding.lent_modules.lends(head, next, may_open)
+    }
+
     /// Apply one [`AssemblyFoldGroup`]: the Stage-1 signature screen, then the
     /// fold itself at `open_pos`.
     ///

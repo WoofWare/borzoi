@@ -388,10 +388,14 @@ impl Case {
         format!("{}{body}", self.prelude())
     }
 
-    /// Return [`PRELUDE`] for implementation files unless a `module` header
-    /// must come first. Return an empty string for all other inputs.
+    /// Return [`PRELUDE`] for implementation files unless a `module` or
+    /// `namespace` header must come first. Return an empty string for all
+    /// other inputs.
     pub fn prelude(&self) -> &'static str {
-        if self.shape.kind == Kind::Impl && !self.shape.head.starts_with("module ") {
+        if self.shape.kind == Kind::Impl
+            && !self.shape.head.starts_with("module ")
+            && !self.shape.head.starts_with("namespace ")
+        {
             PRELUDE
         } else {
             ""
