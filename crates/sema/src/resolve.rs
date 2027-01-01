@@ -40,6 +40,12 @@ mod assembly;
 mod bindings;
 mod container;
 mod contributors;
+
+/// [`contributors::LENT_WORK`], for [`crate::test_support::lent_module_work`].
+#[cfg(feature = "test-support")]
+pub(crate) fn lent_work() -> &'static [std::sync::atomic::AtomicU64; 2] {
+    &contributors::LENT_WORK
+}
 mod custom_operations;
 mod decl_path;
 use decl_path::{DeclPath, ExportName};
@@ -168,7 +174,7 @@ fn walk_file(
     let _phase = tracing::info_span!("resolver_new").entered();
     let prescan = fold_phase!(
         PRESCAN_SPAN,
-        prescan::Prescan::of(file, preceding, assemblies)
+        prescan::Prescan::of(file, preceding, assemblies, recovery.parse_recovered())
     );
     let mut r = Resolver::new(preceding, assemblies, &prescan, recovery, walk);
     #[cfg(feature = "otel")]
@@ -595,7 +601,7 @@ impl ProjectFile {
             // cost is inference declining every declaration in the fold; a
             // caller that wants types must go through
             // [`resolve_project_files`] with a real [`SyntaxRecovery`].
-            recovery: SyntaxRecovery::Unretained,
+            recovery: SyntaxRecovery::Unretained { recovered: true },
         }
     }
 }
@@ -1944,6 +1950,15 @@ fn signature_slot(
         surface.exports,
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
+    // A signature's `[<AutoOpen>]` is what F# reads, and its modules are
+    // what later files see.
+    // The walk resolves no attribute of a signature, so any attribute may
+    // open its module.
+    rf.surface.contributions.lent_modules = contributors::LentModules::of(
+        sig.syntax(),
+        pf.recovery.parse_recovered(),
+        &|spellings: &[String]| !spellings.is_empty(),
+    );
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the
@@ -3516,25 +3531,23 @@ mod export_decl_tests {
             "module M\nlet v : System.String. = failwith \"\"\n",
             "module M\nlet f (x : int[ ) = x\n",
             "module M\ntype Outer =\n    type Nested = int\n",
+            // A lender, whole and broken: what it lends is the parse's to say.
+            "module M\n[<AutoOpen>]\nmodule H =\n    module Array =\n        let map f a = a\nlet y = Array.length [||]\n",
+            "module M\n[<AutoOpen>]\nmodule H =\n    module Array =\n        let map f a = a\n    let broken = (1 +\nlet y = Array.length [||]\n",
         ];
         let mut saw_a_difference = false;
         for src in sources {
             let parsed = parse(src);
             let reported = SyntaxRecovery::of(&parsed);
+            let unretained = SyntaxRecovery::without_inference(&parsed);
             if !matches!(&reported, SyntaxRecovery::Reported(s) if s.is_empty()) {
                 saw_a_difference = true;
             }
             let file = ImplFile::cast(parsed.root).expect("impl file");
             let of_parse = resolve_file(&file, &ProjectItems::default(), env(), &reported);
-            let mut without = resolve_file(
-                &file,
-                &ProjectItems::default(),
-                env(),
-                &SyntaxRecovery::without_inference(),
-            );
-            assert_eq!(
-                without.recovery,
-                SyntaxRecovery::Unretained,
+            let mut without = resolve_file(&file, &ProjectItems::default(), env(), &unretained);
+            assert!(
+                matches!(without.recovery, SyntaxRecovery::Unretained { .. }),
                 "the stored reading is what must differ"
             );
             // The reading, and the damage read with it (which only the

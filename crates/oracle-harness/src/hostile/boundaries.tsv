@@ -519,6 +519,7 @@ crates/sema/tests/all/infer_project_type_annotation_diff.rs	pending	3
 crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
 crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
+crates/sema/tests/all/lent_module_scaling.rs	not-applicable	generated projects of lenders, attributes, wrapper modules, lent modules, names, attributed modules, uses and later files, each count and each pair grown eightfold, held to a twin's cost; the names are the generator's own (`Lent<j>`, `n<k>`), so no value is drawn from a hostile alphabet
 crates/sema/tests/all/library_type_and_module_grid.rs	not-applicable	a closed table of where a referenced assembly declares a type and a module of one name, crossed with what each has of the next name, with the shape of the path and with what a second assembly declares at a longer or a shorter part of it, every cell's declarations and probe well-formed F# that FCS checks; the tables are the dimension, and no name, path or source value but which scope holds what is read
 crates/sema/tests/all/library_type_paths.rs	not-applicable	every public entity of FSharp.Core and of the F# fixture libraries, named by its full path in a closed list of the places a type can go, each use held to FCS; the entities and the places are the dimensions and every name is one that the libraries declare, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
@@ -551,6 +552,7 @@ crates/sema/tests/all/resolve_scoping.rs	pending	3
 crates/sema/tests/all/resolve_self_qualifier_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_straddle_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_target_fold.rs	pending	3
+crates/sema/tests/all/self_opening_module_grid.rs	not-applicable	a closed table of where a self-opening project module lending `Result`, `Array`, `Text` and `Diagnostics` sits relative to the probe, crossed with expression, pattern, type and attribute paths through those names, each held to FCS; the names are the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/signature_attribute_grid.rs	not-applicable	a closed table of what carries [<AutoOpen>] or [<RequireQualifiedAccess>] in a referenced library (a module at each placement, a class, a union), crossed with which of its signature file and source file writes the attribute and whether it is FSharp.Core's or the library's own of the same name, each use held to FCS; which file writes it is the dimension, so no value is drawn from a hostile alphabet, and the names are the fixture's own
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of base chains (C# or F#, the other member one or two levels up, each member kind, staticness, parameter list and accessibility beside a derived static method, property or field), each call held to FCS; the chains' shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade

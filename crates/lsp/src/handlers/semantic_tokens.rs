@@ -431,8 +431,9 @@ fn single_file_tokens(state: &mut State, uri: &Uri, text: &Arc<str>) -> Option<V
     }
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(uri, text, FileKind::Impl)?;
-    let recovery = SyntaxRecovery::without_inference();
-    let file = ImplFile::cast(source.parse()?.root.clone())?;
+    let parse = source.parse()?;
+    let recovery = SyntaxRecovery::without_inference(parse);
+    let file = ImplFile::cast(parse.root.clone())?;
     let resolved = resolve_file(
         &file,
         &ProjectItems::default(),
@@ -697,7 +698,7 @@ mod tests {
             reason = "a test's parse of its own fixture"
         )]
         let parse = borzoi_cst::parser::parse(text);
-        let recovery = SyntaxRecovery::without_inference();
+        let recovery = SyntaxRecovery::without_inference(&parse);
         let file = ImplFile::cast(parse.root).expect("impl file");
         let resolved = resolve_file(
             &file,

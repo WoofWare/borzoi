@@ -557,87 +557,10 @@ fn tag(taken: Option<Taken>) -> &'static str {
     }
 }
 
-/// The wrong answers that we know of (#2473): the cell, the name in its path,
-/// and the library's declaration that we take there, where FCS has the
-/// project's. We don't look into the project's `[<AutoOpen>]` modules. `H` is the
-/// cell's head.
-const KNOWN_WRONG: &[(&str, &str, &str)] = &[
-    (
-        "project AutoOpened, library Enclosing Value, one order, Both has it",
-        "H",
-        "PL.Enc.H",
-    ),
-    (
-        "project AutoOpened, library Enclosing Value, one order, Both has it",
-        "H.Leaf",
-        "PL.Enc.H.Leaf",
-    ),
-    (
-        "project AutoOpened, library Enclosing Class, one order, Both has it",
-        "H",
-        "PL.Enc.H",
-    ),
-    (
-        "project AutoOpened, library Enclosing Class, one order, Both has it",
-        "Leaf",
-        "PL.Enc.H.Leaf",
-    ),
-    (
-        "project AutoOpened, library Enclosing UnionCase, one order, Both has it",
-        "H",
-        "PL.Enc.H",
-    ),
-    (
-        "project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it",
-        "H",
-        "PL.Lib.H",
-    ),
-    (
-        "project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it",
-        "H.Leaf",
-        "PL.Lib.H.Leaf",
-    ),
-    (
-        "project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it",
-        "H",
-        "PL.Lib.H",
-    ),
-    (
-        "project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it",
-        "Leaf",
-        "PL.Lib.H.Leaf",
-    ),
-    (
-        "project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Both has it",
-        "H",
-        "PL.Lib.H",
-    ),
-    (
-        "project AutoOpened, library Root Value, one order, Both has it",
-        "H",
-        "H",
-    ),
-    (
-        "project AutoOpened, library Root Value, one order, Both has it",
-        "H.Leaf",
-        "H.Leaf",
-    ),
-    (
-        "project AutoOpened, library Root Class, one order, Both has it",
-        "H",
-        "H",
-    ),
-    (
-        "project AutoOpened, library Root Class, one order, Both has it",
-        "Leaf",
-        "H.Leaf",
-    ),
-    (
-        "project AutoOpened, library Root UnionCase, one order, Both has it",
-        "H",
-        "H",
-    ),
-];
+/// The wrong answers that we know of: the cell, the name in its path, and
+/// the library's declaration that we take there, where FCS has the
+/// project's. `H` is the cell's head.
+const KNOWN_WRONG: &[(&str, &str, &str)] = &[];
 
 /// Every answer of ours inside `path` of the file `index`, each with its range,
 /// in order. A decline is none.

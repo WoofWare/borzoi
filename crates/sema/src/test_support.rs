@@ -834,6 +834,15 @@ fn renumber(env: &AssemblyEnv, ty: crate::Ty, order: &[u32]) -> crate::Ty {
     }
 }
 
+/// The lent-module work counted so far in this process:
+/// `[building, lookups]`. Building counts each element a lent module's scan
+/// reads and each name a merge takes in; lookups, each table a dotted name
+/// asks. The same on every machine, so a test may bound it exactly.
+pub fn lent_module_work() -> [u64; 2] {
+    let work = crate::resolve::lent_work();
+    [0, 1].map(|i| work[i].load(std::sync::atomic::Ordering::Relaxed))
+}
+
 #[cfg(test)]
 mod logical_full_name_tests {
     use super::logical_full_name;
