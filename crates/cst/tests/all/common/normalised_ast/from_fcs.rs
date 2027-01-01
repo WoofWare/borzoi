@@ -1662,6 +1662,16 @@ fn fcs_pat_access(pat: &Value) -> Option<NormalisedAccess> {
     }
 }
 
+/// The compiled names of the operators that tests name a property by, and how they
+/// are spelled.
+const PROPERTY_OPERATORS: &[(&str, &str)] = &[
+    ("op_Addition", "+"),
+    ("op_BooleanAnd", "&&"),
+    ("op_Modulus", "%"),
+    ("op_Multiply", "*"),
+    ("op_Subtraction", "-"),
+];
+
 /// Project one get/set accessor `SynBinding` (phase 9.14) to its property path
 /// and a [`NormalisedAccessor`]. The accessor's `headPat` is a `SynPat.LongIdent`
 /// whose `extraId` holds the `get`/`set` keyword — `fcs_pat` panics on that, so
@@ -1673,7 +1683,14 @@ fn fcs_get_set_accessor(binding: &Value) -> (Vec<String>, NormalisedAccessor) {
     let bf = fields(binding);
     let head_pat = &bf[7];
     let hp = fields(head_pat);
-    let name = fcs_syn_long_ident_segments(&hp[0]);
+    let mut name = fcs_syn_long_ident_segments(&hp[0]);
+    // For a property that an operator alone names, `static member (+) with …`, FCS
+    // forgets the spelling, and has only the compiled name.
+    if let [only] = name.as_mut_slice()
+        && let Some((_, spelled)) = PROPERTY_OPERATORS.iter().find(|(op, _)| only == op)
+    {
+        *only = (*spelled).to_string();
+    }
     let arg_case = case_name(&hp[3]);
     if arg_case != "Pats" {
         panic!("Phase 9.14: unsupported get/set accessor SynArgPats case {arg_case:?}");
@@ -1996,6 +2013,12 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         .expect("SynBinding.isMutable (field 3) must be a JSON bool");
     let pat = fcs_pat(&f[7]).without_access();
     let return_type = fcs_return_type(&f[8]);
+    let extern_return_attributes = match fcs_opt(&f[8]) {
+        Some(info) if leading_keyword == NormalisedLeadingKeyword::Extern => {
+            fcs_attribute_lists(&fields(info)[2])
+        }
+        _ => Vec::new(),
+    };
     let expr = fcs_expr(&f[9]);
     // Field 4 is `attributes: SynAttributes` (a `SynAttributeList list`).
     let attributes = fcs_attribute_lists(&f[4]);
@@ -2031,6 +2054,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         self_id,
         pat,
         return_type,
+        extern_return_attributes,
         expr,
     }
 }
@@ -2972,16 +2996,22 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             // when expr2 is itself a Sequential the structure is
             // right-leaning. Flatten to match the n-ary green-tree
             // shape produced by `parse_if_then_else`.
-            let f = fields(v);
-            let mut acc = vec![fcs_expr(&f[2])];
-            let mut tail = &f[3];
+            let mut statements = Vec::new();
+            let mut after_then = Vec::new();
+            let mut tail = v;
             while case_name(tail) == "Sequential" {
-                let tf = fields(tail);
-                acc.push(fcs_expr(&tf[2]));
-                tail = &tf[3];
+                let f = fields(tail);
+                statements.push(fcs_expr(&f[2]));
+                if !fcs_bool(&f[1]) {
+                    after_then.push(statements.len());
+                }
+                tail = &f[3];
             }
-            acc.push(fcs_expr(tail));
-            NormalisedExpr::Sequential(acc)
+            statements.push(fcs_expr(tail));
+            NormalisedExpr::Sequential {
+                statements,
+                after_then,
+            }
         }
         "InterpolatedString" => {
             // `SynExpr.InterpolatedString of contents *

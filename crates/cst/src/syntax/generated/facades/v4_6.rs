@@ -2793,6 +2793,9 @@ impl AppExpr {
     pub fn is_infix(&self) -> bool {
         self.0.is_infix()
     }
+    pub fn is_prefix(&self) -> bool {
+        self.0.is_prefix()
+    }
 }
 
 impl AppType {
@@ -3163,6 +3166,9 @@ impl ExternDecl {
 }
 
 impl ExternRet {
+    pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
+        self.0.attributes().filter_map(AttributeList::from_union)
+    }
     pub fn c_type_base(&self) -> Option<ExternCTypeBase> {
         self.0.c_type_base().and_then(ExternCTypeBase::from_union)
     }
@@ -3247,6 +3253,9 @@ impl GetSetAccessor {
     pub fn is_get(&self) -> bool {
         self.0.is_get()
     }
+    pub fn is_inline(&self) -> bool {
+        self.0.is_inline()
+    }
     pub fn return_type(&self) -> Option<Type> {
         self.0.return_type().and_then(Type::from_union)
     }
@@ -3268,6 +3277,9 @@ impl GetSetMember {
     pub fn head_pat(&self) -> Option<LongIdentPat> {
         self.0.head_pat().and_then(LongIdentPat::from_union)
     }
+    pub fn is_inline(&self) -> bool {
+        self.0.is_inline()
+    }
     pub fn is_static(&self) -> bool {
         self.0.is_static()
     }
@@ -3285,6 +3297,15 @@ impl GetSetMember {
 impl HashConstraintType {
     pub fn inner(&self) -> Option<Type> {
         self.0.inner().and_then(Type::from_union)
+    }
+}
+
+impl HashDirectiveDecl {
+    pub fn args(&self) -> impl Iterator<Item = crate::syntax::SyntaxToken> + '_ {
+        self.0.args()
+    }
+    pub fn name(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.name()
     }
 }
 
@@ -3477,6 +3498,9 @@ impl LongIdent {
             .active_pat_names()
             .filter_map(ActivePatName::from_union)
     }
+    pub fn active_pat_positions(&self) -> Vec<usize> {
+        self.0.active_pat_positions()
+    }
     pub fn idents(&self) -> impl Iterator<Item = crate::syntax::SyntaxToken> + '_ {
         self.0.idents()
     }
@@ -3499,12 +3523,18 @@ impl LongIdentAppType {
 }
 
 impl LongIdentExpr {
+    pub fn is_optional(&self) -> bool {
+        self.0.is_optional()
+    }
     pub fn long_ident(&self) -> Option<LongIdent> {
         self.0.long_ident().and_then(LongIdent::from_union)
     }
 }
 
 impl LongIdentPat {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn active_pat_name(&self) -> Option<ActivePatName> {
         self.0.active_pat_name().and_then(ActivePatName::from_union)
     }
@@ -3772,6 +3802,9 @@ impl NamePatPairs {
 }
 
 impl NamedPat {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn active_pat_name(&self) -> Option<ActivePatName> {
         self.0.active_pat_name().and_then(ActivePatName::from_union)
     }
@@ -4015,6 +4048,9 @@ impl RecordRepr {
 }
 
 impl SequentialExpr {
+    pub fn after_then(&self) -> Vec<usize> {
+        self.0.after_then()
+    }
     pub fn statements(&self) -> impl Iterator<Item = Expr> + '_ {
         self.0.statements().filter_map(Expr::from_union)
     }
@@ -4203,6 +4239,9 @@ impl TyparDecl {
 }
 
 impl TyparDecls {
+    pub fn can_infer_more(&self) -> bool {
+        self.0.can_infer_more()
+    }
     pub fn constraint_clause(&self) -> Option<TyparConstraints> {
         self.0
             .constraint_clause()

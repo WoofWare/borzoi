@@ -20,9 +20,12 @@
 //!   grow with the tree, which is measured of F# 11's ([`bounds`]);
 //! - a schema has a place for each line of its facade's lock, and `Unsupported`,
 //!   which no facade has, in the places that the document lists ([`locks`]);
-//! - no parse is written with an `Unsupported` ([`written`]).
+//! - no parse is written with an `Unsupported` ([`written`]);
+//! - two texts with one wire have one tree in F#'s parser, but for a list of
+//!   differences that no program can show ([`collisions`]).
 
 mod bounds;
+mod collisions;
 mod drawn;
 mod locks;
 pub mod schema;

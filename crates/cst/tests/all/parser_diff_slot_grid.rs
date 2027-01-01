@@ -342,16 +342,12 @@ struct Read<'a> {
     wire: Vec<u8>,
 }
 
-/// `means`, but for the two things in the grid that are on no wire: the `..` that
-/// ends a list of type parameters, and whether a property's `set` is before its `get`.
+/// `means`, but for the one thing in the grid that is on no wire: whether a
+/// property's `set` is before its `get`.
 fn without_what_no_wire_says(means: &[&str]) -> Vec<String> {
     means
         .iter()
-        .map(|part| {
-            part.replace(", .. >", ">")
-                .replace("<..>", "< >")
-                .replace("set v = () and get () = 1", "get () = 1 and set v = ()")
-        })
+        .map(|part| part.replace("set v = () and get () = 1", "get () = 1 and set v = ()"))
         .collect()
 }
 

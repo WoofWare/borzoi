@@ -241,8 +241,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0xf6800457ecb14908` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xd000cf97e30468df` |
-| 8.0 | `v8.txt` | `0xff21f4e4dedd841d` |
-| 9.0, 10.0 | `v9.txt` | `0x68a7eb3c332e926e` |
-| 11.0 | `v11.txt` | `0x362ff5ef407f73b7` |
+| 4.6, 4.7 | `v4_6.txt` | `0xebedec6e36eb8ce8` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xbb6e5f2751136907` |
+| 8.0 | `v8.txt` | `0xd5057d46de632d9b` |
+| 9.0, 10.0 | `v9.txt` | `0xfbd830c240adcedc` |
+| 11.0 | `v11.txt` | `0x17bc7bce7634e2a7` |
