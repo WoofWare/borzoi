@@ -541,6 +541,11 @@ impl<'a> Resolver<'a> {
                         let (rooting, read) = split_root(&idents).ok()?;
                         let rhs: Vec<String> =
                             read.iter().map(|t| id_text(t).to_string()).collect();
+                        if let Some(first) = segs.first() {
+                            let abbreviated = &mut self.index.abbreviated_modules;
+                            let written = abbreviated.entry(first.clone()).or_default();
+                            written.push(rhs.clone());
+                        }
                         self.resolved_project_module(&rhs, rooting == Rooting::Rooted)
                     });
                     // The alias is cross-file-resolvable only with a real root (an
