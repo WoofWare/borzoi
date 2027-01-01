@@ -93,6 +93,28 @@ module Suffixed =
 
 type Suffixed = { S: int }
 
+// F# adds a second `Module` to the name of this one, because a type has the name.
+type LoggingModule = { Level: int }
+
+module LoggingModule =
+    let create level = { Level = level }
+
+// OpenedType.dll forwards this module here, and has an attribute that opens it in every
+// file.
+module Forwarded =
+    let moved = 1
+    type MovedType = { M: int }
+
+    module Deeper =
+        let deeper = 2
+
+// Wherever this namespace is open, so are the static members of the type.
+namespace Existence.OpenType
+
+[<AutoOpen>]
+type AutoOpened =
+    static member Lent = 1
+
 // Each kind of value that F# finds in a module, and of union case, public and
 // hidden.
 namespace Existence.Names
