@@ -1,0 +1,280 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-assembly --test all friend_view::generated
+--realsig+ CII..cctor
+--realsig+ CII..ctor
+--realsig+ CII.M
+--realsig+ CII.P
+--realsig+ CII.S
+--realsig+ CII.get_P
+--realsig+ CII.get_S
+--realsig+ CII.init@109-4
+--realsig+ CII.s
+--realsig+ CII.staticInitialization@
+--realsig+ CIP..cctor
+--realsig+ CIP..ctor
+--realsig+ CIP.M
+--realsig+ CIP.P
+--realsig+ CIP.S
+--realsig+ CIP.get_P
+--realsig+ CIP.get_S
+--realsig+ CIP.init@83-3
+--realsig+ CIP.s
+--realsig+ CIP.staticInitialization@
+--realsig+ CIV..cctor
+--realsig+ CIV..ctor
+--realsig+ CIV.M
+--realsig+ CIV.P
+--realsig+ CIV.S
+--realsig+ CIV.get_P
+--realsig+ CIV.get_S
+--realsig+ CIV.init@135-5
+--realsig+ CIV.s
+--realsig+ CIV.staticInitialization@
+--realsig+ CPI..ctor
+--realsig+ CPI.M
+--realsig+ CPI.P
+--realsig+ CPI.S
+--realsig+ CPI.get_P
+--realsig+ CPI.get_S
+--realsig+ EII.Data0
+--realsig+ EII.Equals
+--realsig+ EII.GetHashCode
+--realsig+ EIP.Data0
+--realsig+ EIP.Equals
+--realsig+ EIP.GetHashCode
+--realsig+ EIV.Data0
+--realsig+ EIV.Equals
+--realsig+ EIV.GetHashCode
+--realsig+ MeII..ctor
+--realsig+ MeII.X
+--realsig+ MeII.get_X
+--realsig+ MeII.x
+--realsig+ MeIP..ctor
+--realsig+ MeIP.X
+--realsig+ MeIP.get_X
+--realsig+ MeIP.x
+--realsig+ MeIV..ctor
+--realsig+ MeIV.X
+--realsig+ MeIV.get_X
+--realsig+ MeIV.x
+--realsig+ MePI.X
+--realsig+ MePI.get_X
+--realsig+ NII..ctor
+--realsig+ NII.M
+--realsig+ NIP..ctor
+--realsig+ NIP.M
+--realsig+ NPI..ctor
+--realsig+ NPI.M
+--realsig+ RII.CompareTo
+--realsig+ RII.Equals
+--realsig+ RII.FII
+--realsig+ RII.GetHashCode
+--realsig+ RII.M
+--realsig+ RIP.CompareTo
+--realsig+ RIP.Equals
+--realsig+ RIP.FIP
+--realsig+ RIP.GetHashCode
+--realsig+ RIP.M
+--realsig+ RIV.CompareTo
+--realsig+ RIV.Equals
+--realsig+ RIV.FIV
+--realsig+ RIV.GetHashCode
+--realsig+ RIV.M
+--realsig+ RPI.CompareTo
+--realsig+ RPI.FPI
+--realsig+ RPI.M
+--realsig+ UII.CompareTo
+--realsig+ UII.Equals
+--realsig+ UII.GetHashCode
+--realsig+ UII.IsAII
+--realsig+ UII.IsBII
+--realsig+ UII.Item
+--realsig+ UII.M
+--realsig+ UII._unique_AII
+--realsig+ UII.get_IsAII
+--realsig+ UII.get_IsBII
+--realsig+ UIP.CompareTo
+--realsig+ UIP.Equals
+--realsig+ UIP.GetHashCode
+--realsig+ UIP.IsAIP
+--realsig+ UIP.IsBIP
+--realsig+ UIP.Item
+--realsig+ UIP.M
+--realsig+ UIP._unique_AIP
+--realsig+ UIP.get_IsAIP
+--realsig+ UIP.get_IsBIP
+--realsig+ UIV.CompareTo
+--realsig+ UIV.Equals
+--realsig+ UIV.GetHashCode
+--realsig+ UIV.IsAIV
+--realsig+ UIV.IsBIV
+--realsig+ UIV.Item
+--realsig+ UIV.M
+--realsig+ UIV._unique_AIV
+--realsig+ UIV.get_IsAIV
+--realsig+ UIV.get_IsBIV
+--realsig+ UPI.CompareTo
+--realsig+ UPI.IsAPI
+--realsig+ UPI.IsBPI
+--realsig+ UPI.Item
+--realsig+ UPI.M
+--realsig+ UPI.get_IsAPI
+--realsig+ UPI.get_IsBPI
+--realsig+ signature CII..ctor
+--realsig+ signature CII.K
+--realsig+ signature CII.M
+--realsig+ signature CII.P
+--realsig+ signature CII.get_K
+--realsig+ signature CII.get_P
+--realsig+ signature CIO..ctor
+--realsig+ signature CIO.K
+--realsig+ signature CIO.M
+--realsig+ signature CIO.P
+--realsig+ signature CIO.get_K
+--realsig+ signature CIP..ctor
+--realsig+ signature CIP.K
+--realsig+ signature CIP.M
+--realsig+ signature CIP.P
+--realsig+ signature CIP.get_K
+--realsig+ signature CIP.get_P
+--realsig+ signature CPI.M
+--realsig+ signature CPI.P
+--realsig+ signature CPI.get_P
+--realsig- CII..cctor
+--realsig- CII..ctor
+--realsig- CII.M
+--realsig- CII.P
+--realsig- CII.S
+--realsig- CII.get_P
+--realsig- CII.get_S
+--realsig- CII.init@109-4
+--realsig- CII.s
+--realsig- CIP..cctor
+--realsig- CIP..ctor
+--realsig- CIP.M
+--realsig- CIP.P
+--realsig- CIP.S
+--realsig- CIP.get_P
+--realsig- CIP.get_S
+--realsig- CIP.init@83-3
+--realsig- CIP.s
+--realsig- CIV..cctor
+--realsig- CIV..ctor
+--realsig- CIV.M
+--realsig- CIV.P
+--realsig- CIV.S
+--realsig- CIV.get_P
+--realsig- CIV.get_S
+--realsig- CIV.init@135-5
+--realsig- CIV.s
+--realsig- CPI..ctor
+--realsig- CPI.M
+--realsig- CPI.P
+--realsig- CPI.S
+--realsig- CPI.get_P
+--realsig- CPI.get_S
+--realsig- EII.Data0
+--realsig- EII.Equals
+--realsig- EII.GetHashCode
+--realsig- EIP.Data0
+--realsig- EIP.Equals
+--realsig- EIP.GetHashCode
+--realsig- EIV.Data0
+--realsig- EIV.Equals
+--realsig- EIV.GetHashCode
+--realsig- MeII..ctor
+--realsig- MeII.X
+--realsig- MeII.get_X
+--realsig- MeII.x
+--realsig- MeIP..ctor
+--realsig- MeIP.X
+--realsig- MeIP.get_X
+--realsig- MeIP.x
+--realsig- MeIV..ctor
+--realsig- MeIV.X
+--realsig- MeIV.get_X
+--realsig- MeIV.x
+--realsig- MePI.X
+--realsig- MePI.get_X
+--realsig- NII..ctor
+--realsig- NII.M
+--realsig- NIP..ctor
+--realsig- NIP.M
+--realsig- NPI..ctor
+--realsig- NPI.M
+--realsig- RII.CompareTo
+--realsig- RII.Equals
+--realsig- RII.FII
+--realsig- RII.GetHashCode
+--realsig- RII.M
+--realsig- RIP.CompareTo
+--realsig- RIP.Equals
+--realsig- RIP.FIP
+--realsig- RIP.GetHashCode
+--realsig- RIP.M
+--realsig- RIV.CompareTo
+--realsig- RIV.Equals
+--realsig- RIV.FIV
+--realsig- RIV.GetHashCode
+--realsig- RIV.M
+--realsig- RPI.CompareTo
+--realsig- RPI.FPI
+--realsig- RPI.M
+--realsig- UII.CompareTo
+--realsig- UII.Equals
+--realsig- UII.GetHashCode
+--realsig- UII.IsAII
+--realsig- UII.IsBII
+--realsig- UII.Item
+--realsig- UII.M
+--realsig- UII._unique_AII
+--realsig- UII.get_IsAII
+--realsig- UII.get_IsBII
+--realsig- UIP.CompareTo
+--realsig- UIP.Equals
+--realsig- UIP.GetHashCode
+--realsig- UIP.IsAIP
+--realsig- UIP.IsBIP
+--realsig- UIP.Item
+--realsig- UIP.M
+--realsig- UIP._unique_AIP
+--realsig- UIP.get_IsAIP
+--realsig- UIP.get_IsBIP
+--realsig- UIV.CompareTo
+--realsig- UIV.Equals
+--realsig- UIV.GetHashCode
+--realsig- UIV.IsAIV
+--realsig- UIV.IsBIV
+--realsig- UIV.Item
+--realsig- UIV.M
+--realsig- UIV._unique_AIV
+--realsig- UIV.get_IsAIV
+--realsig- UIV.get_IsBIV
+--realsig- UPI.CompareTo
+--realsig- UPI.IsAPI
+--realsig- UPI.IsBPI
+--realsig- UPI.Item
+--realsig- UPI.M
+--realsig- UPI.get_IsAPI
+--realsig- UPI.get_IsBPI
+--realsig- signature CII..ctor
+--realsig- signature CII.K
+--realsig- signature CII.M
+--realsig- signature CII.P
+--realsig- signature CII.get_K
+--realsig- signature CII.get_P
+--realsig- signature CIO..ctor
+--realsig- signature CIO.K
+--realsig- signature CIO.M
+--realsig- signature CIO.P
+--realsig- signature CIO.get_K
+--realsig- signature CIP..ctor
+--realsig- signature CIP.K
+--realsig- signature CIP.M
+--realsig- signature CIP.P
+--realsig- signature CIP.get_K
+--realsig- signature CIP.get_P
+--realsig- signature CPI.M
+--realsig- signature CPI.P
+--realsig- signature CPI.get_P

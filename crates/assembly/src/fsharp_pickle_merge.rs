@@ -34,7 +34,7 @@ use std::collections::HashMap;
 /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
 /// `val_flags` int64 is pickled un-masked (`PickledBits` keeps this bit),
 /// so it survives verbatim into [`crate::fsharp_pickle::model::PickledVal::flags`].
-const VAL_FLAGS_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
+pub(crate) const VAL_FLAGS_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 
 /// Visit each entity before its children. Pass `visit` the entity's stamp,
 /// declaration and position inside the assembly. The position includes
@@ -1737,6 +1737,7 @@ fn rebuild_module_member_list(
     ecma: &mut Entity,
     target: &ModuleMemberTarget,
     physical: &PhysicalMethods,
+    raised: &crate::friend_view::Raised,
 ) {
     // Unanimity-of-facts per claim group (see [`GroupFacts`]).
     let mut groups: HashMap<(&str, ClaimShape), GroupFacts> = HashMap::new();
@@ -1826,6 +1827,8 @@ fn rebuild_module_member_list(
         })
         .collect();
     let mut members = Vec::new();
+    // Per claim group, in a friend's view ([`friend_module_claims`]).
+    let mut friend_claims: FriendClaims<'_> = HashMap::new();
     // Per slot whose vals carry different doc keys, the positions in `members`
     // of the methods they claimed, which are paired with the keys once every
     // val has claimed (see the key's stamp below).
@@ -1854,9 +1857,17 @@ fn rebuild_module_member_list(
                         .as_deref()
                         .is_none_or(|c| c == v.logical_name) =>
                 {
-                    let Some(field) = pool[i].take() else {
+                    let Some(mut field) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
+                    // A literal field is matched by its name, which is its
+                    // own: a friend sees an internal one as public. (A private
+                    // one fsc compiles `assembly`, as a friend sees it.)
+                    if raised.as_friend
+                        && raised.sight(v.val_index) == crate::friend_view::Sight::Raised
+                    {
+                        crate::friend_view::raise_member(&mut field, crate::friend_view::as_friend);
+                    }
                     members.push(field);
                 }
                 _ => ecma.skipped_members.push(SkippedMember {
@@ -1884,7 +1895,10 @@ fn rebuild_module_member_list(
             let Some(Member::Method(m)) = slot else {
                 return false;
             };
-            matches!(m.access, Access::Public) == v.is_public
+            // As compiled: a val made public for a friend's view compiled to
+            // a non-public member.
+            matches!(m.access, Access::Public)
+                == (v.is_public && !raised.vals.contains(&v.val_index))
         };
         let claimed = match shape {
             // No representation to match on: claim by name only when that
@@ -2018,15 +2032,31 @@ fn rebuild_module_member_list(
                     Some(false) => {}
                     None => m.augmentation = Augmentation::Possible,
                 }
+                if raised.as_friend {
+                    friend_claims.entry((name, shape)).or_default().push((
+                        raised.sight(v.val_index),
+                        Some(members.len()),
+                        names_of(&v.logical_name, v.compiled_name.as_deref(), None),
+                    ));
+                }
                 members.push(Member::Method(m));
             }
-            None => ecma.skipped_members.push(SkippedMember {
-                name: name.to_string(),
-                reason: format!(
-                    "pickled module val `{}` ({shape:?}) has no matching projected IL member",
-                    v.logical_name
-                ),
-            }),
+            None => {
+                if raised.as_friend {
+                    friend_claims.entry((name, shape)).or_default().push((
+                        raised.sight(v.val_index),
+                        None,
+                        names_of(&v.logical_name, v.compiled_name.as_deref(), None),
+                    ));
+                }
+                ecma.skipped_members.push(SkippedMember {
+                    name: name.to_string(),
+                    reason: format!(
+                        "pickled module val `{}` ({shape:?}) has no matching projected IL member",
+                        v.logical_name
+                    ),
+                });
+            }
         }
     }
     // Pair each disagreeing group's keys with the methods its vals claimed,
@@ -2062,6 +2092,7 @@ fn rebuild_module_member_list(
             }
         }
     }
+    friend_module_claims(ecma, &mut members, &friend_claims, &slot_candidates);
     for slot in pool.into_iter().flatten() {
         let (name, access) = match &slot {
             Member::Method(m) => (m.name.clone(), m.access),
@@ -2091,6 +2122,71 @@ fn rebuild_module_member_list(
     ecma.members = members;
 }
 
+/// Per claim group of a module's vals (name and shape), each val's sight for
+/// a friend and the position in the member list of the method it claimed.
+type FriendClaims<'a> =
+    HashMap<(&'a str, ClaimShape), Vec<(crate::friend_view::Sight, Option<usize>, Vec<String>)>>;
+
+/// In a friend's view, settle the access of the methods a module's vals
+/// claimed ([`rebuild_module_member_list`]), per claim group (name and
+/// shape) that holds vals a friend sees and others don't. fsc compiles a
+/// public val to a public method and an internal or private one to an
+/// `assembly` method, and the claim matches by that, so where the group is
+/// one to one (each val claimed a method, and the module has as many
+/// physical methods of that shape, filtered ones included, as the group has
+/// vals) and holds no private val, the methods its internal vals claimed
+/// are a friend's. Otherwise which `assembly` method is whose is in doubt:
+/// the group's methods are hidden and the module is marked as holding a
+/// member of that name the reader couldn't read, so that a lookup of it
+/// gives no answer.
+fn friend_module_claims(
+    ecma: &mut Entity,
+    members: &mut [Member],
+    claims: &FriendClaims<'_>,
+    physical_counts: &HashMap<(&str, ClaimShape), usize>,
+) {
+    use crate::friend_view::Sight;
+    let mut groups: Vec<_> = claims.iter().collect();
+    groups.sort_by_key(|((name, _), _)| *name);
+    for ((name, shape), vals) in groups {
+        let raised = vals
+            .iter()
+            .filter(|(sight, _, _)| *sight == Sight::Raised)
+            .count();
+        let hidden = vals
+            .iter()
+            .filter(|(sight, _, _)| *sight == Sight::Hidden)
+            .count();
+        if raised == 0 {
+            continue;
+        }
+        let one_to_one = vals.iter().all(|(_, at, _)| at.is_some())
+            && physical_counts.get(&(*name, *shape)) == Some(&vals.len());
+        // fsc compiles a public val to a public method and the others to
+        // `assembly` ones, which the claim above matched by, so only a
+        // group that also holds vals a friend doesn't see is in doubt.
+        if one_to_one && hidden == 0 {
+            for (sight, at, _) in vals {
+                if let (Sight::Raised, Some(at)) = (sight, at)
+                    && let Member::Method(m) = &mut members[*at]
+                {
+                    m.access = crate::friend_view::as_friend(m.access);
+                }
+            }
+        } else {
+            let positions = vals.iter().filter_map(|(_, at, _)| *at);
+            for at in positions {
+                crate::friend_view::raise_member(&mut members[at], crate::friend_view::hidden);
+            }
+            let names = vals
+                .iter()
+                .flat_map(|(_, _, names)| names.iter().cloned())
+                .chain(std::iter::once((*name).to_string()));
+            crate::friend_view::mark(&mut ecma.skipped_members, names);
+        }
+    }
+}
+
 /// Drive each module's member list from the host CCU's signature pickle —
 /// the Slice C cutover of `docs/completed/fsharp-pickle-member-projection-plan.md`.
 /// [`collect_module_member_targets`] supplies the ordered vals; every module
@@ -2112,6 +2208,7 @@ pub(crate) fn apply_module_member_projection(
     pickled: &PickledCcu,
     join: &PickleJoin,
     physical: &PhysicalMethods,
+    raised: &crate::friend_view::Raised,
 ) -> Result<(), ImportError> {
     let rows = join.rows(entities);
     for target in collect_module_member_targets(pickled)? {
@@ -2121,7 +2218,7 @@ pub(crate) fn apply_module_member_projection(
         if !matches!(ecma.kind, EntityKind::Module) {
             continue;
         }
-        rebuild_module_member_list(ecma, &target, physical);
+        rebuild_module_member_list(ecma, &target, physical, raised);
     }
     Ok(())
 }
@@ -3829,6 +3926,52 @@ fn member_doc_key(
     })
 }
 
+/// Every name F# may look a val up by: its source name, its compiled name,
+/// the name a `[<CompiledName>]` gives it, and for each that names an
+/// accessor (`get_X`, `set_X`) the property's. More names than F# uses cost
+/// a friend's view answers, never a wrong one.
+pub(crate) fn lookup_names(pickled: &PickledCcu, v: &PickledVal) -> Vec<String> {
+    let renamed = pickled_attribute(
+        pickled,
+        &v.attribs,
+        &["Microsoft", "FSharp", "Core", "CompiledNameAttribute"],
+    )
+    .and_then(
+        |attr| match attr.args_unnamed.first().map(pickled_attribute_const) {
+            Some(Some(PickledConst::String(name))) => Some(name.clone()),
+            _ => None,
+        },
+    );
+    names_of(
+        &v.logical_name,
+        v.compiled_name.as_deref(),
+        renamed.as_deref(),
+    )
+}
+
+/// The names of [`lookup_names`], from a val's source name, compiled name
+/// and `[<CompiledName>]`.
+pub(crate) fn names_of(
+    logical: &str,
+    compiled: Option<&str>,
+    renamed: Option<&str>,
+) -> Vec<String> {
+    let mut names: Vec<String> = [Some(logical), compiled, renamed]
+        .into_iter()
+        .flatten()
+        .map(str::to_string)
+        .collect();
+    let properties: Vec<String> = names
+        .iter()
+        .filter_map(|n| n.strip_prefix("get_").or(n.strip_prefix("set_")))
+        .map(str::to_string)
+        .collect();
+    names.extend(properties);
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Give each member fsc compiled under another staticness than F# declares
 /// ([`Compiled`]) the shape F# declares, which is the shape FCS shows and F#
 /// code calls: an instance member compiled as a static taking the receiver
@@ -4789,7 +4932,7 @@ mod tests {
         physical: &PhysicalMethods,
     ) -> Result<(), ImportError> {
         let join = join_for(entities, ccu)?;
-        super::apply_module_member_projection(entities, ccu, &join, physical)
+        super::apply_module_member_projection(entities, ccu, &join, physical, &Default::default())
     }
 
     fn merge_measure_entities(
