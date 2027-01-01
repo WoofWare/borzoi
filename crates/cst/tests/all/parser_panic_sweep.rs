@@ -554,6 +554,23 @@ fn the_known_virtual_stamp_witnesses_parse() {
         // `LPAREN_TOK`. Found by `borzoi-sema`'s
         // `generated_applications_thread_the_walked_spine`.
         "let it =\n f 1<f(f)>\n",
+        // The object-model item classifier, past a character that starts no
+        // token: the character became the `MEMBER_TOK`, and the `OBLOCKSEP` after
+        // it the `VAL_TOK` (#2231).
+        "type T() =\n    `\n    member val V = 1\n",
+        "type T() =\n  member \n`val X = 0\n",
+        "type T() =\n    static \n`member M",
+        "type T =\n  static \n`abstract P : int\n",
+        "type T =\n  static\n`val y : int\n",
+        // The attributed `exception` and `extern` arms of the module loop: the
+        // `OBLOCKBEGIN` after a `module` with no name became the keyword.
+        "[<assembly\nmodule exception E\n",
+        "[<assembly\nmodule extern int f()\n",
+        // An attribute list with no member to attach to drained the raw tokens up
+        // to the next one, and took a character that starts no token for the end
+        // of the file, so the `let` was gone when the parser came to it. This one
+        // panicked in a release build too (#2231).
+        "type T with\n [<\n`\nlet\n",
     ] {
         probe(src, &mut census);
     }
