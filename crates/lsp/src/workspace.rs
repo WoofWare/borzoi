@@ -280,6 +280,40 @@ pub struct Workspace {
     /// harness. These override the LSP's default `Configuration`/`Platform`
     /// seeds and are cached with the workspace instance.
     extra_build_properties: HashMap<String, String>,
+    /// Values for undecided `#if` names that every project is served under
+    /// ([`Self::with_assumed_symbols`]). Empty in the language server.
+    assumed_symbols: SymbolSet,
+}
+
+/// A project's .NET install root, if one is found, and what finding it read
+/// beyond the project's evaluation (`None` where the evaluation recorded it).
+pub type FoundRoot = (Option<PathBuf>, Option<DatedReads>);
+
+/// The .NET install root of each project one request folds, and what finding
+/// it read (the workspace's private search), found the first time a fold asks
+/// for it and handed to every later one. Without a recorded SDK root, finding
+/// it asks the .NET host, which is the same for every fold of a request, the
+/// folds of its symbol sets included. A request owns one, and the search is
+/// reachable only through it.
+#[derive(Debug, Default)]
+pub struct SdkRoot {
+    found: std::sync::Mutex<HashMap<PathBuf, FoundRoot>>,
+}
+
+impl SdkRoot {
+    /// None found yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The install root of `project`, and what finding it read.
+    pub(crate) fn of(&self, workspace: &mut Workspace, project: &Path) -> FoundRoot {
+        let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        found
+            .entry(project.to_path_buf())
+            .or_insert_with(|| workspace.find_dotnet_root(project))
+            .clone()
+    }
 }
 
 /// A project's evaluation plus the .NET install root the SDK resolver
@@ -298,7 +332,7 @@ struct EvaluatedProject {
     /// [`ParsedProject::resolved_sdk_root`].
     /// `None` when the entry declares no SDK of its own (SDK-less entry, or
     /// the resolver was disabled / failed); the consumer
-    /// ([`Workspace::dotnet_root_for_project`]) then falls back to the probe.
+    /// ([`SdkRoot`]) then falls back to the probe.
     sdk_install_root: Option<PathBuf>,
     /// The SDK whose F# compiler builds the project
     /// ([`crate::sdk_language::project_compiler`] under the evaluation's
@@ -1491,7 +1525,27 @@ impl Workspace {
             next_evaluation: Cell::new(0),
             env,
             extra_build_properties,
+            assumed_symbols: SymbolSet::served(),
         }
+    }
+
+    /// Serve every project as if its build defined the names `symbols` gives
+    /// values, where its evaluation leaves them undecided
+    /// ([`SymbolSet::apply`]). A test tells a server the real build's symbols
+    /// this way, to compare what it answers with what a server answers over
+    /// every symbol set. The language server never sets it.
+    ///
+    /// # Panics
+    ///
+    /// Set it before any project is evaluated: a fold built under other
+    /// symbols would otherwise still be served.
+    pub fn with_assumed_symbols(mut self, symbols: SymbolSet) -> Self {
+        assert!(
+            self.next_evaluation.get() == 0 && self.dir_listings.next == 0,
+            "the assumed symbols are set before any project is found or evaluated"
+        );
+        self.assumed_symbols = symbols;
+        self
     }
 
     /// Stop the search for an owning project after checking `ceiling`. A test can set
@@ -2157,22 +2211,23 @@ impl Workspace {
     /// packs.
     ///
     /// If evaluation recorded no SDK, try the default SDK search. Return `None` if
-    /// that also fails.
+    /// that also fails. The server finds it through an [`SdkRoot`] its request
+    /// owns.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn dotnet_root_for_project(&mut self, project_path: &Path) -> Option<PathBuf> {
-        self.dotnet_root_and_reads_for_project(project_path).0
+        SdkRoot::new().of(self, project_path).0
     }
 
-    /// [`Self::dotnet_root_for_project`], with what choosing it read beyond
-    /// the project's evaluation (whose reads its consumers record already):
-    /// the probe's queries, for a project that records no SDK root, and
-    /// `None` for one that does. An env
-    /// keyed on the root records them (`SemanticState`'s
-    /// `cached_assembly_env`), so a cached fold whose fast path never asks
-    /// for the root again still notices when it would move.
-    pub fn dotnet_root_and_reads_for_project(
-        &mut self,
-        project_path: &Path,
-    ) -> (Option<PathBuf>, Option<DatedReads>) {
+    /// The install root the server builds against, with what
+    /// choosing it read beyond the project's evaluation (whose reads its
+    /// consumers record already): the probe's queries, for a project that
+    /// records no SDK root, and `None` for one that does. An env keyed on the
+    /// root records them (`SemanticState`'s `cached_assembly_env`), so a
+    /// cached fold whose fast path never asks for the root again still
+    /// notices when it would move. Private: a fold is handed the root by the
+    /// request it serves ([`SdkRoot`]), which asks this once for each
+    /// project.
+    fn find_dotnet_root(&mut self, project_path: &Path) -> FoundRoot {
         if let Some(root) = self
             .evaluated(project_path)
             .and_then(|e| e.sdk_install_root.clone())
@@ -2200,7 +2255,7 @@ impl Workspace {
     /// read from.
     ///
     /// This is a guess, used only when the authoritative recorded root is
-    /// absent — when an SDK *was* resolved, [`Self::dotnet_root_for_project`]
+    /// absent — when an SDK *was* resolved, [`SdkRoot::of`]
     /// uses that instead, so the probe's multi-root ambiguity never bites.
     fn probe_dotnet_root(&self, project_path: &Path, observer: &Observer) -> Option<PathBuf> {
         let disc = SdkDiscovery::for_project(project_path, &self.env, observer).ok()?;
@@ -2351,7 +2406,7 @@ impl Workspace {
             }
             | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
-        FileSymbols { symbols, decided }
+        self.assumed_symbols.apply(FileSymbols { symbols, decided })
     }
 
     /// Which F# language version should we use for `file`? Use its project's version
@@ -4381,6 +4436,21 @@ mod tests {
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// The symbols a test assumes are set before any project is evaluated,
+    /// so no fold built under others is cached.
+    #[test]
+    #[should_panic(expected = "before any project is found or evaluated")]
+    fn assumed_symbols_are_set_before_any_evaluation() {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("P.fsproj");
+        fs::write(&project, "<Project></Project>").unwrap();
+        let mut ws = Workspace::default();
+        ws.file_symbols_for_project(&project);
+        let _ = ws.with_assumed_symbols(SymbolSet::new(
+            [("NET8_0".to_string(), true)].into_iter().collect(),
+        ));
+    }
 
     /// Every point of [`served_build`]'s domain the callers can reach: each
     /// TFM choice, with and without a caller-supplied `TargetFramework`

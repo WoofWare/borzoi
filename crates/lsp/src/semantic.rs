@@ -47,7 +47,7 @@ use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
     CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, OpenedDll, PackageDirs,
-    PackageReader, ProjectsGeneration, ReadThrough, ServedTfm, SymbolSet, Workspace,
+    PackageReader, ProjectsGeneration, ReadThrough, SdkRoot, ServedTfm, SymbolSet, Workspace,
 };
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
@@ -294,11 +294,17 @@ impl ProjectParses {
     /// Find the first occurrence of `path`, normalizing path components and following
     /// the platform's case rules.
     pub fn index_of(&self, path: &Path) -> Option<usize> {
-        let target = lexically_normalize(path);
-        self.paths()
-            .iter()
-            .position(|p| paths_equal(&lexically_normalize(p), &target))
+        first_item_named(self.paths(), path)
     }
+}
+
+/// The first of `items` that names `path`, as [`ProjectParses::index_of`]
+/// finds it.
+fn first_item_named(items: &[PathBuf], path: &Path) -> Option<usize> {
+    let target = lexically_normalize(path);
+    items
+        .iter()
+        .position(|p| paths_equal(&lexically_normalize(p), &target))
 }
 
 /// One Compile item's parse as the fold reads it (see
@@ -707,6 +713,14 @@ pub struct SemanticState {
     /// Resolutions of a project's references for an env in the open
     /// generation ([`Self::resolve_references`]).
     env_resolutions: u64,
+    /// How many of the next reference resolutions a test has made fail
+    /// transiently ([`ReferenceSet::retryable`]), as a timed-out restore does.
+    #[cfg(test)]
+    transient_resolutions: u32,
+    /// How many of the next inference folds a test has made come out
+    /// retryable, as one over an env a transient failure left incomplete.
+    #[cfg(test)]
+    pub(crate) transient_inferences: u32,
     /// Compile-order folds computed in the open generation
     /// ([`Self::end_generation`]).
     folds: u64,
@@ -998,7 +1012,7 @@ impl SemanticState {
     }
 
     /// Index the types the project can use from referenced assemblies. Pass the [SDK
-    /// installation](Workspace::dotnet_root_for_project) and [target
+    /// installation](crate::workspace::SdkRoot) and [target
     /// framework](Workspace::served_tfm_for_project).
     ///
     /// If an assembly is missing or unreadable, the index can be incomplete. For a
@@ -1115,7 +1129,11 @@ impl SemanticState {
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
-        resolve_reference_dlls(
+        #[cfg_attr(
+            not(test),
+            expect(unused_mut, reason = "only a test makes one transient")
+        )]
+        let mut set = resolve_reference_dlls(
             project,
             dotnet_root,
             target_framework,
@@ -1128,7 +1146,37 @@ impl SemanticState {
             &recovered_ref_tfms,
             restore_env,
             observer.observer(),
-        )
+        );
+        #[cfg(test)]
+        if self.transient_resolutions > 0 {
+            self.transient_resolutions -= 1;
+            set.retryable = true;
+        }
+        set
+    }
+
+    /// Make the next `count` reference resolutions fail transiently, as a
+    /// timed-out restore does.
+    #[cfg(test)]
+    pub(crate) fn fail_next_resolutions(&mut self, count: u32) {
+        self.transient_resolutions = count;
+    }
+
+    /// How many parses of a project under a symbol set other than its own
+    /// are held.
+    #[cfg(test)]
+    pub(crate) fn parses_under_sets(&self) -> usize {
+        self.project_parses
+            .keys()
+            .filter(|key| key.symbols != SymbolSet::served())
+            .count()
+    }
+
+    /// How many times a project's references have been resolved in the open
+    /// generation.
+    #[cfg(test)]
+    pub(crate) fn env_resolutions(&self) -> u64 {
+        self.env_resolutions
     }
 
     /// Find the project's reference DLLs and record what we read to select them.
@@ -1644,6 +1692,7 @@ impl SemanticState {
         project: &Path,
         workspace: &mut Workspace,
         watch: &Watch,
+        sdk_root: &SdkRoot,
     ) -> Result<FoldEnv, Superseded> {
         let key = self
             .assembly_envs
@@ -1657,8 +1706,7 @@ impl SemanticState {
                 EnvLookup::Served(_) => true,
                 EnvLookup::Absent => false,
                 EnvLookup::ResolutionMoved => {
-                    let (dotnet_root, root_reads) =
-                        workspace.dotnet_root_and_reads_for_project(project);
+                    let (dotnet_root, root_reads) = sdk_root.of(workspace, project);
                     let target_framework = workspace.served_tfm_for_project(project);
                     let resolving = workspace.reads_begin();
                     let chosen = (
@@ -1743,7 +1791,7 @@ impl SemanticState {
 
     /// Resolve names in the whole project. Use the returned assembly index to look up
     /// assembly IDs in the result. Pass the SDK installation from
-    /// [`Workspace::dotnet_root_for_project`].
+    /// [`SdkRoot`].
     ///
     /// If we can't obtain the [project's parses](Self::parses_for_project), return
     /// `None`. A handler can still try [`borzoi_sema::resolve_file`] on an individual
@@ -1790,27 +1838,30 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
         self.resolved_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
             watch,
+            &SdkRoot::new(),
         )
     }
 
     /// [`Self::resolved_prefix_and_env_watched`], with the project's files
-    /// parsed under `symbols`.
+    /// parsed under `symbols`, finding the project's .NET install root
+    /// through `sdk_root`, which the request owns: the folds of its symbol
+    /// sets share one.
     fn resolved_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        sdk_root: &SdkRoot,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
+        let symbols = &key.symbols;
         let project = key.as_path();
         let lookup_span = tracing::info_span!(
             "semantic.project_lookup",
@@ -1849,7 +1900,7 @@ impl SemanticState {
                 && prefix.resolved.len() >= want_len
             {
                 let prefix = prefix.clone();
-                match self.env_still_served(&prefix.env, project, workspace, watch)? {
+                match self.env_still_served(&prefix.env, project, workspace, watch, sdk_root)? {
                     FoldEnv::Served => {
                         lookup_span.record("cache_hit", true);
                         watch.check()?;
@@ -1869,7 +1920,7 @@ impl SemanticState {
         // discovery — `$PATH` fallback, `global.json` `sdk.paths` overrides —
         // so a workspace with no `$DOTNET_ROOT` but `dotnet` on `$PATH` still
         // gets framework-pack DLLs into the assembly env.
-        let (dotnet_root, root_reads) = workspace.dotnet_root_and_reads_for_project(project);
+        let (dotnet_root, root_reads) = sdk_root.of(workspace, project);
         let dotnet_root = dotnet_root.as_deref();
         // The served-TFM verdict, read **once** and fed to both resolution
         // inputs (fsproj 3.3c, plan E5): the parses are already coherent by
@@ -1939,10 +1990,30 @@ impl SemanticState {
             // they must have been resolved against this exact env (a rebuilt env,
             // whose inputs moved or a transient-sidecar recovery, is a fresh
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
+            //
+            // With none of its own, a fold under one symbol set starts from
+            // another set's fold of the project against the same env: the
+            // two read the same files but those whose parse reads a name the
+            // sets give different values, and the incremental fold re-resolves
+            // every file whose tree, or whose view of the files before it,
+            // differs.
             let reusable_prev = self
                 .prev_resolved
                 .get(&key)
-                .filter(|prev| Arc::ptr_eq(&prev.env, &env));
+                .filter(|prev| Arc::ptr_eq(&prev.env, &env))
+                .or_else(|| {
+                    // Only a project folded under other sets has their folds.
+                    if !self.projects_with_sets.contains(&key.project) {
+                        return None;
+                    }
+                    self.prev_resolved
+                        .iter()
+                        .filter(|(other, prev)| {
+                            other.project == key.project && Arc::ptr_eq(&prev.env, &env)
+                        })
+                        .min_by_key(|(other, _)| &other.symbols)
+                        .map(|(_, prev)| prev)
+                });
             took_incremental = reusable_prev.is_some();
             let resolve_span = tracing::info_span!(
                 "resolve_project",
@@ -2028,6 +2099,7 @@ impl SemanticState {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
                     shortfall,
+                    retryable,
                     parses: parses.clone(),
                 },
             );
@@ -2066,6 +2138,7 @@ impl SemanticState {
             resolved,
             env,
             shortfall,
+            retryable,
             parses,
         }))
     }
@@ -2160,32 +2233,32 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
         self.inferred_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
             watch,
+            &SdkRoot::new(),
         )
     }
 
     /// [`Self::inferred_prefix_watched`], with the project's files parsed
-    /// under `symbols`.
+    /// under `symbols` ([`Self::resolved_prefix_in`]).
     fn inferred_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
+        sdk_root: &SdkRoot,
     ) -> Result<Option<InferredPrefix>, Superseded> {
         let Some(prefix) =
-            self.resolved_prefix_in(project, symbols, up_to_index, workspace, docs, watch)?
+            self.resolved_prefix_in(key, up_to_index, workspace, docs, watch, sdk_root)?
         else {
             return Ok(None);
         };
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
         let ResolvedPrefix {
             resolved,
             env,
@@ -2193,10 +2266,27 @@ impl SemanticState {
             ..
         } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
+        // As for the resolution, an inference under another symbol set
+        // against the same env stands in where this set has none: a file's
+        // inference is reused only where its resolution, and every file's
+        // before it, is the same allocation.
         let cached = self
             .inferred_projects
             .get(&key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
+            .or_else(|| {
+                // Only a project folded under other sets has their folds.
+                if !self.projects_with_sets.contains(&key.project) {
+                    return None;
+                }
+                self.inferred_projects
+                    .iter()
+                    .filter(|(other, cached)| {
+                        other.project == key.project && Arc::ptr_eq(&cached.env, env)
+                    })
+                    .min_by_key(|(other, _)| &other.symbols)
+                    .map(|(_, cached)| cached)
+            })
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
             && cached.shared_prefix(resolved) >= want
@@ -2754,22 +2844,42 @@ impl ParseInputs {
     }
 }
 
+/// What the evaluation tells [`undecided_symbols`] of a project: the symbols
+/// it decides, whether it doubts the language version, and its Compile items.
+struct ProjectSymbols<'a> {
+    decided: &'a DecidedSymbols,
+    version_doubted: bool,
+    files: &'a [PathBuf],
+}
+
 /// The refusal of `file`, whose parse is `parse`, where it asked about an `#if`
-/// symbol that `decided` leaves undecided: the build may read another branch.
+/// symbol that the project's evaluation leaves undecided: the build may read
+/// another branch.
 fn undecided_symbols(
     file: &Path,
     parse: Option<&borzoi_cst::parser::Parse>,
-    decided: &DecidedSymbols,
-    project_files: &[PathBuf],
+    project: &ProjectSymbols<'_>,
     docs: &Vfs,
     scanned: &mut symbol_sets::ScannedNames,
     watch: &Watch,
 ) -> Result<Option<FoldRefusal>, Superseded> {
+    let ProjectSymbols {
+        decided,
+        version_doubted,
+        files: project_files,
+    } = *project;
     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
     if decided.decides(queried) {
         return Ok(None);
     }
-    let sets = symbol_sets::symbol_sets(project_files, decided, docs, scanned, watch)?;
+    let sets = symbol_sets::symbol_sets(
+        project_files,
+        decided,
+        version_doubted,
+        docs,
+        scanned,
+        watch,
+    )?;
     Ok(Some(FoldRefusal::UndecidedSymbols {
         file: file.to_path_buf(),
         names: queried
@@ -2829,6 +2939,11 @@ fn build_parses(
     } = inputs;
     let lang = *lang;
     let guessed_from = inputs.guessed_from();
+    let project_symbols = ProjectSymbols {
+        decided,
+        version_doubted: lang_version_untrust.is_some(),
+        files: includes,
+    };
 
     let mut files = Vec::with_capacity(includes.len());
     let mut paths = Vec::with_capacity(includes.len());
@@ -2902,8 +3017,7 @@ fn build_parses(
             if let Some(refusal) = undecided_symbols(
                 &include,
                 source.parse(),
-                decided,
-                includes,
+                &project_symbols,
                 docs,
                 scanned,
                 watch,
@@ -2936,8 +3050,7 @@ fn build_parses(
         if let Some(refusal) = undecided_symbols(
             &include,
             Some(parse),
-            decided,
-            includes,
+            &project_symbols,
             docs,
             scanned,
             watch,
@@ -3136,6 +3249,8 @@ pub struct ResolvedPrefix {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// Whether a transient failure left `env` incomplete, so nothing caches it.
+    retryable: bool,
     parses: ProjectParses,
 }
 
@@ -6716,12 +6831,12 @@ mod tests {
         };
         let mut exports = |symbols: &SymbolSet| {
             let prefix = never_superseded(sema.resolved_prefix_in(
-                &proj,
-                symbols,
+                &FoldKey::new(&proj, symbols),
                 usize::MAX,
                 &mut ws,
                 &docs,
                 &watch,
+                &SdkRoot::new(),
             ))?;
             Some(
                 prefix.resolved.files()[0]
@@ -9231,7 +9346,7 @@ mod tests {
             std::fs::write(&project, text).unwrap();
             generation(&mut ws);
             let before = ws.epoch();
-            let (root, root_reads) = ws.dotnet_root_and_reads_for_project(&project);
+            let (root, root_reads) = crate::workspace::SdkRoot::new().of(&mut ws, &project);
             assert!(
                 root_reads
                     .as_ref()

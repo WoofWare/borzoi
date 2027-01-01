@@ -42,16 +42,24 @@ pub(crate) const MOST_FILES_READ: usize = 1024;
 /// symbol set comes to, stopping at a checkpoint before each file once
 /// `watch` sees a notification. A file's names are scanned once for each text
 /// it has (`scanned`).
+///
+/// No set is tried where the evaluation doesn't trust the project's
+/// `LangVersion` (`version_doubted`): each set's fold would parse every file
+/// whose tree may depend on the version once more at each other version the
+/// build may use, so a project of 32 sets would parse such a file 64 times
+/// more. Requests there fall back as for any refused project. The evaluation
+/// says so before any file is parsed.
 pub(super) fn symbol_sets(
     files: &[PathBuf],
     decided: &DecidedSymbols,
+    version_doubted: bool,
     docs: &Vfs,
     scanned: &mut ScannedNames,
     watch: &Watch,
 ) -> Result<Option<SymbolSetsVerdict>, Superseded> {
     // Only a project whose own defines are known has names a set can give a
     // value ([`SymbolSet::apply`]).
-    if !matches!(decided, DecidedSymbols::AllButAdded { .. }) {
+    if !matches!(decided, DecidedSymbols::AllButAdded { .. }) || version_doubted {
         return Ok(None);
     }
     let mut names = BTreeSet::new();
@@ -81,6 +89,28 @@ pub(super) fn symbol_sets(
         }));
     }
     Ok(Some(SymbolSetsVerdict::Tried { names }))
+}
+
+/// The words without which the preprocessor sees no conditional directive.
+const DIRECTIVE_WORDS: [&str; 4] = ["#if", "#elif", "#else", "#endif"];
+
+/// Whether `byte` of `text` is on a line that holds `#if`, `#elif`, `#else`
+/// or `#endif` anywhere, in a comment or a string too, whatever stands before
+/// or after it. A conditional directive, well-formed or broken, can only be on
+/// such a line, so no rule of the preprocessor's is copied here: the test is
+/// wider than any of them. It costs an answer on a line like
+/// `let s = "#if"`.
+pub(crate) fn on_a_directive_line(text: &str, byte: usize) -> bool {
+    let byte = byte.min(text.len());
+    // Inside a character no cursor stands; refusing there is the safe side.
+    if !text.is_char_boundary(byte) {
+        return true;
+    }
+    let is_end = |c: char| c == '\n' || c == '\r';
+    let start = text[..byte].rfind(is_end).map_or(0, |i| i + 1);
+    let end = text[byte..].find(is_end).map_or(text.len(), |i| byte + i);
+    let line = &text[start..end];
+    DIRECTIVE_WORDS.iter().any(|word| line.contains(word))
 }
 
 /// The names each file's `#if` and `#elif` lines mention
@@ -120,10 +150,6 @@ impl ScannedNames {
 
 /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
 /// first giving every name `false`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no request is answered over symbol sets yet")
-)]
 pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
     (0..1u64 << names.len())
         .map(|bits| {
@@ -140,3 +166,6 @@ pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod directive_lines;
