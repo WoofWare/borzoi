@@ -1,7 +1,7 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `4f38c3a8b`: `9da9b44f76a10a9c98c2a68ae5d0aeb0ad716ae2`.
-The reader is as round 4 read it. Only the tests have changed.
+Branch `claude/shared-compiled-names-2171`, one commit on `3605cf154`: `3a5ab63e0bfc4a076d7bd58328305f262b5cc1c2`.
+The reader is as rounds 4 and 5 read it. Since round 5, one test file and the commit message have changed.
 
 ## What it claims
 
@@ -35,6 +35,47 @@ each one's own method records its name. A forged copy makes two, and then the gr
 left alone. An unrenamed method could carry a forged one, so a group with an unrenamed
 function is left alone as well. F# in fact rejects a function whose compiled name is
 another function's own (FS0037), so only an extension member can be unrenamed there.
+
+## The findings of round 5
+
+**Finding 1 is case A: `main` names an ordinary function in both uses.** I added four ordinary functions
+to the library, two with a compiled name that nothing shares and two with none. All four have an answer in
+`needStruct<string> "x"` and in `makePair<int> (1, 'c')`, and F# records nothing there. It is the same with this
+change's rule switched off, and then the functions of this issue have none. So it isn't fixed here,
+and the commit message has a sentence on it.
+
+The two uses are in the comparison now, under a rule: if F# rejects type arguments that are written
+at a name, and records nothing at it, borzoi may name the function of that very name.
+
+Text for an issue:
+
+> **sema: a library's function has an answer where F# rejects the type arguments written after it**
+>
+> With a library that has
+>
+> ```fsharp
+> module Lib
+> let needStruct (a: 'a when 'a: struct) = 1
+> let makePair (a: 'a * 'b) = [ a ]
+> ```
+>
+> borzoi gives the library's function at the name in each of these:
+>
+> ```fsharp
+> let a () = Lib.needStruct<string> "x"    // `string` isn't a struct
+> let b () = Lib.makePair<int> (1, 'c')    // one type argument, and it takes two
+> ```
+>
+> F# reports an error in each, and records no use at the name. Without the type arguments
+> (`needStruct "x"`) it does record one, although that is an error too.
+>
+> The answer is the function that the code means, so this matters little. But it is an answer where F# has none.
+> #2171 gives more functions their F# name, and so this as well.
+>
+> **Done when** a name with type arguments written after it has no answer if their number is wrong, or if one
+> breaks a constraint that we read, and a test holds both to F#.
+
+2. **The operators' uses are compared,** each with a range of its own. All five are right.
 
 ## The findings of round 4
 
@@ -166,10 +207,10 @@ this change is for. The grid holds each answer to F#'s, and adds a line with "is
 On this commit:
 
 - `cargo fmt --check` and Clippy on the workspace: clean.
-- `borzoi-assembly`'s 599 library tests, the new tests, and `own_module_contest_grid`: pass.
+- The new tests, the two `own_module` grids and those of `fcs-dump`: pass.
 - The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 
-On the same change one commit of `main` earlier (which only changes `cst` and its printer):
+On the same reader, one or two commits of `main` earlier (which change `cst`, its printer and `corpus-diff`):
 
 - Clippy for `assembly` and `sema` without features, and strict rustdoc: clean.
 - `borzoi-assembly`, `borzoi-sema` and `borzoi-oracle-harness`: all pass, but for the nine lines above.
