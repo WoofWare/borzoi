@@ -1,6 +1,10 @@
 # The names inside expressions, copied: report
 
-31 December 2026. Branch `claude/name-table-locals`, one commit, on top of `claude/name-table-libraries`: `b8d7851a09f92e12a9de243847b66aed5a174893`. Tests only. This is the first half of your piece 4.
+**Stands on `claude/name-table-libraries` (`ed38f9ab8`).** Branch `claude/name-table-locals`, one commit, `a066f70d82c293044081cf2d3f72b9ebd0c6fac0`. Tests only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
+
+**What the rebase changed.** `let (private X) = 1` is private here too, and the hidden forms have their exact places.
+
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 22 tests of the oracle, the model and the hostile inputs' table pass. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
 
 ## In short
 
