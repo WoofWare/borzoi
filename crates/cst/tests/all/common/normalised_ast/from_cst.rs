@@ -657,7 +657,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternArg::ty disagrees with c_type_base"
             );
-            let ty = extern_ctype(base, a.c_type_suffixes());
+            let ty = extern_ctype(base, a.c_type_suffixes(), a.nulls());
             let inner = match a.name() {
                 Some(tok) => NormalisedPat::Named(strip_backticks(tok.text()).to_string()),
                 None => NormalisedPat::Wildcard,
@@ -698,7 +698,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternRet::ty disagrees with c_type_base"
             );
-            extern_ctype(base, r.c_type_suffixes())
+            extern_ctype(base, r.c_type_suffixes(), r.nulls())
         })
         .unwrap_or_else(|| app_type(Vec::new()));
 
@@ -753,22 +753,28 @@ fn long_ident_segments(li: LongIdent) -> Vec<String> {
 fn extern_ctype(
     base: Option<ExternCTypeBase>,
     suffixes: impl IntoIterator<Item = ExternCTypeSuffix>,
+    nulls: impl IntoIterator<Item = SyntaxToken>,
 ) -> NormalisedType {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suffix {
         Byref,
         Pointer,
         Array,
+        Null,
     }
 
-    let suffixes: Vec<_> = suffixes
+    // The two accessors' tokens interleave in the source (`byte[] | null*`).
+    let mut placed: Vec<_> = suffixes
         .into_iter()
         .map(|suffix| match suffix {
-            ExternCTypeSuffix::Byref(_) => Suffix::Byref,
-            ExternCTypeSuffix::Pointer(_) => Suffix::Pointer,
-            ExternCTypeSuffix::Array(_) => Suffix::Array,
+            ExternCTypeSuffix::Byref(t) => (t, Suffix::Byref),
+            ExternCTypeSuffix::Pointer(t) => (t, Suffix::Pointer),
+            ExternCTypeSuffix::Array(t) => (t, Suffix::Array),
         })
+        .chain(nulls.into_iter().map(|t| (t, Suffix::Null)))
         .collect();
+    placed.sort_by_key(|(t, _)| t.text_range().start());
+    let suffixes: Vec<_> = placed.into_iter().map(|(_, suffix)| suffix).collect();
 
     let (mut ty, suffix_start) = if matches!(&base, Some(ExternCTypeBase::Void(_)))
         && suffixes.first() == Some(&Suffix::Pointer)
@@ -798,6 +804,12 @@ fn extern_ctype(
             Suffix::Byref => "&",
             Suffix::Pointer => "*",
             Suffix::Array => "[]",
+            Suffix::Null => {
+                ty = NormalisedType::WithNull {
+                    inner: Box::new(ty),
+                };
+                continue;
+            }
         };
         ty = NormalisedType::App {
             type_name: Box::new(NormalisedType::LongIdent(vec![name.to_string()])),

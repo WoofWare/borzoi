@@ -516,6 +516,7 @@ accessor	ExternArg	attributes	iter node AttributeList
 accessor	ExternArg	c_type_base	option value ExternCTypeBase
 accessor	ExternArg	c_type_suffixes	iter value ExternCTypeSuffix
 accessor	ExternArg	name	option token
+accessor	ExternArg	nulls	iter token
 accessor	ExternArg	ty	option node LongIdent
 accessor	ExternDecl	access	option token
 accessor	ExternDecl	args	iter node ExternArg
@@ -525,6 +526,7 @@ accessor	ExternDecl	return_info	option node ExternRet
 accessor	ExternRet	c_type_base	option value ExternCTypeBase
 accessor	ExternRet	c_type_suffixes	iter value ExternCTypeSuffix
 accessor	ExternRet	is_void	bool
+accessor	ExternRet	nulls	iter token
 accessor	ExternRet	ty	option node LongIdent
 accessor	FixedExpr	expr	option enum Expr
 accessor	ForEachExpr	body	option enum Expr
