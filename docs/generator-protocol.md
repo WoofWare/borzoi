@@ -206,7 +206,9 @@ bytes of the input `schema`, and the file contains `{}`:
 The host refuses to give the syntax tree of a file that has one of these directives, and the error says
 which line it is on:
 
-- `#light` or `#indent`, whatever is after it;
+- `#light` or `#indent`. But `#light`, `#light "on"` and `#indent "on"` are fine on a line of their own. Only
+  spaces can be before one there, a line break has to be after a `#light` with no argument, and a `//`
+  comment can only be after the `"on"`;
 - `#line 5`, or `# 5`, which means the same, if there is a comment after it on its line, if the file ends
   without a line break after it, or if the number has a digit that isn't one of `0` to `9`. Otherwise it is
   fine, as in `#line 5 "Lexer.fsl"`, and other code can be before it on its line.

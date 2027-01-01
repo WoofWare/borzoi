@@ -1827,9 +1827,9 @@ impl Binding {
     /// attributes, and one that is before something that can't have a comment, such
     /// as `let!`.
     ///
-    /// The answer can be wrong in a file with a directive such as `#light`, or with a
-    /// line longer than 4,194,303 columns. [`crate::doc_comment`] says
-    /// why.
+    /// The answer can be wrong in a file with a directive such as `#light` after other
+    /// code on its line, or with a line longer than 4,194,303 columns.
+    /// [`crate::doc_comment`] says why.
     pub fn doc(&self) -> Option<String> {
         accessor!("Binding::doc");
         doc_comment::text(&doc_comment::of_declaration(&self.0))

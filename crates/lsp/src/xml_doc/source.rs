@@ -83,8 +83,9 @@ pub enum SourceDocDecline {
     /// every later position by it, which the differential cannot observe.
     LineDirective,
     /// A `#light` or `#indent` directive at the edge of the trivia before the
-    /// grab token: FCS's lexer consumes it without a grab point, so a block
-    /// continues across it, but the tree holds it as tokens.
+    /// grab token, which our tree holds as tokens: FCS's lexer consumes some
+    /// of these without a grab point, so a block continues across it. One that
+    /// has its line to itself is trivia, and isn't one of these.
     LexerDirective,
     /// The file did not parse cleanly, so the tree may not be the one FCS
     /// grabs from.
@@ -216,8 +217,9 @@ impl SourceDocIndex {
         while start > 0 && !is_real(&self.tokens[start - 1]) {
             start -= 1;
         }
-        // `#light` / `#indent`: real tokens in the tree, but consumed by FCS's
-        // lexer with no grab point, so FCS's block may continue past it.
+        // `#light` / `#indent` that shares its line: real tokens in the tree, but
+        // FCS's lexer can consume it with no grab point, so FCS's block may
+        // continue past it.
         if start > 0
             && let Some(directive) = self.tokens[start - 1]
                 .parent_ancestors()
@@ -1357,9 +1359,19 @@ mod tests {
             doc_of("module M\n/// a\n# 3 \"x.fs\"\nlet v = 1\n", "v"),
             SourceDoc::Declined(SourceDocDecline::LineDirective)
         );
-        for directive in ["#light \"on\"", "#indent \"on\""] {
+        // One that has its line to itself is trivia, as it is to FCS. One that
+        // shares it is not, and FCS's block may continue past it.
+        for directive in ["#light", "#light \"on\"", "#indent \"on\""] {
             assert_eq!(
                 doc_of(&format!("module M\n/// a\n{directive}\nlet v = 1\n"), "v"),
+                attached(&[" a"]),
+                "{directive}"
+            );
+            assert_eq!(
+                doc_of(
+                    &format!("module M\n/// a\n{directive} (* c *)\nlet v = 1\n"),
+                    "v"
+                ),
                 SourceDoc::Declined(SourceDocDecline::LexerDirective),
                 "{directive}"
             );
@@ -1424,8 +1436,8 @@ mod tests {
         LineDirective,
         /// `#light "on"`.
         Light,
-        /// `#indent "on"`.
-        Indent,
+        /// `#indent "on" (* c *)`.
+        LightBesideComment,
         /// `#r "x.dll"`, a directive that is a token like any other.
         Reference,
         /// `#if X`, a doc line and an ordinary comment, `#endif`: a dead
@@ -1449,7 +1461,7 @@ mod tests {
         Trivia::Spaces,
         Trivia::LineDirective,
         Trivia::Light,
-        Trivia::Indent,
+        Trivia::LightBesideComment,
         Trivia::Reference,
         Trivia::DeadRegion,
         Trivia::LiveDoc,
@@ -1497,7 +1509,7 @@ mod tests {
                 Trivia::Spaces => vec!["   ".into()],
                 Trivia::LineDirective => vec!["# 3 \"x.fs\"".into()],
                 Trivia::Light => vec!["#light \"on\"".into()],
-                Trivia::Indent => vec!["#indent \"on\"".into()],
+                Trivia::LightBesideComment => vec!["#indent \"on\" (* c *)".into()],
                 Trivia::Reference => vec!["#r \"x.dll\"".into()],
                 Trivia::DeadRegion => {
                     vec![
@@ -1525,14 +1537,14 @@ mod tests {
     /// delayed break, which the next doc line takes, giving the saved lines
     /// away; the declines are the first unmodelled construct met. A
     /// directive that is a token ends the run: only the trivia after the last
-    /// one count, and when that last one is a `#light`/`#indent` (which FCS's
-    /// lexer consumes without a grab point) the collector declines first of
-    /// all.
+    /// one count, and when that last one is a `#indent` that shares its line
+    /// (which FCS's lexer consumes without a grab point) the collector declines
+    /// first of all.
     fn model_collect(trivia: &[Trivia]) -> SourceDoc {
         let decline = |why| SourceDoc::Declined(why);
         let token = trivia
             .iter()
-            .rposition(|t| matches!(t, Trivia::Light | Trivia::Indent | Trivia::Reference));
+            .rposition(|t| matches!(t, Trivia::LightBesideComment | Trivia::Reference));
         if token.is_some_and(|i| trivia[i] != Trivia::Reference) {
             return decline(SourceDocDecline::LexerDirective);
         }
@@ -1551,8 +1563,8 @@ mod tests {
                     delayed |= !lines.is_empty();
                     continue;
                 }
-                Trivia::Blank | Trivia::Spaces | Trivia::DeadRegion => continue,
-                Trivia::Light | Trivia::Indent | Trivia::Reference => {
+                Trivia::Blank | Trivia::Spaces | Trivia::DeadRegion | Trivia::Light => continue,
+                Trivia::LightBesideComment | Trivia::Reference => {
                     unreachable!("the run starts after the last directive token")
                 }
             };

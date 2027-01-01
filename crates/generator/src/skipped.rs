@@ -9,9 +9,10 @@ use borzoi_cst::syntax::{NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken};
 /// after it. `root` is the syntax tree of the whole file.
 ///
 /// F#'s lexer skips some of these, so F#'s parser never sees them, and our tree of the
-/// file can be wrong. They are `#light`, `#light "on"`, `#indent "on"`, and a `#line` whose
-/// number has a digit that isn't an ASCII one. Our lexer skips any other line number, as
-/// F#'s does, so that isn't one of these.
+/// file can be wrong. They are `#light`, `#light "on"` and `#indent "on"` if they share
+/// their line, `#light "off"` and `#indent "off"`, and a `#line` whose number has a digit
+/// that isn't an ASCII one. Our lexer skips any other line number, and a `#light` that has
+/// its line to itself, as F#'s does, so those aren't among these.
 ///
 /// The rule is broad on purpose. It looks only at what follows the `#`, so it finds more
 /// than it has to. F# gives its own parser some of these directives, such as

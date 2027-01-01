@@ -196,6 +196,9 @@ pub enum TriviaToken<'a> {
     /// `#nowarn …` / `#warnon …` — maps to
     /// [`crate::syntax::SyntaxKind::WARN_DIRECTIVE`].
     WarnDirective,
+    /// A `#light` that has its line to itself — maps to
+    /// [`crate::syntax::SyntaxKind::HASH_LIGHT`].
+    HashLight,
     /// `#if …` — maps to [`crate::syntax::SyntaxKind::HASH_IF`].
     HashIf,
     /// `#else` — maps to [`crate::syntax::SyntaxKind::HASH_ELSE`].
@@ -215,6 +218,7 @@ impl<'a> TriviaToken<'a> {
         match self {
             TriviaToken::HashLine => Some(SyntaxKind::HASH_LINE),
             TriviaToken::WarnDirective => Some(SyntaxKind::WARN_DIRECTIVE),
+            TriviaToken::HashLight => Some(SyntaxKind::HASH_LIGHT),
             TriviaToken::HashIf => Some(SyntaxKind::HASH_IF),
             TriviaToken::HashElse => Some(SyntaxKind::HASH_ELSE),
             TriviaToken::HashElif => Some(SyntaxKind::HASH_ELIF),
@@ -232,6 +236,7 @@ fn directive_trivia_token<'a>(directive: &Directive) -> Option<TriviaToken<'a>> 
     match directive {
         Directive::Line { .. } => Some(TriviaToken::HashLine),
         Directive::NoWarn { .. } | Directive::WarnOn { .. } => Some(TriviaToken::WarnDirective),
+        Directive::Light => Some(TriviaToken::HashLight),
         Directive::If(_) | Directive::Elif(_) | Directive::Else | Directive::EndIf => None,
     }
 }
@@ -462,8 +467,8 @@ struct LexerState<'a> {
 /// counts as defined. The iterator reports errors alongside tokens.
 ///
 /// It skips inactive code, conditional compilation directives, line
-/// directives, `#nowarn` and `#warnon`. Other directives, such as
-/// `#load "a.fs"` and `#r "a.dll"`, produce ordinary tokens.
+/// directives, `#nowarn` and `#warnon`, and a `#light` that has its line to
+/// itself. Other directives, such as `#load "a.fs"` and `#r "a.dll"`, produce ordinary tokens.
 pub fn lex_with_symbols<'a, 'b>(source: &'a str, symbols: &'b HashSet<String>) -> Driver<'a, 'b> {
     Driver(Queued::new(DriverCore::new(source, symbols, false, true)))
 }
@@ -840,7 +845,12 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     ));
                 }
             }
-            if after_code && !matches!(r.directive, Directive::Line { .. }) {
+            if after_code
+                && matches!(
+                    r.directive,
+                    Directive::NoWarn { .. } | Directive::WarnOn { .. }
+                )
+            {
                 let range = r.range.clone();
                 out.push((
                     Err(PreprocError::WarnDirectiveNotFirst {
@@ -1340,7 +1350,8 @@ mod reference {
                             Directive::NoWarn { .. } | Directive::WarnOn { .. } => {
                                 SyntaxKind::WARN_DIRECTIVE
                             }
-                            _ => unreachable!("is_trivia() ⇒ Line / NoWarn / WarnOn"),
+                            Directive::Light => SyntaxKind::HASH_LIGHT,
+                            _ => unreachable!("is_trivia() ⇒ Line / NoWarn / WarnOn / Light"),
                         };
                         out.push((kind, r.range.clone()));
                     }
@@ -2583,6 +2594,13 @@ mod tests {
             on: bool,
             lead: Option<String>,
         },
+        /// A `#light` or the like, and whether it has its line to itself depends
+        /// on `lead` and `after`.
+        Light {
+            text: &'static str,
+            lead: String,
+            after: String,
+        },
         If {
             ident: String,
             then_blocks: Vec<Block>,
@@ -2640,6 +2658,21 @@ mod tests {
             .prop_map(|(on, lead)| Block::Warn { on, lead })
     }
 
+    fn arb_light_block() -> impl Strategy<Value = Block> {
+        let text = prop::sample::select(vec![
+            "#light",
+            "#light \"on\"",
+            "#indent \t\"on\"",
+            "#light \"off\"",
+        ]);
+        let beside = || prop_oneof![3 => " {0,2}", 1 => arb_content()];
+        (text, beside(), beside()).prop_map(|(text, lead, after)| Block::Light {
+            text,
+            lead,
+            after,
+        })
+    }
+
     fn arb_block() -> impl Strategy<Value = Block> {
         let leaf = arb_content().prop_map(Block::Content);
         leaf.prop_recursive(3, 16, 3, |inner| {
@@ -2647,6 +2680,7 @@ mod tests {
                 arb_content().prop_map(Block::Content),
                 arb_line_block(),
                 arb_warn_block(),
+                arb_light_block(),
                 (
                     arb_ident(),
                     prop::collection::vec(inner.clone(), 0..3),
@@ -2685,6 +2719,12 @@ mod tests {
                     }
                     out.push_str(if *on { "#warnon " } else { "#nowarn " });
                     out.push_str("\"40\"");
+                    out.push('\n');
+                }
+                Block::Light { text, lead, after } => {
+                    out.push_str(lead);
+                    out.push_str(text);
+                    out.push_str(after);
                     out.push('\n');
                 }
                 Block::If {
