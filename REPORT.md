@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `52cb7fa` on `claude/library-module-as-written-2476`, on top of `main` at 870379e.
+**The commit:** `98ecfef` on `claude/library-module-as-written-2476`, on top of `main` at 8c26b39.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -40,6 +40,26 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
 
+## Codex's round 8 of the restart: this grid's own grader is gone
+
+Both findings were about how the grid graded. It now calls the grader of `global_root_grid`, and so do the 17 programs and the path written in full.
+
+- **The grader moved to `common/answer_grade.rs`,** because it needed one parameter: which files of the project to grade. `global_root_grid` graded the last file only, and it still does. Its manifest doesn't move. A failure prints the line now, and not the whole file.
+- **It grades every answer in the probe files,** not only those in the cells' paths: at its exact place, with F#'s declaration there. So a value at `Leaf` instead of `H.Leaf` fails.
+- **The known wrong answers are written out:** the cell, the name in its path, and the library's declaration. Nine cells have 15 such answers: the module in each, and its `Leaf` in six. The nine programs under #2541, and the two in which F# has nothing without the library, are in tables of the same kind. The test fails if one of them goes missing.
+- **No kind of cell had to be left out.**
+
+**On six broken resolvers the grid fails each time,** with the product change on:
+
+| resolver | what the grid shows |
+|---|---|
+| another cell's declaration | 50 wrong |
+| a second, wrong answer beside the right one | 50 wrong |
+| a value at `Leaf` instead of `H.Leaf` | 50 wrong |
+| an answer for the module alone | 50 wrong |
+| the library's for the project's | 50 wrong |
+| the last name always declined | 50 lines of the manifest move |
+
 ## Codex's round 7 of the restart, and the whole question closed
 
 **The finding:** the grid compared only whose an answer is. Now each answer is compared with the very declaration that FCS has (`unmodelled_contributor_grid::agrees`). The three letters are for the manifest alone, in which no line moves. Each cell's head is a name of its own, and each `Leaf` of the project has a line of its own, so no two look alike.
@@ -48,7 +68,7 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 
 | test | compares | missed, until this round |
 |---|---|---|
-| `a_projects_module_and_a_librarys_agree_with_fcs` | every answer inside the path: its place, and its declaration with FCS's. Where FCS has none, any answer fails. For a decline, the manifest has the reason | another cell's `Leaf`; a second answer at one place; an answer at a place that is no name of the path; an answer where F# rejects the path; in the cells under #2473, any answer of the library's |
+| `a_projects_module_and_a_librarys_agree_with_fcs` | every answer in the probe files: its exact place, and its declaration with FCS's. Where FCS has none, any answer fails. For a decline, the manifest has the reason | another cell's `Leaf`; a second answer at one place; an answer at a place that is no name of the path; an answer where F# rejects the path; in the cells under #2473, any answer of the library's |
 | `each_cell_is_a_program_of_its_own` | the text of each cell's library and project | nothing that I know of |
 | `a_path_written_in_full_agrees_with_fcs` | with the library and without it: FCS's full name, every answer inside the path, and that one is recorded | which `H.Leaf` either side has; an answer at a single name |
 | `a_name_is_found_as_source_writes_it` | FCS's full name; the question for that name, another name, and another module | a name that FCS takes from another module; a yes for any module |
@@ -176,7 +196,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
 
-**On 870379e,** after round 7, which only changed tests, I ran Clippy, formatting, and every group of tests that this change moves or adds, `own_module_names_grid` and `own_module_contest_grid` included. All pass, and no manifest moves.
+**On 8c26b39,** after round 8, which only changed tests, I ran Clippy, formatting, and every group of tests that this change moves or adds, `own_module_names_grid` and `own_module_contest_grid` included. All pass, and no manifest moves.
 
 **On 70531a8,** after round 4, which only changed tests and a function for them, I ran again: Clippy, formatting, the docs, the tests of the new file and the check that the scaling shapes parse. The tests of `borzoi-oracle-harness` ran there after round 3, and every other group whose manifest moves after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
