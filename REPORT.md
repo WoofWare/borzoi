@@ -2,16 +2,38 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its third review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `7b4d8fbd0`, on `main` at `7ffdad020`.
+**Ready for its third review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `6470a690d`, on `main` at `780c3559c`.
 
-**It needs no new push:** the commit applies to today's `main` unchanged. I tested it there in a local copy, as `main` has gained two parser changes since:
+**Since `7b4d8fbd0`:** rebased, with `main`'s `directive_run_grid.txt` taken whole, as #2453 is in. So this change no longer touches that file, and the commit message no longer talks about it. Everything else in the commit is the same.
 
-| `main` at | what I ran | result |
+## This one first, or only the module-declarations branch?
+
+**I recommend this one first, and then the other.** The other is the better fix, but it's far from landing:
+
+| | this one | module declarations |
 |---|---|---|
-| `ee4d0671a` | all of `borzoi-cst`'s tests, and the `recovery` sweep | 4,379, 1,377 unit tests and 7 pass |
-| `6688e4816` (with #2457) | the unit tests, the `let`, recovery, grid, prefix-operator and parser-table tests, and the `recovery` sweep | 1,380, 580 and 7 pass |
+| parser source | 2 files, +56 −18 | 11 files, +509 −307, and nine unmerged branches under it |
+| manifests | about 1,100 lines | about 29,000 lines |
+| state | third review | never reviewed; its last commits are unfinished, and so are its manifests |
 
-**Once #2453 lands, this conflicts in one file,** `directive_run_grid.txt`. Take `main`'s version of it whole: I tried the two together (`d18745ee4` with this commit on top), and with #2453's file the directive grid and all the `let` tests pass, 250 in all. Nothing else conflicts.
+In the table of 34,320 files below, against `main`:
+
+| | this one | module declarations |
+|---|---|---|
+| valid files newly read right | 684 | 5,047 |
+| valid files read wrong that `main` reads right | 0 | 0 |
+| invalid files no longer accepted | 128 | **3,092** |
+| invalid files newly accepted | 0 | **21** |
+| broken files that lose a declaration | 0 | 43 |
+| broken files that only get some back | 3,823 | 16,765 |
+
+- **The 21 are one kind:** a `let` left of the one before it, a single `;`, and then an `extern`, as in `  let x = 1⏎let y = 2;⏎extern int f()`. F# rejects that, as it wants an `in` after the `;`. It's a fault of that branch, and `main` doesn't have it. The smallest of the 43 have the same `;`, before a `type`.
+- **It does more than I had said:** it also stops accepting 3,092 invalid files. So it's worth finishing, whatever happens here.
+- **It isn't ready on other input either.** In a random search on 26 December, a version of it newly accepted 32 broken files and had one panic. I haven't repeated that since.
+
+**What landing this first costs:** the other branch will replace most of these 56 lines. What stays is the tests: `what_follows_a_let_with_no_separator` has every kind of definition in every place, and pins what we still get wrong, so it'll show what the other branch fixes. This one also helps now: 172 of the 302 broken files that #2453 made worse come back with it.
+
+**Landing only the other** would leave F#'s `  let x = 1⏎let y = 2` rejected until that whole stack is through review.
 
 ## What it fixes
 
@@ -32,7 +54,7 @@ The second line is left of the first `let`'s block, so it ends that `let` with n
 
 **The table** (`what_follows_a_let_with_no_separator`) now has every kind of definition in every place, the file level included. It has the example above, and we read all of them there. The one place where we still reject valid files is a module that `=` opens. The test pins that, so it will fail when we get it right.
 
-**The line in `directive_run_grid`** is still there: `#if !U`, a carriage return, a `let`, `#endif`, and another `let`. F# rejects this file, `main` rejects it by luck, and we now accept it. #2453 adds the error that F# gives. If it lands first, the line goes. If this lands first, we accept such a file in the meantime.
+**The line in `directive_run_grid`** is gone, now that #2453 is on `main`.
 
 **The text** is rewritten, and it no longer claims too much. The old message said that two things were still wrong. The subagent showed that there are more.
 
@@ -56,7 +78,7 @@ They have one cause: our list of declarations wants a separator where F#'s gramm
 | this branch | 3,008 |
 | the module-declarations branch | 7,371 |
 
-So I didn't add a second fix here. That branch needs its own review, and it newly accepts 21 invalid files of this table.
+So I didn't add a second fix here.
 
 ## The subagent
 
@@ -82,11 +104,20 @@ It had the code and the issue, and compared 156,993 files with F#.
 
 ## Moved manifest lines
 
-1,103 lines go and 22 come, as last time. The 22 are the directive line above, and 21 `let`s that we lose after a `;;` in broken files (#2124).
+About 1,100 lines go and 21 come. The 21 are `let`s that we lose after a `;;` in broken files (#2124).
 
 ## Checks
 
-The full runs were on `9dddaa8f7`. I then rebased over three commits to `main`, and none of them changes the parser.
+On the pushed commit, on today's `main`:
+
+| check | result |
+|---|---|
+| `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
+| `borzoi-cst`: unit tests | 1,384 pass |
+| the `let`, recovery, grid and nested-module tests, with `directive_run_grid` | 531 pass |
+| the `recovery` sweep, whose manifests move | 7 pass |
+
+All of `borzoi-cst`'s other tests, 4,379, last passed on `main` at `ee4d0671a`, with the same commit. The wider runs are older, on `9dddaa8f7`:
 
 | check | result |
 |---|---|
@@ -97,9 +128,8 @@ The full runs were on `9dddaa8f7`. I then rebased over three commits to `main`, 
 | `borzoi-sema` | 2,308 pass |
 | `borzoi` (the server) | 2,094 pass |
 | the generator, the printer and the oracle harness | 376 pass |
-| after the rebase: the `let`, recovery, grid and print tests of `borzoi-cst` | 970 pass |
 
-**Each part undone by itself,** on the pushed commit:
+**Each part undone by itself,** on `7b4d8fbd0`, the same change before this rebase:
 
 | undone | what fails |
 |---|---|
@@ -109,7 +139,7 @@ The full runs were on `9dddaa8f7`. I then rebased over three commits to `main`, 
 | `do`, `fun` and the like as a body | `what_follows_a_let_with_no_separator` and three grids |
 | only after a binding with no error | `record_fields_whole_and_cut_short` |
 
-I ran the first two with the tests of that last row, and the others with the `let` tests or those and the grids that the change moves.
+I ran the first two with the `let`, recovery, grid and print tests, and the others with the `let` tests or those and the grids that the change moves.
 
 ## Left to CI
 
