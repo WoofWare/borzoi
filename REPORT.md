@@ -1,9 +1,66 @@
-# 2502, part 1: the friend view in the reader (round 4, narrower claim)
+# 2502, part 1: the friend view in the reader (round 5)
 
-Branch `claude/friends-see-internal-names-2502`, one commit **78bc6bc39** on
-`origin/main` 042684387. Rebuilt on the verdict's narrower claim
-(`claude/cloud-notes-2502-friend-view:VERDICT.md`). Nothing uses the view
-yet. Needs Codex round 4.
+Branch `claude/friends-see-internal-names-2502`, one commit **5b2d52a85** on
+`origin/main` e8f93181b (assembly tests re-run on that base: all pass).
+Answers Codex round 4 (reviewed as b36be298b = my 78bc6bc39). Needs Codex
+round 5.
+
+## Round 4's findings
+
+1. **Abbreviation markers beneath an internal module (P1):** after hiding,
+   the region's `NoOwnTypeDef` entities have their made-up rows reopened
+   (found through `container_rows_mut` by the marker's compiled name). The
+   generator now crosses every kind with every container: namespace, public
+   module `OP`, internal module `OI`, each × type access × member access.
+   F#'s check now also uses `OI.AbIPP` and `OI.EAIPP`.
+2. **`[<CompiledName("Same")>]` on two module values (P1):** a claim group
+   whose vals have different source names is never raised: its methods are
+   hidden, and only its source names and compiled name marked (`ModNII.sf`,
+   `.sg`, `.SameNII` in the manifest). **Caveat:** in sema today, any mark on
+   a *module* row makes `fold_container_into` treat the whole `open` as
+   residue, so a mark there does silence the module's `open`. The reader
+   can't mark more narrowly through `skipped_members`; a per-name decline for
+   module marks would be a sema change (part 2?). Census: 1 marked module in
+   442 DLLs (Fantomas.FCS), none in the friend projects' libraries.
+3. **C# and libraries without an F# signature (P2):** no friend view in this
+   change: `enumerate_type_defs_as_friend_with_skips` gives their public
+   view, as today; `raise_metadata_access` is gone. **Issue to file:** "A
+   friend of a C# library sees its internal types and members, and F# also
+   lets it see the library's private and protected nested types
+   (`IsILTypeInfoAccessible`, which for a friend accepts any IL nested type
+   access): the friend view reads such libraries as the public view does."
+4. **Case makers in the leak check (P2, test):** matched by
+   `declaration_index`; one with no partner, or public against non-public, is
+   a leak. A test now checks the leak check (a removed maker is reported).
+5. **Shared builds (P3, test):** `generated_build` builds each generated
+   library once behind a `OnceLock<Mutex<…>>`, for both tests.
+
+Undo checks: marker reopening (fails the generator and F#'s check), the
+one-source rule (the generator's manifest), maker matching (its own test).
+
+## Fresh break-it review (before this push)
+
+Given the code and the claim only. **No access break either way**: every
+name F# refused as inaccessible was hidden, every name F# accepted was shown
+or marked (abbreviations and exception abbreviations in every container,
+cases in every representation access, module values of every shape, nested
+modules, module suffixes, `[<AutoOpen>]`, signature files, root `private`,
+realsig ±; FSharp.Core and the compiler's DLLs read). Two things it raised:
+- **`inline` internal module values** are shown, and F# then fails to inline
+  them (FS1118). F# resolves the name to the same declaration; the failure
+  is after name resolution, so the view's answer is right for the LSP's
+  purpose. Left as is; say if you'd rather mark them.
+- **A dotted `[<CompiledName("Other.Place")>]` on any type** makes the join
+  non-total (`Displaced`), so the library's friend view is refused whole.
+  The public view of the same library is already degraded whole on main
+  (`fsharp_signature_non_authoritative`, heuristic reading), so this is an
+  existing whole-library condition the friend view inherits rather than one
+  it adds. Proposal: file it, with the public view's degradation, as one
+  issue ("one displaced row makes the whole signature non-authoritative").
+
+---
+
+# Round 4 (still holds)
 
 ## The number you asked for first
 
@@ -31,8 +88,7 @@ cases and module values; every internal type member is marked, never shown.
   join places, mark type members (every name, from the signature; a type of
   the region also gets every row name). Extension members: hidden, unmarked.
 - Module values and literals: the module member list's one-to-one claim.
-- C# / no-signature: metadata raise, unchanged (no findings so far). Can be
-  split out if you prefer; it's ~15 lines.
+- C# / no-signature: no friend view now (see round 5).
 - Gone: `friend_type_members`, `representation_members`, the `DocKey` and
   `TypeMemberTargets` additions, raising makers/delegates/fields, and the
   re-indented tests (`fsharp_pickle_merge.rs` restored from main, then ~180
