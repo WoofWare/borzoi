@@ -93,10 +93,14 @@ impl<'a> Gen<'a> {
             // operand, so the application is `int` whatever the operand turns
             // out to be, or whenever it is solved. Only a known operand the
             // rule rejects, or may, is left untyped.
-            (None | Some(Err(BuiltinGap::OpenOperand)), Builtin::Convert { target }) => self
-                .solver
-                .tys
-                .import(self.facts.env.types(), *target, &mut HashMap::default()),
+            (verdict, Builtin::Convert { target })
+                if matches!(verdict, None | Some(Err(BuiltinGap::OpenOperand)))
+                    || conversions_ignore_operands() =>
+            {
+                let types = self.facts.env.types();
+                let tys = &mut self.solver.tys;
+                tys.import(types, *target, &mut HashMap::default())
+            }
             // The operands' walk or the verdict recorded why it is not
             // typed, and the expected type was tainted at the entry.
             _ => return Some(Inferred::untyped(entry)),
@@ -172,6 +176,28 @@ impl<'a> Gen<'a> {
         };
         builtin_operator(self.facts.env, parent, m)
     }
+}
+
+#[cfg(feature = "surface-reference")]
+thread_local! {
+    static CONVERSIONS_IGNORE_OPERANDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with a conversion on this thread typed by its target even if the rule
+/// rejects the operand. Then to know less of an operand never types more.
+#[cfg(feature = "surface-reference")]
+pub(crate) fn ignoring_operands_of_conversions<T>(f: impl FnOnce() -> T) -> T {
+    let before = CONVERSIONS_IGNORE_OPERANDS.replace(true);
+    let result = f();
+    CONVERSIONS_IGNORE_OPERANDS.set(before);
+    result
+}
+
+fn conversions_ignore_operands() -> bool {
+    #[cfg(feature = "surface-reference")]
+    return CONVERSIONS_IGNORE_OPERANDS.get();
+    #[cfg(not(feature = "surface-reference"))]
+    false
 }
 
 /// The primitive types F#'s built-in operator rules distinguish

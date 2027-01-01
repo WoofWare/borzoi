@@ -1,0 +1,163 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all private_case_open_grid::
+Inner / Case(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own126.Shared126.Other126.Ping126:unioncase
+Inner / Case(Inner) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own126.Shared126.Other126.Ping126:unioncase
+Inner / Case(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near125.Shared125.Other125.Ping125:unioncase
+Inner / Case(Near) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Near125.Shared125.Other125.Ping125:unioncase
+Inner / Case(Own) /  / applied | SemaPrivateCasesFixture:Own123.Other123.Ping123:unioncase
+Inner / Case(Seed) /  / applied | SemaPrivateCasesFixture:Seed122.Other122.Ping122:unioncase
+Inner / Case(Seed) /  / pattern | SemaPrivateCasesFixture:Seed122.Other122.Ping122:unioncase
+Inner / Class(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own136.Shared136.Ping136:ctor
+Inner / Class(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near135.Shared135.Ping135:ctor
+Inner / Class(Own) /  / applied | SemaPrivateCasesFixture:Own133.Ping133:ctor
+Inner / Class(Seed) /  / applied | SemaPrivateCasesFixture:Seed132.Ping132:ctor
+Inner / ProjectCase(Inner) / Near@, Shared@ / applied | Mine141.fs:44:Own141.Shared141.Mine141.Ping141:unioncase
+Inner / ProjectCase(Inner) / Near@, Shared@ / pattern | Mine141.fs:44:Own141.Shared141.Mine141.Ping141:unioncase
+Inner / ProjectCase(Near) / Near@, Shared@ / applied | Mine140.fs:45:Near140.Shared140.Mine140.Ping140:unioncase
+Inner / ProjectCase(Near) / Near@, Shared@ / pattern | Mine140.fs:45:Near140.Shared140.Mine140.Ping140:unioncase
+Inner / ProjectModule(Inner) / Near@, Shared@ / applied | Mine149.fs:28:Own149.Shared149.Ping149:member
+Inner / ProjectModule(Near) / Near@, Shared@ / applied | Mine148.fs:29:Near148.Shared148.Ping148:member
+Inner / ProjectValue(Inner) / Near@, Shared@ / applied | Mine146.fs:65:Own146.Shared146.Mine146.Ping146:member
+Inner / ProjectValue(Near) / Near@, Shared@ / applied | Mine145.fs:66:Near145.Shared145.Mine145.Ping145:member
+Inner / Top /  / applied | Mine121.fs:31:Top121.Ping121:member
+Inner / Value(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own131.Shared131.Values131.Ping131:member
+Inner / Value(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near130.Shared130.Values130.Ping130:member
+Near / Case(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near95.Shared95.Other95.Ping95:unioncase
+Near / Case(Near) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Near95.Shared95.Other95.Ping95:unioncase
+Near / Case(Own) /  / applied | SemaPrivateCasesFixture:Own93.Other93.Ping93:unioncase
+Near / Case(Seed) /  / applied | SemaPrivateCasesFixture:Seed92.Other92.Ping92:unioncase
+Near / Case(Seed) /  / pattern | SemaPrivateCasesFixture:Seed92.Other92.Ping92:unioncase
+Near / Class(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near105.Shared105.Ping105:ctor
+Near / Class(Own) /  / applied | SemaPrivateCasesFixture:Own103.Ping103:ctor
+Near / Class(Seed) /  / applied | SemaPrivateCasesFixture:Seed102.Ping102:ctor
+Near / ProjectCase(Near) / Near@, Shared@ / applied | Mine110.fs:45:Near110.Shared110.Mine110.Ping110:unioncase
+Near / ProjectCase(Near) / Near@, Shared@ / pattern | Mine110.fs:45:Near110.Shared110.Mine110.Ping110:unioncase
+Near / ProjectModule(Near) / Near@, Shared@ / applied | Mine118.fs:29:Near118.Shared118.Ping118:member
+Near / ProjectValue(Near) / Near@, Shared@ / applied | Mine115.fs:66:Near115.Shared115.Mine115.Ping115:member
+Near / Top /  / applied | Mine91.fs:30:Top91.Ping91:member
+Near / Value(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near100.Shared100.Values100.Ping100:member
+Own / Case(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own36.Shared36.Other36.Ping36:unioncase
+Own / Case(Inner) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own36.Shared36.Other36.Ping36:unioncase
+Own / Case(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near35.Shared35.Other35.Ping35:unioncase
+Own / Case(Near) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Near35.Shared35.Other35.Ping35:unioncase
+Own / Case(Own) /  / applied | SemaPrivateCasesFixture:Own33.Other33.Ping33:unioncase
+Own / Case(Own) /  / pattern | SemaPrivateCasesFixture:Own33.Other33.Ping33:unioncase
+Own / Case(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own33.Other33.Ping33:unioncase
+Own / Case(Own) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own33.Other33.Ping33:unioncase
+Own / Case(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared34.Other34.Ping34:unioncase
+Own / Case(Root) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Shared34.Other34.Ping34:unioncase
+Own / Class(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own46.Shared46.Ping46:ctor
+Own / Class(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near45.Shared45.Ping45:ctor
+Own / Class(Own) /  / applied | SemaPrivateCasesFixture:Own43.Ping43:ctor
+Own / Class(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own43.Ping43:ctor
+Own / Class(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared44.Ping44:ctor
+Own / EarlierBlock /  / applied | applied.fs:6151:Own30.applied30.Ping30:unioncase
+Own / EarlierBlock /  / pattern | pattern.fs:8761:Own30.pattern30.Ping30:unioncase
+Own / EarlierBlock / Near@, Shared@ / applied | applied.fs:6151:Own30.applied30.Ping30:unioncase
+Own / EarlierBlock / Near@, Shared@ / pattern | pattern.fs:8761:Own30.pattern30.Ping30:unioncase
+Own / ProjectCase(Inner) / Near@, Shared@ / applied | Mine51.fs:41:Own51.Shared51.Mine51.Ping51:unioncase
+Own / ProjectCase(Inner) / Near@, Shared@ / pattern | Mine51.fs:41:Own51.Shared51.Mine51.Ping51:unioncase
+Own / ProjectCase(Near) / Near@, Shared@ / applied | Mine50.fs:42:Near50.Shared50.Mine50.Ping50:unioncase
+Own / ProjectCase(Near) / Near@, Shared@ / pattern | Mine50.fs:42:Near50.Shared50.Mine50.Ping50:unioncase
+Own / ProjectCase(Own) /  / applied | Mine48.fs:32:Own48.Mine48.Ping48:unioncase
+Own / ProjectCase(Own) /  / pattern | Mine48.fs:32:Own48.Mine48.Ping48:unioncase
+Own / ProjectCase(Own) / Near@, Shared@ / applied | Mine48.fs:32:Own48.Mine48.Ping48:unioncase
+Own / ProjectCase(Own) / Near@, Shared@ / pattern | Mine48.fs:32:Own48.Mine48.Ping48:unioncase
+Own / ProjectCase(Root) / Near@, Shared@ / applied | Mine49.fs:35:Shared49.Mine49.Ping49:unioncase
+Own / ProjectCase(Root) / Near@, Shared@ / pattern | Mine49.fs:35:Shared49.Mine49.Ping49:unioncase
+Own / ProjectModule(Inner) / Near@, Shared@ / applied | Mine59.fs:26:Own59.Shared59.Ping59:member
+Own / ProjectModule(Near) / Near@, Shared@ / applied | Mine58.fs:27:Near58.Shared58.Ping58:member
+Own / ProjectModule(Root) / Near@, Shared@ / applied | Mine57.fs:20:Shared57.Ping57:member
+Own / ProjectValue(Inner) / Near@, Shared@ / applied | Mine56.fs:62:Own56.Shared56.Mine56.Ping56:member
+Own / ProjectValue(Near) / Near@, Shared@ / applied | Mine55.fs:63:Near55.Shared55.Mine55.Ping55:member
+Own / ProjectValue(Own) /  / applied | Mine53.fs:53:Own53.Mine53.Ping53:member
+Own / ProjectValue(Own) / Near@, Shared@ / applied | Mine53.fs:53:Own53.Mine53.Ping53:member
+Own / ProjectValue(Root) / Near@, Shared@ / applied | Mine54.fs:56:Shared54.Mine54.Ping54:member
+Own / Value(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own41.Shared41.Values41.Ping41:member
+Own / Value(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near40.Shared40.Values40.Ping40:member
+Own / Value(Own) /  / applied | SemaPrivateCasesFixture:Own38.Values38.Ping38:member
+Own / Value(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own38.Values38.Ping38:member
+Own / Value(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared39.Values39.Ping39:member
+Root / Case(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own66.Shared66.Other66.Ping66:unioncase
+Root / Case(Inner) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own66.Shared66.Other66.Ping66:unioncase
+Root / Case(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near65.Shared65.Other65.Ping65:unioncase
+Root / Case(Near) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Near65.Shared65.Other65.Ping65:unioncase
+Root / Case(Own) /  / applied | SemaPrivateCasesFixture:Own63.Other63.Ping63:unioncase
+Root / Case(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared64.Other64.Ping64:unioncase
+Root / Case(Root) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Shared64.Other64.Ping64:unioncase
+Root / Case(Seed) /  / applied | SemaPrivateCasesFixture:Seed62.Other62.Ping62:unioncase
+Root / Case(Seed) /  / pattern | SemaPrivateCasesFixture:Seed62.Other62.Ping62:unioncase
+Root / Class(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own76.Shared76.Ping76:ctor
+Root / Class(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near75.Shared75.Ping75:ctor
+Root / Class(Own) /  / applied | SemaPrivateCasesFixture:Own73.Ping73:ctor
+Root / Class(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared74.Ping74:ctor
+Root / Class(Seed) /  / applied | SemaPrivateCasesFixture:Seed72.Ping72:ctor
+Root / ProjectCase(Inner) / Near@, Shared@ / applied | Mine81.fs:41:Own81.Shared81.Mine81.Ping81:unioncase
+Root / ProjectCase(Inner) / Near@, Shared@ / pattern | Mine81.fs:41:Own81.Shared81.Mine81.Ping81:unioncase
+Root / ProjectCase(Near) / Near@, Shared@ / applied | Mine80.fs:42:Near80.Shared80.Mine80.Ping80:unioncase
+Root / ProjectCase(Near) / Near@, Shared@ / pattern | Mine80.fs:42:Near80.Shared80.Mine80.Ping80:unioncase
+Root / ProjectCase(Root) / Near@, Shared@ / applied | Mine79.fs:35:Shared79.Mine79.Ping79:unioncase
+Root / ProjectCase(Root) / Near@, Shared@ / pattern | Mine79.fs:35:Shared79.Mine79.Ping79:unioncase
+Root / ProjectModule(Inner) / Near@, Shared@ / applied | Mine89.fs:26:Own89.Shared89.Ping89:member
+Root / ProjectModule(Near) / Near@, Shared@ / applied | Mine88.fs:27:Near88.Shared88.Ping88:member
+Root / ProjectModule(Root) / Near@, Shared@ / applied | Mine87.fs:20:Shared87.Ping87:member
+Root / ProjectValue(Inner) / Near@, Shared@ / applied | Mine86.fs:62:Own86.Shared86.Mine86.Ping86:member
+Root / ProjectValue(Near) / Near@, Shared@ / applied | Mine85.fs:63:Near85.Shared85.Mine85.Ping85:member
+Root / ProjectValue(Root) / Near@, Shared@ / applied | Mine84.fs:56:Shared84.Mine84.Ping84:member
+Root / Top /  / applied | Mine61.fs:30:Top61.Ping61:member
+Root / Value(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own71.Shared71.Values71.Ping71:member
+Root / Value(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near70.Shared70.Values70.Ping70:member
+Root / Value(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared69.Values69.Ping69:member
+Seed / Case(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own6.Shared6.Other6.Ping6:unioncase
+Seed / Case(Inner) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own6.Shared6.Other6.Ping6:unioncase
+Seed / Case(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near5.Shared5.Other5.Ping5:unioncase
+Seed / Case(Near) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Near5.Shared5.Other5.Ping5:unioncase
+Seed / Case(Own) /  / applied | SemaPrivateCasesFixture:Own3.Other3.Ping3:unioncase
+Seed / Case(Own) /  / pattern | SemaPrivateCasesFixture:Own3.Other3.Ping3:unioncase
+Seed / Case(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own3.Other3.Ping3:unioncase
+Seed / Case(Own) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Own3.Other3.Ping3:unioncase
+Seed / Case(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared4.Other4.Ping4:unioncase
+Seed / Case(Root) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Shared4.Other4.Ping4:unioncase
+Seed / Case(Seed) /  / applied | SemaPrivateCasesFixture:Seed2.Other2.Ping2:unioncase
+Seed / Case(Seed) /  / pattern | SemaPrivateCasesFixture:Seed2.Other2.Ping2:unioncase
+Seed / Case(Seed) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Seed2.Other2.Ping2:unioncase
+Seed / Case(Seed) / Near@, Shared@ / pattern | SemaPrivateCasesFixture:Seed2.Other2.Ping2:unioncase
+Seed / Class(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own16.Shared16.Ping16:ctor
+Seed / Class(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near15.Shared15.Ping15:ctor
+Seed / Class(Own) /  / applied | SemaPrivateCasesFixture:Own13.Ping13:ctor
+Seed / Class(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own13.Ping13:ctor
+Seed / Class(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared14.Ping14:ctor
+Seed / Class(Seed) /  / applied | SemaPrivateCasesFixture:Seed12.Ping12:ctor
+Seed / Class(Seed) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Seed12.Ping12:ctor
+Seed / EarlierBlock /  / applied | applied.fs:33:Own0.applied0.Ping0:unioncase
+Seed / EarlierBlock /  / pattern | pattern.fs:33:Own0.pattern0.Ping0:unioncase
+Seed / EarlierBlock / Near@, Shared@ / applied | applied.fs:33:Own0.applied0.Ping0:unioncase
+Seed / EarlierBlock / Near@, Shared@ / pattern | pattern.fs:33:Own0.pattern0.Ping0:unioncase
+Seed / ProjectCase(Inner) / Near@, Shared@ / applied | Mine21.fs:41:Own21.Shared21.Mine21.Ping21:unioncase
+Seed / ProjectCase(Inner) / Near@, Shared@ / pattern | Mine21.fs:41:Own21.Shared21.Mine21.Ping21:unioncase
+Seed / ProjectCase(Near) / Near@, Shared@ / applied | Mine20.fs:42:Near20.Shared20.Mine20.Ping20:unioncase
+Seed / ProjectCase(Near) / Near@, Shared@ / pattern | Mine20.fs:42:Near20.Shared20.Mine20.Ping20:unioncase
+Seed / ProjectCase(Own) /  / applied | Mine18.fs:32:Own18.Mine18.Ping18:unioncase
+Seed / ProjectCase(Own) /  / pattern | Mine18.fs:32:Own18.Mine18.Ping18:unioncase
+Seed / ProjectCase(Own) / Near@, Shared@ / applied | Mine18.fs:32:Own18.Mine18.Ping18:unioncase
+Seed / ProjectCase(Own) / Near@, Shared@ / pattern | Mine18.fs:32:Own18.Mine18.Ping18:unioncase
+Seed / ProjectCase(Root) / Near@, Shared@ / applied | Mine19.fs:35:Shared19.Mine19.Ping19:unioncase
+Seed / ProjectCase(Root) / Near@, Shared@ / pattern | Mine19.fs:35:Shared19.Mine19.Ping19:unioncase
+Seed / ProjectModule(Inner) / Near@, Shared@ / applied | Mine29.fs:26:Own29.Shared29.Ping29:member
+Seed / ProjectModule(Near) / Near@, Shared@ / applied | Mine28.fs:27:Near28.Shared28.Ping28:member
+Seed / ProjectModule(Root) / Near@, Shared@ / applied | Mine27.fs:20:Shared27.Ping27:member
+Seed / ProjectValue(Inner) / Near@, Shared@ / applied | Mine26.fs:62:Own26.Shared26.Mine26.Ping26:member
+Seed / ProjectValue(Near) / Near@, Shared@ / applied | Mine25.fs:63:Near25.Shared25.Mine25.Ping25:member
+Seed / ProjectValue(Own) /  / applied | Mine23.fs:53:Own23.Mine23.Ping23:member
+Seed / ProjectValue(Own) / Near@, Shared@ / applied | Mine23.fs:53:Own23.Mine23.Ping23:member
+Seed / ProjectValue(Root) / Near@, Shared@ / applied | Mine24.fs:56:Shared24.Mine24.Ping24:member
+Seed / Top /  / applied | Mine1.fs:29:Top1.Ping1:member
+Seed / Top / Near@, Shared@ / applied | Mine1.fs:29:Top1.Ping1:member
+Seed / Value(Inner) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own11.Shared11.Values11.Ping11:member
+Seed / Value(Near) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Near10.Shared10.Values10.Ping10:member
+Seed / Value(Own) /  / applied | SemaPrivateCasesFixture:Own8.Values8.Ping8:member
+Seed / Value(Own) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Own8.Values8.Ping8:member
+Seed / Value(Root) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Shared9.Values9.Ping9:member
+Seed / Value(Seed) /  / applied | SemaPrivateCasesFixture:Seed7.Values7.Ping7:member
+Seed / Value(Seed) / Near@, Shared@ / applied | SemaPrivateCasesFixture:Seed7.Values7.Ping7:member

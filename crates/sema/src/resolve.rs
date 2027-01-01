@@ -65,6 +65,8 @@ mod open_scope;
 mod output;
 mod path_set;
 mod prescan;
+#[cfg(feature = "surface-reference")]
+pub(crate) mod private_case_reference;
 mod rooting;
 mod state;
 #[cfg(feature = "surface-reference")]
@@ -118,7 +120,11 @@ pub fn resolve_file(
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
 ) -> ResolvedFile {
+    #[cfg(feature = "surface-reference")]
+    private_case_reference::start_file();
     let resolved = walk_file(file, preceding, assemblies, recovery, Walk::Full);
+    #[cfg(feature = "surface-reference")]
+    private_case_reference::assert_only_withholds(file, preceding, assemblies, recovery, &resolved);
     #[cfg(feature = "surface-reference")]
     surface_reference::assert_surface_walk_agrees(file, preceding, assemblies, recovery, &resolved);
     resolved
@@ -375,6 +381,8 @@ fn walk_file(
             r.lexical.module_frame().extend(seed);
             let seeded = r.lexical.module_frame().len() - retained;
             r.lexical.module_frame().rotate_tail_right(0, seeded);
+            r.scope
+                .add_private_cases(&r.assemblies.implicit_seed().private_cases);
             seeded
         });
         fold_phase!(EARLIER_BLOCKS_SPAN, r.earlier_block_contributions(seeded));
@@ -2322,6 +2330,7 @@ impl<'a> Resolver<'a> {
             lexical: lexical::Lexical::new(assemblies.names()),
             index: indexes::Indexes::default(),
             labels: labels::LabelTable::default(),
+            behind_private_case: Vec::new(),
             out: output::Output::default(),
         }
     }
@@ -2471,6 +2480,26 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Withdraw each answer for a name that a library's private case in scope has too
+    /// ([`Self::withhold_if_private_case`]). FCS may find the case and report an
+    /// error.
+    ///
+    /// Like [`Self::seal_assembly_readings`], this runs over the finished maps, so
+    /// it can only take an answer away. The walk reads some of what it recorded
+    /// back, to choose other answers, and those are as if the case weren't there.
+    fn withdraw_answers_behind_private_cases(&mut self) {
+        let site = model::DeclineSite::pre_walk(model::DeclineCause::BehindPrivateCase);
+        for range in std::mem::take(&mut self.behind_private_case) {
+            let Some(res) = self.out.resolutions.get_mut(&range) else {
+                continue;
+            };
+            if !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
+                *res = Resolution::Deferred(DeferredReason::UnboundName);
+                self.out.decline_sites.entry(range).or_insert(site);
+            }
+        }
+    }
+
     /// The census invariant the type path *can* guarantee, checked rather than
     /// argued: every [`DeferredReason::ShadowableType`] carries a
     /// [`model::DeclineSite`].
@@ -2579,10 +2608,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Close the walk: seal what it read from the assemblies, check what
-    /// it recorded, and hand on its [`Output`](output::Output).
+    /// Close the walk: seal what it read from the assemblies, withdraw what a
+    /// private case may hide, check what it recorded, and hand on its [`Output`](output::Output).
     fn finish(mut self) -> output::Output {
         self.seal_assembly_readings();
+        self.withdraw_answers_behind_private_cases();
         self.debug_assert_shadowable_types_are_attributed();
         self.debug_assert_commit_maps_are_disjoint();
         self.debug_assert_opaque_regions_record_nothing();

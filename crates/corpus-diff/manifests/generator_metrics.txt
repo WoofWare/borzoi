@@ -17,6 +17,7 @@ decline_census.assembly.by_cause.attribute_in_file_unreliable
 decline_census.assembly.by_cause.attribute_opaque_leaf
 decline_census.assembly.by_cause.attribute_unrulable
 decline_census.assembly.by_cause.authoritative_module_leaf
+decline_census.assembly.by_cause.behind_private_case
 decline_census.assembly.by_cause.case_pattern_head_occupied
 decline_census.assembly.by_cause.case_qualifier_head
 decline_census.assembly.by_cause.case_representation_inaccessible
@@ -155,6 +156,12 @@ decline_census.assembly.by_pair.authoritative_module_leaf.implicit_open
 decline_census.assembly.by_pair.authoritative_module_leaf.pre_walk
 decline_census.assembly.by_pair.authoritative_module_leaf.root
 decline_census.assembly.by_pair.authoritative_module_leaf.whole_walk
+decline_census.assembly.by_pair.behind_private_case.enclosing_namespace
+decline_census.assembly.by_pair.behind_private_case.explicit_open
+decline_census.assembly.by_pair.behind_private_case.implicit_open
+decline_census.assembly.by_pair.behind_private_case.pre_walk
+decline_census.assembly.by_pair.behind_private_case.root
+decline_census.assembly.by_pair.behind_private_case.whole_walk
 decline_census.assembly.by_pair.case_pattern_head_occupied.enclosing_namespace
 decline_census.assembly.by_pair.case_pattern_head_occupied.explicit_open
 decline_census.assembly.by_pair.case_pattern_head_occupied.implicit_open
@@ -518,6 +525,7 @@ decline_census.project.by_cause.attribute_in_file_unreliable
 decline_census.project.by_cause.attribute_opaque_leaf
 decline_census.project.by_cause.attribute_unrulable
 decline_census.project.by_cause.authoritative_module_leaf
+decline_census.project.by_cause.behind_private_case
 decline_census.project.by_cause.case_pattern_head_occupied
 decline_census.project.by_cause.case_qualifier_head
 decline_census.project.by_cause.case_representation_inaccessible
@@ -656,6 +664,12 @@ decline_census.project.by_pair.authoritative_module_leaf.implicit_open
 decline_census.project.by_pair.authoritative_module_leaf.pre_walk
 decline_census.project.by_pair.authoritative_module_leaf.root
 decline_census.project.by_pair.authoritative_module_leaf.whole_walk
+decline_census.project.by_pair.behind_private_case.enclosing_namespace
+decline_census.project.by_pair.behind_private_case.explicit_open
+decline_census.project.by_pair.behind_private_case.implicit_open
+decline_census.project.by_pair.behind_private_case.pre_walk
+decline_census.project.by_pair.behind_private_case.root
+decline_census.project.by_pair.behind_private_case.whole_walk
 decline_census.project.by_pair.case_pattern_head_occupied.enclosing_namespace
 decline_census.project.by_pair.case_pattern_head_occupied.explicit_open
 decline_census.project.by_pair.case_pattern_head_occupied.implicit_open

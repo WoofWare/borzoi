@@ -439,6 +439,9 @@ pub struct OpenFoldSurface {
     /// source. They don't displace values from this same source and don't
     /// appear as value entries here.
     pub contestant_names: Vec<String>,
+    /// The names of the union cases that only their own assembly can use. An `open`
+    /// brings them in, and a use that means the case is an error.
+    pub private_cases: Vec<String>,
 }
 
 impl OpenFoldSurface {
@@ -463,6 +466,7 @@ static RESIDUE_ONLY_SURFACE: OpenFoldSurface = OpenFoldSurface {
     residue: true,
     residue_below_vals: false,
     contestant_names: Vec::new(),
+    private_cases: Vec::new(),
 };
 
 /// The precomputed answer for the closure-fixed arms of
@@ -3473,6 +3477,31 @@ impl AssemblyEnv {
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
+    /// The names of the private cases visible without an `open`
+    /// ([`OpenFoldSurface::private_cases`]). Where an assembly opens a namespace by
+    /// itself, only its own types come in.
+    pub(crate) fn implicit_private_cases(&self) -> Vec<String> {
+        let contested = self.contested_auto_opens.iter();
+        let opened = contested
+            .map(|(contributor, namespace)| (namespace.clone(), Some(*contributor)))
+            .chain(self.effective_implicit_opens())
+            .chain(std::iter::once((Vec::new(), None)));
+        let mut names = Vec::new();
+        for (namespace, contributor) in opened {
+            let mut types = self.public_types_in_namespace(&namespace);
+            types.retain(|&h| contributor.is_none_or(|c| self.assembly_provenance(h) == Some(c)));
+            for surface in self.build_namespace_fold_surfaces(&namespace, &types) {
+                names.extend(surface.private_cases);
+            }
+        }
+        for &(module, effectively_public) in &self.auto_open_module_handles {
+            if effectively_public {
+                names.extend(self.open_fold_surface(module).private_cases);
+            }
+        }
+        names
+    }
+
     /// Build [`Self::implicit_union_cases`].
     fn build_implicit_union_cases(&self) -> Vec<ImplicitUnionCase> {
         // Every surface visible without an `open`, each with whether its own
@@ -4429,14 +4458,10 @@ impl AssemblyEnv {
         let key = PathKey::of(names, namespace);
         match self.types_by_namespace.fold_memo(key) {
             Some(memo) => memo.get_or_init(|| {
-                let direct: Vec<EntityHandle> = self
-                    .types_by_namespace
-                    .types_in_namespace(key)
-                    .iter()
-                    .copied()
-                    .filter(|&h| self.is_public(h))
-                    .collect();
-                self.build_namespace_fold_surfaces(namespace, &direct)
+                self.build_namespace_fold_surfaces(
+                    namespace,
+                    &self.public_types_in_namespace(namespace),
+                )
             }),
             // No top-level type is declared directly in `namespace`, so the only
             // surface it can have is the residue of abbreviations nobody can see.
@@ -4445,6 +4470,18 @@ impl AssemblyEnv {
             }
             None => &[],
         }
+    }
+
+    /// The public top-level types declared directly in `namespace`, in interning order.
+    fn public_types_in_namespace(&self, namespace: &[String]) -> Vec<EntityHandle> {
+        let types = self
+            .types_by_namespace
+            .types_in_namespace(PathKey::of(self.names(), namespace));
+        types
+            .iter()
+            .copied()
+            .filter(|&h| self.is_public(h))
+            .collect()
     }
 
     /// [`Self::open_namespace_fold_surfaces`] without the memo or the namespace
@@ -4624,6 +4661,7 @@ impl AssemblyEnv {
                 });
             }
             if c.kind == EntityKind::Union && !c.is_require_qualified_access {
+                out.private_cases.extend_from_slice(&c.private_case_names);
                 match &c.union_cases {
                     // The case names could not be recovered (a foreign CCU, no
                     // pickle, an unattributable one). The hidden names are
@@ -4637,8 +4675,8 @@ impl AssemblyEnv {
                         }
                     }
                     // The complete accessible-case list — possibly empty (a
-                    // private representation contributes nothing to a
-                    // cross-assembly open, and is NOT residue).
+                    // private representation's names are
+                    // [`OpenFoldSurface::private_cases`], and NOT residue).
                     // Each case names its definite target when the union is one we
                     // may act on ([`Self::union_case_index`]); otherwise it is in
                     // scope and opaque.
@@ -8387,6 +8425,7 @@ pub(crate) mod from_views_tests {
             union_cases: UnionCases::Unknowable,
             union_case_makers: Vec::new(),
             static_extension_member_names: Vec::new(),
+            private_case_names: Vec::new(),
             is_extension_container: false,
             custom_attrs: vec![],
             abbreviation_target: None,

@@ -779,8 +779,14 @@ pub(crate) fn apply_union_cases(
     pickled: &PickledCcu,
     join: &PickleJoin,
 ) -> Result<(), ImportError> {
-    // (stamp, cases, published members) per union-repr entity.
-    let mut targets: Vec<(u32, Vec<UnionCase>, Vec<String>)> = Vec::new();
+    /// What the signature says of one union with a representation.
+    struct Described {
+        stamp: u32,
+        cases: Vec<UnionCase>,
+        private_case_names: Vec<String>,
+        published: Vec<String>,
+    }
+    let mut targets: Vec<Described> = Vec::new();
     // A union whose representation is HIDDEN BY A SIGNATURE pickles as `NoRepr`
     // (see the second loop below) — the union-repr match above never reaches it.
     // Collect every opaque type's stamp so a still-unknowable ECMA `Union` row
@@ -822,16 +828,15 @@ pub(crate) fn apply_union_cases(
                     .collect()
             };
             if let Some(cases) = cases {
-                targets.push((
+                targets.push(Described {
                     stamp,
-                    cases
+                    cases: cases
                         .iter()
                         // Only `TAccess []` (public) cases: a private
                         // representation (`type U = private | Hidden`) pickles
                         // each case with a restricted access path, and a
-                        // cross-assembly consumer can never name it — listing it
-                        // would let a hidden case wrongly shadow a same-named
-                        // earlier binding FCS resolves (codex round 21).
+                        // cross-assembly consumer can never use it
+                        // ([`Entity::private_case_names`]).
                         // Filtering can leave the list EMPTY, which is a real
                         // observation ("knowably zero accessible cases"),
                         // distinct from the absent-pickle `None`.
@@ -849,8 +854,13 @@ pub(crate) fn apply_union_cases(
                             compiler_message: pickled_compiler_message(pickled, &c.attribs),
                         })
                         .collect(),
-                    published(),
-                ));
+                    private_case_names: cases
+                        .iter()
+                        .filter(|c| !c.access.is_empty())
+                        .map(|c| c.ident.name.clone())
+                        .collect(),
+                    published: published(),
+                });
             } else if entity.flags & ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE == 0
                 && entity.type_abbrev.is_none()
                 && matches!(entity.exn_repr, PickledExnRepr::None)
@@ -868,13 +878,14 @@ pub(crate) fn apply_union_cases(
         },
     )?;
     let rows = join.rows(entities);
-    for (stamp, names, published) in targets {
+    for union in targets {
         if let Some(ecma) = rows
-            .entity_mut(entities, stamp)
+            .entity_mut(entities, union.stamp)
             .filter(|e| e.kind == EntityKind::Union)
         {
-            ecma.union_cases = UnionCases::Known(names);
-            retain_published_union_properties(ecma, &published);
+            ecma.union_cases = UnionCases::Known(union.cases);
+            ecma.private_case_names = union.private_case_names;
+            retain_published_union_properties(ecma, &union.published);
         }
     }
     // Signature-hidden unions. `type Teq<'a,'b>` exposed opaquely in a `.fsi`
@@ -3020,6 +3031,7 @@ fn abbreviation_marker(
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         // An `[<Extension>]` abbreviation: its target's C#-style extension
         // members, which the marker does not list, join method groups.
         is_extension_container: target.is_extension_container,
@@ -4942,6 +4954,7 @@ mod tests {
             union_cases: UnionCases::Unknowable,
             union_case_makers: Vec::new(),
             static_extension_member_names: Vec::new(),
+            private_case_names: Vec::new(),
             is_extension_container: false,
             assembly: dummy_assembly(),
             namespace: namespace.into_iter().map(String::from).collect(),
