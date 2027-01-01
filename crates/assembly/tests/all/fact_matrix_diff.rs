@@ -13,13 +13,22 @@
 //! * For assembly-level `AutoOpen`, check both constructors and an unrelated
 //!   attribute with the same name. The unrelated attribute also tests how
 //!   the reader handles missing definitions in an F# signature.
+//! * For `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`, write each in the
+//!   signature file, the source file, both or neither, on every kind of
+//!   declaration that takes it. F# goes by the signature.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use borzoi_assembly::test_support::{NormalisedAssembly, NormalisedEntity, NormalisedMember};
+use borzoi_assembly::test_support::{
+    NormalisedAssembly, NormalisedEntity, NormalisedMember, normalise_view, parse_fcs_dump,
+};
 use borzoi_assembly::{Ecma335Assembly, EcmaView, ResourceKind, unpickle_signature};
 
-use crate::common::{ArgGroupObligation, Lang, assert_dll_projections_agree, compile_generated};
+use crate::common::{
+    ArgGroupObligation, Lang, assert_dll_projections_agree, compile_generated,
+    compile_generated_with_signature, ensure_minilib_fs_built, invoke_fcs_dump,
+};
 
 const ACCESS: [&str; 3] = ["", "internal ", "private "];
 
@@ -444,4 +453,252 @@ fn unlinked_osgn_slots(dll: &std::path::Path) -> (usize, usize) {
             .filter(|&i| vals.get(i).is_err())
             .count(),
     )
+}
+
+/// Where a library writes an attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    Neither,
+    Signature,
+    Source,
+    Both,
+}
+
+impl Written {
+    const ALL: [Written; 4] = [
+        Written::Neither,
+        Written::Signature,
+        Written::Source,
+        Written::Both,
+    ];
+
+    fn in_signature(self) -> bool {
+        matches!(self, Written::Signature | Written::Both)
+    }
+
+    fn in_source(self) -> bool {
+        matches!(self, Written::Source | Written::Both)
+    }
+}
+
+/// The declarations that take the attributes: a label, the signature's lines
+/// and the source's, with `@` for the declaration's name. A type whose
+/// signature hides what it is isn't here, because `fcs-dump entities` can't
+/// name its kind; `borzoi-sema`'s `assembly_entities_diff` has one.
+const ATTRIBUTED: [(&str, &[&str], &[&str]); 8] = [
+    (
+        "Module",
+        &["module @ =", "    val v: int"],
+        &["module @ =", "    let v = 1"],
+    ),
+    (
+        "Suffixed",
+        &["module @ =", "    val v: int"],
+        &["module @ =", "    let v = 1"],
+    ),
+    (
+        "Union",
+        &["type @ =", "    | A", "    | B"],
+        &["type @ =", "    | A", "    | B"],
+    ),
+    ("Record", &["type @ = { X: int }"], &["type @ = { X: int }"]),
+    (
+        "Class",
+        &["type @ =", "    new: unit -> @", "    static member S: int"],
+        &["type @() =", "    static member S = 1"],
+    ),
+    (
+        "Exception",
+        &["exception @ of string"],
+        &["exception @ of string"],
+    ),
+    ("Abbreviation", &["type @ = string"], &["type @ = string"]),
+    (
+        "ExceptionAlias",
+        &["exception @ = System.Exception"],
+        &["exception @ = System.Exception"],
+    ),
+];
+
+/// Every declaration of [`ATTRIBUTED`], at the top of a namespace and inside a
+/// module, crossed with where each of the two attributes is written: the
+/// signature file, the source file, and for each declaration its path and
+/// whether the signature writes `[<AutoOpen>]` and
+/// `[<RequireQualifiedAccess>]`.
+fn attributed_matrix() -> (String, String, Vec<(String, bool, bool)>) {
+    let mut signature = String::from("namespace Attributed\n");
+    let mut source = signature.clone();
+    let mut expected = Vec::new();
+    for nested in [false, true] {
+        let indent = if nested { "    " } else { "" };
+        if nested {
+            signature.push_str("module Host =\n");
+            source.push_str("module Host =\n");
+        }
+        for (label, in_signature, in_source) in ATTRIBUTED {
+            for auto_open in Written::ALL {
+                for rqa in Written::ALL {
+                    let name = format!("{label}{}{auto_open:?}{rqa:?}", u8::from(nested));
+                    for (text, lines, auto_open, rqa) in [
+                        (
+                            &mut signature,
+                            in_signature,
+                            auto_open.in_signature(),
+                            rqa.in_signature(),
+                        ),
+                        (
+                            &mut source,
+                            in_source,
+                            auto_open.in_source(),
+                            rqa.in_source(),
+                        ),
+                    ] {
+                        if label == "Suffixed" {
+                            let _ = writeln!(text, "{indent}type {name} = class end");
+                        }
+                        if auto_open {
+                            let _ = writeln!(text, "{indent}[<AutoOpen>]");
+                        }
+                        if rqa {
+                            let _ = writeln!(text, "{indent}[<RequireQualifiedAccess>]");
+                        }
+                        for line in lines {
+                            let _ = writeln!(text, "{indent}{}", line.replace('@', &name));
+                        }
+                    }
+                    let host = if nested { "Host/" } else { "" };
+                    let module = match label {
+                        "Module" | "Suffixed" => "module ",
+                        _ => "",
+                    };
+                    expected.push((
+                        format!("{module}Attributed.{host}{name}"),
+                        auto_open.in_signature(),
+                        rqa.in_signature(),
+                    ));
+                }
+            }
+        }
+    }
+    (signature, source, expected)
+}
+
+/// Every declaration of `n` in [`attributed_matrix`]'s namespace, by its path,
+/// with its kind and attributes. A module can share its name with a type, so
+/// its path starts with `module`.
+fn kinds_by_path(n: &NormalisedAssembly) -> BTreeMap<String, String> {
+    fn walk(prefix: &str, es: &[NormalisedEntity], out: &mut BTreeMap<String, String>) {
+        for e in es {
+            let path = format!("{prefix}{}", e.fqn);
+            walk(&format!("{path}/"), &e.nested_types, out);
+            let path = match e.kind.ends_with("Module") {
+                true => format!("module {path}"),
+                false => path,
+            };
+            assert_eq!(out.insert(path.clone(), e.kind.clone()), None, "{path}");
+        }
+    }
+    let mut out = BTreeMap::new();
+    let attributed = |e: &&NormalisedEntity| e.fqn.starts_with("Attributed.");
+    let entities: Vec<_> = n.entities.iter().filter(attributed).cloned().collect();
+    walk("", &entities, &mut out);
+    out
+}
+
+/// F# reads a declaration's attributes from the library's signature. The IL
+/// also has those that only the source file writes.
+///
+/// The test compares only kinds and attributes. With a signature file the
+/// readers disagree on two unrelated things: F# doesn't list a record's or a
+/// union's `IEquatable`, and it gives an exception abbreviation a base type.
+#[test]
+fn a_signature_decides_auto_open_and_qualified_access() {
+    let (signature, source, expected) = attributed_matrix();
+    let dll = compile_generated_with_signature(&signature, &source, "")
+        .unwrap_or_else(|e| panic!("compile: {e}\n--- signature ---\n{signature}"));
+    let ours = projected_kinds(&dll);
+    let fcs = kinds_by_path(&parse_fcs_dump(&invoke_fcs_dump("entities", &dll)));
+    assert_kinds_agree(&ours, &fcs);
+    // Two readers that both miss an attribute agree, so check them against
+    // what the signature says too.
+    assert_attributes_are(&ours, &expected);
+}
+
+/// An assembly built with `--staticlink` holds another library's types beside
+/// its own, and both signatures. The reader uses only the assembly's own, and
+/// its own declarations still go by that.
+#[test]
+fn a_signature_decides_them_beside_a_statically_linked_library() {
+    let (mut signature, mut source, expected) = attributed_matrix();
+    // The compiler links in only a library that the source uses.
+    signature.push_str("module Linked =\n    val point: MiniLibFs.Point -> MiniLibFs.Point\n");
+    source.push_str("module Linked =\n    let point (p: MiniLibFs.Point) = p\n");
+    let flags = format!(
+        "-r:{} --staticlink:MiniLibFs",
+        ensure_minilib_fs_built().display()
+    );
+    let dll = compile_generated_with_signature(&signature, &source, &flags)
+        .unwrap_or_else(|e| panic!("compile: {e}\n--- signature ---\n{signature}"));
+    let bytes = std::fs::read(&dll).expect("read the DLL");
+    let view = Ecma335Assembly::parse(&bytes).expect("parse the DLL");
+    let signatures = view
+        .fsharp_resources()
+        .expect("F# resources")
+        .iter()
+        .filter(|r| r.kind == ResourceKind::SignatureCompressedData)
+        .count();
+    assert_eq!(signatures, 2, "the library is linked in");
+    // In such an assembly the reader doesn't know the F# name of a module
+    // that shares its name with a type, only its compiled one.
+    let ours = projected_kinds(&dll)
+        .into_iter()
+        .map(|(path, kind)| match path.strip_suffix("Module") {
+            Some(name) => (name.to_string(), kind),
+            None => (path, kind),
+        })
+        .collect();
+    let fcs = kinds_by_path(&parse_fcs_dump(&invoke_fcs_dump("entities", &dll)));
+    assert_kinds_agree(&ours, &fcs);
+    assert_attributes_are(&ours, &expected);
+}
+
+/// Hold our reader's [`kinds_by_path`] to F#'s.
+fn assert_kinds_agree(ours: &BTreeMap<String, String>, fcs: &BTreeMap<String, String>) {
+    assert_eq!(
+        ours.keys().collect::<Vec<_>>(),
+        fcs.keys().collect::<Vec<_>>()
+    );
+    let wrong: Vec<String> = ours
+        .iter()
+        .filter(|(path, kind)| fcs[*path] != **kind)
+        .map(|(path, kind)| format!("{path}: F# {:?}, ours {kind:?}", fcs[path]))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} wrong:\n{}",
+        wrong.len(),
+        ours.len(),
+        wrong.join("\n")
+    );
+}
+
+/// [`kinds_by_path`] of what our reader finds in `dll`.
+fn projected_kinds(dll: &std::path::Path) -> BTreeMap<String, String> {
+    let bytes = std::fs::read(dll).expect("read the DLL");
+    let view = Ecma335Assembly::parse(&bytes).expect("parse the DLL");
+    let (ours, _) = normalise_view(&view).expect("project the DLL");
+    kinds_by_path(&ours)
+}
+
+/// Check each `(path, [<AutoOpen>], [<RequireQualifiedAccess>])` of `expected`.
+fn assert_attributes_are(kinds: &BTreeMap<String, String>, expected: &[(String, bool, bool)]) {
+    for (path, auto_open, rqa) in expected {
+        let kind = &kinds[path];
+        let has = |flag: &str| kind.split(' ').any(|word| word == flag);
+        assert_eq!(
+            (has("auto_open"), has("require_qualified_access")),
+            (*auto_open, *rqa),
+            "{path}: {kind}"
+        );
+    }
 }

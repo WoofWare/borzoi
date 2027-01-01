@@ -53,8 +53,10 @@ pub struct FcsEntity {
     pub compiled_name: String,
     pub kind: FcsEntityKind,
     pub access: FcsAccess,
-    /// Carries `Microsoft.FSharp.Core.AutoOpenAttribute`.
+    /// Carries FSharp.Core's `AutoOpenAttribute`.
     pub auto_open: bool,
+    /// Carries FSharp.Core's `RequireQualifiedAccessAttribute`.
+    pub require_qualified_access: bool,
     /// Carries `System.Runtime.CompilerServices.ExtensionAttribute`.
     pub extension: bool,
 }
