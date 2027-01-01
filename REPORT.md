@@ -1,3 +1,18 @@
+# Update: rebased onto main f40bd010c as c0f8dc324
+
+The branch conflicted with #2533 (which told FCS the assembly name, beside the
+duplicate-basename refusal this change removes). Resolved by keeping #2533's
+block and dropping the refusal. fmt, `cargo clippy -p borzoi --all-targets
+--all-features -D warnings` and the harness's unit tests pass.
+
+WoofWare.PawPrint.Test now gives **2 divergences, both `UnaryConstIlOp`**
+(`TestUnaryConstIlOp.fs`): FCS, told the assembly name since #2533, binds
+PawPrint's internal module; we bind WoofWare.PawPrint.Domain's public type.
+These are #2502's two wrong answers, which part 2 removes, not basename
+mix-ups (268 before this change).
+
+---
+
 # pawprint-268: the harness fix
 
 **Commit:** `29e3ff32c` on `claude/files-by-full-path`, one commit on `origin/main`.
