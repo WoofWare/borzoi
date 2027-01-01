@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `b16fa5e` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
+**The commit:** `e35e37a` on `claude/library-module-as-written-2476`, on top of `main` at 870379e.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -142,6 +142,8 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 | undoing 14 parts, one at a time | a test fails each time |
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
+
+**On 870379e,** after round 5, which had no findings, I rebased and ran `own_module_names_grid`, `own_module_contest_grid`, `global_root_grid`, the tests of the new file and the table of hostile inputs. All pass, and no manifest moves. The rebase had conflicts in `main.rs` and `boundaries.tsv`, where both sides only added lines.
 
 **On 70531a8,** after round 4, which only changed tests and a function for them, I ran again: Clippy, formatting, the docs, the tests of the new file and the check that the scaling shapes parse. The tests of `borzoi-oracle-harness` ran there after round 3, and every other group whose manifest moves after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
