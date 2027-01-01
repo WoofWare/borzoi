@@ -17,7 +17,8 @@ pub use driver::{
 };
 pub use expr::{Condition, ParseError, ParseErrorKind, parse_if_expr};
 pub use line::{
-    Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, WarningArgument,
-    WarningNumber, names_in_conditions, recognise_directive,
+    Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, LightDirective, Recognised,
+    WarningArgument, WarningNumber, names_in_conditions, recognise_directive,
+    recognise_light_directive, recognise_line_directive_mid_line,
 };
 pub use line_store::{LineDirective, LineDirectiveStore, Remapped};

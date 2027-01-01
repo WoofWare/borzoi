@@ -94,22 +94,20 @@ fn diff_ast_hash_then_decl_same_line() {
     assert_asts_match("#I \"/tmp\" #load \"a.fs\"\n");
 }
 
-/// `#line` reaches the parser as a real `HashDirective` (FCS lexer-consumes only
-/// the light directive) — pin that it round-trips.
+/// A line mapping is trivia, and the declaration after it is read as usual.
 #[test]
 fn diff_ast_hash_line() {
     assert_asts_match("#line 10\nlet x = 1\n");
 }
 
-/// The light-syntax directive `#light` is consumed by FCS's lexer and yields
-/// **no** `SynModuleDecl.HashDirective`, unlike every other `#`-directive. Our
-/// lexer surfaces it as `# light` (so it lands in the CST losslessly), but the
-/// normaliser drops it — so a file that opens with `#light` projects to the same
-/// decl list as FCS. Pins that (regression for the spurious-`HashDirective` bug).
+/// FCS's lexer skips the light-syntax directive `#light`, so it yields **no**
+/// `SynModuleDecl.HashDirective`, and ours has it as trivia
+/// (`skipped_directive_grid` has every spelling).
 #[test]
 fn diff_ast_hash_light_is_not_a_directive() {
     assert_asts_match("#light\nlet x = 1\n");
     assert_asts_match("module M\n#light\nlet x = 1\n");
+    assert_asts_match("#light\nmodule M\nlet x = 1\n");
 }
 
 /// Only the *adjacent* `#light` spelling is lexer-consumed; a spaced `# light`

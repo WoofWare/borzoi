@@ -2,6 +2,8 @@
 //! or `#endif`), warning settings (`#nowarn` or `#warnon`) or source
 //! coordinates (`#line` or `# 1 "file.fs"`). [`recognise_directive`] leaves
 //! other directives, such as `#load` and `#r`, to the ordinary lexer.
+//! [`recognise_light_directive`] reads `#light`, which may be in the middle of
+//! a line.
 //!
 //! A directive may have spaces or tabs before the `#`. After `#if` or
 //! `#elif`, leave a space or tab before the condition. After `#else` or
@@ -280,18 +282,10 @@ pub(super) fn recognise_up_to_extra_text(
         while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
             pos += 1;
         }
-        let digit_start = pos;
-        while pos < line_end && bytes[pos].is_ascii_digit() {
-            pos += 1;
-        }
-        if pos == digit_start {
-            return None;
-        }
-        let number = parse_line_number(&source[digit_start..pos]);
-        let file = line_directive_tail(bytes, source, pos, line_end)?;
+        let (directive, end) = line_directive_from_number(source, pos)?;
         return Some(Ok(Recognised {
-            directive: Directive::Line { number, file },
-            range: line_start..line_end,
+            directive,
+            range: line_start..end,
         }));
     }
 
@@ -397,18 +391,10 @@ pub(super) fn recognise_up_to_extra_text(
             if pos == after_keyword {
                 return None;
             }
-            let digit_start = pos;
-            while pos < line_end && bytes[pos].is_ascii_digit() {
-                pos += 1;
-            }
-            if pos == digit_start {
-                return None;
-            }
-            let number = parse_line_number(&source[digit_start..pos]);
-            let file = line_directive_tail(bytes, source, pos, line_end)?;
+            let (directive, end) = line_directive_from_number(source, pos)?;
             Some(Ok(Recognised {
-                directive: Directive::Line { number, file },
-                range,
+                directive,
+                range: line_start..end,
             }))
         }
         // Not a directive we handle: `#load`, `#r`, `#light`, `#ifdef`
@@ -464,78 +450,44 @@ pub(super) fn recognise_directive_in_inactive_branch(
     })
 }
 
-/// Parse and validate the tail of a `#line N` / `# N` directive against FCS's
-/// lex rule, capturing the optional filename. `pos` must point immediately
-/// past the `digit+` run. The remainder of the line must match FCS's
-///   `anywhite* ('@'? "\"" [^"\n\r]+ '"')? anywhite* newline`
-/// — i.e. optional whitespace, an optional `@`-prefixed quoted filename,
-/// optional whitespace, then end-of-line.
+/// Read a `#line N` / `# N` directive from its number, which has to be at `number`,
+/// by the rest of FCS's lex rule:
+///   `digit+ anywhite* ('@'? "\"" [^'\n' '\r' '"']+ '"')? anywhite* newline`
 ///
-/// Returns:
-/// - `None` — the tail does not match the FCS rule (e.g. `#line 1 garbage`,
-///   `#line 1 "foo` without closing quote, `#line 1 @foo` without quotes, or
-///   a line ending in EOF / lone `\r`). The caller falls through to ordinary
-///   lexing.
-/// - `Some(None)` — the tail matched and carried no filename (`#line 5`).
-/// - `Some(Some(file))` — the tail matched with a quoted filename; `file` is
-///   the raw text between the quotes (no unescaping; a leading `@` is not part
-///   of it).
+/// Gives the directive and where its line ends, or `None` if the rule does not match,
+/// so that the caller falls through to ordinary lexing (`#line 1 garbage`, `#line 1
+/// "foo` without a closing quote, `#line 1 @foo` without quotes). `newline` is `\n` or
+/// `\r\n`, so a line that runs into the end of the file or ends with a lone `\r` does
+/// not match. The file is the raw text between the quotes, with no unescaping.
 ///
-/// The FCS regex anchors the tail with `newline = '\n' | '\r' '\n'`, so a
-/// `#line` line that runs straight into EOF, or that ends with a lone `\r`,
-/// does *not* match.
-fn line_directive_tail(
-    bytes: &[u8],
-    source: &str,
-    mut pos: usize,
-    line_end: usize,
-) -> Option<Option<String>> {
-    while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
+/// This looks no further than the first byte that does not match, so a line of many
+/// `# 1`s is read in linear time.
+fn line_directive_from_number(source: &str, number: usize) -> Option<(Directive, usize)> {
+    let bytes = source.as_bytes();
+    let run = |from: usize, is_in: fn(&u8) -> bool| {
+        from + bytes[from..].iter().take_while(|b| is_in(b)).count()
+    };
+    let after_number = run(number, u8::is_ascii_digit);
+    if after_number == number {
+        return None;
     }
-    // Optional `'@'? "..."` filename. FCS regex `@?"` requires `@` to be
-    // immediately followed by `"` — so if `@` is present but no `"`
-    // follows, the rule does not match. We model this with a `saved`
-    // rollback rather than a `peek-2` so the structure stays linear.
-    let saved = pos;
-    if pos < line_end && bytes[pos] == b'@' {
-        pos += 1;
-    }
-    let mut file: Option<String> = None;
-    if pos < line_end && bytes[pos] == b'"' {
-        pos += 1;
-        let body_start = pos;
-        while pos < line_end && bytes[pos] != b'"' {
-            pos += 1;
-        }
-        // FCS regex `[^'\n''\r''"']+` requires ≥1 body char, plus a closing
-        // `"`. Newlines inside don't apply because we already stop at
-        // `line_end`; an unterminated quote (`pos == line_end`) fails here.
-        if pos == body_start || pos >= line_end {
+    let mut end = skip_blanks(bytes, after_number);
+    let mut file = None;
+    let quote = end + usize::from(bytes.get(end) == Some(&b'@'));
+    if bytes.get(quote) == Some(&b'"') {
+        let name = quote + 1;
+        let closing = run(name, |b| !matches!(b, b'"' | b'\n' | b'\r'));
+        if closing == name || bytes.get(closing) != Some(&b'"') {
             return None;
         }
-        // `body_start..pos` lies between two ASCII `"` bytes, so it's a valid
-        // UTF-8 boundary regardless of any multibyte content in the filename.
-        file = Some(source[body_start..pos].to_string());
-        pos += 1; // closing quote
-    } else if pos != saved {
-        // We consumed a `@` but found no `"` — the FCS regex does not match.
-        return None;
+        // The name is between two ASCII bytes, so it starts and ends on character
+        // boundaries.
+        file = Some(source[name..closing].to_owned());
+        end = skip_blanks(bytes, closing + 1);
     }
-    while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
-    }
-    if pos != line_end {
-        return None;
-    }
-    // FCS rule requires `newline` at the tail: `'\n' | '\r' '\n'`. A lone
-    // `\r` (which the outer scan stops at) or EOF (`line_end == bytes.len()`)
-    // does not match.
-    match bytes.get(line_end) {
-        Some(b'\n') => Some(file),
-        Some(b'\r') if bytes.get(line_end + 1) == Some(&b'\n') => Some(file),
-        _ => None,
-    }
+    let is_newline = bytes[end..].starts_with(b"\n") || bytes[end..].starts_with(b"\r\n");
+    let number = parse_line_number(&source[number..after_number]);
+    is_newline.then_some((Directive::Line { number, file }, end))
 }
 
 /// Parse the `digit+` run of a `#line` / `# N` directive into a `u32`. The
@@ -548,6 +500,16 @@ fn line_directive_tail(
 /// successful result is non-negative, so the `as u32` cast is exact.
 fn parse_line_number(digits: &str) -> u32 {
     digits.parse::<i32>().map(|n| n as u32).unwrap_or(0)
+}
+
+/// Whether the number of the line mapping `directive`, a `#line N` or `# N`, is too
+/// large for FCS, which reports it (FS1162) and maps to line 0.
+pub(super) fn line_number_is_too_large(directive: &str) -> bool {
+    let digits = directive.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    digits[..end.unwrap_or(digits.len())]
+        .parse::<i32>()
+        .is_err()
 }
 
 /// The `#nowarn` / `#warnon` directive whose keyword starts at `after_hash`
@@ -592,6 +554,74 @@ pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Re
         directive,
         range: hash..line_end,
     })
+}
+
+/// Recognise a line mapping after other tokens on the same line. Pass the byte
+/// offset of the `#`. F# reads one there as it does at the start of a line, and it
+/// maps the lines after its own.
+pub fn recognise_line_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
+    let bytes = source.as_bytes();
+    if bytes.get(hash) != Some(&b'#') {
+        return None;
+    }
+    let after_word = match bytes[hash + 1..].strip_prefix(b"line") {
+        Some(rest) if matches!(rest.first(), Some(b' ' | b'\t')) => hash + 1 + b"line".len(),
+        Some(_) => return None,
+        None => hash + 1,
+    };
+    let (directive, end) = line_directive_from_number(source, skip_blanks(bytes, after_word))?;
+    Some(Recognised {
+        directive,
+        range: hash..end,
+    })
+}
+
+/// A `#light` or `#indent` that F#'s lexer skips.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LightDirective {
+    /// From the `#` to the end of the argument, or of the line's blanks if there
+    /// is none.
+    pub range: Range<usize>,
+    /// Whether it asks for light syntax to be off, which F# reports as an error.
+    pub is_off: bool,
+}
+
+/// Recognise a directive about light syntax. Pass the byte offset of its `#`, which
+/// can be anywhere on a line.
+///
+/// F# has a rule for each of these, where a blank is a space or a tab:
+///
+/// - `#light`, any blanks, and the end of the line (LF or CRLF);
+/// - `#light` or `#indent`, one or more blanks, and `"on"` or `"off"`. More text can
+///   follow on the line.
+///
+/// Anything else, such as `#indent` alone or `#light @"on"`, is a directive that
+/// F#'s parser is given, and this returns `None` for it.
+pub fn recognise_light_directive(source: &str, hash: usize) -> Option<LightDirective> {
+    let bytes = source.as_bytes();
+    let directive = bytes.get(hash..)?;
+    let is_light = directive.starts_with(b"#light");
+    let word = match is_light {
+        true => b"#light".len(),
+        false => directive
+            .starts_with(b"#indent")
+            .then_some(b"#indent".len())?,
+    };
+    let argument = skip_blanks(bytes, hash + word);
+    let found = |length, is_off| LightDirective {
+        range: hash..argument + length,
+        is_off,
+    };
+    let rest = &bytes[argument..];
+    if argument > hash + word {
+        for (text, is_off) in [(&b"\"on\""[..], false), (&b"\"off\""[..], true)] {
+            if rest.starts_with(text) {
+                return Some(found(text.len(), is_off));
+            }
+        }
+    }
+    let is_end = rest.starts_with(b"\n") || rest.starts_with(b"\r\n");
+    (is_light && is_end).then(|| found(0, false))
 }
 
 /// The first byte at or after `from` that isn't a space or a tab.

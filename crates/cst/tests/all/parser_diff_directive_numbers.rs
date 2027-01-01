@@ -44,8 +44,8 @@ const SIG_CONTEXTS: &[&str] = &[
     "module M\nval a :\n",
 ];
 
-/// The directive up to the number: a plain name, the names F#'s lexer reads
-/// some forms of itself, a name with each kind of argument F# accepts, one
+/// The directive up to the number: a plain name, the names with forms that
+/// the lexer skips, a name with each kind of argument F# accepts, one
 /// F# rejects and we take (a byte string), a keyword the lex filter
 /// swallows, and no name.
 const HEADS: &[&str] = &[
@@ -266,8 +266,6 @@ const INT32S: &[&str] = &["1", "1l", "2147483648"];
 /// Why F# rejects a file we accept, for each such file the grid has. None of
 /// these is about a number we should report:
 ///
-/// - after `#light` or `#indent`, we report nothing, as F#'s lexer reads
-///   some forms of them itself (#2459);
 /// - on a later line, layout can make the number a declaration of its own,
 ///   and we report nothing there (#2459);
 /// - `#foo do` ends the directive at `do`, before the number (#2459);
@@ -280,16 +278,9 @@ const INT32S: &[&str] = &["1", "1l", "2147483648"];
 ///   where we report nothing;
 /// - F# reads `#foo-1L` with the sign glued to the name, where we read `-`
 ///   and stop the arguments there;
-/// - F# reads `#2147483648` as a `#line` directive whose number doesn't fit
-///   an `int32`, which we read as 0 (`parse_line_number` in
-///   `directives/line.rs`).
 fn why_we_accept(cell: &Cell) -> Option<&'static str> {
     let int32 = INT32S.contains(&cell.number);
     Some(match cell {
-        Cell {
-            head: "#light" | "#indent" | "#light \"on\"" | "#indent \"off\"",
-            ..
-        } => "after `light` or `indent`",
         Cell { gap, .. } if gap.contains('\n') => "on a later line",
         Cell {
             head: "#foo do", ..
@@ -310,11 +301,6 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
             number: "-1L",
             ..
         } => "a sign glued to what precedes it",
-        Cell {
-            head: "#",
-            number: "2147483648",
-            ..
-        } => "a `#line` number past `int32`",
         _ => return None,
     })
 }
@@ -323,32 +309,28 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
 /// and how many we reject by our error over the number alone. Pinned, so
 /// that a change to either moves a count.
 const QUICK_EXPECTED: &[(&str, usize)] = &[
-    ("`..`", 16),
-    ("a `#line` number past `int32`", 16),
+    ("`..`", 32),
     ("a byte string argument", 88),
-    ("a lone CR before the number", 304),
-    ("a sign glued to what precedes it", 16),
-    ("a tab before the number", 360),
+    ("a lone CR before the number", 489),
+    ("a sign glued to what precedes it", 32),
+    ("a tab before the number", 562),
     ("after `do`", 156),
-    ("after `light` or `indent`", 851),
     ("after an argument", 812),
     ("on a later line", 72),
-    ("our error alone", 64),
+    ("our error alone", 112),
 ];
 
 /// [`QUICK_EXPECTED`] for the full grid.
 const FULL_EXPECTED: &[(&str, usize)] = &[
-    ("`..`", 48),
-    ("a `#line` number past `int32`", 32),
+    ("`..`", 96),
     ("a byte string argument", 976),
-    ("a lone CR before the number", 1616),
-    ("a sign glued to what precedes it", 32),
-    ("a tab before the number", 1840),
+    ("a lone CR before the number", 2774),
+    ("a sign glued to what precedes it", 64),
+    ("a tab before the number", 3104),
     ("after `do`", 1184),
-    ("after `light` or `indent`", 7810),
     ("after an argument", 6520),
-    ("on a later line", 4704),
-    ("our error alone", 912),
+    ("on a later line", 5304),
+    ("our error alone", 1680),
 ];
 
 /// The quick grid against F# ([`check_grid`]): every head and context, with
