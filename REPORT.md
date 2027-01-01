@@ -64,6 +64,6 @@ These ran on `1b75378b0`, before the last rebase, unless it says otherwise:
 
 `d9eff62a5` is the same commit with a smaller version of this change's own test. Nothing else differs.
 
-**The last rebase took in three commits of `main`, and had one conflict,** in `boundaries.tsv`: both sides had changed neighbouring rows. On `00a2c527b` all of `borzoi-oracle-harness` passes, which checks that table. The lints and the full tests are running on it again, and I'll add their results here. (An earlier version of this report said that there was no conflict. That was wrong.)
+**The last rebase took in three commits of `main`, and had one conflict,** in `boundaries.tsv`: both sides had changed neighbouring rows. On `00a2c527b` itself, all of these pass: fmt, clippy and strict docs for the whole workspace, and all tests of `borzoi` (1277 + 832), `borzoi-corpus-diff` (105 + 48) and `borzoi-oracle-harness`, which checks that table. Only the sweeps, the gate and the wide run weren't repeated after the rebase. (An earlier version of this report said that there was no conflict. That was wrong.)
 
 **Not checked:** macOS and Windows.
