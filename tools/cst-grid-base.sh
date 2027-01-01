@@ -38,6 +38,7 @@ mkdir "$scratch/out"
     parser_diff_record_field_grid:: \
     parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid:: \
     parser_diff_quotation_op_name_grid:: \
+    parser_diff_obj_expr_interface_grid:: \
     parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery \
     >"$scratch/run.log" 2>&1
   # The ones that the recovery sweep runs.
