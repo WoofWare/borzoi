@@ -1,3 +1,22 @@
+# Update: Codex round 3 (P2) fixed, now 683dfbedb on main 9536cf3ad
+
+The question we mean is asked first: a declaration that FCS says another
+assembly holds is never one of the project's files, whatever its path
+(`parse_fcs_uses_project_of`, given the assembly name FCS was told; the
+other five callers pass none, as before). Only then is the file compared,
+by the path the project writes.
+
+The canonical fallback stays, now reached only for the project's own
+declarations and for FCS's file entries: FCS reports the paths it was given,
+so it is there for a path some layer rewrote (a link, a firmlink), and a
+path that is canonically two project files is still refused, naming both.
+
+New test `a_file_a_library_shares_is_the_library_s` (fails without the
+assembly check). Checks: fmt, clippy, the six parser groups (13 pass),
+PawPrint.Test unchanged (2 divergences, #2502's).
+
+---
+
 # Update: Codex round 2 (P2) fixed, now d9f3a3381 on main 0bd00bcdc
 
 `parse_fcs_uses_project` looks a file up by the path the project writes
