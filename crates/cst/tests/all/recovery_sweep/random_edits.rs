@@ -292,4 +292,19 @@ fn random_edits_recover_no_worse_than_on_main() {
 
 /// Keys of sources that FCS rejects which the base file does not have, each with its
 /// reason and its issue.
-const ACCEPTED: &[&str] = &[];
+///
+/// Each has a member with no `=`, or two on a line. The parser at the base revision
+/// runs the type on over what follows, so it never meets the second fault below, and
+/// has it as well once the member is whole and alone on its line.
+const ACCEPTED: &[&str] = &[
+    // #2118: after `[<A>] let k = 1`, FCS gives the next line an FS0058.
+    "688 | FCS rejects, we accept",
+    // #647: a `let` in a class, one column right of the one before it.
+    "9445 | FCS rejects, we accept",
+    // #558: a `module` right of the `type` before it.
+    "11160 | loses NestedModule@80",
+    // #2524: a `type` in the body of a class, which FCS reports and keeps.
+    "6040 | loses Types@88",
+    // #558: a `let` right of the `type` before it, whose union is unfinished.
+    "8473 | loses Let@42",
+];

@@ -5337,7 +5337,7 @@ tests/service/data/TestProject/AssemblyInfo.fs	alone 92f38ec6e217e152/0 dir 0d1e
 tests/service/data/TestProject/TestProject.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/TestProject2/AssemblyInfo.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/TestProject2/TestProject2.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/service/data/TestTP/ProvidedTypes.fs	alone f6afd5004cd5d247/126 dir b692fd6e9bb834c5/126
+tests/service/data/TestTP/ProvidedTypes.fs	alone 72729962726595e3/1176 dir c435e15e4980985a/1176
 tests/service/data/TestTP/TestTP.fs	alone 67ac00f76c3db638/21 dir 6707e401eee83bc0/11
 tests/service/data/samename/folder1/a.fs	alone c48e48fa13d2e46a/0 dir 60551ddfcf64360a/0
 tests/service/data/samename/folder2/a.fs	alone c48e48fa13d2e46a/0 dir 6ab7793967ef0660/0
