@@ -1,14 +1,36 @@
 # Report: #2231, only the panic
 
-**Commit `367375b`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
-`origin/main`, `cf2f47f`: 56 lines of product code in four files. `claude/backtick-attribute-panic-2231` goes on top of this. I'm
-rebasing it, with round 2's two findings fixed.
+**Commit `3d35aa7`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
+`origin/main`, `0bd00bc`: 63 lines of product code in four files.
+`claude/backtick-attribute-panic-2231` goes on top of this. I'm rebasing it, with round 2's two
+findings fixed.
+
+## Round 4
+
+Right, and a serious one: the loop now reports an error at each character that it takes, in
+`main`'s words. I ran the rule over all 2,898,490 parses, for `main` and for this:
+
+| | `main` | now |
+|---|---|---|
+| a bad character and no error at all | 0 | 0 |
+| a bad character that lies in no error, though there's another error | 84,471 | the same ones |
+| panics | 504 | 0, and all 504 obey the rule |
+
+- **So the rule can't be asserted outright here.** `main` breaks its second half, in ``(^T`)`` for
+  example, and those errors have to stay `main`'s. What holds is that no parse is worse than
+  on `main`. The version you reviewed had 47 that were, and 98 of the 504.
+- The first row leaves out 3,368 parses whose bad character is in an `#if` branch that isn't
+  compiled.
+- **Main's tree and errors** are the same for every file that doesn't panic, but for the 3,362
+  that it drops the end of, as before. Both builds, on today's `main`.
+- **In the tests:** each of the grid's 5,440 files has an error, and in the files with attributes
+  before an `inherit` or `interface` each bad character has its own. Both fail without the fix.
 
 ## Round 3
 
 1. **Fixed from its cause.** Where an item was found past bad characters, after attributes
    that it can't have, those characters are now taken first, as errors, with any attribute
-   lists between them. Then the item is read at its own keyword. That's 17 lines. A new test
+   lists between them. Then the item is read at its own keyword. That's 25 lines with round 4's. A new test
    checks that `inherit B()` and `interface I` come out as one item each.
 
    This can't be done for all eight callers here. `main` doesn't panic on `\\ member M`, say, and
@@ -99,8 +121,8 @@ Undoing the first fix, and each kind of the second, fails these tests.
 
 On this commit:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features.
-- The grid and `parser_panic_sweep`: 9 passed. Undoing round 3's part fails the new test.
-- The 2.9 million parses above, in both builds.
+- The grid and `parser_panic_sweep`: 10 passed.
+- The 2.9 million parses, in both builds.
 
 On the version before, which differs in round 3's part and in what `main` has since: all `cst`
 tests, but for the three that round 1's tests had broken; the `parser-corpus-diff` sweep, 4
