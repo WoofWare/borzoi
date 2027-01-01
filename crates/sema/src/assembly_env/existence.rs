@@ -84,6 +84,10 @@ pub struct ExistenceSet {
     /// one), the modules it declares and the names it mentions. Used by
     /// [`Self::a_module_may_take_the_path`].
     module_owners: Vec<ModuleOwner>,
+    /// For the last segment of each namespace, in the canonical spelling, the
+    /// [keys](name_key) of the types and namespaces directly in it. Used by
+    /// [`Self::a_read_library_may_have`].
+    namespace_members: HashMap<String, HashSet<String>>,
 }
 
 /// One assembly's modules and names, for
@@ -93,12 +97,44 @@ struct ModuleOwner {
     /// Every name that source could use for a module the assembly declares,
     /// at any depth and any accessibility ([`module_spellings`]).
     modules: HashSet<String>,
+    /// Every segment of the namespaces that the assembly declares in.
+    namespaces: HashSet<String>,
     /// Every name the assembly mentions: its signature data's string table
     /// (shared with the index), or, for a synthetic assembly, the names of
     /// its entities, members and union cases.
     strings: std::sync::Arc<[String]>,
     /// The pieces of [`Self::strings`], built the first time we're asked.
     pieces: Pieces,
+    /// The [keys](name_key) of the names in [`Self::strings`], built the first
+    /// time we're asked.
+    names: Names,
+}
+
+/// The [keys](name_key) of the names that source could write for the entries of
+/// a string table ([`written_names`]). Built when first asked for, and shared by
+/// the clones of a set, like [`Pieces`].
+#[derive(Debug, Clone, Default)]
+struct Names(std::sync::Arc<std::sync::OnceLock<HashSet<Box<str>>>>);
+
+impl PartialEq for Names {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Names {}
+
+impl Names {
+    /// Whether source could write `name` for one of `strings`. It can say yes
+    /// where it couldn't, for a name that differs in no more than what
+    /// [`name_key`] cuts off.
+    fn hold(&self, strings: &[String], name: &str) -> bool {
+        let keys = self.0.get_or_init(|| {
+            let names = strings.iter().flat_map(|entry| written_names(entry));
+            names.map(|name| name_key(name).into()).collect()
+        });
+        keys.contains(name_key(name))
+    }
 }
 
 /// Every run of one to four bytes in some string of a table, so that we can
@@ -229,6 +265,28 @@ fn module_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
 /// The accessor spellings an F# property or event compiles to.
 const ACCESSOR_PREFIXES: [&str; 4] = ["get_", "set_", "add_", "remove_"];
 
+/// The names that source could write for the entry `entry` of a signature's
+/// string table, but for what [`name_key`] cuts off: the entry itself; each case
+/// of an active pattern (`|Even|Odd|`); a property behind its accessor's prefix.
+fn written_names(entry: &str) -> impl Iterator<Item = &str> {
+    let cases = entry.split('|').filter(|_| entry.starts_with('|'));
+    let properties = ACCESSOR_PREFIXES
+        .iter()
+        .filter_map(|prefix| entry.strip_prefix(prefix));
+    std::iter::once(entry).chain(cases).chain(properties)
+}
+
+/// `name` without what a compiler may have added to it: a backtick and the
+/// number of type parameters, and `Module` at the end. It loses every `Module`
+/// there, unless nothing else is left, since a name can have one of its own.
+fn name_key(name: &str) -> &str {
+    let mut key = name.split('`').next().unwrap_or(name);
+    while let Some(shorter) = key.strip_suffix("Module").filter(|s| !s.is_empty()) {
+        key = shorter;
+    }
+    key
+}
+
 /// `name` in the set's canonical spelling.
 fn canonical(name: &str) -> String {
     let bare = name.split('`').next().unwrap_or(name);
@@ -254,12 +312,15 @@ impl ExistenceSet {
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
                     self.add_entity(&namespace, &namespace, root);
+                    self.add_namespace_member(&namespace, &root.name);
                     owner.add_entity(root);
                 }
                 self.module_owners.push(ModuleOwner {
                     modules: owner.modules,
+                    namespaces: roots.iter().flat_map(|r| r.namespace.clone()).collect(),
                     strings: owner.strings.into(),
                     pieces: Pieces::default(),
+                    names: Names::default(),
                 });
             }
         }
@@ -311,6 +372,47 @@ impl ExistenceSet {
         })
     }
 
+    /// Whether a referenced assembly may have the dotted path `path` of an
+    /// expression, by a module or a namespace of its own (#2476).
+    ///
+    /// F# reads a path through the modules and namespaces of its first name
+    /// that are in scope, newest first, the project's and the libraries'
+    /// alike. As in [`Self::a_module_may_take_the_path`], we don't check scope.
+    /// The answer is yes if for any segment but the last, some assembly has a
+    /// module or a namespace that source could call by that segment, and has
+    /// the next segment's name for anything at all. An F# assembly has a name
+    /// if source could write it for an entry of its signature data's string
+    /// table ([`written_names`]), and another assembly has the types in its
+    /// namespaces.
+    ///
+    /// Past an assembly that we didn't read, we still answer with the project's
+    /// value, as with its type (#2460). So we do for a path through a module
+    /// abbreviation of the file, whose module has another name (#2541).
+    pub(crate) fn a_read_library_may_have(&self, path: &[&str]) -> bool {
+        path.windows(2).any(|pair| {
+            let (container, next) = (pair[0], pair[1]);
+            self.namespace_members
+                .get(&canonical(container))
+                .is_some_and(|members| members.contains(name_key(next)))
+                || self.module_owners.iter().any(|owner| {
+                    (owner.modules.contains(container) || owner.namespaces.contains(container))
+                        && owner.names.hold(&owner.strings, next)
+                })
+        })
+    }
+
+    /// Record that the namespace `namespace` holds a type `name`.
+    fn add_namespace_member(&mut self, namespace: &[String], name: &str) {
+        let parents = namespace.iter().cloned();
+        let children = namespace.iter().skip(1).map(String::as_str).chain([name]);
+        for (parent, child) in parents.zip(children) {
+            self.namespace_members
+                .entry(parent)
+                .or_default()
+                .insert(name_key(child).to_string());
+        }
+    }
+
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
         // Longest first: every prefix of a held path is held, so the first
         // one already present ends the walk, and a wide tree costs one insert
@@ -345,6 +447,9 @@ impl ExistenceSet {
         }
         for row in &index.il {
             let mut path = canonical_path(&row.namespace);
+            if row.enclosing.is_empty() {
+                self.add_namespace_member(&path, &row.name);
+            }
             path.extend(row.enclosing.iter().map(|s| canonical(s)));
             let name = canonical(&row.name);
             path.push(name.clone());
@@ -368,8 +473,17 @@ impl ExistenceSet {
                                 .chain(module_spellings(&row.compiled_name))
                         })
                         .collect(),
+                    namespaces: rows
+                        .iter()
+                        .flat_map(|row| {
+                            let namespace = row.kind == PickledEntityKind::Namespace;
+                            let own = namespace.then(|| row.logical_name.clone());
+                            row.namespace.iter().cloned().chain(own)
+                        })
+                        .collect(),
                     strings: std::sync::Arc::clone(strings),
                     pieces: Pieces::default(),
+                    names: Names::default(),
                 });
                 for row in rows {
                     let namespace = canonical_path(&row.namespace);
@@ -571,7 +685,7 @@ impl ExistenceSet {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExistenceInput, ExistenceSet, Pieces};
+    use super::{ExistenceInput, ExistenceSet, Names, Pieces};
     use borzoi_assembly::{
         ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
     };
@@ -709,7 +823,123 @@ mod tests {
         assert!(set.lends_extensions_through_an_abbreviation(&segs("A")));
     }
 
+    /// Which paths an F# assembly and one that isn't F# may have.
+    #[test]
+    fn a_library_has_the_names_of_its_modules_and_namespaces() {
+        let module = pickled("A.Sub", "M", PickledEntityKind::Module);
+        let strings = [
+            "Leaf",
+            "|Even|Odd|",
+            "get_Prop",
+            "Generic`1",
+            "LongName",
+            "SuffixedModule",
+            "TwiceModule`1",
+            "ManyModuleModuleModuleModule",
+        ];
+        let fsharp = ExistenceIndex {
+            il: Vec::new(),
+            pickle: PickleLayer::Read {
+                rows: vec![module],
+                strings: strings.iter().map(|s| (*s).to_string()).collect(),
+            },
+            extensions: Vec::new(),
+        };
+        let other = ExistenceIndex {
+            il: vec![
+                il("System.IO", &[], "Path", false),
+                il("System.IO", &["Path"], "Nested", false),
+                il("System.IO", &[], "List`1", false),
+            ],
+            pickle: PickleLayer::NotFSharp,
+            extensions: Vec::new(),
+        };
+        let mut set = ExistenceSet::default();
+        set.add(&ExistenceInput::Read(fsharp), &[]);
+        set.add(&ExistenceInput::Read(other), &[]);
+        let has = |set: &ExistenceSet, path: &str| {
+            set.a_read_library_may_have(&path.split('.').collect::<Vec<_>>())
+        };
+        for path in [
+            "M.Leaf",
+            "Sub.Leaf",
+            "A.Leaf",
+            "X.M.Leaf.Y",
+            "M.Even",
+            "M.Prop",
+            "M.Generic",
+            "M.Suffixed",
+            "M.SuffixedModule",
+            "M.Twice",
+            "M.TwiceModule",
+            "M.Many",
+            "M.ManyModule",
+            "M.ManyModuleModule",
+            "M.ManyModuleModuleModule",
+            "M.ManyModuleModuleModuleModule",
+            "IO.Path",
+            "IO.List",
+            "System.IO",
+            "IO.Path.Combine",
+        ] {
+            assert!(has(&set, path), "{path}");
+        }
+        for path in [
+            "Leaf",
+            "Other.Leaf",
+            "M.Long",
+            "M.Name",
+            "M.Eve",
+            "IO.Leaf",
+            "IO.Nested",
+            "Path.Combine",
+        ] {
+            assert!(!has(&set, path), "{path}");
+        }
+        // Nor does one that we didn't read.
+        set.add(&ExistenceInput::Unread, &[]);
+        assert!(!has(&set, "Other.Leaf"));
+    }
+
     proptest::proptest! {
+        /// Source can write a name for each entry of a string table in all the
+        /// ways that this model has, and each is found: as it stands, without
+        /// the number of type parameters, and without any of the `Module`s at
+        /// its end; for a case of an active pattern and for a property, too. The
+        /// keys take no more memory than a few copies of the table.
+        #[test]
+        fn every_spelling_of_a_name_is_found(
+            entries in proptest::collection::vec(
+                ("[A-Za-z]{1,4}( [a-z])?", 0usize..6, proptest::option::of(1u8..4), 0usize..3),
+                1..6,
+            ),
+        ) {
+            let mut strings = Vec::new();
+            let mut spelled = Vec::new();
+            for (stem, suffixes, arity, kind) in &entries {
+                let arity = arity.map_or(String::new(), |n| format!("`{n}"));
+                for left in 0..=*suffixes {
+                    let name = format!("{stem}{}", "Module".repeat(left));
+                    spelled.push(format!("{name}{arity}"));
+                    spelled.push(name);
+                }
+                let whole = format!("{stem}{}{arity}", "Module".repeat(*suffixes));
+                strings.push(match kind {
+                    0 => whole,
+                    1 => format!("|Other|{whole}|"),
+                    _ => format!("get_{whole}"),
+                });
+            }
+            let names = Names::default();
+            for name in &spelled {
+                proptest::prop_assert!(names.hold(&strings, name), "{name} of {strings:?}");
+            }
+            proptest::prop_assert!(!names.hold(&strings, "NoSuchName"));
+            let held: usize = names.0.get().unwrap().iter().map(|name| name.len()).sum();
+            let given: usize = strings.iter().map(String::len).sum();
+            proptest::prop_assert!(held <= 3 * given, "{held} for {given}");
+        }
+
         /// The pieces agree with a search of the strings: they never say that
         /// a name that some string contains is absent, and they are exact for
         /// a name of up to four bytes. The alphabet is small so that names

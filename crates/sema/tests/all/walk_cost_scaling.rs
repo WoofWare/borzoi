@@ -44,6 +44,7 @@
 
 use std::path::PathBuf;
 
+use borzoi_assembly::{Ecma335Assembly, EcmaView, Member};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_oracle_harness::alloc_limit;
@@ -164,7 +165,75 @@ const FLAT_FORMS: &[Shape] = &[
         "  ignore (hash x)\n",
         "  ()\n",
     ),
+    // N abbreviations of one name, each with a use.
+    flat(
+        "abbreviations_of_one_name",
+        "namespace N\nmodule M =\n  let x = 0\n",
+        "module S{i} =\n  module P = M\n  let u = P.x\n",
+        "",
+    ),
+    // [`library`] has a module of each of these names, so every use asks it for
+    // its next name.
+    flat(
+        LONG_NAMES,
+        "namespace N\n",
+        "module N{i}ModuleModuleModule =\n  let x = 0\n\
+         module U{i} =\n  let u = N{i}ModuleModuleModule.x\n",
+        "",
+    ),
 ];
+
+/// The shape whose names a library has too.
+const LONG_NAMES: &str = "long_names_of_a_library";
+
+/// How many names each module of [`library`] has. A real library has many more
+/// than a file uses, and with few, a walk that reads them all for each use
+/// hides behind the rest of the work.
+const LIBRARY_NAMES: usize = 32;
+
+/// The referenced assemblies for `src`: for [`LONG_NAMES`], one with a module of
+/// the name of each of the source's, each with [`LIBRARY_NAMES`] values.
+fn library(shape: &Shape, src: &str) -> AssemblyEnv {
+    if shape.name != LONG_NAMES {
+        return AssemblyEnv::default();
+    }
+    let bytes = std::fs::read(crate::common::ensure_fsharp_core_dll()).expect("FSharp.Core");
+    let core = Ecma335Assembly::parse(&bytes).expect("FSharp.Core parses");
+    let mut module = core
+        .enumerate_type_defs()
+        .expect("FSharp.Core's types")
+        .into_iter()
+        .find(|e| e.name == "OptionModule")
+        .expect("FSharp.Core has `OptionModule`");
+    let value = module.members.iter().find_map(|member| match member {
+        Member::Method(method) => Some(method.clone()),
+        _ => None,
+    });
+    let value = value.expect("`OptionModule` has a function");
+    module.namespace.clear();
+    module.members.clear();
+    module.nested_types.clear();
+    let names = src.lines().filter_map(|line| {
+        line.strip_prefix("module ")
+            .and_then(|rest| rest.strip_suffix(" ="))
+    });
+    let entities = names.map(|name| {
+        let mut entity = module.clone();
+        entity.name = name.to_string();
+        entity.source_name = Some(name.to_string());
+        entity.metadata_name = Some(name.to_string());
+        entity.members = (0..LIBRARY_NAMES)
+            .map(|n| {
+                let mut value = value.clone();
+                value.name = format!("v{n}Of{name}");
+                value.source_name = None;
+                Member::Method(value)
+            })
+            .collect();
+        entity
+    });
+    AssemblyEnv::from_entities(entities.collect())
+}
 
 /// A walk of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,9 +283,11 @@ fn instructions_in<T>(f: impl FnOnce() -> T) -> (T, u64) {
     (value, count() - before)
 }
 
-/// What resolving, then (if `infer`) inferring, `src` as a one-file project
+/// What resolving, then (if `infer`) inferring, `src`, a source of `shape`, as a
+/// one-file project
 /// cost, in instructions: `[resolution, inference]`.
-fn walk_work(kind: Kind, src: &str, infer: bool) -> [u64; 2] {
+fn walk_work(shape: &Shape, src: &str, infer: bool) -> [u64; 2] {
+    let kind = shape.kind;
     let parsed = parse_kind(kind, src);
     let root = parsed.root.clone();
     let (file, path) = match kind {
@@ -233,7 +304,7 @@ fn walk_work(kind: Kind, src: &str, infer: bool) -> [u64; 2] {
         .pop()
         .expect("one name per file");
     let files = vec![ProjectFile::new(file, qnof, SyntaxRecovery::of(&parsed))];
-    let env = AssemblyEnv::default();
+    let env = library(shape, src);
     let (resolved, resolving) = instructions_in(|| resolve_project_files(&files, &env));
     let ((), inferring) = instructions_in(|| {
         if infer {
@@ -283,8 +354,8 @@ impl Measured {
     ) -> Measured {
         let infer = !exempt(shape, Walk::Inference);
         let (short, long) = on_case_stack(|| {
-            let short = walk_work(shape.kind, short_src, infer);
-            let long = walk_work(shape.kind, long_src, infer);
+            let short = walk_work(shape, short_src, infer);
+            let long = walk_work(shape, long_src, infer);
             (short, long)
         });
         Measured {
