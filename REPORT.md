@@ -2,15 +2,35 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fourth review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `3cf6e326b`, on `main` at `780c3559c`.
+**Ready for its fifth review, once the branch under it has landed.** Branch `claude/raw-let-is-no-body-2275`, one commit, `8985a5792`, on `claude/do-block-has-an-end-2124` (`f944c07ae`), which is on `main` at `1d7d33f40`.
 
-## Since the third review
+## Since the fourth review
 
-Only the test `what_follows_a_let_with_no_separator` has changed. **Each cell now has its expected reading written down, by place:** in `begin … end`, in a module that `=` opens, and at the top of the file. All 935 of its 1,295 files that F# accepts must have exactly that reading. So nothing is excused in one place because we get it wrong in another, and a cell that gets better fails too.
+**1. `do` and `do!`.** I took them out, as you asked, and looked at every file of the table with each of your three continuations. 32 invalid files were still newly accepted. In those, the `do` is on the right of the *second* `let`, so it has nothing to do with reading it as a body:
 
-I checked that the hole is closed: when I pretend that we reject `  let x = 1⏎[<A>] let y = 2` at the top of a file, the test fails on those eight files. The old one would have let them pass. With `main`'s parser it fails on 192.
+```fsharp
+  let x = 1
+let y =
+  do ()
+    : unit
+```
 
-The test also skipped an `open` after an attributed `let`. It's in the table now, as one that we still reject in `begin … end` and at the top of a file.
+`main` accepts the last three lines by themselves. The hole is in `do`: F# always wants an end after its block, and we let it be missing. Closing it is one small function, so **it has its own branch and its own report, `cloud-report/do-block-end`.** With that under it, this one can read a `do` as the body, as in the version that you reviewed, and needs no special case. The parser here is the same as in `3cf6e326b`.
+
+**2. The test of the `in`** now wants the first error that F# reports to be at the `in`, and ours too. All 600 files do that.
+
+**The look from the other side,** both branches together against `main`:
+
+| files | newly read right | no longer accepted | **newly accepted** | **valid and worse** |
+|---|---|---|---|---|
+| the table: 34,320 | 684 | 128 | **0** | **0** |
+| each of them ending in `: unit`, `then g()` or `, 2`: 205,920 | 2,860 | 820 | **0** | **0** |
+| the same after every other line: 302,892 | 1,217 | 200 | **0** | **0** |
+| 33 kinds of body with 23 continuations: 15,300 | 614 | 18 | **0** | **0** |
+| 205,753 from our own tests | 16 | 10 | **1** | **0** |
+| 6,761 real files | 0 | 0 | **0** | **0** |
+
+**The one is `module A =⏎    ;;⏎    let x = 1⏎let z = 3`.** F# wants something in the module before the `;;`. `main` already accepts `module A =⏎    ;;`, and only rejected the whole file because of the second `let`. That can happen with any mistake that we already miss, so I don't claim that no invalid file is newly accepted. The random search and the subagent below found such files too, and each has an older mistake that `main` accepts in a smaller file.
 
 ## This one first, or only the module-declarations branch?
 
@@ -20,7 +40,7 @@ The test also skipped an `open` after an attributed `let`. It's in the table now
 |---|---|---|
 | parser source | 2 files, +56 −18 | 11 files, +509 −307, and nine unmerged branches under it |
 | manifests | about 1,100 lines | about 29,000 lines |
-| state | third review | never reviewed; its last commits are unfinished, and so are its manifests |
+| state | four reviews | never reviewed; its last commits are unfinished, and so are its manifests |
 
 In the table of 34,320 files below, against `main`:
 
@@ -114,23 +134,18 @@ About 1,100 lines go and 21 come. The 21 are `let`s that we lose after a `;;` in
 
 ## Checks
 
-On the pushed commit, on today's `main`:
+On the pushed commit, with the `do` branch under it:
 
 | check | result |
 |---|---|
-| `cargo fmt --check`, Clippy for `borzoi-cst` | pass |
-| the `let` tests | 246 pass |
-
-On `6470a690d`, before this round's change to the one test:
-
-| check | result |
-|---|---|
-| workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,384 pass |
-| the `let`, recovery, grid and nested-module tests, with `directive_run_grid` | 531 pass |
+| `cargo fmt --check`, Clippy for `borzoi-cst` with and without its features, strict rustdoc | pass |
+| `borzoi-cst`: unit tests | 1,386 pass |
+| `borzoi-cst`: all other tests | 4,396 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
 
-All of `borzoi-cst`'s other tests, 4,379, last passed on `main` at `ee4d0671a`, with the same commit. The wider runs are older, on `9dddaa8f7`:
+I ran Clippy on the whole workspace for the `do` branch and for `6470a690d`, but not again for this commit.
+
+The wider runs are older, on `9dddaa8f7`:
 
 | check | result |
 |---|---|
@@ -192,7 +207,8 @@ The new test lists the rest, such as a `let` with attributes in `begin … end`.
 
 ## Verification
 
-- In a table of 34,320 generated files, 684 valid ones are newly read right. No valid file that we read right before is lost, and no invalid one is newly accepted.
+- In a table of 34,320 generated files, 684 valid ones are newly read right. No valid file that we read right before is lost, and no invalid one is newly accepted. The same goes for 509,000 files with `: unit`, `then g()` or `, 2` added to these.
+- A file with another mistake that we already miss can now be accepted, as its second `let` was all that we rejected. One source in our tests does that: `module A =⏎    ;;⏎    let x = 1⏎let z = 3`.
 - `what_follows_a_let_with_no_separator` compares 1,295 files with F#: each kind of expression and definition, in each place. The readings that are still wrong are written down by place.
 - About 1,100 lines leave the recovery manifests: declarations in broken files that we now keep. 21 come, all `let`s that we lose after a `;;` in broken files.
 - A random search over 19.2 million edited and composed files found no valid file that we read right before and read wrong now. 34 valid ones go from a wrong tree to rejected.
