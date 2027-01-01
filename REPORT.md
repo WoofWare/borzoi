@@ -8,7 +8,9 @@
 
 **Which solutions.** The one that the host names in the initialization option `solution`. Without that, I go up from the folder of the cursor's project as far as the opened folder that it's in, and stop at the first folder with a `.sln` or `.slnx` that lists the project. All in that folder that list it count together.
 
-**Which files.** The evaluated `Compile`, `CompileBefore` and `CompileAfter` items of every project in those solutions, for each framework that it targets. That goes for C# too: our evaluator expands its globs, and is sure of the list in `CSharpExample` and in 10 of the F# compiler's 37 C# projects, and says that it isn't for the rest. So no folder is searched, but for one thing: a C# project also has every `.razor` and `.cshtml` below its folder, since those aren't `Compile` items. There's no graph, no route and no package.
+**Which files.** For an F# project: the evaluated `Compile`, `CompileBefore` and `CompileAfter` items, for each framework that it targets. For a C# project: every `.cs`, `.razor` and `.cshtml` below its folder, and the `Compile` items that it writes itself. There's no graph, no route and no package.
+
+*Corrected: I first said that the evaluated items would do for C# too, since the evaluator was sure of some C# projects. Those turn the SDK's default items off. For an ordinary C# project it isn't sure what the SDK's own `**/*.cs` leaves out. So I take all that's below the folder, which can only be too much: `bin` and `obj`, and what the project removes.*
 
 **When a list is given:**
 
@@ -24,11 +26,10 @@ A name in the searched files that we didn't list counts only if another project,
 
 1. No solution lists the project, or the file is in no project. The text says how to name one.
 2. A solution in that folder that we can't read or parse, whether or not it lists the project.
-3. A listed project that's missing, can't be evaluated, or whose `Compile` items we aren't sure of, for some framework.
+3. A listed project that's missing, can't be evaluated, or whose `Compile` items we aren't sure of, for some framework. For C#, only if it writes `Compile` items itself.
 4. A listed project of a kind that we don't read: Visual Basic, C++, and anything but `.fsproj` and `.csproj`.
 5. A file of a project that we can't read.
 6. A project that may compile more than its `Compile` items say:
-   - `OtherFlags` with a source file or a response file in it;
    - a target of its own, or of an import outside the packages, in a file that also writes `Compile` items;
    - an `AssemblyAttribute` item, and for C# a `Using` item, since a build makes a source of both;
    - for C#, `.razor` or `.cshtml` in a project file, as those may come from elsewhere.
@@ -39,6 +40,7 @@ Gaps 3 to 5 in C# projects, and C# files with the name, also stand in the way of
 
 - scripts, and projects that no solution in question lists;
 - files that a package's targets add during a build (the owner's decision), and what a source generator writes;
+- a build that's made on purpose to hide what it compiles, such as by a source file in `OtherFlags`;
 - uses that we miss inside the cursor's own project.
 
 ## Two figures
