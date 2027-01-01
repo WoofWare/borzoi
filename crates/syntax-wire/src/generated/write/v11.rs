@@ -13,6 +13,7 @@ write_node!(v11::AbstractSlot = 0, |n| [
     list(n.attributes()),
     n.is_abstract_member().into_wire(),
     n.is_static().into_wire(),
+    n.prop_kind().into_wire(),
     n.val_sig().into_wire()
 ]);
 write_node!(v11::ActivePatName = 1, |n| [list(n.case_tokens())]);
@@ -369,6 +370,7 @@ write_node!(v11::MemberSig = 97, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     n.leading_keyword().into_wire(),
+    n.prop_kind().into_wire(),
     n.val_sig().into_wire()
 ]);
 write_node!(v11::ModuleAbbrevDecl = 98, |n| [

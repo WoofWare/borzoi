@@ -39,6 +39,7 @@ exception Failed of string * code : int
 type Base (seed : int) =
     let mutable state = seed
     abstract Next : unit -> int
+    abstract Limit : int with get, set
     default _x.Next () = state
 
     member this.State

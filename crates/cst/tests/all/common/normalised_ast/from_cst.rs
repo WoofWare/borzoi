@@ -1389,12 +1389,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             // `with get[, set]` clause; `ty` is the optional `: T` annotation;
             // `expr` is the `= <expr>` initialiser (a fresh `_argN` counter, no
             // shared sibling lambda).
-            let prop_kind = match ap.prop_kind() {
-                AutoPropertyKind::Member => NormalisedPropKind::Member,
-                AutoPropertyKind::PropertyGet => NormalisedPropKind::PropertyGet,
-                AutoPropertyKind::PropertySet => NormalisedPropKind::PropertySet,
-                AutoPropertyKind::PropertyGetSet => NormalisedPropKind::PropertyGetSet,
-            };
+            let prop_kind = prop_kind(ap.prop_kind());
             let mut counter = 0u32;
             // The auto-property's attribute lists (phase 10.7h) — leading
             // `AUTO_PROPERTY` children, homed by FCS in
@@ -1470,6 +1465,8 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                         ..accessor
                     })
                     .collect(),
+                prop_kind: prop_kind(a.prop_kind()),
+                member_kind: slot_kind(a.prop_kind(), &vs),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1549,6 +1546,11 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
         typars: val_sig_typars(&vs),
         is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
         accessors: cst_with_accessors(ms.syntax()),
+        prop_kind: prop_kind(ms.prop_kind()),
+        member_kind: match leading {
+            MemberSigLeading::New => NormalisedMemberKind::Constructor,
+            _ => slot_kind(ms.prop_kind(), &vs),
+        },
         ty,
         leading_keyword,
         attributes,
@@ -1557,6 +1559,35 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
         // `SynValSig.accessibility`; a trailing `with private get` accessor
         // modifier lives on the per-accessor slot (overall stays `None`).
         access: access(ms.access()),
+    }
+}
+
+/// What a `prop_kind` accessor answers.
+fn prop_kind(kind: AutoPropertyKind) -> NormalisedPropKind {
+    match kind {
+        AutoPropertyKind::Member => NormalisedPropKind::Member,
+        AutoPropertyKind::PropertyGet => NormalisedPropKind::PropertyGet,
+        AutoPropertyKind::PropertySet => NormalisedPropKind::PropertySet,
+        AutoPropertyKind::PropertyGetSet => NormalisedPropKind::PropertyGetSet,
+    }
+}
+
+/// What F# takes a slot for whose signature is `vs`, as the documentation of
+/// `AbstractSlot::prop_kind` tells a reader to work it out from `written`, what
+/// that answers.
+fn slot_kind(written: AutoPropertyKind, vs: &borzoi_cst::syntax::ValSig) -> NormalisedMemberKind {
+    if written != AutoPropertyKind::Member {
+        return NormalisedMemberKind::Property(prop_kind(written));
+    }
+    let is_function = match vs.ty() {
+        Some(Type::Fun(_)) => true,
+        Some(Type::Constrained(constrained)) => matches!(constrained.base(), Some(Type::Fun(_))),
+        _ => false,
+    };
+    if is_function {
+        NormalisedMemberKind::Method
+    } else {
+        NormalisedMemberKind::Property(NormalisedPropKind::PropertyGet)
     }
 }
 
