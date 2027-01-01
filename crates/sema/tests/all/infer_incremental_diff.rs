@@ -460,6 +460,26 @@ fn a_type_changing_body_edit_reinfers_the_suffix() {
     );
 }
 
+/// F# may skip the lambda in `a`, so we don't publish the type that `a` has if
+/// it doesn't (`ModuleValue::Disputed`). But the inference of `B`
+/// still reads that type, so an edit that changes it must infer `B` again.
+#[test]
+fn an_edit_that_changes_only_a_disputed_type_reinfers_the_suffix() {
+    let source = |taker: &str| {
+        format!(
+            "module A\nlet u = List.head [ 1 ]\nlet both (x: 'a) (y: 'a) = x\n\
+             let onBool (x: bool) = 1\nlet onString (x: string) = 1\n\
+             let a p =\n    let v = both u (fun z -> {taker} p)\n    p\n"
+        )
+    };
+    let prev = fold_of(&[&source("onBool"), "module B\nlet b = A.a\n"]);
+    let published = prev.inferred.file(1).expect("B is inferred").def_types();
+    assert!(published.is_empty(), "{published:?}");
+    let (_, reuse) = edit(&prev, 0, &source("onString"));
+    assert_eq!(reuse.resolve, vec![false, true]);
+    assert_eq!(reuse.infer, vec![false, false]);
+}
+
 /// A union case gaining a payload keeps the file's exports and changes the
 /// type of a later use of the case.
 #[test]

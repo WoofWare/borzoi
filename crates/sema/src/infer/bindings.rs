@@ -131,6 +131,18 @@ impl<'a> Gen<'a> {
         defs
     }
 
+    /// The names of [`Self::binding_defs`] whose types depend on the binding's
+    /// value ([`names_typed_by_the_value`]).
+    pub(super) fn defs_typed_by_the_value(&self, binding: &Binding) -> Vec<DefId> {
+        match binding.pat() {
+            None | Some(Pat::LongIdent(_)) => self.binding_defs(binding),
+            Some(pat) => names_typed_by_the_value(&pat)
+                .iter()
+                .filter_map(|name| self.facts.def_at(name.ident()?.fcs_range()))
+                .collect(),
+        }
+    }
+
     /// Type one module-level `let` declaration ([`Self::let_binding`]).
     pub(super) fn type_let_decl(&mut self, let_decl: &LetDecl) {
         // A recursive group (`let rec … and …`) is solved as a unit: a sibling
@@ -178,13 +190,26 @@ impl<'a> Gen<'a> {
             // The binding's scope is entered before any of its variables is
             // allocated, and closed once it is solved.
             let mut scope = self.enter_scope();
-            let census = if let Some(ann) = binding.return_type() {
-                self.annotated_value_binding(&mut scope, &binding, &ann)
-            } else if let Some(rhs) = binding.expr() {
-                self.unannotated_binding(&mut scope, &binding, &rhs)
-            } else {
-                Census::Discard
-            };
+            // F# drops the whole function if it rejects a parameter's pattern,
+            // but keeps the types that its parameters are annotated with.
+            let is_kept =
+                !matches!(binding.pat(), Some(Pat::LongIdent(_))) || head_is_checked_past(&binding);
+            let inside = Inside::if_known(is_kept);
+            let census = self.walk_inside(&mut scope, inside, |cx, scope| {
+                if let Some(ann) = binding.return_type() {
+                    cx.annotated_value_binding(scope, &binding, &ann)
+                } else if let Some(rhs) = binding.expr() {
+                    cx.unannotated_binding(scope, &binding, &rhs)
+                } else {
+                    Census::Discard
+                }
+            });
+            if !is_kept && self.assumption == Assumption::Cautious {
+                self.differs = true;
+                let defs = self.binding_defs(&binding);
+                self.binders.drop_functions(defs);
+            }
+            self.drop_if_abandoned(&binding);
             self.close_scope(scope, census);
         }
     }
@@ -674,6 +699,9 @@ impl<'a> Gen<'a> {
                 .or_insert_with(|| self.solver.table.fresh());
         }
         scope.rigid_typars = declared.iter().map(|n| typars[n]).collect();
+        for &v in &scope.rigid_typars {
+            self.solver.table.mark_var(v, VarMark::Declared);
+        }
         Some(typars)
     }
 

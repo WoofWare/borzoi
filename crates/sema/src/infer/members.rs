@@ -345,6 +345,7 @@ impl<'a> Gen<'a> {
         callee: &Expr,
         arg: &Expr,
         expected: Expected,
+        _: Entered,
     ) -> Inferred {
         // Snapshot the emissions: everything the receiver and the argument
         // walks record inside the call is discarded below (see the doc).
@@ -681,7 +682,7 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|el| {
                 let fresh = self.solver.table.fresh();
-                self.walk_method_arg(scope, el, Expected::Known(fresh))
+                self.walk_method_arg(scope, el, Expected::Fresh(fresh))
             })
             .collect();
         let tys = self.solver.tys;
@@ -883,6 +884,9 @@ impl<'a> Gen<'a> {
                 // access never coerces its receiver — so synthesize it (emitting its
                 // own node).
                 let head_var = self.infer_expr(scope, &recv_expr, Expected::Synth).var()?;
+                if self.may_lack_a_type(&recv_expr) {
+                    return None;
+                }
                 let mut receivers = vec![head_var];
                 receivers.extend(self.gen_member_access(scope, head_var, prefix).0);
                 Some((receivers, method.clone(), long_ident))
@@ -915,6 +919,7 @@ impl<'a> Gen<'a> {
         scope: &mut Scope,
         li: &LongIdentExpr,
         expected: Expected,
+        _: Entered,
     ) -> Inferred {
         let Some(long_ident) = li.long_ident() else {
             return Inferred::untyped(self.decline_expected(scope, Incomplete::Recovery));
@@ -1007,6 +1012,7 @@ impl<'a> Gen<'a> {
         scope: &mut Scope,
         dg: &DotGetExpr,
         expected: Expected,
+        _: Entered,
     ) -> Inferred {
         let Some(recv_expr) = dg.expr() else {
             return Inferred::untyped(self.decline_expected(scope, Incomplete::Recovery));
@@ -1079,8 +1085,8 @@ impl<'a> Gen<'a> {
             if self.facts.resolved.owns_item(id) {
                 return None;
             }
-            let ty = match self.facts.preceding.get(id) {
-                Ok(&ty) => ty,
+            let ty = match self.preceding_value(id) {
+                Ok(ty) => ty,
                 Err(gap) => {
                     scope.mark_incomplete(Incomplete::PrecedingValue(gap));
                     return None;
@@ -1089,6 +1095,10 @@ impl<'a> Gen<'a> {
             let body = self.solver.instantiate(self.facts.env.types(), ty);
             return Some(self.fresh_equal(scope, body));
         };
+        if self.binders.is_dropped(def) {
+            scope.mark_incomplete(Incomplete::DroppedFunction);
+            return None;
+        }
         if self.binders.is_withheld(def) {
             scope.mark_incomplete(Incomplete::RigidTypeVariable);
             return None;

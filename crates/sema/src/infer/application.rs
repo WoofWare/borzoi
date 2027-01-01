@@ -39,6 +39,7 @@ impl<'a> Gen<'a> {
         scope: &mut Scope,
         app: &AppExpr,
         expected: Expected,
+        entered: Entered,
     ) -> Inferred {
         let Some(func) = app.func() else {
             return Inferred::untyped(self.decline_expected(scope, Incomplete::Recovery));
@@ -57,7 +58,7 @@ impl<'a> Gen<'a> {
         // `(List.map) f`) is a value, applied with value semantics, not a
         // method call.
         if self.is_method_call(&func) {
-            return self.infer_method_call(scope, &func, &arg, expected);
+            return self.infer_method_call(scope, &func, &arg, expected, entered);
         }
         let mut args = vec![arg];
         let mut head = func;
@@ -90,18 +91,31 @@ impl<'a> Gen<'a> {
         // `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`): when it fails,
         // the fields are never checked. A parenthesized case is an expression
         // applied as any other is.
-        let case = matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.names_case(c));
+        let case = match &head {
+            SpineHead::Callee(c) => self.case_name(c),
+            _ => None,
+        };
         // What the head records — a lambda's node and its body's — FCS keeps
         // only where the head is applicable to every argument: it rejects an
         // application of a non-function whole, keeping nothing inside it. So
         // it is kept only where the head is typed and shown to split over
         // every argument.
         let head_mark = self.out.mark();
+        let is_named = matches!(
+            &head,
+            SpineHead::Callee(Expr::Ident(_) | Expr::LongIdent(_))
+        );
+        let call_mark = self.solver.table.mark();
+        let is_new = is_named && !scope.is_expected_unseen;
         let tf = match head {
             SpineHead::Operator(op) => self.operator_value(scope, &op),
             SpineHead::Callee(callee) => self.infer_callee(scope, &callee),
         };
-        let applied = tf.map(|tf| self.apply(scope, tf, &args, expected, case));
+        let made_for_call = is_new.then(|| MadeForCall {
+            from: call_mark,
+            split: self.solver.table.mark(),
+        });
+        let applied = tf.map(|tf| self.apply(scope, tf, &args, expected, case, made_for_call));
         if !matches!(applied, Some((_, _, true))) {
             self.out.discard_since(head_mark);
         }
@@ -112,15 +126,15 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Whether the callee `e` is a bare union case, by name or by qualified
-    /// path.
-    fn names_case(&self, e: &Expr) -> bool {
+    /// The range of the union case's name, if `e` is only that name, qualified
+    /// or not.
+    pub(super) fn case_name(&self, e: &Expr) -> Option<TextRange> {
         let at = match e {
             Expr::Ident(ident) => ident.ident().map(|t| t.fcs_range()),
             Expr::LongIdent(li) => self.module_value_path(li),
             _ => None,
         };
-        at.is_some_and(|at| self.is_case_at(at))
+        at.filter(|&at| self.is_case_at(at))
     }
 
     /// Whether the application `inner`, in the function position of another,
@@ -149,8 +163,14 @@ impl<'a> Gen<'a> {
 
     /// Apply a synthesized function `tf` to `args` in FCS's order: split its
     /// type over every argument, relate the result to `expected`, then check
-    /// each argument against its domain — unless `tf` is a union `case`
-    /// whose result failed that relation, whose fields FCS then never checks.
+    /// each argument against its domain.
+    ///
+    /// `case` is the range of the union case's name, if `tf` is a union case. If
+    /// the relation fails for one of those, FCS usually skips the fields. A
+    /// trusting inference assumes that it always does.
+    ///
+    /// `made_for_call` is as [`Scope::made_for_call`].
+    ///
     /// Returns the result variable, the proof that `expected` was related to
     /// it, and whether `tf` is shown to split over every argument: each split
     /// unified, where FCS's `UnifyFunctionType` succeeds too.
@@ -160,7 +180,8 @@ impl<'a> Gen<'a> {
         tf: TyVid,
         args: &[Expr],
         expected: Expected,
-        case: bool,
+        case: Option<TextRange>,
+        made_for_call: Option<MadeForCall>,
     ) -> (TyVid, Discharged, bool) {
         let tys = self.solver.tys;
         let mut f = tf;
@@ -175,12 +196,14 @@ impl<'a> Gen<'a> {
             // a type FCS may know: it is not given this shape, and what the
             // shape would relate is tainted with it. A tainted `f` that has
             // a function shape already splits by unions, which bind nothing
-            // tainted.
+            // tainted. Nor, in code that F# may skip, is one from outside it.
             let fr = self.solver.table.resolve(tys.var(f));
             if scope.complete
                 && matches!(tys.kind(fr), TyKind::Var(_))
-                && self.solver.table.touches_taint(fr)
+                && (self.solver.table.touches_taint(fr)
+                    || scope.in_uncertain_code && self.touches_opaque(scope, f, f))
             {
+                self.taint(scope, fr);
                 self.taint(scope, tys.var(d));
                 self.taint(scope, tys.var(r));
                 shaped = false;
@@ -193,12 +216,21 @@ impl<'a> Gen<'a> {
             f = r;
         }
         let (decision, discharged) = self.relate(scope, f, expected);
-        if decision == Some(Decision::Failed) && case {
-            return (f, discharged, shaped);
+        let inside = case.map_or(Inside::Checked, |at| {
+            self.inside_case(at, args, expected, decision)
+        });
+        if decision == Some(Decision::Failed) && case.is_some() && args.len() == 1 {
+            if inside == Inside::Skipped || self.assumption == Assumption::Trusting {
+                return (f, discharged, shaped);
+            }
+            self.differs = true;
         }
-        for (arg, d) in args.iter().zip(domains) {
-            let _ = self.infer_arg(scope, arg, d);
-        }
+        self.walk_inside(scope, inside, |cx, scope| {
+            for (i, (arg, d)) in args.iter().zip(domains).enumerate() {
+                scope.made_for_call = made_for_call.filter(|_| i == 0 && shaped);
+                let _ = cx.infer_arg(scope, arg, d);
+            }
+        });
         (f, discharged, shaped)
     }
 
@@ -292,13 +324,27 @@ impl<'a> Gen<'a> {
     /// incomplete, and the whole application defers.
     fn infer_callee(&mut self, scope: &mut Scope, e: &Expr) -> Option<TyVid> {
         self.out.enter_expression();
-        let result = self.infer_callee_spine(scope, e);
+        let result = match e {
+            // A lambda applied where it is written (`(fun x -> …) a`): FCS
+            // checks it against a fresh type before the arguments, keeping
+            // its node and its body's, as for any expression in function
+            // position that is not a name.
+            Expr::Fun(_) => self.infer_expr(scope, e, Expected::Synth).var(),
+            _ => self.enter(scope, e, Expected::Synth, |cx, scope, entered| {
+                cx.infer_callee_spine(scope, e, entered)
+            }),
+        };
         self.out.leave_expression();
         result
     }
 
-    /// [`Self::infer_callee`] without the level count.
-    fn infer_callee_spine(&mut self, scope: &mut Scope, e: &Expr) -> Option<TyVid> {
+    /// [`Self::infer_callee`] for anything but a lambda, without the level count.
+    fn infer_callee_spine(
+        &mut self,
+        scope: &mut Scope,
+        e: &Expr,
+        entered: Entered,
+    ) -> Option<TyVid> {
         match e {
             Expr::Paren(p) => {
                 let Some(inner) = p.inner() else {
@@ -315,7 +361,7 @@ impl<'a> Gen<'a> {
             // `App` in the callee spine is unmodelled (⇒ the catch-all below
             // marks incomplete and the whole application defers).
             Expr::App(inner) if !inner.is_infix() && !inner.is_bracket_indexer() => {
-                self.infer_app(scope, inner, Expected::Synth).var()
+                self.infer_app(scope, inner, Expected::Synth, entered).var()
             }
             // A value/function reference: mirror the ident arm's resolution, but
             // *do not* emit a node.
@@ -336,11 +382,6 @@ impl<'a> Gen<'a> {
                 }
                 Some(self.value_use(scope, def))
             }
-            // A lambda applied where it is written (`(fun x -> …) a`): FCS
-            // checks it against a fresh type before the arguments, keeping
-            // its node and its body's, as for any expression in function
-            // position that is not a name.
-            Expr::Fun(_) => self.infer_expr(scope, e, Expected::Synth).var(),
             // A module-qualified value (`List.map f`).
             Expr::LongIdent(li) => match self.module_value_path(li) {
                 Some(whole) => self.nonlocal_value_or_incomplete(scope, whole, Use::Applied),

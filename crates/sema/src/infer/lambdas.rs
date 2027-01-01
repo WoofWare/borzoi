@@ -40,6 +40,7 @@ impl<'a> Gen<'a> {
         scope: &mut Scope,
         fun: &FunExpr,
         expected: Expected,
+        _: Entered,
     ) -> Inferred {
         let args: Vec<Pat> = fun.args().collect();
         let (Some(body), false) = (fun.body(), args.is_empty()) else {
@@ -133,7 +134,7 @@ impl<'a> Gen<'a> {
         let body_expected = if expected.is_synth() {
             Expected::Synth
         } else {
-            Expected::Unknown
+            expected.unknown_part()
         };
         let body_mark = self.out.mark();
         let _ = self.infer_expr(scope, body, body_expected).var();
