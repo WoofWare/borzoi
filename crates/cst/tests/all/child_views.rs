@@ -35,6 +35,7 @@ fn spell_pat(children: &[LongIdentPatChild]) -> Vec<String> {
             | LongIdentPatChild::WildcardPat(_)
             | LongIdentPatChild::ParenPat(_)
             | LongIdentPatChild::ConstPat(_)
+            | LongIdentPatChild::MeasureLitPat(_)
             | LongIdentPatChild::NullPat(_)
             | LongIdentPatChild::TuplePat(_)
             | LongIdentPatChild::ArrayOrListPat(_)
@@ -95,6 +96,15 @@ fn a_named_field_group_is_a_child() {
         spell_pat(&pat.view().unwrap()),
         ["LongIdent", "NamePatPairs"]
     );
+}
+
+/// A number with a unit of measure is an argument, as a plain number is.
+#[test]
+fn a_number_with_a_measure_is_a_child() {
+    let (pat, clean) = first::<LongIdentPat>("match x with\n| Some 64<bit> -> 0\n| _ -> 1\n");
+    assert!(clean);
+    assert_eq!(pat.args().count(), 1);
+    assert_eq!(spell_pat(&pat.view().unwrap()), ["LongIdent", "Arg"]);
 }
 
 /// The lex filter's zero-width layout virtual before an adjacent argument is

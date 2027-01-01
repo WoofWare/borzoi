@@ -4130,25 +4130,25 @@ impl<'src> Parser<'src> {
         let Some(prev) = self.filtered.pos().checked_sub(1) else {
             return false;
         };
-        matches!(
-            self.filtered.tokens().get(prev),
-            Some((
-                Ok(FilteredToken::Raw(
-                    Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::IntSuffixed(_)
-                        | Token::XInt(_)
-                        | Token::XIntSuffixed(_)
-                        | Token::Float64(_)
-                        | Token::Float32(_)
-                        | Token::XIEEE64(_)
-                        | Token::XIEEE32(_)
-                        | Token::Decimal(_)
-                        | Token::BigNum(_)
-                )),
-                _
-            )),
-        )
+        let Some((Ok(FilteredToken::Raw(token)), _)) = self.filtered.tokens().get(prev) else {
+            return false;
+        };
+        match token {
+            Token::Int(_)
+            | Token::MalformedNumeric(_)
+            | Token::IntSuffixed(_)
+            | Token::XInt(_)
+            | Token::XIntSuffixed(_)
+            | Token::Float64(_)
+            | Token::Float32(_)
+            | Token::XIEEE64(_)
+            | Token::XIEEE32(_)
+            | Token::Decimal(_)
+            | Token::BigNum(_) => true,
+            // FCS reads a byte character (`'a'B`) as a `UINT8`.
+            Token::Char(text) => text.ends_with('B'),
+            _ => false,
+        }
     }
 
     /// `expr<typeArgs>` → [`SyntaxKind::TYPE_APP_EXPR`] (FCS `SynExpr.TypeApp`).

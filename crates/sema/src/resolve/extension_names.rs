@@ -611,6 +611,7 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
             | LongIdentPatChild::WildcardPat(_)
             | LongIdentPatChild::ParenPat(_)
             | LongIdentPatChild::ConstPat(_)
+            | LongIdentPatChild::MeasureLitPat(_)
             | LongIdentPatChild::NullPat(_)
             | LongIdentPatChild::TuplePat(_)
             | LongIdentPatChild::ArrayOrListPat(_)

@@ -1521,6 +1521,13 @@ impl<'a> Filter<'a> {
         matches!(&next.token, TokenContent::Real(TokenKind::LParen)) && is_adjacent(tt, &next)
     }
 
+    /// Whether `tt` is a byte character (`'a'B`), which FCS's lexer reads as a
+    /// `UINT8` number and ours as a character.
+    fn is_byte_char_literal(&self, tt: &TokenTup) -> bool {
+        matches!(tt.token, TokenContent::Real(TokenKind::Char))
+            && self.source[tt.span.range()].ends_with('B')
+    }
+
     /// FCS's `nextTokenIsAdjacentLBrack` (LexFilter.fs:1064-1068). Used by
     /// the IDENT-adjacent-LBRACK dispatch to detect `f[i]` and inject
     /// `HighPrecedenceBrackApp` between the IDENT and the `[`.
