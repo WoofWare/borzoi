@@ -48,6 +48,7 @@ pub mod doc_id;
 mod ecma335_assembly;
 mod error;
 pub mod existence;
+mod friend_view;
 pub mod fsharp_pickle;
 mod fsharp_pickle_merge;
 mod fsharp_resource;
