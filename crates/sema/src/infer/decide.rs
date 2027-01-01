@@ -531,6 +531,10 @@ impl<'a> Gen<'a> {
     /// applied ([`Self::eq`]), and a use of one is not loosened
     /// ([`Self::value_use`]).
     ///
+    /// If the variable must be a subtype of some type ([`Self::flexible`]), do the
+    /// same to the variables of that type. In `Seq.toList e`, F# matches the type
+    /// of `e` with `seq<'T>`. So if we don't know the one, we don't know `'T`.
+    ///
     /// In a binding that declares type variables, a tainted variable unioned
     /// with one of them may be one FCS fixes, which rejects the declaration
     /// (FS0670): the binding is then [rejected](Scope::rigid_rejected).
@@ -541,10 +545,8 @@ impl<'a> Gen<'a> {
         if roots.is_empty() {
             return;
         }
-        self.solver.table.taint(ty);
-        for &r in &roots {
-            scope.poison.push(r);
-        }
+        roots.extend(self.solver.table.taint(ty));
+        scope.poison.extend(roots.iter().copied());
         if !scope.rigid_typars.is_empty() {
             let rigid = scope.rigid_typars.clone();
             if roots
