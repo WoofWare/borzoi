@@ -173,13 +173,14 @@ mod tests {
                         .collect(),
                     names: names.into_iter().collect(),
                     auto_open_nested: Vec::new(),
-                    auto_open_type_containers: Vec::new(),
+                    auto_open_type_containers: Default::default(),
                     value_paths,
                     exported_value_paths: exported.into_iter().collect(),
                     exported_case_paths: HashSet::default(),
                     namespaces: HashSet::default(),
                     namespace_slot_type_names: Vec::new(),
                     namespace_unexported_names: Vec::new(),
+                    opened: Default::default(),
                     attribute_spellings: HashSet::default(),
                 };
                 (screen, rank)
@@ -245,13 +246,14 @@ mod tests {
             roots: Vec::new(),
             names: HashSet::default(),
             auto_open_nested: Vec::new(),
-            auto_open_type_containers: Vec::new(),
+            auto_open_type_containers: Default::default(),
             value_paths: Vec::new(),
             exported_value_paths: HashSet::default(),
             exported_case_paths: HashSet::default(),
             namespaces: HashSet::default(),
             namespace_slot_type_names: Vec::new(),
             namespace_unexported_names: Vec::new(),
+            opened: Default::default(),
             attribute_spellings: HashSet::default(),
         }
     }
