@@ -4,6 +4,15 @@ Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
 **Ready for its third review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `7b4d8fbd0`, on `main` at `7ffdad020`.
 
+**It needs no new push:** the commit applies to today's `main` unchanged. I tested it there in a local copy, as `main` has gained two parser changes since:
+
+| `main` at | what I ran | result |
+|---|---|---|
+| `ee4d0671a` | all of `borzoi-cst`'s tests, and the `recovery` sweep | 4,379, 1,377 unit tests and 7 pass |
+| `6688e4816` (with #2457) | the unit tests, the `let`, recovery, grid, prefix-operator and parser-table tests, and the `recovery` sweep | 1,380, 580 and 7 pass |
+
+**If #2453 lands first,** `directive_run_grid`'s manifest needs regenerating when this lands. The line that this change adds there should go, as #2453 reports the error that F# gives.
+
 ## What it fixes
 
 F# accepts this file, and `main` rejects it:
