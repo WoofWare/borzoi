@@ -2744,6 +2744,13 @@ impl Workspace {
             .as_ref()
     }
 
+    /// Whether the project `project_path` certainly doesn't compile `file`:
+    /// its Compile set is trustworthy and doesn't hold the file
+    /// ([`Self::membership`]).
+    pub(crate) fn certainly_not_compiled_by(&mut self, project_path: &Path, file: &Path) -> bool {
+        matches!(self.membership(project_path, file), Membership::NotMember)
+    }
+
     /// Whether the project at `project_path` compiles `file`, as far as we can
     /// conclude. Only a project that evaluated **completely** yields a verdict;
     /// a partial or failed evaluation is [`Membership::Unknown`] in *both*
