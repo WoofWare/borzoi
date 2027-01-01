@@ -1,87 +1,83 @@
-# #2212 restart, Codex round 1: each path once, FSharp.Core only, `open type`
+# #2212 restart, Codex round 2: the sweep after the walk
 
-Branch `claude/short-fsharp-opens-withhold-2212`: one commit, `b8eb27e`, on
-`origin/main` `6688e48`. Part of #2212. Round 1 of the restart; the parked
-branch took 3 rounds.
+Branch `claude/short-fsharp-opens-withhold-2212`: one commit, `d266f46`, on
+`origin/main` `1d7d33f`. Part of #2212. It is round 2 of the restart; the
+parked branch `claude/open-fsharp-namespaces-2212` took 3 rounds.
 
-## What changed for round 1
+## What the rule does
 
-1. **Each withheld path is held once (P1).**
-   - The bases an `open` is read under are distinct.
-   - A withheld reading is pushed only if no withheld reading of that path is
-     already in scope. It never answers, so its order doesn't matter.
-   - With finding 3, a base is FSharp.Core's alone, so the set is bounded by
-     its namespaces.
-   - `walk_cost_scaling` gains `short_fsharp_opens`, which repeats
-     `open FSharp.Quotations` / `open Patterns`. That test counts instructions
-     on macOS only, and I didn't time it here.
-2. **`open type` (P2).** `opened_type_target` keeps its type where a withheld
-   reading names that same type (FSharp.Core's), and declines otherwise. It
-   no longer goes opaque. A new cell,
-   `open FSharp.Core` / `open type CompilationRepresentationFlags` /
-   `ModuleSuffix`, answers as FCS does.
-3. **Only FSharp.Core (P2).** Every withheld comparison counts FSharp.Core's
-   declarations alone:
-   - the bare-name surfaces: only modules and entries from FSharp.Core;
-   - the walk's held answer: every resolution it names must be FSharp.Core's
-     (a small `WalkAnswer` trait over the walk's two answer types);
-   - the `open type` check.
+- Each short `open` (`open FSharp.X` or `open global.FSharp.X`) notes every
+  simple name an `open` of `Microsoft.FSharp.X` brings from FSharp.Core, of
+  any kind and with its `[<AutoOpen>]` modules.
+- Once the walk is over, an answer becomes `Deferred` if it comes after the
+  last such `open` before it, in its block, and its first written name is
+  one of those names.
 
-   Another library's declaration under `Microsoft.FSharp.X` takes nothing
-   away.
-   - **A first attempt** skipped the whole `open` where another reference
-     declared under the path. The grid showed that leaves a wrong answer `main`
-     gives. FSharp.Core's implicit open of `Microsoft.FSharp.Control` reads
-     every library's part of the path, so after `open FSharp.Linq` main named
-     another library's `Microsoft.FSharp.Control.QueryBuilder`. So the filter
-     is per declaration instead.
+An answer stays when it is:
 
-## How I know
+1. FSharp.Core's declaration from `Microsoft.FSharp.X`;
+2. one the `open`'s own readings reach (a library's root `FSharp.X`, which
+   F# ranks above FSharp.Core's);
+3. a declaration of this file after the `open`.
 
-- **`fsharp_root_open_grid`**: 192 cells, with the rule and without it. Every
-  answer with the rule is the one without it, or none, and agrees with FCS.
-  **20 `fixed`, 0 `lost`.** New cells:
-  - `UnderMicrosoftFSharp/QueryBuilder`: `open Shadow`, then
-    `open FSharp.Control`, beside another library's
-    `Microsoft.FSharp.Control.QueryBuilder`. The earlier open's
-    `Shadow.QueryBuilder` stands (FCS agrees).
-  - `UnderMicrosoftFSharp/RootOnly` and `Helpers.value`: names that library
-    also declares under `Microsoft.FSharp.Control`. The root ones stand.
-  - `OpenType/CompilationRepresentationFlags`: answers.
-  - The `UnderMicrosoftFSharp/Linq` cells now decline, where main names that
-    other library's `Control.QueryBuilder` (`fixed`).
-- **Undoing the FSharp.Core filter in the walk:**
-  `UnderMicrosoftFSharp/QueryBuilder` becomes `lost`.
-- The earlier undo checks (bare names, the walk's comparison, the nested-type
-  veto) are as in the first report.
+The walk is exactly main's, so no answer it reads back changes, and the rule
+only takes answers away. Entries, prefixes, `open type` and the vetoes are
+as on main. This answers all seven round-2 findings by removing the code
+they were about. **Chained short opens** (`open FSharp.Core`, then
+`open Printf`) **and `open type` stay as on main.**
 
-## The figures against main (asked for again)
+Size: sema source grows by +270 / −1 lines in 4 files (217 of them code).
+Round 1 was +288 in 8 files.
 
-- **The gate's projects (pinned project corpus):** 26,729 answers
-  (18,485 project, 8,244 assembly), exactly main's, with no manifest movement.
-  **No right or wrong answer goes.**
-- **`resolve-corpus`:** 22,894 matches, 0 divergences, main's figure with
-  main's manifest. **No answer goes.**
-- **`infer-corpus-dump`:** 25,386 / 20,266 commits against main's 25,404 /
-  20,275. So 18 single-file and 9 directory commits go, in 8 files:
-  - 6 open `FSharp.Core.Printf`;
-  - 1 opens `FSharp.Quotations.Patterns`;
-  - 1 opens `FSharp.Core.CompilerServices.StateMachineHelpers`.
+## The grid
 
-  The names they rest on, such as `sprintf`, are ones F# reads from the
-  opened module, and main names another declaration
-  (`ExtraTopLevelOperators.sprintf`). They are commits built on a wrong
-  name; their inferred types may well be right. Unchanged from the first
-  report.
+`fsharp_root_open_grid` has 201 cells, each resolved with the rule and
+without it. Every answer with the rule is the one without it, or none, and
+agrees with FCS.
+
+**25 cells gave a wrong answer and now give none:**
+
+- `List` and `List.map` after `open FSharp.Collections`, short and rooted,
+  with a library's `Rival` opened first (4 cells);
+- `id`, `Ok` as a value, `Ok` in a pattern, `StringFormat` and the
+  constructor `Map`, likewise (10 cells);
+- `List<int>` after `open System.Collections.Generic` and then the short
+  `open` (4 cells, module and namespace), and with the short `open` repeated
+  after it (1 cell);
+- `Linq` after a `Shadow` library (4 cells);
+- `UnderMicrosoftFSharp` `Linq`, where main named another library's
+  `Microsoft.FSharp.Control.QueryBuilder` (2 cells).
+
+**One right answer goes:** `open FSharp.Collections`, then `open Rival`, then
+`List`. F# takes `List` from `Rival`, the later `open`.
+
+**The undo checks each fail a test:**
+
+- removing the sweep: 27 wrong answers;
+- removing exception 2 (the `open`'s own readings): 29 right answers lost.
+  My earlier message to you said 22; 29 is right.
+- removing exception 3 (declared after the `open`): 1 right answer lost.
+
+## The figures against main
+
+- **The gate's projects:** 26,729 answers (18,485 project, 8,244 assembly),
+  as on main, with no manifest movement. No right or wrong answer goes.
+- **`resolve-corpus`:** 22,894 matches, 0 divergences, as on main.
+- **`infer-corpus-dump`:** 25,404 / 20,275 commits, exactly main's. Round 1
+  lost 18 here; none are lost now.
+  - Two files' dumps (`ilreflect.fs`, `NicePrint.fs`) change only in a
+    decline's reason; their commit counts are unchanged. I checked this by
+    comparing the whole dump with the sweep and without it.
+  - Their manifest lines are regenerated.
 
 ## Checks
 
-On `b8eb27e` (on `6688e48`, the newest main), all passed:
+On the commit before the last rebase, on `780c355`, all passed:
 
 - fmt;
 - workspace clippy;
 - featureless sema clippy;
-- strict rustdoc for sema, both ways;
+- strict rustdoc, both ways;
 - `hostile::`;
 - `cargo test -p borzoi-oracle-harness`;
 - `cargo test -p borzoi-sema` (2,326 tests);
@@ -89,19 +85,18 @@ On `b8eb27e` (on `6688e48`, the newest main), all passed:
   `auto-open-member`;
 - `project-corpus-gate.sh resolution`.
 
-Left to CI: `cargo test -p borzoi`, the other sweeps, the rest of the project
-gate, and the macOS scaling test.
+After rebasing onto `1d7d33f`, these passed:
 
-## Still open, from the first report
+- workspace clippy;
+- `fsharp_root_open_grid`, `root_marker_reads` and `walk_cost_scaling`;
+- `resolve-corpus` and `infer-corpus-dump`.
 
-main's wrong answers that the rule leaves alone, in names the short `open`
-takes over:
+Left to CI: `cargo test -p borzoi`, the other sweeps, the rest of the
+project gate, and the macOS scaling test.
 
-1. a FSharp.Core class or abbreviation over a bare name (`Map`,
-   `ResizeArray`);
-2. a project type as a qualifier (`Async.Sleep`, the pattern `Result.Ok`);
-3. a project active pattern;
-4. a project module as a dotted head (`List.map`).
+## Still open
 
-Closing 1–3 means declining where main answers today, so each would need its
-cost measured.
+main's wrong answers that remain after a chained short `open` or an
+`open type`, and the four kinds from the first report: contestant classes,
+a project type as a qualifier, project active patterns, and a project
+module as a dotted head. `FSharpType` after a short `open` waits on #2519.
