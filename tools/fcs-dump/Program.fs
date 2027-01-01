@@ -9982,12 +9982,16 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
-/// The property `name` of `o`, a value of FCS's own types, whatever the
-/// property's accessibility. Fails if there is none.
+/// The property or field `name` of `o`, a value of FCS's own types, whatever
+/// its accessibility. Fails if there is neither.
 let private internalProperty (o: obj) (name: string) : objnull =
     let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
-    match o.GetType().GetProperty(name, flags) with
-    | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
+    let t = o.GetType()
+    match t.GetProperty(name, flags) with
+    | null ->
+        match t.GetField(name, flags) with
+        | null -> failwithf "%s has no property or field %s" t.FullName name
+        | f -> f.GetValue o
     | p ->
         try
             p.GetValue o
@@ -10812,6 +10816,115 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
         walk ns e
     rows.ToArray()
 
+/// One thing that a file has in scope from a reference, by `Name`.
+type private ImportedNameRow =
+    { Name: string
+      /// `namespace`, `module`, `type`, `value`, `union case`, or `member`
+      /// for a static member of an opened type.
+      What: string
+      /// The assembly that declares it, and the path of its logical names there.
+      /// Both are empty for a `member`.
+      Assembly: string
+      Path: string[] }
+
+/// Everything that the name environment `env` (a `NameResolutionEnv`) has from
+/// a reference, in the three tables where F# looks up the first name of an
+/// expression or a type. `known` keeps the rows of each table entry, by its name and
+/// its value, which most environments of a file share.
+let private importedNames
+    (known: System.Collections.Generic.Dictionary<struct (string * obj), ImportedNameRow[]>)
+    (env: obj)
+    : seq<ImportedNameRow> =
+    let entries (table: string) : seq<obj> =
+        match internalValue env table with
+        | :? System.Collections.IEnumerable as map -> Seq.cast<obj> map
+        | layered -> internalItems layered "contents"
+    // Only a reference's entity has a non-local reference to it.
+    let entity (name: string) (what: string) (after: string list) (e: obj) =
+        match internalProperty e "nlr" with
+        | null -> []
+        | nlr ->
+            match internalValue nlr "Path", internalValue (internalValue nlr "Ccu") "AssemblyName" with
+            | (:? (string[]) as path), (:? string as assembly) ->
+                [ { Name = name
+                    What = what
+                    Assembly = assembly
+                    Path = Array.append path (List.toArray after) } ]
+            | _ -> failwith "a non-local reference has no path or no assembly name"
+    let text (o: obj) (name: string) = string (internalValue o name)
+    let item (name: string) (item: obj) =
+        match item.GetType().Name with
+        | "Value" ->
+            let v = internalValue item "Item"
+            match internalProperty v "nlr" with
+            | null -> []
+            | nlr -> entity name "value" [ text v "LogicalName" ] (internalValue nlr "EnclosingEntity")
+        | "UnionCase" ->
+            let case = internalValue (internalValue item "Item1") "UnionCaseRef"
+            entity name "union case" [ text case "CaseName" ] (internalValue case "TyconRef")
+        | "ExnCase" -> entity name "type" [] (internalValue item "Item")
+        // F# has a constructor here by its type's display name. That includes the
+        // backticks of a name that needs them, so F# never finds such a constructor.
+        | "UnqualifiedType" when name.StartsWith("``", StringComparison.Ordinal) -> []
+        | "UnqualifiedType" -> internalItems item "Item" |> Seq.collect (entity name "type" []) |> Seq.toList
+        | "ActivePatternResult" -> []
+        | "MethodGroup"
+        | "Property"
+        | "Event"
+        | "ILField"
+        | "RecdField" -> [ { Name = name; What = "member"; Assembly = ""; Path = [||] } ]
+        | other -> failwithf "F# has a %s in scope by %s" other name
+    let rows (table: string) (read: string -> obj -> seq<ImportedNameRow>) =
+        entries table
+        |> Seq.collect (fun entry ->
+            let name, value = text entry "Key", internalValue entry "Value"
+            let key = struct (name, value)
+            if not (known.ContainsKey key) then
+                known.[key] <- read name value |> Seq.toArray
+            known.[key])
+    let each (read: obj -> ImportedNameRow list) (value: obj) =
+        match value with
+        | :? System.Collections.IEnumerable as l -> l |> Seq.cast<obj> |> Seq.collect read
+        | _ -> failwith "a table of entities holds something other than lists"
+    Seq.concat
+        [ rows "eModulesAndNamespaces" (fun name ->
+              each (fun e ->
+                  match internalValue e "IsModule" with
+                  | :? bool as isModule -> entity name (if isModule then "module" else "namespace") [] e
+                  | _ -> failwith "IsModule is no bool"))
+          rows "eTyconsByAccessNames" (fun name -> each (entity name "type" []))
+          rows "eUnqualifiedItems" (fun name i -> item name i) ]
+
+/// What a file has in scope from its references wherever it uses a value
+/// called `probe`: the line of each use, and its [`importedNames`] without
+/// those of the first.
+let private importedNamesAtProbes (checkResults: FSharpCheckFileResults) =
+    let scope = internalValue (internalValue (internalValue checkResults "details") "Value") "Item1"
+    let isProbe (resolution: obj) =
+        let item = internalValue resolution "Item"
+        item.GetType().Name = "Value"
+        && string (internalValue resolution "ItemOccurrence") = "Use"
+        && string (internalValue (internalValue item "Item") "LogicalName") = "probe"
+    let known =
+        System.Collections.Generic.Dictionary<struct (string * obj), ImportedNameRow[]>(
+            HashIdentity.FromFunctions
+                (fun struct (name, value) -> HashCode.Combine(name, LanguagePrimitives.PhysicalHash value))
+                (fun struct (name, value) struct (name', value') ->
+                    name = name' && LanguagePrimitives.PhysicalEquality value value')
+        )
+    let atFirst = System.Collections.Generic.HashSet<ImportedNameRow>()
+    [| for resolution in internalItems (internalValue scope "ScopeResolutions") "CapturedNameResolutions" do
+           if isProbe resolution then
+               match internalValue resolution "Range" with
+               | :? range as r -> (r.StartLine, r.StartColumn), internalValue resolution "NameResolutionEnv"
+               | _ -> failwith "a name resolution has no range" |]
+    |> Array.distinctBy fst
+    |> Array.sortBy fst
+    |> Array.mapi (fun i ((line, _), env) ->
+        let names = importedNames known env |> Seq.distinct |> Seq.filter (atFirst.Contains >> not) |> Seq.toArray
+        if i = 0 then atFirst.UnionWith names
+        {| Line = line; Names = names |})
+
 /// The names FCS's completion lists at the end of `text`'s last line with an
 /// empty partial name: every name in scope there, as `DisplayName`s, each
 /// once. The list hides an entry a later one shadows, so it supplies names
@@ -10974,6 +11087,14 @@ let private fileBatchCore () =
                 | "names-in-scope" ->
                     let names = namesInScopeAtEnd parseResults checkResults text
                     JsonSerializer.Serialize({| Names = names; Errors = errorLines () |}, compact)
+                | "imported-names" ->
+                    // See `importedNamesAtProbes`, and the files of the references it
+                    // answers for. Batch-only.
+                    let imports =
+                        checkResults.ProjectContext.GetReferencedAssemblies()
+                        |> List.map (fun a -> Option.toObj a.FileName)
+                    let probes = importedNamesAtProbes checkResults
+                    JsonSerializer.Serialize({| Imports = imports; Probes = probes |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every
                     // accessibility: FCS's view of the loaded assembly and an

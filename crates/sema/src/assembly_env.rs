@@ -22,6 +22,10 @@ pub(crate) mod fsharp_core_names;
 mod il_types;
 mod type_index;
 
+// Name resolution doesn't ask this yet (#1981), so only the tests build it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod library_names;
+
 pub use existence::ExistenceInput;
 use existence::ExistenceSet;
 
