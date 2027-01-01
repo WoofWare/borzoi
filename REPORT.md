@@ -1,90 +1,124 @@
-# #2473, Codex round 4: each head worked out once per file
+# #2473 restart, round 1: each file decides once
 
-Branch `claude/own-modules-that-open-themselves-2473`: one commit, `6e9944d`, on
-`origin/main` `780c355`.
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
+`42170b8`, on `origin/main` `8147280`. This restarts
+`claude/own-modules-that-open-themselves-2473`, which took five Codex
+rounds. It follows the design review's verdict
+(`claude/cloud-notes-2473-own-modules`).
 
-## What changed for round 4
+## The design
 
-1. **`lends` went through every declaration of the head for each dotted name
-   (P2).** The resolver keeps a table per file (`lent_answers`), filled on a
-   head's first use. An entry says the head isn't lent, may hold any name, or
-   may hold one set of names.
-   - Each entry is worked out by `LentModules::lent`: every declaration of the
-     head whose lender may open itself (`may_auto_open_spelled`), merged.
-   - After that, a dotted name costs one look into the table and one set
-     lookup.
-   - The raw facts are as before.
-2. **`lender.clone()` copied the lender's attributes for every child (P2).**
-   A lender's spellings are held once, as an `Arc<[String]>` shared by its
-   modules.
-3. **The scaling test.** `walk_cost_scaling` now grows each part by itself:
-   - `lenders`;
-   - `lent_modules` (modules in one lender);
-   - `attributed_modules_in_a_lent_one`;
-   - `attributes_on_a_lender`;
-   - `names_in_a_lent_module`;
-   - `uses_of_one_lent_head`.
+- **Each file decides once, in its prescan,** which of its modules may open
+  themselves:
+  - an attribute spelled `AutoOpen`, or any attribute where this file or an
+    earlier one makes spellings untrusted (an alias of `AutoOpen`);
+  - in a signature, any attribute, as the walk already treats them.
 
-   And these pairs, where the two parts can be written side by side in one
-   repeated unit:
-   - `lenders_and_uses_of_one_head` (Codex's case);
-   - `dotted_names_through_lent_modules` (lenders and uses of each head);
-   - `lent_modules_and_uses_of_one`;
-   - `lent_modules_and_uses_of_each`.
+  It publishes `head → Any | Names(set)`. Nothing about attributes is kept.
+- **The project merges** the files' tables into `ProjectItems`, one table
+  extended file by file. A dotted name asks this file's table, then the
+  project's: two map lookups and a set lookup. Nothing is copied into a
+  file, and there is no per-head cache.
+- **A module or type with an attribute inside a lent module no longer
+  makes it "any name",** because F# doesn't look in there. So `Array.length` is
+  now answered in `OpensItself` and the `AutoOpen/*` attribute cells, as
+  FCS answers it. Those are must-answer cells now.
+- **A file that doesn't parse lends `Any`** under each of its heads. That
+  covers a recovery record listing errors, no record at all (`Unretained`),
+  or an ERROR node or token over text in the tree.
+- **Kept from the old branch:** the three lookup checks, collecting from
+  signature syntax, `lent_by`'s direct-child collectors, `let_decl_names`
+  and `type_case_names`.
+- **Size:** sema source grows by +321 / −48 lines. The old branch was +381
+  added.
 
-   The other pairs (attributes, attributed modules or names in one module,
-   each with uses) can't be written as one flat repeat, because the uses must
-   sit outside the module the other part grows inside. They aren't covered.
-   `every_shape_parses_without_errors` holds all of them to parsing cleanly.
-   - **Timing.** The test counts instructions on macOS only, so I timed every
-     new shape here (debug build, 1,024 → 8,192 repeats):
-     - ratios 7.4–8.2, so linear;
-     - the slowest, `dotted_names_through_lent_modules`, took 1.6 s → 12.8 s;
-     - `lenders_and_uses_of_one_head` took 1.5 s → 12.1 s.
-   - **Honest caveat.** Round 3's code also took 1.53 s → 12.27 s on
-     `lenders_and_uses_of_one_head`. At these sizes the per-use scan is cheap
-     beside the rest of the walk, so these shapes don't show the quadratic
-     term Codex measured (1,600 declarations each with many attributed
-     modules). The table removes that term by construction. Memory isn't
-     measured for the flat shapes.
+## Tests
 
-## Cost in answers, against today's main (asked for again)
+- **Both FCS grids, as they were.** Every moved line is `Array.length` going
+  from decline to answer (7 cells), and each agrees with FCS. Names are still
+  compared with FCS for every lent module.
+- **`a_broken_lender_lends_any_name`:** a lender file that parses lends
+  `{map}`, and `Array.length` answers. Broken, it lends any name and
+  `Array.length` declines, both with the parse's record and without it.
+- **`lent_module_scaling`** replaces the ten hand-written shapes. It
+  generates projects from 8 counts:
+  - lenders;
+  - attributes on each;
+  - wrapper modules around each;
+  - lent modules in each;
+  - names in each lent module;
+  - attributed modules in each lent module;
+  - uses in each later file;
+  - later files.
 
-- **The gate's projects (pinned project corpus):** 26,729 answers (18,485
-  project, 8,244 assembly), exactly main's, with no manifest movement. **No
-  right and no wrong answer goes.**
-- **`resolve-corpus`:** 22,894 matches, main's.
+  Each count and each pair (36 sets) grows eightfold. The test then
+  requires the cost *past a twin whose lenders lend other names* to grow no
+  more than the source's larger part (the lenders' file, or the files of
+  uses). It measures allocations and retained bytes everywhere, and
+  instructions on macOS. A test also checks that its uses reach the check.
+  - **Run against the old branch's code, it fails on 19 measures,** among
+    them `names+files` (round 5's copied names: 95 → 34,419 allocations past
+    the twin) and `lenders` (95 → 10,175).
+  - Round 5's other finding (attributes judged again per first name)
+    doesn't allocate, so only the macOS instruction count can see it.
+- **Undo checks:**
+
+  | Part undone | Effect |
+  |---|---|
+  | the broken flag | the broken test fails |
+  | the trust rule | 8 wrong answers |
+  | the file's own table | 19 wrong answers |
+  | the project's table | 44 wrong answers |
+  | the tree scan | the unretained case fails |
+
+## Cost in answers, against main
+
+- **The gate's projects:** 26,729, with no manifest movement.
+- **`resolve-corpus`:** 22,894 matches.
 - **`infer-corpus-dump`:** 25,404 / 20,275, main's.
-- **Other people's projects:** I have none here. FsToolkit.ErrorHandling and
-  the others are with the session the coordinator named.
+
+So no right or wrong answer goes. The old branch's cells move as on it:
+in `dotted_head_order_grid` and `tier_order_diff`, 32 wrong answers go and
+4 right ones, as before.
+
+## The fresh reviewer (code and issue only)
+
+It found no wrong answer this change creates, and judged the cost linear.
+It raised two things:
+
+1. **Damage was detected by ERROR nodes only,** while the parser mostly
+   leaves ERROR *tokens*. Fixed as above: the check now keys on the recovery
+   record, and on any ERROR element over text. Clean trees hold zero-width
+   ERROR tokens, so those don't count.
+2. **Main's own gap, left alone:** answers from the project's own modules
+   never ask the table. The cases are:
+   - a module path through the enclosing namespace (`namespace N` with
+     `N.Result` and an opened `M.Shims.Result`);
+   - a module abbreviation of such a head;
+   - an in-file enum case or static member under a lent head.
+
+   FCS takes the lent module, newest first. **Worth an issue.**
 
 ## Checks
 
-On the round's commit (on `6688e48`), all passed:
+On the commit before the last rebase, all passed:
 
 - fmt;
 - workspace clippy;
 - featureless sema clippy;
-- strict rustdoc for sema, both ways;
+- strict rustdoc, both ways;
 - `hostile::`;
 - `cargo test -p borzoi-oracle-harness`;
-- `cargo test -p borzoi-sema` (2,328 tests);
+- `cargo test -p borzoi-sema` (2,335 tests);
 - sweeps `resolve-corpus`, `infer-corpus-dump`, `attr-resolution` and
   `auto-open-member`;
 - `project-corpus-gate.sh resolution`.
 
-After rebasing onto `780c355`, passed:
+After rebasing onto `8147280`, these passed:
 
 - workspace clippy;
-- the groups this change moves (81 passed);
+- the four affected groups;
 - `resolve-corpus` and `infer-corpus-dump`.
 
-Left to CI: the full sema and lsp tests on the final commit, the other
-sweeps, the rest of the project gate, and the macOS scaling test.
-
-## As before
-
-- scope and the order of opens are ignored;
-- only the next name is checked;
-- the easy certain case isn't done;
-- patterns are untouched.
+Left to CI: `cargo test -p borzoi`, the other sweeps, the rest of the
+project gate, and the macOS instruction counts.
