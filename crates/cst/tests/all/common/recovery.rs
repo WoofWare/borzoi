@@ -58,7 +58,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 
-use borzoi_cst::directives::{Directive, recognise_directive};
 use borzoi_cst::lexfilter::{ContextPush, Opener, PushedContext};
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
@@ -77,8 +76,8 @@ use super::normalised_ast::{
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
-    impl_decl_ast_range, impl_decl_kind, impl_decl_unclosed_begin, is_light_hash_directive,
-    node_source_range, sig_decl_ast_range, sig_decl_kind,
+    impl_decl_ast_range, impl_decl_kind, impl_decl_unclosed_begin, node_source_range,
+    sig_decl_ast_range, sig_decl_kind,
 };
 
 /// One step of a unit's enclosing-module chain.
@@ -165,10 +164,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
         SyntaxKind::IMPL_FILE => {
             let file = ImplFile::cast(parse.root.clone()).expect("kind already checked");
             for (i, module) in file.modules().enumerate() {
-                let decls: Vec<ModuleDecl> = module
-                    .decls()
-                    .filter(|d| !is_light_hash_directive(d.syntax()))
-                    .collect();
+                let decls: Vec<ModuleDecl> = module.decls().collect();
                 let first = decls.first().map(|d| impl_decl_ast_range(d).start);
                 out.push(Unit {
                     key: UnitKey {
@@ -186,10 +182,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
         SyntaxKind::SIG_FILE => {
             let file = SigFile::cast(parse.root.clone()).expect("kind already checked");
             for (i, module) in file.modules().enumerate() {
-                let decls: Vec<SigDecl> = module
-                    .sig_decls()
-                    .filter(|d| !is_light_hash_directive(d.syntax()))
-                    .collect();
+                let decls: Vec<SigDecl> = module.sig_decls().collect();
                 let first = decls.first().map(|d| sig_decl_ast_range(d).start);
                 out.push(Unit {
                     key: UnitKey {
@@ -225,10 +218,7 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
         let kind = impl_decl_kind(decl).to_string();
         let shape = project(|| impl_decl_unit(decl)).map(UnitShape::Decl);
         if let ModuleDecl::NestedModule(nested) = decl {
-            let children: Vec<ModuleDecl> = nested
-                .decls()
-                .filter(|d| !is_light_hash_directive(d.syntax()))
-                .collect();
+            let children: Vec<ModuleDecl> = nested.decls().collect();
             let body = children.first().map(|d| impl_decl_ast_range(d).start);
             out.push(Unit {
                 key: UnitKey {
@@ -264,10 +254,7 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
         let kind = sig_decl_kind(decl).to_string();
         let shape = project(|| sig_decl_unit(decl)).map(UnitShape::SigDecl);
         if let SigDecl::NestedModule(nested) = decl {
-            let children: Vec<SigDecl> = nested
-                .sig_decls()
-                .filter(|d| !is_light_hash_directive(d.syntax()))
-                .collect();
+            let children: Vec<SigDecl> = nested.sig_decls().collect();
             let body = children.first().map(|d| sig_decl_ast_range(d).start);
             out.push(Unit {
                 key: UnitKey {
@@ -520,24 +507,21 @@ pub fn fcs_error_spans(json: &str, source: &str, parse: &Parse) -> Vec<Range<usi
 
 /// Each active `#line` directive in `parse` (of `source`): the 1-based
 /// physical line it sits on, and the line it names for the line after it.
-/// FCS counts lines by `\n` alone, as [`LineIndex`] does.
+///
+/// These are the preprocessor's record, which has every directive, even where the
+/// parser gave up on the rest of the file. The record counts a lone `\r` as a line
+/// break, and FCS counts lines by `\n` alone, as [`LineIndex`] does.
 fn line_directives(parse: &Parse, source: &str) -> Vec<(i64, i64)> {
-    parse
-        .root
-        .descendants_with_tokens()
-        .filter_map(|el| el.into_token())
-        .filter(|t| t.kind() == SyntaxKind::HASH_LINE)
-        .filter_map(|t| {
-            let at = usize::from(t.text_range().start());
-            let Some(Ok(recognised)) = recognise_directive(source, at) else {
-                return None;
-            };
-            let Directive::Line { number, .. } = recognised.directive else {
-                return None;
-            };
-            let line = source[..at].matches('\n').count() as i64 + 1;
-            Some((line, i64::from(number)))
-        })
+    let source = source.replace("\r\n", "\n");
+    let breaks = source.matches(['\n', '\r']).scan(1, |line, text| {
+        *line += i64::from(text == "\n");
+        Some(*line)
+    });
+    // FCS's number for each line of the record's.
+    let lines: Vec<i64> = std::iter::once(1).chain(breaks).collect();
+    let recorded = parse.preprocessor.line_directives.directives().iter();
+    recorded
+        .map(|d| (lines[d.generated_line as usize], i64::from(d.virtual_line)))
         .collect()
 }
 
@@ -1957,4 +1941,30 @@ fn a_wrong_tree_is_worse_than_a_rejection() {
         keys("let x = 1\nlet y = 3\n"),
         ["misread", "misread without an error"]
     );
+}
+
+/// A file that our parser gives up on, for its nesting, still has the `#line` after
+/// that place, so F#'s errors are mapped back by it.
+#[test]
+fn a_line_directive_past_the_nesting_limit_maps_errors() {
+    let source = format!(
+        "let a = {}1{}\n#line 30\nlet x = )\n",
+        "(".repeat(180),
+        ")".repeat(180)
+    );
+    let parse = borzoi_cst::parser::parse(&source);
+    assert!(
+        !parse
+            .root
+            .descendants_with_tokens()
+            .any(|e| e.kind() == SyntaxKind::HASH_LINE),
+        "the tree ends before the directive"
+    );
+    assert_eq!(line_directives(&parse, &source), vec![(2, 30)]);
+    let mut file = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut file, source.as_bytes()).expect("write source");
+    let json = super::fcs_ast_batch(file.path());
+    let paren = source.rfind(')').expect("the error");
+    let spans = fcs_error_spans(&json, &source, &parse);
+    assert!(spans.contains(&(paren..paren + 1)), "{spans:?}");
 }

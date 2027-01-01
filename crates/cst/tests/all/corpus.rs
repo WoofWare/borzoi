@@ -45,6 +45,9 @@ const EXPECTED_FAILURE_SUBSTRINGS: &[&str] = &[
     // malformed here — re-include it once Stage 7/8 plumbs per-file
     // SCFLAGS.
     "/ConditionalCompilation/InStringLiteral02.fs",
+    // These start with `#indent "off"`, which F# reports as an error.
+    "/fsharp/core/members/absil.fs",
+    "/fsharp/core/members/console/console2.fs",
 ];
 
 fn is_expected_failure(path: &Path) -> bool {

@@ -24,7 +24,7 @@
 use std::collections::HashSet;
 use std::ops::{Range, RangeInclusive};
 
-use crate::directives::{PreprocError, Preprocessed, TriviaToken};
+use crate::directives::{PreprocError, Preprocessed, TriviaToken, recognise_light_directive};
 use crate::language_version::{FcsEffect, LanguageFeature, LanguageVersion};
 use crate::lexer::{LexError, Token, TokenKind};
 use crate::lexfilter::{
@@ -1161,14 +1161,15 @@ fn colon_directive_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> Vec<
 /// exact directive rule FCS matched: `#if`/`#else`/`#elif`/`#endif` and
 /// `#nowarn`/`#warnon` carry an `anywhite*` prefix (`lex.fsl:1010` &c., so even
 /// a leading tab is swallowed); `#line`/bare-`# N` begin at `#` with no prefix
-/// (`:757`, so a leading tab *is* flagged); `#light`/`#indent` match
-/// `"#light" anywhite* newline` / `(… ) anywhite+ "on"|"off"` (`:999-1006`);
-/// and there are invalid-directive recovery rules (`anywhite* "#if" ident_char+`
-/// &c.). Reproducing that grammar faithfully would mean re-implementing FCS's
+/// (`:757`, so a leading tab *is* flagged); and there are invalid-directive
+/// recovery rules (`anywhite* "#if" ident_char+` &c.). Reproducing that grammar faithfully would mean re-implementing FCS's
 /// directive lexer for inputs — tabs around directives — that essentially never
 /// occur in real code. This LSP doesn't model that grammar (`lexfilter/mod.rs`),
 /// so we decline to diagnose tabs on any line whose first non-blank byte is `#`
 /// ([`whitespace_on_directive_line`]) rather than approximate it case by case.
+/// The exception is a line that starts with a `#light` or `#indent` that the lexer
+/// skips: that directive is one token, with any tab of its own inside, and a tab
+/// beside it is `offwhite+` as in any code.
 /// The trade is deliberate: false negatives on (pathological) directive-line
 /// tabs, never a false positive. Ordinary code — the case that matters — is
 /// unaffected, since a code line's first non-blank byte isn't `#`.
@@ -1190,7 +1191,7 @@ fn tab_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> Vec<ParseError> 
         if raw_tokens.kind(i) != RawKind::Lexed(TokenKind::Whitespace)
             || !bytes[span.clone()].contains(&b'\t')
             || bytes[span.start] == b'#'
-            || whitespace_on_directive_line(bytes, span.start)
+            || whitespace_on_directive_line(source, span.start)
         {
             continue;
         }
@@ -1337,11 +1338,15 @@ fn glued_ident_suffix(
 }
 
 /// Is the whitespace token at `ws_start` on a `#…` directive line — i.e. is the
-/// first non-blank byte of its line a `#`? Such lines (`#if`, `#light`, `#line`,
-/// `#nowarn`, the invalid forms, …) are not diagnosed for tabs; see
-/// [`tab_diagnostics`] for why. Covers both a directive's leading indent and any
-/// whitespace within it, since both share the line's `#` first-non-blank byte.
-fn whitespace_on_directive_line(bytes: &[u8], ws_start: usize) -> bool {
+/// first non-blank byte of its line a `#`? Such lines (`#if`, `#line`, `#nowarn`,
+/// the invalid forms, …) are not diagnosed for tabs; see [`tab_diagnostics`] for
+/// why. Covers both a directive's leading indent and any whitespace within it,
+/// since both share the line's `#` first-non-blank byte.
+///
+/// A line that starts with a `#light` or `#indent` that the lexer skips is not one:
+/// what is around the directive is code.
+fn whitespace_on_directive_line(source: &str, ws_start: usize) -> bool {
+    let bytes = source.as_bytes();
     let line_start = bytes[..ws_start]
         .iter()
         .rposition(|&b| b == b'\n')
@@ -1350,7 +1355,8 @@ fn whitespace_on_directive_line(bytes: &[u8], ws_start: usize) -> bool {
         .iter()
         .position(|&b| !matches!(b, b' ' | b'\t'))
         .map(|off| line_start + off);
-    first_non_blank.is_some_and(|i| bytes[i] == b'#')
+    first_non_blank
+        .is_some_and(|i| bytes[i] == b'#' && recognise_light_directive(source, i).is_none())
 }
 
 /// Style of an enclosing interpolated string, tracked so the nested-interp

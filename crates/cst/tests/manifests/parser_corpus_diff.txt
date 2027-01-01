@@ -259,11 +259,11 @@ tests/fsharp/core/large/mixed/LargeSequentialLet-maxtested.fs	we-reject-fcs-acce
 tests/fsharp/core/large/sequential/LargeSequential-maxtested.fs	fcs-error
 tests/fsharp/core/load-script/loadfail1.fsx	both-reject exact 0/0/2
 tests/fsharp/core/longnames/test.fsx	range-divergent
-tests/fsharp/core/members/absil.fs	both-reject divergent 0/0/1 at:module[0]/Let@277
-tests/fsharp/core/members/absil.fsi	both-reject divergent 15/15/17 beyond-fcs:532 at:module[0]/Val@2086,module[0]/Val@2125,module[0]/Val@2171,module[0]/Val@2227,module[0]/Types@2270,module[0]/Val@4543,module[0]/Val@4575,module[0]/Val@4623,+56#9be39c15
+tests/fsharp/core/members/absil.fs	both-reject outside-damage 1/1/1 beyond-fcs:1
+tests/fsharp/core/members/absil.fsi	both-reject divergent 16/16/17 beyond-fcs:532 at:module[0]/Val@2086,module[0]/Val@2125,module[0]/Val@2171,module[0]/Val@2227,module[0]/Types@2270,module[0]/Val@4543,module[0]/Val@4575,module[0]/Val@4623,+56#9be39c15
 tests/fsharp/core/members/basics-hw/test.fsx	we-reject-fcs-accepts divergent 1776/1779/1781 at:module[0]/Types@127766,module[0]/Let@127926,module[0]/Let@127953,module[0]/nested@127733/Types@127766,module[0]/nested@127733/Let@127926,module[0]/nested@127733/Let@127953
 tests/fsharp/core/members/basics/test.fs	range-divergent
-tests/fsharp/core/members/console/console2.fs	both-reject divergent 5/5/7 at:module[0]/Expr@22
+tests/fsharp/core/members/console/console2.fs	both-reject outside-damage 6/6/7 beyond-fcs:2
 tests/fsharp/core/nested/test.fsx	range-divergent
 tests/fsharp/core/printing/test.fsx	range-divergent
 tests/fsharp/core/recordResolution/test.fsx	we-reject-fcs-accepts divergent 34/40/42 at:module[0]/Types@989,module[0]/Types@1013,module[0]/Types@1037,module[0]/Types@1060,module[0]/Let@1096,module[0]/Let@1118,module[0]/nested@927/Types@989,module[0]/nested@927/Types@1013,+4#e82d19e6

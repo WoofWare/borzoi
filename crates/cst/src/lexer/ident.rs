@@ -16,6 +16,13 @@ enum IdentChars {
     Run,
 }
 
+/// A run of `lex.fsl`'s `digit`, `\Nd`, BMP only.
+#[derive(Logos)]
+enum Digits {
+    #[regex(r"[\p{Nd}&&\x{0}-\x{FFFF}]+")]
+    Run,
+}
+
 /// `lex.fsl`'s `ident`, `ident_start_char ident_char*`, keywords included. A
 /// unit test holds it to [`super::Token::Ident`] over every scalar value.
 #[derive(Logos)]
@@ -31,6 +38,16 @@ pub(crate) fn ident_char_run(text: &str) -> usize {
     let mut lexer = IdentChars::lexer(text);
     match lexer.next() {
         Some(Ok(IdentChars::Run)) => lexer.span().end,
+        _ => 0,
+    }
+}
+
+/// The byte length of the run of `digit`s `text` opens with, which are any decimal
+/// digits of Unicode's.
+pub(crate) fn digit_run(text: &str) -> usize {
+    let mut lexer = Digits::lexer(text);
+    match lexer.next() {
+        Some(Ok(Digits::Run)) => lexer.span().end,
         _ => 0,
     }
 }

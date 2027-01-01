@@ -81,7 +81,6 @@ fn tabs_on_directive_lines_are_not_diagnosed() {
         "\t#nowarn \"57\"\nlet x = 1\n",             // `#nowarn` (anywhite* prefix)
         "\t#line 1 \"foo.fs\"\nlet x = 1\n",         // leading tab before `#line`
         "#line\t1 \"foo.fs\"\nlet x = 1\n",          // internal tab in `#line`
-        "\t#light \"on\"\nlet x = 1\n",              // leading tab before `#light`
         "#light\t\"on\"\nlet x = 1\n",               // internal tab in `#light`
         "#indent\tfoo\n",                            // malformed `#indent`
         "#ifdef\tFOO\n",                             // invalid conditional
@@ -92,6 +91,19 @@ fn tabs_on_directive_lines_are_not_diagnosed() {
             "expected no tab diagnostics on directive line {src:?}, got {:?}",
             tab_error_spans(src),
         );
+    }
+}
+
+/// F#'s lexer skips `#light "on"`, so what is around it on its line is code.
+#[test]
+fn a_tab_beside_a_skipped_light_directive_is_flagged() {
+    for (src, tab) in [
+        ("\t#light \"on\"\nlet x = 1\n", 0..1),
+        ("\t#light\nlet x = 1\n", 0..1),
+        ("let x =\n  #light \"on\"\t1\n", 21..22),
+        ("#indent \"on\" let x =\t1\n", 20..21),
+    ] {
+        assert_eq!(tab_error_spans(src), vec![tab], "{src:?}");
     }
 }
 
@@ -119,6 +131,7 @@ fn tab_free_source_reports_no_tab_diagnostics() {
 
 mod prop {
     use super::*;
+    use crate::directives::recognise_light_directive;
     use proptest::prelude::*;
 
     /// Text from a small alphabet that mixes tabs with code, strings,
@@ -140,6 +153,7 @@ mod prop {
                 Just("#line"),
                 Just("#nowarn"),
                 Just("#light"),
+                Just("#light \"on\""),
             ],
             0..40,
         )
@@ -150,7 +164,8 @@ mod prop {
     /// bytes* — non-empty, all `\t`, bounded by a non-tab on each side (or
     /// the source edge), the structural invariant of FCS's `offwhite+` rule
     /// — and (b) not sit on a `#…` directive line, the line class we
-    /// deliberately don't diagnose.
+    /// deliberately don't diagnose. A line that starts with a `#light` that the
+    /// lexer skips isn't one.
     fn check_tab_spans(src: &str) -> Result<(), TestCaseError> {
         let bytes = src.as_bytes();
         for span in tab_error_spans(src) {
@@ -173,9 +188,12 @@ mod prop {
                 .map_or(0, |p| p + 1);
             let first_non_blank = bytes[line_start..]
                 .iter()
-                .find(|&&b| !matches!(b, b' ' | b'\t'));
+                .position(|&b| !matches!(b, b' ' | b'\t'))
+                .map(|offset| line_start + offset);
             prop_assert!(
-                first_non_blank != Some(&b'#'),
+                first_non_blank.is_none_or(
+                    |at| bytes[at] != b'#' || recognise_light_directive(src, at).is_some()
+                ),
                 "tab span {span:?} is on a `#` directive line in {src:?}",
             );
         }
