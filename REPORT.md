@@ -60,7 +60,7 @@ type Printer() =
 
 The sema tests ran on 870379e, the rest on `main` at 70531a8. The measurement on BinGraph is from ba7d25d, with the same code. Two undo checks found no failing test at first, so I added one that covers both.
 
-**Not run:** the other sweeps and steps of the gate, the tests of `borzoi`, and codex.
+The other five steps of the gate pass as well, on 870379e. **Not run:** the other sweeps, the tests of `borzoi`, and codex.
 
 ## It doesn't cover
 
