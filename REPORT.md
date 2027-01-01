@@ -1,5 +1,7 @@
 # #2208: the whole-list check, after Codex round 6
 
+**On today's main: no manifest line moves.** I rebased `ab5020ef2` onto `origin/main` at `e8f93181b`, which includes #2566 ("Read a signature that uses an undeclared type in an attribute's argument"), and regenerated the corpus gate. The rebase was clean, giving `7ca924413`. The gate found 0 divergences, and the manifest doesn't change. So I haven't pushed; the branch is still `ab5020ef2`, and the figures below stand.
+
 **Commit:** `ab5020ef2` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main` (`042684387`). It answers Codex round 6, which reviewed the change as `22e1b8bb6` (my `4baa52ae4`). Earlier reports are in this branch's history.
 
 ## The three findings
