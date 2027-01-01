@@ -138,6 +138,7 @@ mod parser_diff_struct_pat;
 mod parser_diff_successive_args;
 mod parser_diff_tabs;
 mod parser_diff_then;
+mod parser_diff_top_type_slash_grid;
 mod parser_diff_trait_call;
 mod parser_diff_try;
 mod parser_diff_tuple_type_extensions;
