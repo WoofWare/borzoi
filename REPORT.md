@@ -68,7 +68,7 @@ It had the code and the issue, and compared 1,254,000 files with trees and error
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
 | `borzoi-cst`: unit tests | 1,386 pass |
 | the `recovery` sweep, whose manifest moves | 7 pass |
-| all other tests of `borzoi-cst` | running on #2275, which sits on top; its report will have the result |
+| `borzoi-cst`: all other tests, with #2275 on top | 4,396 pass |
 | the new test without the rule | fails on 553 of its 7,350 files |
 
 ## Left to CI
