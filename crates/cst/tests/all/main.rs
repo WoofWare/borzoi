@@ -120,6 +120,7 @@ mod parser_diff_pattern_constant_grid;
 mod parser_diff_prefix_operator_grid;
 mod parser_diff_prefix_typars;
 mod parser_diff_prefix_yield_grid;
+mod parser_diff_quotation_op_name_grid;
 mod parser_diff_quote_pat;
 mod parser_diff_ranges;
 mod parser_diff_raw_keyword_grid;
