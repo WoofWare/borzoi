@@ -29,6 +29,9 @@ pub enum UnavailableReason {
     /// refers to. Use [`DefinitionUnavailable::in_env`] to explain what we know about
     /// the missing references.
     IncompleteAssemblies,
+    /// The name before a dot is a library's type without the name after the dot.
+    /// FSharp.Core has the name too, and we read no FSharp.Core for the project.
+    NoFsharpCore,
     /// A referenced project has no current DLL in the standard output directory.
     /// Building it may help if it writes output there.
     ReferencesNotBuilt,
@@ -203,6 +206,9 @@ impl UnavailableReason {
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
             | UnavailableReason::Unresolved => true,
+            // The name after the dot may be one that the reference adds to
+            // the type, as an extension.
+            UnavailableReason::NoFsharpCore => true,
             // The analyzer recorded no resolution here, so nothing ties the
             // gap to an assembly: it covers a file's own module name, which no
             // build answers, and also a member access inference never reached
@@ -251,6 +257,16 @@ impl UnavailableReason {
                  `open` after its declaration could bring in again, could be shadowed by \
                  something it hasn't read — the analyzer declines all of them rather than \
                  guess. The server log names each DLL or project in doubt, and why."
+            }
+            UnavailableReason::NoFsharpCore => {
+                "The analyzer read no `FSharp.Core` for this project. The compiler still has one: \
+                 from a reference that the analyzer doesn't read, or the copy that it comes \
+                 with. `FSharp.Core` has a type or a module of this name, and the one that the \
+                 analyzer found elsewhere doesn't have the name after the dot, so this is probably \
+                 `FSharp.Core`'s. \
+                 If the project should get `FSharp.Core` from its package, check that the package \
+                 folder holds the DLL, then delete `obj/project.assets.json` and restore: a \
+                 restore alone can keep the old list of files."
             }
             UnavailableReason::ReferencesNotBuilt => concat!(
                 no_built_output_where_looked_for!(),
@@ -345,6 +361,7 @@ pub fn classify(
         Some(Resolution::Deferred(DeferredReason::IncompleteAssemblies)) => {
             UnavailableReason::IncompleteAssemblies
         }
+        Some(Resolution::Deferred(DeferredReason::NoFsharpCore)) => UnavailableReason::NoFsharpCore,
         Some(Resolution::Unresolved) => UnavailableReason::Unresolved,
         // No recorded occurrence: only an *identifier* under the cursor is worth
         // explaining (a coverage gap). Whitespace / keywords / punctuation get
@@ -514,6 +531,9 @@ mod tests {
                 Some(Resolution::Deferred(DeferredReason::IncompleteAssemblies)) => {
                     Some(UnavailableReason::IncompleteAssemblies)
                 }
+                Some(Resolution::Deferred(DeferredReason::NoFsharpCore)) => {
+                    Some(UnavailableReason::NoFsharpCore)
+                }
                 Some(Resolution::Unresolved) => Some(UnavailableReason::Unresolved),
                 None => identifier_token_range(&root, byte)
                     .map(|_| UnavailableReason::UntrackedName),
@@ -662,12 +682,13 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 9] = {
+    const REASONS: [UnavailableReason; 10] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
+            UnavailableReason::NoFsharpCore,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::ReferencesUnresolved,
             UnavailableReason::OpenedOverUnread,
@@ -679,6 +700,7 @@ mod tests {
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
+            | UnavailableReason::NoFsharpCore
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::ReferencesUnresolved
             | UnavailableReason::OpenedOverUnread
@@ -747,6 +769,7 @@ mod tests {
                             UnavailableReason::UnboundName
                             | UnavailableReason::QualifiedAccess
                             | UnavailableReason::ShadowableType
+                            | UnavailableReason::NoFsharpCore
                             | UnavailableReason::Unresolved,
                             Analysis::Project,
                             Some(ReferenceShortfall::NotBuilt),
@@ -884,6 +907,7 @@ mod tests {
                 UnavailableReason::UnboundName
                 | UnavailableReason::QualifiedAccess
                 | UnavailableReason::ShadowableType
+                | UnavailableReason::NoFsharpCore
                 | UnavailableReason::Unresolved => {
                     assert_eq!(
                         body,

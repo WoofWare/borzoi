@@ -850,6 +850,13 @@ impl<'a> Resolver<'a> {
                             for (_, record) in &mut recs {
                                 *record = deferred;
                             }
+                        } else if i == base + 1
+                            && self.assemblies.may_be_fsharp_cores(parent)
+                            && let Some((_, head)) = recs.last_mut()
+                        {
+                            // F# looks for modules of the path's first name
+                            // before types (#2472).
+                            *head = Resolution::Deferred(DeferredReason::NoFsharpCore);
                         }
                         owns_path = false;
                         break;
