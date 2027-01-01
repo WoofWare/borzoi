@@ -615,7 +615,8 @@ pub mod held_still {
         static CLASS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
-    pub(super) fn held_class() -> Option<bool> {
+    /// What [`hold_every_mount`] holds on this thread.
+    pub(crate) fn held_class() -> Option<bool> {
         CLASS.get()
     }
 

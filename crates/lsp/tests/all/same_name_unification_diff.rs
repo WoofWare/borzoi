@@ -468,6 +468,7 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
                 cache: &cache,
                 installed: &installed,
                 doubted: &DoubtedDlls::default(),
+                mounts: &borzoi::vfs::Mounts::default(),
             },
             &observer,
         )

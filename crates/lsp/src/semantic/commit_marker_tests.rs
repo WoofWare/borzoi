@@ -32,7 +32,7 @@ use tempfile::TempDir;
 
 use super::{DllCache, JudgedBuilds, ProjectId, ReferenceSet, SemanticState, build_env_through};
 use crate::assembly_cache::{AssemblyCache, DoubtedDlls};
-use crate::vfs::Nanos;
+use crate::vfs::{Mounts, Nanos};
 use crate::workspace::{ReadThrough, Workspace};
 
 /// What the adversary does to a version's marker.
@@ -213,6 +213,7 @@ fn run(
         cache: &cache,
         installed: &none,
         doubted: &doubted,
+        mounts: &Mounts::default(),
     };
     {
         let mut ws = Workspace::default();
@@ -561,11 +562,16 @@ fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
             (stands, fixture, version)
         })
         .collect();
+    // Other tests make folders beside this one, and nothing below is trusted until the way
+    // to it has been still for a while. Held still for this thread alone, so on no others.
+    let _still = crate::observed::held_still::hold_ancestors_still(&root);
     swaps::settle();
-    swaps::on_threads(&rows, |_, (stands, fixture, version)| {
+    for (stands, fixture, version) in &rows {
         let mut server = swaps::Server::new(fixture);
         let (_, first, _) = server.generation(fixture, || {}, |_| {}, false);
         assert_eq!(first, swaps::twin(fixture), "precondition; {stands:?}");
+        // Trusted once a second generation has found nothing moved.
+        server.generation(fixture, || {}, |_| {}, false);
         let added = version.join("ref/net10.0/R9.dll");
         swaps::write_dll(&added, &swaps::assembly(&template, "NEWx"));
         let (_, later, _) = server.generation(fixture, || {}, |_| {}, false);
@@ -578,7 +584,7 @@ fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
             !stands.commits(),
             "whether the env sees it; {stands:?}"
         );
-    });
+    }
 }
 
 /// And for an evaluation's: where anything but a file stands there, one sees a
@@ -621,6 +627,8 @@ fn an_evaluations_imports_are_trusted_only_on_a_marker_that_is_a_file() {
             ..Default::default()
         };
         let mut workspace = Workspace::with_env(crate::sdk_host::hosted::checked(env));
+        // As in the test above.
+        let _still = crate::observed::held_still::hold_ancestors_still(&root);
         // Late enough that everything has settled.
         let mut defined = |at: i128, what: &str| {
             workspace.begin_generation(Nanos(i128::MAX / 2 + at));
@@ -628,9 +636,12 @@ fn an_evaluations_imports_are_trusted_only_on_a_marker_that_is_a_file() {
             workspace.end_generation();
             defined
         };
-        assert!(defined(0, "BEFORE"), "precondition; {stands:?}");
+        // Trusted once a second generation has found nothing moved.
+        for at in [0, 1] {
+            assert!(defined(at, "BEFORE"), "precondition; {stands:?}");
+        }
         write(&props, &defines("AFTER"));
-        let seen = defined(1, "AFTER");
+        let seen = defined(2, "AFTER");
         assert_eq!(seen, !stands.commits(), "whether it sees it; {stands:?}");
     }
 }

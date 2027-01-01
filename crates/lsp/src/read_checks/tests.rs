@@ -1,6 +1,6 @@
 //! [`ReadChecks`] against a model file system with a generated clock.
 //!
-//! The model holds files, directories, absolute symlinks and hard links, on
+//! The model holds files, directories, symlinks and hard links, on
 //! one mount, or on more ([`mounts`]). A change to a directory's entries
 //! stamps the directory with the clock rounded down to a generated
 //! granularity up to [`RACY_WINDOW`], so the property covers coarse-clock
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, text_digest};
+use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, bytes_digest, text_digest};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
@@ -19,11 +19,12 @@ use super::*;
 use crate::vfs::{RACY_WINDOW, Vfs};
 
 mod mounts;
+mod routes;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
     File(Vec<u8>),
     Dir,
@@ -37,6 +38,9 @@ struct Entry {
     /// its mount and inode, and what else the model says of it.
     dev: u64,
     ino: u64,
+    /// Which entry it is: how many were made before it. A new entry never has a dead one's,
+    /// as it can its inode.
+    born: u64,
     mtime: i128,
     ctime: i128,
     /// A sticky, world-writable directory ([`Op::Protect`]): every symlink
@@ -47,12 +51,13 @@ struct Entry {
 }
 
 /// A file system whose clock the test moves.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Model {
     entries: BTreeMap<PathBuf, Entry>,
     clock: i128,
     granularity: i128,
     next_ino: u64,
+    next_born: u64,
     /// Whether a new entry takes an inode a removal freed, as ext4 does:
     /// the most recently removed first, in the order they were removed, so
     /// that a link replaced, or a tree removed and made again in the same
@@ -63,6 +68,11 @@ struct Model {
     /// The mounts whose stamps never show a change (D1's "not covered"):
     /// every time on them is the epoch.
     quiet: std::collections::BTreeSet<u64>,
+    /// Whether something changed that no stamp shows, since a test last made an event of it
+    /// or said that none was due.
+    untold: bool,
+    /// The mounts that a test set up.
+    mounts: std::collections::BTreeSet<u64>,
     /// A path whose `lstat` and `stat` fail with an I/O error that is no
     /// absence.
     unlookable: Option<PathBuf>,
@@ -71,7 +81,10 @@ struct Model {
     /// passes through two states at most: the disk as it began, and as it
     /// ends.
     interleaved: Option<Interleaved>,
-    /// Which `stat` or `lstat` from now fails with an I/O error that is no
+    /// Moves of installed versions still to be made, each after so many more calls
+    /// of any kind ([`routes`]).
+    script: std::collections::VecDeque<(usize, routes::Move)>,
+    /// Which `stat`, `lstat` or `readlink` from now fails with an I/O error that is no
     /// absence, once: one an event's look makes ([`Report::fails`]).
     failing: Option<usize>,
     /// Every listing also reports an entry it could not read, as a
@@ -94,11 +107,15 @@ impl Model {
             clock: 100 * SECOND,
             granularity,
             next_ino: 1,
+            next_born: 1,
             reuse: false,
             freed: Vec::new(),
             quiet: Default::default(),
+            untold: false,
+            mounts: [1].into(),
             unlookable: None,
             interleaved: None,
+            script: Default::default(),
             failing: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
@@ -109,6 +126,7 @@ impl Model {
                 node: Node::Dir,
                 dev: 1,
                 ino: 1,
+                born: 0,
                 mtime: 0,
                 ctime: 0,
                 protected: false,
@@ -125,6 +143,7 @@ impl Model {
     fn touch(&mut self, dir: &Path) {
         let now = self.tick();
         if let Some(entry) = self.entries.get_mut(dir) {
+            self.untold |= self.quiet.contains(&entry.dev);
             entry.mtime = now;
             entry.ctime = now;
         }
@@ -197,6 +216,8 @@ impl Model {
             return false;
         }
         let ino = self.fresh_ino(dev);
+        let born = self.next_born;
+        self.next_born += 1;
         let now = self.tick();
         self.entries.insert(
             path.to_path_buf(),
@@ -204,6 +225,7 @@ impl Model {
                 node,
                 dev,
                 ino,
+                born,
                 mtime: now,
                 ctime: now,
                 protected: false,
@@ -281,12 +303,14 @@ impl Model {
         for link in self.links(path) {
             if let Some(Entry {
                 node: Node::File(old),
+                dev,
                 mtime,
                 ctime,
                 ..
             }) = self.entries.get_mut(&link)
             {
                 *old = bytes.to_vec();
+                self.untold |= self.quiet.contains(dev);
                 *mtime = now;
                 *ctime = now;
             }
@@ -323,6 +347,22 @@ impl Model {
             }
             Op::Remove(p) => self.remove(&path(*p)),
             Op::Write(p) => self.rewrite(&path(*p)),
+            Op::WriteThrough(p) => {
+                if let Ok(at) = self.resolve(&path(*p), true) {
+                    self.rewrite(&at);
+                }
+            }
+            Op::Fail(after) => self.failing = Some(*after),
+            Op::Retarget => {
+                if let Some(link) = self.entries.get_mut(Path::new(routes::LINK)) {
+                    let to = [routes::ONE, routes::OTHER].map(|to| Node::Link(PathBuf::from(to)));
+                    let [one, other] = to;
+                    self.untold |= self.quiet.contains(&link.dev);
+                    link.node = if link.node == one { other } else { one };
+                    link.born = self.next_born;
+                    self.next_born += 1;
+                }
+            }
             Op::Rename(from, to) => self.rename(&path(*from), &path(*to)),
             Op::MoveAndLink(from) => {
                 let (from, to) = (path(*from), PathBuf::from("/w/z"));
@@ -340,6 +380,7 @@ impl Model {
                 if let Some(entry) = self.entries.get_mut(Path::new(CHURNED[*p]))
                     && matches!(entry.node, Node::Dir)
                 {
+                    self.untold |= self.quiet.contains(&entry.dev);
                     entry.protected = *on;
                     entry.ctime = now;
                 }
@@ -390,6 +431,7 @@ impl Model {
             .map(|(p, e)| (p.clone(), (e.mtime, e.ctime)))
             .collect();
         change(self);
+        self.untold = true;
         for (p, entry) in &mut self.entries {
             if let Some(&(mtime, ctime)) = stamps.get(p) {
                 entry.mtime = mtime;
@@ -430,14 +472,12 @@ impl Model {
                     if hops > 8 {
                         return Err(io::ErrorKind::InvalidInput);
                     }
-                    let mut target: Vec<std::ffi::OsString> = target
-                        .components()
-                        .skip(1)
-                        .map(|c| c.as_os_str().to_os_string())
-                        .collect();
-                    target.reverse();
-                    rest.extend(target);
-                    current = PathBuf::from("/");
+                    let names = target.components().rev();
+                    let names = names.filter(|c| *c != std::path::Component::RootDir);
+                    rest.extend(names.map(|c| c.as_os_str().to_os_string()));
+                    if target.is_absolute() {
+                        current = PathBuf::from("/");
+                    }
                 }
                 Some(Node::File(_)) if !rest.is_empty() => {
                     return Err(io::ErrorKind::NotADirectory);
@@ -527,7 +567,19 @@ impl Model {
         Ok(self.stamp_of(&self.entries[&target]))
     }
 
-    /// Fail if the call now made, a `stat` or `lstat` of `path`, is the one
+    /// Count a call, and make the moves that are due before it.
+    fn step(&mut self) {
+        while let Some((left, _)) = self.script.front_mut() {
+            if *left > 0 {
+                *left -= 1;
+                return;
+            }
+            let (_, due) = self.script.pop_front().unwrap();
+            due.make(self);
+        }
+    }
+
+    /// Fail if the call now made, a `stat`, `lstat` or `readlink` of `path`, is the one
     /// [`Model::failing`] names, or `path` is [`Model::unlookable`].
     fn call(&mut self, path: &Path) -> io::Result<()> {
         if self.unlookable.as_deref() == Some(path) {
@@ -568,6 +620,7 @@ impl Model {
 
 impl Disk for Rc<RefCell<Model>> {
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.borrow_mut().step();
         self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
@@ -577,6 +630,7 @@ impl Disk for Rc<RefCell<Model>> {
     }
 
     fn read(&self, path: &Path) -> io::Result<(Stamp, Vec<u8>)> {
+        self.borrow_mut().step();
         let model = self.borrow();
         Ok((model.stamp(path)?, model.bytes(path)?))
     }
@@ -590,23 +644,50 @@ impl Disk for Rc<RefCell<Model>> {
     }
 }
 
-/// Whether `path` ends with a separator, which makes the kernel resolve its
-/// last name as a directory: following a final symlink, and failing at a
-/// file.
+/// Whether `path` ends with a separator, or a `.` after one, which makes the
+/// kernel resolve its last name as a directory: following a final symlink, and
+/// failing at a file.
 fn spelt_as_a_directory(path: &Path) -> bool {
-    path.as_os_str().len() > 1 && path.as_os_str().as_encoded_bytes().ends_with(b"/")
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 1 && (bytes.ends_with(b"/") || bytes.ends_with(b"/."))
 }
 
 impl Probe for Rc<RefCell<Model>> {
-    fn file_stamp(&self, _path: &Path) -> Result<FileStamp, Failure> {
-        unreachable!("the model's evaluations record no stamps")
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure> {
+        self.borrow_mut().step();
+        let model = self.borrow();
+        let stamp = model.stamp(path).map_err(|error| Failure::of(&error))?;
+        let ctime = stamp.ctime.unwrap();
+        Ok(FileStamp {
+            dev: stamp.dev,
+            ino: stamp.ino,
+            len: stamp.size,
+            mtime_ns: stamp.mtime.0,
+            ctime_ns: Some(ctime.0),
+            racy: stamp.is_racy(Nanos(model.clock)),
+        })
+    }
+
+    fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
+        let stamp = self.file_stamp(path).ok()?;
+        let bytes = self.borrow().bytes(path).ok()?;
+        (bytes_digest(&bytes) == digest).then_some(stamp)
     }
 
     fn canonical_spells_as_asked(&self) -> bool {
         self.borrow().canonical_spells_as_asked
     }
 
+    fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        self.borrow_mut().step();
+        self.borrow_mut().call(path).ok()?;
+        let model = self.borrow();
+        let entry = &model.entries[&model.resolve(path, true).ok()?];
+        matches!(entry.node, Node::File(_)).then(|| model.stamp_of(entry))
+    }
+
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
+        self.borrow_mut().step();
         self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
@@ -635,6 +716,8 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        self.borrow_mut().step();
+        self.borrow_mut().call(path)?;
         let model = self.borrow();
         let at = model
             .resolve(path, spelt_as_a_directory(path))
@@ -646,6 +729,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
+        self.borrow_mut().step();
         let pending = due(&mut self.borrow_mut().interleaved, false);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -691,6 +775,13 @@ enum Op {
     Link(usize, usize),
     Remove(usize),
     Write(usize),
+    /// The same, for the file that the path leads to.
+    WriteThrough(usize),
+    /// Have one call fail, after this many more ([`Model::failing`]).
+    Fail(usize),
+    /// Have the link at [`routes::LINK`], if there is one, lead to the other version, by a new
+    /// link with the inode of the old. Only an event can tell of it, and it names nothing.
+    Retarget,
     /// Move the first path to the second.
     Rename(usize, usize),
     /// Move a directory to `/w/z`, and leave a symlink to it where it was:
@@ -810,9 +901,12 @@ impl Op {
     /// removed, wrote or moved.
     fn named(&self) -> Vec<PathBuf> {
         match self {
-            Op::File(p) | Op::Dir(p) | Op::Link(p, _) | Op::Remove(p) | Op::Write(p) => {
-                vec![path(*p)]
-            }
+            Op::File(p)
+            | Op::Dir(p)
+            | Op::Link(p, _)
+            | Op::Remove(p)
+            | Op::Write(p)
+            | Op::WriteThrough(p) => vec![path(*p)],
             Op::Rename(from, to) => vec![path(*from), path(*to)],
             Op::MoveAndLink(from) => vec![path(*from), PathBuf::from("/w/z")],
             Op::Swap(p, q) => vec![path(*p), path(*q), PathBuf::from(SWAP)],
@@ -892,7 +986,7 @@ fn after() -> impl Strategy<Value = usize> {
 }
 
 /// A change [`Model::interleaved`] makes at a later query (or `stat`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Interleaved {
     at_stat: bool,
     /// How many more queries (or `stat`s) it waits for.

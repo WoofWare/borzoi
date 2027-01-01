@@ -84,6 +84,15 @@ impl Model {
     }
 }
 
+/// The checks of reads outside any version, `trusted` without a way to hold.
+fn split(confirmed: Vec<Check>, trusted: Vec<Check>) -> SplitChecks {
+    SplitChecks {
+        confirmed,
+        trusted,
+        routes: Vec::new(),
+    }
+}
+
 /// `reads` with `checker`'s checks of them, the first `exempt` exempt.
 fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> CheckedReads {
     let epoch = reads.began().epoch_in(checker);
@@ -94,7 +103,7 @@ fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> 
         .map(|read| checker.check(read, epoch, Basis::Content))
         .collect();
     let confirmed = checks.split_off(exempt);
-    CheckedReads::new(reads, checker, (confirmed, checks))
+    CheckedReads::new(reads, checker, split(confirmed, checks))
 }
 
 proptest! {
@@ -267,7 +276,11 @@ fn a_set_is_kept_only_with_its_own_checks() {
             [&confirmed, &exempt].map(|half| half.iter().map(|read| check(read)).collect());
         let [confirmed_checks, exempt_checks] = checks;
         let new = std::panic::AssertUnwindSafe(|| {
-            CheckedReads::new(reads.clone(), &checker, (confirmed_checks, exempt_checks));
+            CheckedReads::new(
+                reads.clone(),
+                &checker,
+                split(confirmed_checks, exempt_checks),
+            );
         });
         let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
         assert_eq!(
@@ -287,5 +300,5 @@ fn a_set_is_confirmed_only_by_the_checker_that_dated_it() {
         ReadChecks::<HostDisk>::default(),
     );
     let reads = ReadsBegan::now(&one).observer().finish().0;
-    CheckedReads::new(reads, &one, (Vec::new(), Vec::new())).confirm(&other, false);
+    CheckedReads::new(reads, &one, SplitChecks::default()).confirm(&other, false);
 }
