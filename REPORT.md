@@ -1,5 +1,30 @@
 # Report: #2231, the parser panics after a character that starts no token
 
+**Where it stands: work in progress at `8ea00ff`, stopped because of the quota. Don't review it
+yet.** The text below describes the version before (`f6ffd60`).
+
+Done since:
+- It's on top of the parked panic fix, `c3d46dc`. It needs a rebase onto the restart,
+  `claude/a-bad-character-ends-the-members-2231`.
+- Codex round 2's first finding: a separator after a bad character stays if a `)` or `}` that the
+  filter swallowed comes before the next token.
+- Round 2's second finding: only syntax errors are left out after a bad character (what F# reports
+  as FS0010), and not errors about what was read. A test has `let a = 1` and `and b = 2` after a
+  backtick.
+- What follows ``module `M =`` is kept.
+- **The release-build claim is corrected** in the commit message. `member val` after a backtick
+  never panicked in a release build.
+
+Open:
+- **`lexer_error_before_keyword_grid` fails**: eight lines of its manifest have to be made
+  again, all of them better. Its base file comes from the parked panic fix.
+- Of 1.4 million damaged files, 586,294 have fewer names that are only debris, and 9,214 have
+  more. F# has the name in 3,129 of those. They are mostly a backtick on a line of its own
+  between `member` and the name.
+- All the checks, and the figures in the text for the pull request.
+
+---
+
 **Commit `f6ffd60`** on `claude/backtick-attribute-panic-2231`, one commit on
 `origin/main` `870379e`. This is the answer to Codex's round 1 (on `ada2c4860`).
 
