@@ -1,8 +1,18 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `56c24786e`, on `origin/main` `1d7d33f40`.
-- **Status:** pushed, ready for Codex's third round. Both findings of the second are settled.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `8c7509be3`, on `origin/main` `70531a8b5`.
+- **Status:** pushed, ready for Codex's fourth round. The finding of the third is fixed.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's third round
+
+**We now go by the name of the project file alone,** as you suggested (`file_name_key` in `paths.rs`). Every spelling of a path matches, links to folders included. Another project of the same file name is left out too.
+
+**One change to your rule.** Taking out the non-ASCII characters works for the folder, but not if the accent is in the file's own name: composed `Líb.fsproj` becomes `Lb.fsproj`, and decomposed it becomes `Lib.fsproj`. So all names that aren't plain ASCII, once case is folded, count as one name.
+
+**The cost is none.** Of the 46 F# projects with references, two ask for another build, and neither reaches a second project with such a name. None of the files there has a name outside ASCII.
+
+**The real builds have 15 more rows.** App finds Lib by one path and asks for its Release build, and Mid finds it by another: through a link `Alt`, and through each pair of twins in the hostile library, as the name of Lib's folder. In all 15 the build has only the Release Lib. With whole paths compared, we listed Lib's ordinary DLL in at least seven of them, so this was wrong on Linux too, and not only on a Mac. `boundaries.tsv` now says that this file draws hostile names.
 
 ## Codex's first two rounds
 
@@ -10,11 +20,9 @@
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**One project by two paths, through a symbolic link,** is written down as not claimed, in the code and in the PR text.
+**I added one case to what isn't claimed:** a library that's reached through a C# project. We leave what a C# project references to the sidecar, so it can still bring in the library's ordinary build. I know this from reading the code, and haven't tried it.
 
-**I added one more to that list:** a library that's reached through a C# project. We leave what a C# project references to the sidecar, so it can still bring in the library's ordinary build. I know this from reading the code, and haven't tried it.
-
-**Before you use the text below:** its last sentence says that this took three rounds. That's right only if the third finds nothing.
+**Before you use the text below:** its last sentence says that this took four rounds. That's right only if the fourth finds nothing.
 
 ## PR text
 
@@ -26,7 +34,7 @@ In the F# compiler's repository, `FSharp.Compiler.Service.Tests` asks for the `n
 
 (In that repository itself, nobody sees this: it builds into `artifacts/bin`, where we don't look yet. We built a small project of the same shape to check.)
 
-Now, if the project that you're working on asks for another build of a library, we leave that library out, however it's reached, and say that its references are incomplete. Ten names on a reference count as asking, the same ten as before: `SetTargetFramework`, `SetConfiguration`, `Properties` and so on. In real builds, with the library also reached through another project, each of them gave the project another build of it, or none at all.
+Now, if the project that you're working on asks for another build of a library, we leave that library out, however it's reached, and say that its references are incomplete. We go by the name of the library's project file, so another project of the same name is left out too. Ten names on a reference count as asking, the same ten as before: `SetTargetFramework`, `SetConfiguration`, `Properties` and so on. In real builds, with the library also reached through another project, each of them gave the project another build of it, or none at all.
 
 **What stays as it is on main.** We can still read the wrong build, and call it certain, if:
 
@@ -34,12 +42,12 @@ Now, if the project that you're working on asks for another build of a library, 
 - we couldn't read a reference, and it's a second one to the same library;
 - two references to one library differ in `ExcludeAssets` or the other asset lists;
 - a reference has other metadata that matters, such as `ResolveableAssembly`;
-- one library is reached by two paths, one of them through a symbolic link;
+- a reference leads to a symbolic link to the project file itself, under another name;
 - the library is reached through a C# project.
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took three.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took four.
 
 ## What was wrong
 
@@ -61,14 +69,14 @@ This is written beside the rule, on `other_builds` in `project_deferral.rs`. I d
 - a reference that we couldn't read, which may be a second one to the same project;
 - two references to one project that differ in `ExcludeAssets` or the other asset lists;
 - metadata outside the ten, such as `ResolveableAssembly`;
-- one project reached by two paths, one of them through a symbolic link;
+- a symbolic link to the project file itself, under another name;
 - a project reached through a C# one.
 
-All but the last were wrong on `main` in real builds, and still are. The parked branch has the cases.
+All but the last two were wrong on `main` in real builds, and still are. Those two I know from reading the code. The parked branch has the cases.
 
 ## How we know
 
-- **In memory,** each of the ten names in 14 arrangements: alone, beside a plain reference before and after, in another spelling, through Mid, all at once, in Mid only, unused, and for one framework of two.
+- **In memory,** each of the ten names in 15 arrangements: alone, beside a plain reference before and after, in another spelling, through Mid, through Mid in another folder, all at once, in Mid only, unused, and for one framework of two.
 - **Real builds (SDK 10.0.401).** App has the name on its reference to Lib, and gets Lib plainly through Mid. Lib's ordinary DLL is on disk. Every DLL that we list must be the build's. What App really gets:
 
 | Name | The build's Lib |
@@ -81,7 +89,7 @@ All but the last were wrong on `main` in real builds, and still are. The parked 
   Without the rule, all ten rows fail: we listed Lib's ordinary DLL. The `SetTargetFramework` row has the shape of `FSharp.Compiler.Service.Tests`, which I didn't build itself.
 - **Several frameworks:** 150 entries with one, two or three frameworks, where all, one or none of them ask, with the references in the project or in a file that it imports. The set of projects in the graph must be exactly right.
 - **A property of the graph:** what the entry asks for is left out as if nothing referenced it, and what any other project asks for changes nothing.
-- **Undo checks:** six, each caught, one of them only after I'd added a case for it.
+- **Undo checks:** six on the rule and four on the name's key, each caught.
 
 ## Which real projects lose a reference
 
@@ -98,7 +106,9 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, all 1,277 unit tests of `borzoi`, and 36 of its integration tests, which are its comparisons of references with real builds. All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, the hostile library's tests, which check `boundaries.tsv`, and 36 integration tests of `borzoi`, which are its comparisons of references with real builds. All passed.
+
+**On `0c727ad24`,** which differs by two lines of that test, for the linter: featureless clippy and strict docs of `borzoi`, and all 1,278 of its unit tests.
 
 **On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
