@@ -3,7 +3,7 @@
 Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (d1e6a6b5),
 on the extraction `claude/fold-over-a-given-environment-1254` (8acf630e, report
 `1254-fold-over`, pull request 2575), which is on `origin/main` 81472803.
-Round 2's findings are fixed; ready for round 3. I'll move it onto main once
+Round 3 found nothing; the full gate passed. I'll move it onto main once
 #2575 has merged.
 
 **This is a restart** of `claude/definition-alone-over-symbol-sets-1254`
@@ -207,7 +207,8 @@ fold drops its env, every position must answer as with the default cap.
   `symbol_sets_*` integration tests; the `symbol_sets`, `handlers::definition`,
   `file_folds`, `project_deferral` and `parses` unit tests (99); the FCS test;
   and the oracle-harness tests.
-- Running: the full gate (`borzoi`, `borzoi-corpus-diff`,
-  `borzoi-oracle-harness`, and the `lsp` sweeps). I'll add the results.
+- The full gate passed on d1e6a6b5: every test of `borzoi` (1,281 unit,
+  843 integration), `borzoi-corpus-diff` and `borzoi-oracle-harness`, and the
+  `lsp` sweeps.
 - The gate of the restarted branch's last commit had one failure under load
   (`a_referenced_member_is_looked_up_once`); that test is gone here.
