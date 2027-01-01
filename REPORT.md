@@ -46,7 +46,21 @@ Without the signature, the list is exactly the use.
 
 0 divergences. 140 places, all in WoofWare.Incremental and G-Research TypeEquality, whose files have signatures, now give no list where they gave one. Of the 353 new lines, 234 are for the fresh-project comparison and 119 for the served one. Nothing else moves.
 
-**How many of the 2208 check's 272 become right:** being measured (this commit on top of the 2208 check, regenerated); it will follow in this branch.
+**How many of the 2208 check's 272 become right.** I put this commit on top of the 2208 check (`4d9c1d66b`) on a scratch branch and regenerated. 0 divergences. Of the 1,602 declarations:
+
+| Outcome | 2208 check alone | With this commit |
+|---|---|---|
+| The list is F#'s | 1,309 | 1,173 |
+| The list differs from F#'s | 272 | 118 |
+| Refused: used through a signature file | 0 | 290 |
+| Not compared | 21 | 21 |
+
+- **What it fixes:** 154 of the 272 wrong lists are now refusals, and all 100 "other" lists are among them.
+- **What it costs:** 136 lists that were exactly F#'s are refused too. Those are values of files with a signature that happen to have no uses in a later file, or only uses the search reached.
+- **What still differs (118 lists):**
+  - 67 where only the resolver declined a place;
+  - 20 that miss only uses written in a signature file, of targets whose own file has no signature;
+  - 31 with both.
 
 ## Checks
 
