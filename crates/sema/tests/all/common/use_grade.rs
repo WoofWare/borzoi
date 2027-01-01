@@ -191,6 +191,8 @@ pub struct GradedProject {
     /// Where each file was written for FCS, in Compile order: FCS names a
     /// declaration's file by this path.
     pub paths: Vec<PathBuf>,
+    /// Everything that FCS reported, file by file.
+    pub uses: Vec<super::FileUses>,
 }
 
 /// Fold `files` (Compile order, `(relative name, source)`; a `.fsi` is a
@@ -231,6 +233,7 @@ fn a_grid_cannot_discard_a_missing_binder() {
         completeness_failures: vec!["missing binder outside the probe list".into()],
         proj: resolve_project_files(&[], &AssemblyEnv::default()),
         paths: vec![],
+        uses: vec![],
     }
     .checked_sites();
 }
@@ -423,6 +426,7 @@ pub fn grade_project_with_refs(
         completeness_failures,
         proj,
         paths: written.into_iter().map(|(p, _)| p).collect(),
+        uses: fcs,
     }
 }
 

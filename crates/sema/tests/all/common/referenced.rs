@@ -386,6 +386,7 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         kind: borzoi_oracle_harness::assembly_entities::FcsEntityKind::Type,
         access: FcsAccess::Public,
         auto_open: false,
+        require_qualified_access: false,
         extension: false,
     };
     (ours, theirs)
