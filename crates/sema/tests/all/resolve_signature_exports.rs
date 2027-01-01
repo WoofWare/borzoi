@@ -22,12 +22,13 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    FileUses, fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    FileUses, assert_fcs_declares, fixture_tree, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use crate::resolve_signatures::{
-    SigProject, assert_import, assert_item_in, assert_reference, assert_sig_matches_fcs,
-    assert_uncommitted, ensure_reflib_built, parsed_source_file, project, project_at, reflib_env,
-    res_at, span,
+    SigProject, assert_declined, assert_import, assert_item_in, assert_reference,
+    assert_sig_matches_fcs, assert_uncommitted, ensure_reflib_built, parsed_source_file, project,
+    project_at, reflib_env, res_at, span,
 };
 
 /// Assert the use committed to an `Item` whose def is the (unique) `ident`
@@ -1660,8 +1661,9 @@ fn private_val_drops_to_the_earlier_public_fragment() {
 
 /// The drop, assembly half (probe: **diagnostics-clean**): a sig-private
 /// member falls through to the colliding referenced-assembly member, exactly
-/// like a member the signature never mentions; the exposed sibling still
-/// commits the signature identity.
+/// like a member the signature never mentions. FCS takes the signature's
+/// exposed sibling. We decline there beside the assembly's module of the same
+/// name (#2476), and commit the signature identity without it.
 #[test]
 fn private_val_drops_to_the_colliding_assembly_member() {
     let files = [
@@ -1678,14 +1680,29 @@ fn private_val_drops_to_the_colliding_assembly_member() {
             "module Use\n\nlet a = ProbeNs.Shared.shown\nlet b = ProbeNs.Shared.bar\n",
         ),
     ];
-    let proj = resolve_project_files(&project(&files), &reflib_env());
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_def_ident(
-        &proj,
+        &alone,
         &files,
-        res_at(&proj, &files, 2, "ProbeNs.Shared.shown"),
+        res_at(&alone, &files, 2, "ProbeNs.Shared.shown"),
         0,
         "shown",
+        "exposed sibling of a private val without the assembly",
+    );
+    let proj = resolve_project_files(&project(&files), &reflib_env());
+    assert_declined(
+        &proj,
+        &files,
+        2,
+        "ProbeNs.Shared.shown",
         "exposed sibling of a private val",
+    );
+    assert_fcs_declares(
+        "private_val_sibling_beside_reflib",
+        &files,
+        &[ensure_reflib_built()],
+        (2, "ProbeNs.Shared.shown"),
+        (0, "shown"),
     );
     let bar = res_at(&proj, &files, 2, "ProbeNs.Shared.bar");
     assert!(
@@ -2350,8 +2367,9 @@ fn dotted_module_private_header_exports_to_its_namespace() {
 /// The assembly half (probes mp8/mp9/mp11, all diagnostics-clean): from
 /// outside the namespace the inaccessible private module never shadows the
 /// merged assembly — a name it exports (`shown`) and one it doesn't (`bar`)
-/// both bind the RefLib member cleanly. From inside, the accessible project
-/// export wins over the assembly. Top-level dotted header — the shape whose
+/// both bind the RefLib member cleanly. From inside, FCS takes the accessible
+/// project export over the assembly. We decline there: a library's module of
+/// the name is in scope, and we don't order the two (#2476). Top-level dotted header — the shape whose
 /// assembly fall-through sema models (see the sibling namespace-direct pin
 /// below).
 #[test]
@@ -2373,13 +2391,28 @@ fn module_private_drops_to_the_colliding_assembly_member() {
     ];
     let env = reflib_env();
     let proj = resolve_project_files(&project(&files), &env);
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_def_ident(
-        &proj,
+        &alone,
         &files,
-        res_at(&proj, &files, 2, "Shared.shown"),
+        res_at(&alone, &files, 2, "Shared.shown"),
         0,
         "shown",
+        "inside reading of the private module without the assembly",
+    );
+    assert_declined(
+        &proj,
+        &files,
+        2,
+        "Shared.shown",
         "inside reading of the private module past the assembly collision",
+    );
+    assert_fcs_declares(
+        "private_module_inside_beside_reflib",
+        &files,
+        &[ensure_reflib_built()],
+        (2, "Shared.shown"),
+        (0, "shown"),
     );
     for path in ["ProbeNs.Shared.shown", "ProbeNs.Shared.bar"] {
         let member = res_at(&proj, &files, 3, path).expect("outside fall-through");
@@ -2394,7 +2427,8 @@ fn module_private_drops_to_the_colliding_assembly_member() {
 /// ([`nested_module_paths`]'s proper-prefix defer-shadow — sema does not
 /// model nested-module members, a pre-existing class independent of this
 /// slice). Deferral is sound; a *project* commit would be wrong, which is
-/// what this pins. The accessible inside reading commits either way.
+/// what this pins. The inside reading declines beside the assembly's module,
+/// as above, and commits without it.
 #[test]
 fn namespace_direct_module_private_collision_defers_but_never_commits() {
     let files = [
@@ -2416,13 +2450,28 @@ fn namespace_direct_module_private_collision_defers_but_never_commits() {
         ),
     ];
     let proj = resolve_project_files(&project(&files), &reflib_env());
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_def_ident(
-        &proj,
+        &alone,
         &files,
-        res_at(&proj, &files, 2, "Shared.shown"),
+        res_at(&alone, &files, 2, "Shared.shown"),
         0,
         "shown",
+        "inside reading of the namespace-direct private module without the assembly",
+    );
+    assert_declined(
+        &proj,
+        &files,
+        2,
+        "Shared.shown",
         "inside reading of the namespace-direct private module",
+    );
+    assert_fcs_declares(
+        "namespace_direct_private_module_beside_reflib",
+        &files,
+        &[ensure_reflib_built()],
+        (2, "Shared.shown"),
+        (0, "shown"),
     );
     for needle in ["ProbeNs.Shared.shown", "ProbeNs.Shared.bar"] {
         let res = res_at(&proj, &files, 3, needle);
@@ -2761,7 +2810,8 @@ fn sig_accessibility_agrees_with_fcs() {
             fcs_must_not_declare: vec![],
         },
         // The assembly collision (probed, diagnostics-clean): the sibling
-        // binds the `.fsi` past the collision; the outside readings bind
+        // binds the `.fsi` past the collision, where we decline (#2476), so
+        // the count is 0; the outside readings bind
         // RefLib (`shown` and the never-mentioned `bar` alike) — assembly
         // commits, which the count ignores and the wrong-commit checks
         // guard.
@@ -2780,7 +2830,7 @@ fn sig_accessibility_agrees_with_fcs() {
                 ),
             ],
             refs: vec![ensure_reflib_built()],
-            expected_cross_file: 1,
+            expected_cross_file: 0,
             fcs_must_not_declare: vec![],
         },
         // The open-fold half (probed op1, diagnostics-clean): after an
@@ -2835,6 +2885,16 @@ fn sig_accessibility_agrees_with_fcs() {
     ];
     for fixture in &fixtures {
         assert_sig_matches_fcs(fixture);
+        // We decline the sibling's `Shared.shown`, which is the `.fsi`'s.
+        if fixture.label == "sig3_module_private_asm_collision" {
+            assert_fcs_declares(
+                "sig3_module_private_asm_collision_shown",
+                &fixture.files,
+                &fixture.refs,
+                (2, "Shared.shown"),
+                (0, "shown"),
+            );
+        }
     }
 }
 
@@ -2849,6 +2909,8 @@ enum SiteVerdict {
     /// We said nothing. Always sound: a deferral claims nothing, so FCS's
     /// verdict — in-project, assembly, or unbound — cannot contradict it.
     Defer,
+    /// We said nothing where FCS declares the name in the project.
+    DeferProjects,
 }
 
 /// Compare one reading site against FCS, **certain-implies-exact**: a commit
@@ -2881,7 +2943,7 @@ fn site_verdict_vs_fcs(
         Some(u) if u.decl.is_some() => {
             let decl = u.decl.as_ref().expect("checked");
             match ours {
-                None | Some(Resolution::Deferred(_)) => SiteVerdict::Defer,
+                None | Some(Resolution::Deferred(_)) => SiteVerdict::DeferProjects,
                 Some(res @ Resolution::Item(_)) => {
                     let (idx, def) = proj.item_def(res).expect("item def");
                     assert_eq!(written[idx].0, decl.file, "{what}: wrong declaring file");
@@ -2934,6 +2996,7 @@ fn accessibility_matrix_agrees_with_fcs() {
     let mut sig_commits = 0usize;
     let mut assembly_commits = 0usize;
     let mut deferrals = 0usize;
+    let mut projects_declined = 0usize;
     for header in ["", "internal ", "private "] {
         for access in ["", "public ", "internal ", "private "] {
             for collision in [false, true] {
@@ -3013,23 +3076,32 @@ fn accessibility_matrix_agrees_with_fcs() {
                         SiteVerdict::SigCommit => sig_commits += 1,
                         SiteVerdict::AssemblyCommit => assembly_commits += 1,
                         SiteVerdict::Defer => deferrals += 1,
+                        SiteVerdict::DeferProjects => {
+                            deferrals += 1;
+                            projects_declined += usize::from(collision);
+                        }
                     }
                 }
             }
         }
     }
     // Non-vacuity floors, just under the observed counts (printed;
-    // observed 66 / 27 / 27 over the 120 site-cells): every verdict family
+    // observed 48 / 27 / 45 over the 120 site-cells): every verdict family
     // must stay populated — the exposed after/inside/open cells commit the
-    // sig identity (for a private header the inside and sibling-open cells
-    // are the accessible sites), the collision fall-throughs commit the
+    // sig identity where no assembly collides (for a private header the
+    // inside and sibling-open cells are the accessible sites) and decline
+    // where one does (#2476), the collision fall-throughs commit the
     // assembly (the private-header after cells and the bare open-fold
     // cells included), and the unbound cells defer.
     println!(
         "accessibility matrix: {sig_commits} sig commits, {assembly_commits} assembly commits, \
-         {deferrals} deferrals"
+         {deferrals} deferrals ({projects_declined} of the project's under a collision)"
     );
-    assert!(sig_commits >= 60, "sig-identity commits: {sig_commits}");
+    assert!(
+        projects_declined >= 16,
+        "the project's for FCS, declined under a collision: {projects_declined}"
+    );
+    assert!(sig_commits >= 44, "sig-identity commits: {sig_commits}");
     assert!(
         assembly_commits >= 24,
         "assembly commits: {assembly_commits}"
@@ -3168,7 +3240,7 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                             );
                             assembly_commits += 1;
                         }
-                        SiteVerdict::Defer => deferrals += 1,
+                        SiteVerdict::Defer | SiteVerdict::DeferProjects => deferrals += 1,
                     }
                 }
             }
