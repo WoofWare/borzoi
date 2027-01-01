@@ -8,7 +8,7 @@ Rules for a project for which we read no FSharp.Core, measured on about 81,900 a
 | no .NET type whose name FSharp.Core has | 18 | 23 |
 | **this commit:** the same, but only before a dot, and only if the type lacks the name after it | **18** | **0** |
 
-**The commit:** `ca9e23e` on `claude/no-fsharp-core-names-2472`, on top of `main` at 870379e. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
+**The commit:** `df15406` on `claude/no-fsharp-core-names-2472`, on top of `main` at 8147280. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
 
 ## PR text
 
@@ -21,7 +21,7 @@ let f (xs: string list) = xs |> String.concat ", "     // we said System.String
 
 This `String` is a module of FSharp.Core, since F# looks for modules first before a dot. We took it for .NET's `System.String` in a project for which we read no FSharp.Core: one that gets it through a `<Reference>`, or whose package folder holds FSharp.Core's directory without the DLL. F#'s compiler still has one there.
 
-Now a library's type gets no answer if it's the first name of a path, it lacks the name after the dot, and FSharp.Core has a type or a module of its name. Hover says that we read no FSharp.Core and how to get it back. If a project reference isn't built or couldn't be read either, hover names that too, since it may add the missing name as an extension.
+Now a library's type gets no answer if it's the first name of a path, it lacks the name after the dot, and FSharp.Core may have a type or a module of its name. Hover says that we could read no FSharp.Core, that it may have a module or a type of this name, and how to get it back. If a project reference isn't built or couldn't be read either, hover names that too, since it may add the missing name as an extension.
 
 **18 wrong answers go, and no right one.** We asked for hover at each of the 129,807 names in the 26 files of `Fable.Transforms`, which gets its FSharp.Core through a `<Reference>`, with and without the change, and compared with F#'s own answers. Only those 18 differ, and F# takes FSharp.Core's `String` in all of them. Names like `String.IsNullOrEmpty` and `Task<int>` keep their answers.
 
@@ -31,9 +31,15 @@ Now a library's type gets no answer if it's the first name of a path, it lacks t
 | no .NET type whose name FSharp.Core has | 18 | 23 |
 | **this change:** the same, but only before a dot, and only if the type lacks the name after it | **18** | **0** |
 
-The names of FSharp.Core are a fixed list, and a test compares it with the real DLL.
+The names of FSharp.Core are a fixed list, and a test compares it with the real DLL of version 11. A project's own can be older and lack some of them. That only costs an answer.
 
 **It doesn't cover** a function that the project declares and FSharp.Core has too, such as `failwith`, with an `open` of FSharp.Core's namespace after it. We still take the project's there, and F# takes FSharp.Core's.
+
+## Codex's round 4
+
+**The finding:** hover said that the project's FSharp.Core has the name, but our list is from version 11. It now says what we know: "The analyzer could read no `FSharp.Core` for this project. It may have a module or a type of this name, which F# would try first." How to get it back stays, and it says nothing about the name after the dot any more. It says "of this name" and not the name itself, because these texts are fixed ones.
+
+**`generator_metrics.txt`:** it doesn't move, as `NoFsharpCore` is a reason for hover and not a `DeclineCause`. I ran the command that regenerates it, and it changed nothing. All tests of `borzoi-corpus-diff` pass, 190 of them, those with F# included.
 
 ## Codex's round 3
 
@@ -93,9 +99,11 @@ None of the three findings applies any more: the shortfall, its hover text and t
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
 | all tests of `borzoi` | 2,118 pass, none fails |
 | all tests of `borzoi-sema` | 2,326 pass, none fails |
-| all tests of `borzoi-corpus-diff` | 158 pass, none fails |
-| `project-corpus-gate.sh resolution` | passes: no wrong answers, and its manifest doesn't move |
+| all tests of `borzoi-corpus-diff` | 190 pass, none fails |
+| all eight steps of `project-corpus-gate.sh` | pass, and no manifest moves |
 | undoing 11 parts, one at a time | a test fails each time |
+
+**On 8147280,** after round 4, I ran formatting, Clippy, the docs, the tests that this change adds or touches, those of `assembly_env`, and the whole gate.
 
 **On 870379e,** after round 3, I ran formatting, Clippy, the docs, the tests that this change adds or touches, and those of `assembly_env`.
 
@@ -107,7 +115,7 @@ None of the three findings applies any more: the shortfall, its hover text and t
 
 **On Fable:** I asked for hover at each of the 129,807 names in all 26 files, with this version and with `main`, both at 70531a8. The 18 are the only answers that differ. Two files were asked with servers built without debug assertions, as released ones are: see below. The first two rows of the tables are from an earlier measurement, without `WarningCodes.fs`.
 
-**Not run:** the sweeps, the other steps of the gate, and codex. The sema sweeps can't move: only the server switches the rule on.
+**Not run:** the sweeps, and codex. All tests of `borzoi` ran on 70531a8, after round 2. The sema sweeps can't move: only the server switches the rule on.
 
 ## Also seen on the way, both on `main`
 
@@ -116,7 +124,7 @@ None of the three findings applies any more: the shortfall, its hover text and t
 
 ## The issue for the debug panic, ready to file
 
-I haven't filed it: my brief says that I don't open issues. I found none that names `quotes_are_fenced`.
+I haven't filed it, as my brief says that I don't open issues. The coordinator said that it files it. I found none that names `quotes_are_fenced`.
 
 **Title:** lsp: a debug server panics on hover over a string with a backtick in it
 
