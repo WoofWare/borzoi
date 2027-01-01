@@ -2,9 +2,15 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its third review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `6470a690d`, on `main` at `780c3559c`.
+**Ready for its fourth review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `3cf6e326b`, on `main` at `780c3559c`.
 
-**Since `7b4d8fbd0`:** rebased, with `main`'s `directive_run_grid.txt` taken whole, as #2453 is in. So this change no longer touches that file, and the commit message no longer talks about it. Everything else in the commit is the same.
+## Since the third review
+
+Only the test `what_follows_a_let_with_no_separator` has changed. **Each cell now has its expected reading written down, by place:** in `begin … end`, in a module that `=` opens, and at the top of the file. All 935 of its 1,295 files that F# accepts must have exactly that reading. So nothing is excused in one place because we get it wrong in another, and a cell that gets better fails too.
+
+I checked that the hole is closed: when I pretend that we reject `  let x = 1⏎[<A>] let y = 2` at the top of a file, the test fails on those eight files. The old one would have let them pass. With `main`'s parser it fails on 192.
+
+The test also skipped an `open` after an attributed `let`. It's in the table now, as one that we still reject in `begin … end` and at the top of a file.
 
 ## This one first, or only the module-declarations branch?
 
@@ -112,7 +118,14 @@ On the pushed commit, on today's `main`:
 
 | check | result |
 |---|---|
-| `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
+| `cargo fmt --check`, Clippy for `borzoi-cst` | pass |
+| the `let` tests | 246 pass |
+
+On `6470a690d`, before this round's change to the one test:
+
+| check | result |
+|---|---|
+| workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
 | `borzoi-cst`: unit tests | 1,384 pass |
 | the `let`, recovery, grid and nested-module tests, with `directive_run_grid` | 531 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
@@ -146,3 +159,40 @@ I ran the first two with the `let`, recovery, grid and print tests, and the othe
 - The sweeps of `sema` and `lsp`. The first six of `sema`'s eight passed before a two-hour limit cut the run off.
 - The project gate.
 - macOS.
+
+## PR text
+
+TITLE: Read a `let` right after the end of another as a new definition (#2275)
+
+F# accepts this file, and we rejected it:
+
+```fsharp
+  let x = 1
+let y = 2
+```
+
+The second line is left of the first `let`'s block. So it ends that `let`, and the layout filter puts no separator between the two. We took whatever came next for the first `let`'s body.
+
+F#'s grammar lets a definition follow another with no separator, so a `let` there is a new definition. An expression can't follow like that, so it's still the first `let`'s body. We now do the same:
+
+- A `let` in that place is a new definition. No `in` can end it, and we report one where F# does.
+- `do`, `do!`, `fun` and `function` start an expression there. We read each as a declaration of its own, and now read it as the body.
+- A broken `let` right before another `let` stays a declaration, and so does what follows it.
+
+### What we still reject
+
+This fixes one definition after an indented `let`, and no more. These files are valid too, and we still reject them, because we want a separator between declarations where F# doesn't (#2124):
+
+- a third definition on the next line
+- a `let` in the same place after `  open X` or `  let x = 1 in`
+- any definition in that place in a module that `=` opens
+- a `type` or a `module` in that place
+
+The new test lists the rest, such as a `let` with attributes in `begin … end`.
+
+## Verification
+
+- In a table of 34,320 generated files, 684 valid ones are newly read right. No valid file that we read right before is lost, and no invalid one is newly accepted.
+- `what_follows_a_let_with_no_separator` compares 1,295 files with F#: each kind of expression and definition, in each place. The readings that are still wrong are written down by place.
+- About 1,100 lines leave the recovery manifests: declarations in broken files that we now keep. 21 come, all `let`s that we lose after a `;;` in broken files.
+- A random search over 19.2 million edited and composed files found no valid file that we read right before and read wrong now. 34 valid ones go from a wrong tree to rejected.
