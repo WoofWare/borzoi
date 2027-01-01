@@ -46,6 +46,7 @@
 
 pub mod assembly_cache;
 pub mod batch;
+pub mod build_question;
 pub mod built_from;
 pub mod csharp_sidecar;
 pub mod cst_panic_safe;
