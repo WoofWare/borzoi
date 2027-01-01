@@ -123,6 +123,10 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A project's reference DLLs are folded in the order that the F# compiler reads
+them in (`crates/lsp/src/compiler_order.rs`), since the later of two auto-opened
+modules hides the earlier. `reference_order_msbuild_diff` holds it to real
+builds and to what their programs print.
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

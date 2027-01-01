@@ -141,6 +141,9 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
         app.has_namespace(&["BundledE2E".to_string()]),
         "precondition: the C# reference's namespace is in App's env"
     );
+    // The C# one's DLL has another name here than in a build, which sorts by it.
+    assert!(app.identities_incomplete());
+    assert!(!fsharp_only.identities_incomplete());
     assert!(
         !app.has_namespace(&["BundledE2E".to_string(), "Edited".to_string()]),
         "precondition: the edited namespace is not there yet"

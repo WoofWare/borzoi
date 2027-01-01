@@ -69,6 +69,9 @@ use crate::workspace::Workspace;
 
 const TFM: &str = "net10.0";
 
+/// The framework's only DLL, where there's one, under the dotnet root.
+const PACK_DLL: &str = "packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/Fwk.dll";
+
 /// Which references the project has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
@@ -76,9 +79,9 @@ pub(super) enum Kind {
     Packages,
     /// A framework package, whose DLLs the resolution lists.
     Framework,
-    /// A framework package the assets file names as a package too, so that the
-    /// build reads each of its DLLs twice. Both sides hold DLLs of the same
-    /// names.
+    /// A framework package the assets file names as a package too, so that each
+    /// of its DLLs is listed twice. The build reads it once. Both sides hold
+    /// DLLs of the same names.
     Twice,
     /// A framework package whose B holds A's DLLs, the very files by hard link,
     /// and one more: nothing but the list of them tells the sides apart.
@@ -222,12 +225,30 @@ impl Op {
 }
 
 impl Kind {
-    /// How many of a package's DLLs a build reads. A pack's are read after them.
-    fn reads(self) -> usize {
-        match self {
-            Kind::Packages | Kind::Twice => 4,
-            Kind::Framework | Kind::Listed => 2,
-        }
+    /// The places of the packages' DLLs in the list that a build reads, as the
+    /// compiler's order has them, and the place of the pack's, if there's one.
+    fn reads(self) -> (Vec<usize>, Option<usize>) {
+        let pack = PathBuf::from(format!("/{PACK_DLL}"));
+        let (packages, packs): (&[&str], _) = match self {
+            Kind::Packages => (&["bar0", "bar1", "foo0", "foo1"], Some(pack.clone())),
+            Kind::Framework | Kind::Twice | Kind::Listed => (&["R0", "R1"], None),
+        };
+        let mut dlls: Vec<PathBuf> = packages
+            .iter()
+            .map(|name| PathBuf::from(format!("/folder/{name}.dll")))
+            .chain(packs)
+            .collect();
+        let observer = crate::observed::Unobserved::Harness.msbuild_observer();
+        let doubt = crate::compiler_order::sort(&mut dlls, &[], &observer);
+        assert_eq!(doubt, None, "precondition: {dlls:?}");
+        let (pack, packages) = (0..dlls.len()).partition(|&place| dlls[place] == pack);
+        let pack: Vec<usize> = pack;
+        (packages, pack.first().copied())
+    }
+
+    /// The place of the DLL that B lists alone ([`Kind::Listed`]): after the rest.
+    fn listed_alone(self) -> usize {
+        self.reads().0.len()
     }
 
     /// The versions whose directory's opening is a point. A framework package's
@@ -244,17 +265,17 @@ impl Kind {
 
     /// The points a swap of `op` can be made at.
     fn points(self, op: Op) -> Vec<Point> {
-        let reads = self.reads()
-            + match (self, op) {
-                // The DLL that B lists alone.
-                (Kind::Listed, _) => 1,
-                // The pack's, which is what a longer way to it is to.
-                (_, Op::Longer(Above::DotnetRoot)) => 1,
-                _ => 0,
-            };
+        let (mut reads, pack) = self.reads();
+        match (self, op) {
+            (Kind::Listed, _) => reads.push(self.listed_alone()),
+            // The pack's is what a longer way to it is to.
+            (_, Op::Longer(Above::DotnetRoot)) => reads.extend(pack),
+            _ => {}
+        }
+        reads.sort_unstable();
         let mut points = vec![Point::BeforeResolution, Point::Resolved];
         points.extend((0..self.versions(op)).map(Point::BeforeLook));
-        points.extend((0..reads).map(Point::BeforeRead));
+        points.extend(reads.into_iter().map(Point::BeforeRead));
         points.push(Point::ContentsRead);
         points.extend((0..self.versions(op)).map(Point::BeforeLookAgain));
         points.extend([Point::BeforeGeneration(2), Point::BeforeGeneration(3)]);
@@ -288,7 +309,7 @@ impl Cell {
         let mut points = self.kind.points(self.op);
         if self.kind == Kind::Listed && !self.swaps.contains(&Point::BeforeResolution) {
             // A's list, which is one shorter.
-            points.retain(|point| *point != Point::BeforeRead(self.kind.reads()));
+            points.retain(|point| *point != Point::BeforeRead(self.kind.listed_alone()));
         }
         points
     }
@@ -858,9 +879,7 @@ impl Fixture {
         std::fs::create_dir_all(self.root.join("home")).unwrap();
         if kind == Kind::Packages {
             write_dll(
-                &self.root.join(format!(
-                    "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/Fwk.dll"
-                )),
+                &self.root.join("dotnet").join(PACK_DLL),
                 &assembly(template, "FwkP"),
             );
         } else {
@@ -1721,24 +1740,34 @@ fn served(cells: &[Cell], warm: Warm) -> Served {
             "a build recorded other than a read of what stood at each path; {warm:?} {cell}"
         );
     }
-    // A package's DLL is served in most cells of a swap, its pack's aside.
+    // How often the cache serves a DLL, in the cells of a swap. Three of the four
+    // DLLs of a cell's packages come from it, on average. A cell with one
+    // framework package has two, and rarely a chance to.
     let swapped = |cell: &Cell| !matches!(cell.op, Op::Finish(_) | Op::Longer(_));
-    let (mut served, mut packs, mut swaps) = (0, 0, 0);
+    let mut hits: BTreeMap<Kind, (usize, usize)> = BTreeMap::new();
     for (cell, outcome) in cells
         .iter()
         .zip(&outcomes)
         .filter(|(cell, _)| swapped(cell))
     {
-        served += outcome.served;
-        packs += usize::from(cell.kind == Kind::Packages);
-        swaps += 1;
+        let (cells, hits) = hits.entry(cell.kind).or_default();
+        *cells += 1;
+        *hits += outcome.served;
     }
-    println!("{warm:?}: {} cells, {served} hits in {swaps}", cells.len());
+    println!(
+        "{warm:?}: {} cells; swapped cells and hits: {hits:?}",
+        cells.len()
+    );
     if warm == Warm::Off {
         assert!(outcomes.iter().all(|outcome| outcome.served == 0));
     } else {
-        let floor = 3 * packs + swaps;
-        assert!(served > floor, "{warm:?}: {served} hits of {floor}");
+        for (kind, (cells, hits)) in hits {
+            let alive = match kind {
+                Kind::Packages => hits > 3 * cells,
+                Kind::Framework | Kind::Twice | Kind::Listed => 4 * hits > cells,
+            };
+            assert!(alive, "{warm:?} {kind:?}: {hits} hits in {cells} cells");
+        }
     }
     let mut served = Served::new();
     for (cell, outcome) in cells.iter().zip(&outcomes) {
@@ -2054,9 +2083,7 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
     let (_tmp, root) = temporary();
     let fixture = &lay_all(&root, std::slice::from_ref(cell))[0];
     let dotnet = fixture.root.join("dotnet");
-    let pack = dotnet.join(format!(
-        "packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/Fwk.dll"
-    ));
+    let pack = dotnet.join(PACK_DLL);
     let project = super::ProjectId::new(&fixture.app());
     let folders = std::slice::from_ref(&fixture.folder);
     let dlls = [pack.clone()];
@@ -2116,7 +2143,11 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
         }
         let mut dlls = alone.returned.paths(&fixtures[i]);
         dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
-        assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
+        assert_eq!(
+            dlls.len(),
+            cell.kind.reads().0.len(),
+            "precondition; {cell}"
+        );
         for (generation, trusted) in alone.trusted.iter().enumerate() {
             for dll in &dlls {
                 // A racy stamp speaks for no bytes.
@@ -2157,7 +2188,11 @@ fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
         let (_, contents, _) = server.generation(&fixture, || {}, |_| {}, false);
         let mut dlls = contents.paths(&fixture);
         dlls.retain(|dll| dll.starts_with(&fixture.folder));
-        assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {by_name}");
+        assert_eq!(
+            dlls.len(),
+            cell.kind.reads().0.len(),
+            "precondition; {by_name}"
+        );
         let entry = server.state.assembly_envs.values().next().unwrap();
         for dll in &dlls {
             let dll = dll.as_path();

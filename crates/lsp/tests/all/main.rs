@@ -57,6 +57,7 @@ mod project_check_records;
 mod project_deferral_e2e;
 mod project_file_answers;
 mod project_load;
+mod reference_order_msbuild_diff;
 mod reference_set_msbuild_diff;
 mod references_equality_argument_grid;
 mod references_refusals;

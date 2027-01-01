@@ -40,6 +40,7 @@ pub mod host_fs;
 pub mod hostfxr;
 pub mod inheritdoc_diff;
 pub mod inheritdoc_oracle;
+pub mod real_builds;
 pub mod subscriber;
 pub mod workspace;
 
