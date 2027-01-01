@@ -1,12 +1,32 @@
 # #1028: projects whose lexer or parser is generated into `$(IntermediateOutputPath)`
 
-**Commit:** `6eeb30a9c` on `claude/intermediate-output-path-1028`, on `6688e4816`.
+**Commit:** `9df5f032f` on `claude/intermediate-output-path-1028`, on `cf2f47fc1`. It replaces `6eeb30a9c`.
 
-**In short:** a project with `<Compile Include="$(IntermediateOutputPath)Lexer.fs" />` was always refused. Now it's analysed, unless a build would make that file again first; then we say so and ask for a build. FsLexYacc 13, the newest, puts its files in that folder by default, so this will matter more.
+## Codex's three findings, all fixed
+
+1. **A path made inside a condition** (`'obj\$(Configuration.ToLowerInvariant())\' == 'obj/debug/'`) is uncertain again, as on `main`. I turned the rule round as you said: two forms of a condition are recognised on its parsed tree, a plain `$(Name)` against `''` and `HasTrailingSlash('$(Name)')`, joined by `and`, `or` and `!`. Nothing else in a condition may use such a value, wherever it comes from.
+2. **Spellings that differ only in case:** if `Lexer.fs` and `lexer.fs` are both there, we ask the file system whether they're one file. If neither is there, we can't ask, and name it. If only one is, they're two files. I tested it on Linux with two links to one file, and not on a Mac.
+3. **The slow condition:** it's now parsed a fixed number of times. 500 uses take 19 ms and 2000 take 57 ms.
+
+The narrower rule cost nothing that the tests cover: no line of the manifest moved, and four were added.
+
+**In short:** a project with `<Compile Include="$(IntermediateOutputPath)Lexer.fs" />` was always refused. Now it's analysed, unless a build would make that file again first; then we say so and ask for a build. **Who gains:** projects on FsLexYacc 13 or later, which puts its files in that folder by default, and older ones that set the folder themselves.
+
+## For the pull request's text
+
+> **Who gains:** FsLexYacc puts its output into the intermediate folder only from version 13 on, or if a project says so. Those projects were refused, and are now analysed.
+>
+> **What shows more often:** #993. `main` already trusts the text of a literal such as `a\`, though MSBuild may write `a/`, by the folder that the build starts in. Some projects that were refused outright now get further, and so give such a text. For example, with this in `Directory.Build.targets`:
+>
+> ```xml
+> <P1 Condition="'$(IntermediateOutputPath)' != ''">a\</P1>
+> ```
+>
+> we say that `P1` is `a\`, and MSBuild says `a\` or `a/`. `main` gave no answer, as it couldn't decide the condition. Without the condition, `main` says `a\` too. We found no list of Compile items that this makes wrong.
 
 ## The two things to settle
 
-**1. The value.** We know which folder it is, but not how MSBuild spells it: `obj\Debug/net10.0/` or `obj/Debug/net10.0/`, by where the build starts. So a Compile item's plain path may use it, and nothing else may. A condition, a symbol, a wildcard, an `Exclude`, a `Remove` or a function still gets no answer, as on `main`. The one exception is a condition that only asks whether the value is empty or ends with a slash. The SDK and FsLexYacc 13 both need that.
+**1. The value.** We know which folder it is, but not how MSBuild spells it: `obj\Debug/net10.0/` or `obj/Debug/net10.0/`, by where the build starts. So a Compile item's plain path may use it, and nothing else may. A condition, a symbol, a wildcard, an `Exclude`, a `Remove` or a function still gets no answer, as on `main`. The one exception is the two questions in a condition that are described above. The SDK and FsLexYacc 13 both need them.
 
 This covers `UseArtifactsOutput`, `ArtifactsPath`, `AppendTargetFrameworkToOutputPath`, a project's own `IntermediateOutputPath` or `BaseIntermediateOutputPath`, a runtime identifier, a platform, and several target frameworks.
 
@@ -20,23 +40,15 @@ This covers `UseArtifactsOutput`, `ArtifactsPath`, `AppendTargetFrameworkToOutpu
 - **A target that changes the folder or the items during the build.**
 - **A referenced library whose grammar is newer than its DLL.** We still use the DLL, as `main` does.
 
-## Worth your ruling: #993 now shows in a few more projects
-
-`main` already trusts the text of `obj\` itself, though that moves too. That's #993, and I haven't touched it. But some projects that were refused outright now get further, and so give such texts.
-
-- **Example:** in `Directory.Build.targets`, `<P1 Condition="'$(IntermediateOutputPath)' != ''">a\</P1>`. We say `a\`, and MSBuild says `a\` or `a/`. `main` declined, because it couldn't decide the condition. Without the condition, `main` says `a\` too.
-- **What it touches:** property texts, and an `AssemblyName` with a `\` in it. I found no Compile list that it makes wrong.
-- **I left it,** as declining there would also decline FsLexYacc 13's own condition.
-
 ## How I know
 
-- **`generated_source_path_diff`** (new, about a minute and a half) has four tests:
-  - 56 projects over 20 layouts, each evaluated by MSBuild from two start folders. We answer 45 and decline 11, and every list is right. The property texts that are wrong are pinned as #993.
+- **`generated_source_path_diff`** (new, about a minute and a half) has five tests:
+  - 60 projects over 20 layouts, each evaluated by MSBuild from two start folders. We answer 46 and decline 14, and every list is right. The property texts that are wrong are pinned as #993.
   - 128 projects that cross both versions of the package's rule, four output folders, and the age of each file, plus 27 odd ones. MSBuild runs the targets, and we must name the files that it makes.
-  - Symbols made from a path, and projects where the folder isn't known.
+  - Symbols made from a path, projects where the folder isn't known, and spellings that differ in case.
 - **The real package:** I restored and built projects with FsLexYacc 11.3.0, 12.1.2 and 13.0.0, each in four states (restored, built, a grammar touched, an `.fsi` deleted). In all 12 we named exactly the files that the next build made. I did this by hand; it isn't a test, as tests have no network.
 - **A server test** takes one server through missing, built, edited and rebuilt, in the plain and artifacts layouts.
-- **Undo checks:** 31 parts, one at a time, and a test failed each time. On the first pass several weren't noticed, so I wrote cases for them.
+- **Undo checks:** 31 parts of the last version and 11 of the new code, one at a time, and a test failed each time.
 
 **How many real projects gain?** I can't say: this session may read no repository but ours, and I didn't measure it on our corpus. Of the first reviewer's 351 made-up projects, 129 that `main` refused now get an answer. (I counted that before the last fixes, which only answer less.)
 
@@ -50,18 +62,20 @@ This covers `UseArtifactsOutput`, `ArtifactsPath`, `AppendTargetFrameworkToOutpu
 - We asked for a build where the project had no FsLexYacc target or had replaced it, or where the environment held the folder's name in two spellings.
 - A few escaped names (`made%5c`) made us name the wrong file.
 
-I then reran about 2,650 of its projects. Nothing is newly wrong but the texts under #993, above. **Nobody but me has tried to break those fixes,** nor the rule for 12.1.1 and later, which I found while making them.
+I then reran about 2,650 of its projects. Nothing was newly wrong but the texts under #993, above. That was before Codex's findings. **Nobody but me has tried to break those fixes,** nor the rule for 12.1.1 and later, which I found while making them.
 
 ## Checks
 
 | Check | Result |
 |---|---|
-| `cargo fmt --check`, workspace clippy, featureless clippy for `borzoi-msbuild`, strict docs for both crates | Pass, on this commit |
-| All of `borzoi-msbuild`'s tests | 1685 unit and 470 integration tests pass, before the squash and the last rebase |
-| All of `borzoi`'s tests | 1266 unit and 824 integration tests pass, on the same |
-| The same, on this commit: both crates' unit tests (1689 and 1275), the new tests with the related path, function and restore tests (44), and the server tests (11) | Pass |
-| The table of hostile inputs, which got a row for the new test | Pass, on this commit |
-| Undo checks | 31 of 31 noticed |
+| Check | Result |
+|---|---|
+| Format, workspace clippy, and strict docs for `borzoi` and `borzoi-msbuild` | Pass, on this commit |
+| `borzoi`'s unit tests (1292) and the server tests (11) | Pass, on this commit |
+| The new tests, with those on properties, paths and conditions (228 unit, 70 integration) | Pass, on this commit |
+| The table of hostile inputs | Pass, on this commit |
+| All of `borzoi-msbuild`'s tests (1692 unit, 472 integration), and its featureless clippy and docs | Pass, just before the last rebase, which changed nothing in that crate |
+| All of `borzoi`'s integration tests (824) | Passed on the last version, before Codex's findings |
 
 **Left to CI:** the other crates' suites, the sweeps (`corpus-sweeps.sh msbuild lsp`) and the whole-project gate. I don't know of a manifest that moves, but I haven't run them.
 
@@ -74,4 +88,4 @@ I then reran about 2,650 of its projects. Nothing is newly wrong but the texts u
 - **An item whose name is lowered** (`$(Configuration.ToLowerInvariant()).fs`) is still declined. In the few that I tried, MSBuild gave the same name from both starts, so this could probably be answered.
 - **A referenced library with a newer grammar,** above.
 
-I'm stopping here, as you asked. #1886 is still parked, and I haven't touched #1851.
+#1886 is still parked, and I haven't touched #1851.
