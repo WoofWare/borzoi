@@ -516,6 +516,11 @@ impl Ecma335Assembly {
                     if authoritative {
                         crate::fsharp_pickle_merge::apply_declaration_order(&mut out, &ccu, &join)?;
                     }
+                    // `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`, which F#
+                    // reads from the signature. The join certifies each row on
+                    // its own, so this is right for the assembly's own
+                    // declarations when another library is linked in too.
+                    crate::fsharp_pickle_merge::apply_open_attributes(&mut out, &ccu, &join)?;
                     // Abbreviation shadow markers: synthesise a name-only
                     // entity for each public metadata-invisible type
                     // abbreviation the host pickle declares, so name

@@ -921,13 +921,21 @@ pub enum Lang {
 /// the fixture projects' shape (same TFM, deterministic, no PDB) so a
 /// generated build behaves exactly like a pinned fixture. `docs` asks the
 /// compiler for its documentation file, `Generated.xml` beside the DLL;
+/// `signature` compiles an F# source against `Library.fsi` beside it;
 /// `other_flags` is passed to the compiler.
 fn generated_project(
     lang: Lang,
+    signature: bool,
     docs: bool,
     other_flags: &str,
 ) -> (&'static str, &'static str, String) {
     let (proj, source, items) = match lang {
+        Lang::FSharp if signature => (
+            "Generated.fsproj",
+            "Library.fs",
+            "<ItemGroup>\n    <Compile Include=\"Library.fsi\" />\n    \
+             <Compile Include=\"Library.fs\" />\n  </ItemGroup>",
+        ),
         Lang::FSharp => (
             "Generated.fsproj",
             "Library.fs",
@@ -942,6 +950,12 @@ fn generated_project(
         String::new()
     } else {
         format!("\n    <OtherFlags>$(OtherFlags) {other_flags}</OtherFlags>")
+    };
+    // The compiler can't link statically and write a reference assembly too.
+    let other_flags = if other_flags.contains("--staticlink") {
+        format!("{other_flags}\n    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>")
+    } else {
+        other_flags
     };
     let xml = format!(
         r#"<Project Sdk="Microsoft.NET.Sdk">
@@ -968,33 +982,45 @@ fn generated_project(
 /// the (theoretical) collision the stored source differs and we rebuild over
 /// the top, so a collision costs time, not correctness.
 pub fn compile_generated(lang: Lang, source: &str) -> Result<PathBuf, String> {
-    compile_generated_inner(lang, source, false, "")
+    compile_generated_inner(lang, None, source, false, "")
 }
 
 /// [`compile_generated`] for F# without signature data
 /// (`--nointerfacedata`): no F# resources and no
 /// `FSharpInterfaceDataVersionAttribute`, so FCS imports it through IL.
 pub fn compile_generated_without_interface_data(source: &str) -> Result<PathBuf, String> {
-    compile_generated_inner(Lang::FSharp, source, false, "--nointerfacedata")
+    compile_generated_inner(Lang::FSharp, None, source, false, "--nointerfacedata")
+}
+
+/// [`compile_generated`] for an F# source with a signature file, with
+/// `other_flags` passed to the compiler.
+pub fn compile_generated_with_signature(
+    signature: &str,
+    source: &str,
+    other_flags: &str,
+) -> Result<PathBuf, String> {
+    compile_generated_inner(Lang::FSharp, Some(signature), source, false, other_flags)
 }
 
 /// [`compile_generated`], with the compiler's documentation file written
 /// beside the DLL (the DLL's path with an `.xml` extension).
 pub fn compile_generated_documented(lang: Lang, source: &str) -> Result<PathBuf, String> {
-    compile_generated_inner(lang, source, true, "")
+    compile_generated_inner(lang, None, source, true, "")
 }
 
 fn compile_generated_inner(
     lang: Lang,
+    signature: Option<&str>,
     source: &str,
     docs: bool,
     other_flags: &str,
 ) -> Result<PathBuf, String> {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
-    let (proj, file, xml) = generated_project(lang, docs, other_flags);
+    let (proj, file, xml) = generated_project(lang, signature.is_some(), docs, other_flags);
     let mut hasher = DefaultHasher::new();
     xml.hash(&mut hasher);
+    signature.hash(&mut hasher);
     source.hash(&mut hasher);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("generative-source-diff")
@@ -1005,15 +1031,22 @@ fn compile_generated_inner(
         .join("net10.0")
         .join("Generated.dll");
     let src = dir.join(file);
+    let signature = signature.map(|text| (dir.join("Library.fsi"), text));
+    let holds =
+        |path: &Path, text: &str| std::fs::read_to_string(path).is_ok_and(|prev| prev == text);
     let cached = dll.is_file()
-        && std::fs::read_to_string(&src)
-            .map(|prev| prev == source)
-            .unwrap_or(false);
+        && holds(&src, source)
+        && signature
+            .as_ref()
+            .is_none_or(|(path, text)| holds(path, text));
     if cached {
         return Ok(dll);
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     std::fs::write(dir.join(proj), xml).map_err(|e| format!("write {proj}: {e}"))?;
+    if let Some((path, text)) = &signature {
+        std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
     std::fs::write(&src, source).map_err(|e| format!("write {file}: {e}"))?;
     dotnet_build_captured(&dir)?;
     if !dll.is_file() {
