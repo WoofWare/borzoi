@@ -1525,13 +1525,20 @@ fn extern_c_type_suffixes(node: &SyntaxNode) -> impl Iterator<Item = ExternCType
         })
 }
 
+fn extern_nulls(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + '_ {
+    node.children_with_tokens()
+        .filter_map(|el| el.into_token())
+        .filter(|t| t.kind() == SyntaxKind::NULL_TOK)
+}
+
 impl ExternRet {
     /// Whether the return type is exactly `void`. A pointer such as `void*`
-    /// returns `false`.
+    /// returns `false`, and so does `void | null`.
     pub fn is_void(&self) -> bool {
         accessor!("ExternRet::is_void");
         matches!(self.c_type_base(), Some(ExternCTypeBase::Void(_)))
             && self.c_type_suffixes().next().is_none()
+            && self.nulls().next().is_none()
     }
 
     /// The return type's base path. Both `void` and `void*` return `None`. Use
@@ -1555,6 +1562,14 @@ impl ExternRet {
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternRet::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
+    }
+
+    /// The `null` of each `| null` after the type or one of its suffixes, in
+    /// source order: `byte[] | null` has one. [`Self::c_type_suffixes`] leaves
+    /// them out.
+    pub fn nulls(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        accessor!("ExternRet::nulls");
+        extern_nulls(&self.0)
     }
 }
 
@@ -1586,6 +1601,14 @@ impl ExternArg {
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternArg::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
+    }
+
+    /// The `null` of each `| null` after the type or one of its suffixes, in
+    /// source order: `byte[] | null` has one. [`Self::c_type_suffixes`] leaves
+    /// them out.
+    pub fn nulls(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        accessor!("ExternArg::nulls");
+        extern_nulls(&self.0)
     }
 
     /// The name after the type, if present.

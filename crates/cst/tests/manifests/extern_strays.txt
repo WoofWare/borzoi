@@ -1,0 +1,26 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_extern::
+"module M\nlet before = 0\n[<A>] extern int ;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@44 of the prototype
+"module M\nlet before = 0\n[<A>] extern int fun f(int x)\nlet after = 1\n" | makes module[0]/Expr@46 of the prototype
+"module M\nlet before = 0\n[<A>] extern int module f(int x)\nlet after = 1\n" | makes module[0]/Expr@49 of the prototype
+"module M\nlet before = 0\nextern int ;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@38 of the prototype
+"module M\nlet before = 0\nextern int ;;f(int x)\nlet after = 1\n" | makes module[0]/Expr@37 of the prototype
+"module M\nlet before = 0\nextern int f ; (int x)\nlet after = 1\n" | makes module[0]/Expr@39 of the prototype
+"module M\nlet before = 0\nextern int f ;; (int x)\nlet after = 1\n" | makes module[0]/Expr@40 of the prototype
+"module M\nlet before = 0\nextern int f module (int x)\nlet after = 1\n" | makes module[0]/Expr@44 of the prototype
+"module M\nlet before = 0\nextern int fun f(int x)\nlet after = 1\n" | makes module[0]/Expr@40 of the prototype
+"module M\nlet before = 0\nextern int module f(int x)\nlet after = 1\n" | makes module[0]/Expr@43 of the prototype
+"module M\nlet before = 0\nextern int private ;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@46 of the prototype
+"module M\nlet before = 0\nextern int private fun f(int x)\nlet after = 1\n" | makes module[0]/Expr@48 of the prototype
+"module M\nlet before = 0\nextern int private module f(int x)\nlet after = 1\n" | makes module[0]/Expr@51 of the prototype
+"module M\nlet before = 0\nextern int | null ;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@45 of the prototype
+"module M\nlet before = 0\nextern int | null fun f(int x)\nlet after = 1\n" | makes module[0]/Expr@47 of the prototype
+"module M\nlet before = 0\nextern int | null module f(int x)\nlet after = 1\n" | makes module[0]/Expr@50 of the prototype
+"module M\nlet before = 0\nextern int* ;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@39 of the prototype
+"module M\nlet before = 0\nextern int* fun f(int x)\nlet after = 1\n" | makes module[0]/Expr@41 of the prototype
+"module M\nlet before = 0\nextern int* module f(int x)\nlet after = 1\n" | makes module[0]/Expr@44 of the prototype
+"module M\nlet before = 0\nextern int;; f(int x)\nlet after = 1\n" | makes module[0]/Expr@37 of the prototype
+"module M\nlet before = 0\nextern void ;; f()\nlet after = 1\n" | makes module[0]/Expr@39 of the prototype
+"module M\nlet before = 0\nextern void fun f()\nlet after = 1\n" | makes module[0]/Expr@41 of the prototype
+"module M\nlet before = 0\nextern void module f()\nlet after = 1\n" | makes module[0]/Expr@44 of the prototype

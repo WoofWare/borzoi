@@ -543,6 +543,7 @@ impl<'src> Parser<'src> {
             self.parse_attribute_lists();
         }
         self.parse_extern_ctype("extern", true);
+        self.skip_to_extern_name();
         self.builder.finish_node(); // EXTERN_RET
 
         // `opt_access` (`extern int private c()`) — consumed and elided.
@@ -556,6 +557,7 @@ impl<'src> Parser<'src> {
             ))
         ) {
             self.bump_into(SyntaxKind::ACCESS_TOK);
+            self.skip_to_extern_name();
         }
 
         // The prototype name — FCS's `ident`, a *single* identifier (emitted as a
@@ -751,6 +753,7 @@ impl<'src> Parser<'src> {
             self.parse_attribute_lists();
         }
         self.parse_extern_ctype("extern argument", false);
+        self.skip_to_extern_arg_name();
         if matches!(
             self.peek(),
             Some((
@@ -763,10 +766,122 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // EXTERN_ARG
     }
 
+    /// Skip what stands between an `extern`'s return type and its name, where
+    /// FCS's grammar has nothing but an accessibility: a second type
+    /// (`extern int int f()`), a stray operator. One error covers it all. The
+    /// name is an identifier with a `(` after it; where none follows before the
+    /// next layout token, or before a `;;` or a `[<`, nothing is skipped.
+    fn skip_to_extern_name(&mut self) {
+        let tokens = self.filtered.tokens();
+        let start = self.filtered.pos();
+        let mut name = start;
+        loop {
+            match tokens.get(name) {
+                Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), _)) => {
+                    let mut after = name + 1;
+                    if matches!(
+                        tokens.get(after),
+                        Some((
+                            Ok(FilteredToken::Virtual(Virtual::HighPrecedenceParenApp)),
+                            _
+                        ))
+                    ) {
+                        after += 1;
+                    }
+                    if tokens.kind_at(after) == Some(FilteredKind::Token(TokenKind::LParen)) {
+                        break;
+                    }
+                }
+                // The accessibility: what follows is the name's own business.
+                Some((
+                    Ok(FilteredToken::Raw(Token::Internal | Token::Private | Token::Public)),
+                    _,
+                )) => break,
+                Some((
+                    Ok(FilteredToken::Virtual(
+                        Virtual::HighPrecedenceBrackApp
+                        | Virtual::HighPrecedenceParenApp
+                        | Virtual::HighPrecedenceTyApp,
+                    )),
+                    _,
+                )) => {}
+                Some((
+                    Ok(
+                        FilteredToken::Virtual(_)
+                        | FilteredToken::Raw(Token::LBrackLess | Token::SemiSemi),
+                    )
+                    | Err(_),
+                    _,
+                ))
+                | None => return,
+                Some(_) => {}
+            }
+            name += 1;
+        }
+        self.skip_extern_tokens(|p| p.filtered.pos() >= name);
+    }
+
+    /// As [`Self::skip_to_extern_name`], between an argument's type and its name
+    /// or its end: everything up to the last identifier before the `,` or the `)`.
+    fn skip_to_extern_arg_name(&mut self) {
+        // The `)` is swallowed, so only the raw stream has it.
+        let name_is_next = |p: &Self| {
+            matches!(
+                p.next_non_trivia_raw_at_pos(),
+                Some(Token::Ident(_) | Token::QuotedIdent(_))
+            ) && matches!(
+                p.nth_significant_raw_at_pos(1),
+                None | Some(Token::Comma | Token::RParen)
+            )
+        };
+        self.skip_extern_tokens(|p| {
+            if matches!(
+                p.next_non_trivia_raw_at_pos(),
+                None | Some(Token::Comma | Token::RParen | Token::LParen)
+            ) {
+                return true;
+            }
+            match p.peek() {
+                Some((Ok(FilteredToken::Raw(_)), _)) => name_is_next(p),
+                Some((
+                    Ok(FilteredToken::Virtual(
+                        Virtual::HighPrecedenceBrackApp
+                        | Virtual::HighPrecedenceParenApp
+                        | Virtual::HighPrecedenceTyApp,
+                    )),
+                    _,
+                )) => false,
+                // The name on a line of its own, which FCS rejects where the
+                // type starts at its column.
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _)) => !name_is_next(p),
+                _ => true,
+            }
+        });
+    }
+
+    /// Report the token at the cursor and take it and what follows it into the
+    /// open node, until `done`. Nothing, if that is so at once.
+    fn skip_extern_tokens(&mut self, done: impl Fn(&Self) -> bool) {
+        if done(self) {
+            return;
+        }
+        let span = self
+            .peek()
+            .map(|(_, span)| span.clone())
+            .unwrap_or_else(|| self.source.len()..self.source.len());
+        self.errors.push(ParseError {
+            message: "unexpected token after an extern's type".to_string(),
+            span,
+        });
+        while !done(self) {
+            self.bump_into(SyntaxKind::ERROR);
+        }
+    }
+
     /// Parse FCS's `cType`: a path or `void`, followed by zero or more C-style
-    /// suffixes (`&`, `*`, or `[]`). The suffixes stay as direct tokens under the
+    /// suffixes (`&`, `*`, or `[]`) and `| null`s. The suffixes stay as direct tokens under the
     /// `EXTERN_RET` / `EXTERN_ARG`; the differential normaliser reconstructs the
-    /// nested `SynType.App` wrappers FCS uses for these C-only spellings.
+    /// nested `SynType.App` and `SynType.WithNull` wrappers FCS uses.
     fn parse_extern_ctype(&mut self, context: &str, allow_bare_void: bool) {
         let saw_void = matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Void)), _)));
         if saw_void {
@@ -785,6 +900,16 @@ impl<'src> Parser<'src> {
                         .peek()
                         .map(|(_, span)| span.clone())
                         .unwrap_or_else(|| self.source.len()..self.source.len());
+                    // FCS's lex filter makes an `&` that touches only the token
+                    // after it (`int &x`) a prefix operator, which no type has.
+                    // Taken all the same, so that the name after it is read.
+                    if self.op_is_adjacent_prefix() {
+                        self.errors.push(ParseError {
+                            message: "unexpected prefix operator `&` in an extern's type"
+                                .to_string(),
+                            span: span.clone(),
+                        });
+                    }
                     self.bump_into(SyntaxKind::AMP_TOK);
                     suffixes.push((SyntaxKind::AMP_TOK, span));
                 }
@@ -800,6 +925,22 @@ impl<'src> Parser<'src> {
                         .unwrap_or_else(|| self.source.len()..self.source.len());
                     self.bump_into(SyntaxKind::STAR_TOK);
                     suffixes.push((SyntaxKind::STAR_TOK, span));
+                }
+                // `cType BAR_JUST_BEFORE_NULL NULL`: both must be next in both
+                // streams, so that no layout token sits between them.
+                Some(Token::Bar)
+                    if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Bar)), _)))
+                        && self.filtered.tokens().kind_at(self.filtered.pos() + 1)
+                            == Some(FilteredKind::Token(TokenKind::Null))
+                        && matches!(self.nth_significant_raw_at_pos(1), Some(Token::Null)) =>
+                {
+                    let span = self
+                        .peek()
+                        .map(|(_, span)| span.clone())
+                        .unwrap_or_else(|| self.source.len()..self.source.len());
+                    self.bump_into(SyntaxKind::BAR_TOK);
+                    self.bump_into(SyntaxKind::NULL_TOK);
+                    suffixes.push((SyntaxKind::NULL_TOK, span));
                 }
                 Some(Token::LBrack) => {
                     if matches!(

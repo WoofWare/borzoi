@@ -9616,6 +9616,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter value ExternCTypeSuffix"
             ),
             accessor_case!(preview, ExternArg, name, name, one, "option token"),
+            accessor_case!(preview, ExternArg, nulls, nulls, iter, "iter token"),
             accessor_case!(preview, ExternArg, ty, ty, one, "option node LongIdent"),
             accessor_case!(preview, ExternDecl, access, access, one, "option token"),
             accessor_case!(preview, ExternDecl, args, args, iter, "iter node ExternArg"),
@@ -9660,6 +9661,7 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter value ExternCTypeSuffix"
             ),
             accessor_case!(preview, ExternRet, is_void, is_void, one, "bool"),
+            accessor_case!(preview, ExternRet, nulls, nulls, iter, "iter token"),
             accessor_case!(preview, ExternRet, ty, ty, one, "option node LongIdent"),
             accessor_case!(preview, FixedExpr, expr, expr, one, "option enum Expr"),
             accessor_case!(preview, ForEachExpr, body, body, one, "option enum Expr"),

@@ -97,6 +97,7 @@ ExternArg::attributes
 ExternArg::c_type_base
 ExternArg::c_type_suffixes
 ExternArg::name
+ExternArg::nulls
 ExternArg::ty
 ExternDecl::access
 ExternDecl::args
@@ -105,6 +106,7 @@ ExternDecl::name
 ExternDecl::return_info
 ExternRet::c_type_base
 ExternRet::c_type_suffixes
+ExternRet::nulls
 ExternRet::ty
 FixedExpr::expr
 ForEachExpr::body

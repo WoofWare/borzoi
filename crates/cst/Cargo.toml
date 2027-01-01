@@ -48,6 +48,12 @@ fsyacc-units = ["fsyacc-engine"]
 # through the self-reference below; a revision without the record has no such
 # feature, so `tools/cst-grid-base.sh` compiles those tests out there.
 filter-prefix-record = []
+# Marks a revision whose typed AST has `ExternArg::nulls` and
+# `ExternRet::nulls`; it turns nothing on. The normaliser reads the accessors
+# behind it, on for this crate's own tests through the self-reference below; a
+# revision without them has no such feature, and parses no such `null`, so
+# `tools/cst-grid-base.sh` compiles a normaliser there that reads none.
+extern-nulls = []
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -106,6 +112,7 @@ borzoi-cst = { path = ".", features = [
     "fsyacc-engine",
     "fsyacc-units",
     "filter-prefix-record",
+    "extern-nulls",
     "rowan-reference",
     "token-reference",
     "walk-reference",
