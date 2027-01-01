@@ -1,6 +1,6 @@
 # `2480`: a project's references in the compiler's order
 
-**Commit:** `5ecd81c87` on `claude/references-in-build-order-2480`, one commit on top of `hint-path`'s `39125be3b`. It replaces what Codex saw in round 1.
+**Commit:** `e1bb73afa` on `claude/references-in-build-order-2480`, one commit on top of `hint-path`'s `39125be3b`. It replaces what Codex saw in round 1.
 
 ## Round 1's findings
 
@@ -60,7 +60,7 @@ That test also had one floor for cache hits over all kinds of swap, which the se
 
 `reference_order_msbuild_diff`, on real builds:
 
-- **The list:** every pair of 13 libraries, both ways round and on two frameworks (one, for the two with odd names), and all of them together with and without ASP.NET. They're packages and projects, before and after FSharp.Core, in both cases of letters, one with a system assembly's name, and two packages whose DLL is `Same.dll`. Our whole list must be the compiler's, DLL by DLL.
+- **The list:** every pair of 13 libraries, on one framework each, and on both in an ignored run, and all of them together with and without ASP.NET. They're packages and projects, before and after FSharp.Core, in both cases of letters, one with a system assembly's name, and two packages whose DLL is `Same.dll`. Our whole list must be the compiler's, DLL by DLL.
 - **The program:** for the pairs that you named, and more, the program's own output says which library's `id` it called, and ours must be that one.
 
 I undid each of ten parts by itself, and a test fails for each.
@@ -78,7 +78,7 @@ Fixed, each with a test. It also found that a build drops one of two packages' f
 
 ## Checks
 
-All on `5ecd81c87`:
+All on `5ecd81c87`. The pushed commit differs from it only in how many cases the order test runs, and in that test's row of the table. That test, its wide run and clippy for `borzoi` pass on the pushed commit:
 
 | Check | Result |
 |---|---|
@@ -93,6 +93,6 @@ All on `5ecd81c87`:
 
 `main` has gained five commits since (`70531a8b5`). `git merge-tree` merges them without a conflict, but I haven't tested the two together.
 
-`reference_order_msbuild_diff` took two to three minutes here, with two other test runs on the same machine. I haven't timed it alone. If it's too slow for the normal suite, the pairs can go to one framework each.
+`reference_order_msbuild_diff` takes about a minute and a half here, beside other work. Each pair runs on one framework, and an ignored run has every pair on both.
 
 **Not checked:** macOS and Windows, .NET Framework, and C# project references.
