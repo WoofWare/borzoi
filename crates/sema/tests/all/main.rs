@@ -50,6 +50,7 @@ mod fcs_dump_sdk_resolution;
 mod fcs_dump_tolerance;
 mod fcs_dump_unresolved_sdk;
 mod fold_field_census;
+mod fsharp_core_names;
 mod fsharp_member_diff;
 mod global_root_grid;
 mod il_type_definition;

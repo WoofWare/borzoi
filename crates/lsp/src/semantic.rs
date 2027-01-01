@@ -3702,6 +3702,7 @@ fn build_env(
         packages,
         observer,
     );
+    env.note_missing_fsharp_core();
     let (shortfall, mark) = match *inputs {
         EnvInputs::Resolved {
             incomplete,
