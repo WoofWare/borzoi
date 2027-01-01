@@ -1,6 +1,12 @@
 # The copied name environment, where project and libraries meet; and is it time to switch? Report
 
-31 December 2026. Branch `claude/name-table-programs`, one commit, on top of `claude/name-table-locals`: `bfc200964a86effe2e7d8c1a8a54092bafdfed24`. Tests only. This is the second half of your piece 4, and what the two fresh testers found.
+**Stands on `claude/name-table-locals` (`a066f70d8`).** Branch `claude/name-table-programs`, one commit, `604178a9c8bdb2ebf5d313562b4f28a9e725b96e`. Tests only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
+
+**What the rebase changed.** An attribute's type is found in one place now, with or without the libraries. An own type `Literal` no longer counts as F#'s attribute in either.
+
+**I ran F#'s 4,137 small files again**, with the comparison that Codex asked for. The same 17 differ as below.
+
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 24 tests of the oracle, the model and the hostile inputs' table pass. So do clippy on the whole workspace, clippy on sema without features, and the docs. `main` has two commits more by now (`a8aefb162`): merged with those, the stack's tests pass too. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
 
 ## In short
 
