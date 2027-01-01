@@ -796,7 +796,14 @@ impl Ecma335Assembly {
     pub fn existence_index(&self) -> Result<crate::ExistenceIndex, ImportError> {
         let il = crate::existence::il_rows(&self.image)?;
         let mut extensions = crate::existence::il_extension_rows(&self.image, &il);
+        // An F# assembly's declarations are read from its signature, so its
+        // friend-only names are; another's from its metadata.
+        let mut friend_names = crate::FriendOnlyNames::Unread("not read".to_string());
         let pickle = if self.fsharp_interface_data_version()?.is_none() {
+            friend_names = match crate::friends::il_names(&self.image) {
+                Ok(names) => crate::FriendOnlyNames::Read(names),
+                Err(reason) => crate::FriendOnlyNames::Unread(reason),
+            };
             crate::PickleLayer::NotFSharp
         } else {
             let resources = self.fsharp_resources()?;
@@ -814,6 +821,10 @@ impl Ecma335Assembly {
                         Err(error) => crate::PickleLayer::Unreadable(error.to_string()),
                         Ok(ccu) => match crate::existence::pickled_rows(&ccu) {
                             Ok((rows, pickled_extensions)) => {
+                                friend_names = match crate::friends::pickled_names(&ccu) {
+                                    Ok(names) => crate::FriendOnlyNames::Read(names),
+                                    Err(reason) => crate::FriendOnlyNames::Unread(reason),
+                                };
                                 extensions.extend(pickled_extensions);
                                 crate::PickleLayer::Read {
                                     rows,
@@ -830,6 +841,10 @@ impl Ecma335Assembly {
             il,
             pickle,
             extensions,
+            friends: crate::Friends {
+                declarations: crate::friends::declarations(&self.image),
+                names: friend_names,
+            },
         })
     }
 

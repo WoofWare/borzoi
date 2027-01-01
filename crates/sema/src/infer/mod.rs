@@ -1080,7 +1080,22 @@ fn infer_file_in(
     let mut cx = Gen::new(&facts, &tys);
     let damaged = cx.walk(file);
     let walked = cx.finish(damaged);
-    facts.into_inferred(walked)
+    let mut inferred = facts.into_inferred(walked);
+    // A member whose name a referenced assembly that may let this project see
+    // its internals declares where only its friends see it may be one F#
+    // picks instead (#2502): the resolver declines such names in its own
+    // maps (`resolve::friend_only_name_at`), and this is inference's.
+    if env.has_friend_only_names() {
+        let scope = crate::resolve::FriendScope::of(file.syntax());
+        for (&range, res) in &mut inferred.member_resolutions {
+            if !matches!(res, Resolution::Deferred(_))
+                && crate::resolve::friend_only_name_at(file.syntax(), range, env, &scope, true)
+            {
+                *res = Resolution::Deferred(crate::DeferredReason::IncompleteAssemblies);
+            }
+        }
+    }
+    inferred
 }
 
 /// A file's session type table, seeded under `test-support` with the env's

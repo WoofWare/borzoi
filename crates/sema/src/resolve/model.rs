@@ -3089,6 +3089,9 @@ pub enum DeferredReason {
     ShadowableType,
     /// At least one assembly couldn't be read. It might define a competing name
     /// or implicitly open a module that changes which declaration F# chooses.
+    /// Also given for a name that an assembly which may let this project see
+    /// its internals declares where only its friends see it
+    /// ([`DeclineCause::FriendOnlyName`]): we don't read those declarations.
     ///
     /// When [`AssemblyEnv::identities_incomplete`] is true, resolution
     /// withholds all references into assemblies. It also withholds references
@@ -3319,6 +3322,10 @@ pub enum DeclineCause {
     /// At least one referenced assembly couldn't be read. See
     /// [`DeferredReason::IncompleteAssemblies`].
     IncompleteAssemblies,
+    /// A referenced assembly that may let this project see its internals
+    /// (`InternalsVisibleTo`) declares something of this name where only its
+    /// friends see it, and F# may find that instead (#2502).
+    FriendOnlyName,
     /// A later `open` may have hidden the most recent known binding of this
     /// unqualified name.
     OpenBarrierStaled,
@@ -3437,6 +3444,7 @@ impl DeclineCause {
         DeclineCause::AssemblyCaseHeadContends,
         DeclineCause::AssemblyModuleHeadContends,
         DeclineCause::IncompleteAssemblies,
+        DeclineCause::FriendOnlyName,
         DeclineCause::OpenBarrierStaled,
         DeclineCause::AssemblyCaseUntargeted,
         DeclineCause::OpenedTypeName,
@@ -3510,6 +3518,7 @@ impl DeclineCause {
             DeclineCause::AssemblyCaseHeadContends => "assembly_case_head_contends",
             DeclineCause::AssemblyModuleHeadContends => "assembly_module_head_contends",
             DeclineCause::IncompleteAssemblies => "incomplete_assemblies",
+            DeclineCause::FriendOnlyName => "friend_only_name",
             DeclineCause::OpenBarrierStaled => "open_barrier_staled",
             DeclineCause::AssemblyCaseUntargeted => "assembly_case_untargeted",
             DeclineCause::OpenedTypeName => "opened_type_name",

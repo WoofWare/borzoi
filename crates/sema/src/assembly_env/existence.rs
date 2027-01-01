@@ -84,6 +84,52 @@ pub struct ExistenceSet {
     /// one), the modules it declares and the names it mentions. Used by
     /// [`Self::a_module_may_take_the_path`].
     module_owners: Vec<ModuleOwner>,
+    /// Each read assembly's friends and friend-only names
+    /// ([`borzoi_assembly::Friends`]), for
+    /// [`Self::friend_only_names`].
+    friends: Vec<borzoi_assembly::Friends>,
+}
+
+/// The names that a referenced assembly with an `InternalsVisibleTo`
+/// declares where only its friends see them, each with the ways a use can
+/// reach it ([`ExistenceSet::friend_only_names`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FriendOnlyNames {
+    /// These names, from every such assembly. Empty when no assembly has an
+    /// `InternalsVisibleTo`.
+    Names(HashMap<String, Vec<borzoi_assembly::FriendOnly>>),
+    /// Such an assembly's friend-only names couldn't be read: any name may be
+    /// one, reached anywhere.
+    Any,
+}
+
+/// The friend-only declarations of one name ([`FriendOnlyNames`]).
+pub(crate) enum FriendOnlyRoutes<'a> {
+    /// None.
+    None,
+    /// These.
+    Some(&'a [borzoi_assembly::FriendOnly]),
+    /// Any, reached anywhere.
+    Any,
+}
+
+impl FriendOnlyNames {
+    /// The friend-only declarations of `name`.
+    pub(crate) fn routes(&self, name: &str) -> FriendOnlyRoutes<'_> {
+        match self {
+            FriendOnlyNames::Names(names) => {
+                names.get(name).map_or(FriendOnlyRoutes::None, |routes| {
+                    FriendOnlyRoutes::Some(routes)
+                })
+            }
+            FriendOnlyNames::Any => FriendOnlyRoutes::Any,
+        }
+    }
+
+    /// Whether no name is one of them.
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, FriendOnlyNames::Names(names) if names.is_empty())
+    }
 }
 
 /// One assembly's modules and names, for
@@ -265,6 +311,30 @@ impl ExistenceSet {
         }
     }
 
+    /// The names declared where only a friend sees them, by every assembly
+    /// with an `InternalsVisibleTo`, whoever it names: F# lets the assembly it
+    /// names see them, and which assembly the build names the project isn't
+    /// something we claim. Only assemblies whose index we read count: one we
+    /// didn't read at all makes the env's identities incomplete, which
+    /// declines more than this would.
+    pub(crate) fn friend_only_names(&self) -> FriendOnlyNames {
+        let mut names: HashMap<String, Vec<borzoi_assembly::FriendOnly>> = HashMap::default();
+        for friends in self.friends.iter().filter(|f| f.grants_any()) {
+            match &friends.names {
+                borzoi_assembly::FriendOnlyNames::Read(read) => {
+                    for (name, routes) in read {
+                        names
+                            .entry(name.clone())
+                            .or_default()
+                            .extend(routes.iter().cloned());
+                    }
+                }
+                borzoi_assembly::FriendOnlyNames::Unread(_) => return FriendOnlyNames::Any,
+            }
+        }
+        FriendOnlyNames::Names(names)
+    }
+
     /// Record that some assembly's declarations are unknown.
     pub(crate) fn mark_unknowable(&mut self) {
         self.unknowable = true;
@@ -328,6 +398,9 @@ impl ExistenceSet {
     }
 
     fn add_index(&mut self, index: &ExistenceIndex) {
+        if !index.friends.declarations.is_empty() {
+            self.friends.push(index.friends.clone());
+        }
         for row in &index.extensions {
             let namespace = canonical_path(&row.namespace);
             let mut container = namespace.clone();
@@ -615,6 +688,7 @@ mod tests {
         nested.enclosing = vec!["MModule".to_string()];
         nested.auto_open = true;
         let index = ExistenceIndex {
+            friends: Default::default(),
             il: vec![
                 il("A", &[], "MModule", false),
                 il("A", &["MModule"], "Inner", inner_auto_open),

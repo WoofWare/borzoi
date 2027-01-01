@@ -529,6 +529,7 @@ fn an_extension_row_answers_for_one_value() {
 #[test]
 fn a_marked_assembly_cannot_skip_its_pickle_comparison() {
     let index = ExistenceIndex {
+        friends: Default::default(),
         il: vec![],
         pickle: PickleLayer::NotFSharp,
         extensions: vec![],
