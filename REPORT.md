@@ -1,36 +1,38 @@
-# #2208: the whole-list check, after Codex round 5
+# #2208: the whole-list check, after Codex round 6
 
-**Commit:** `4baa52ae4` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main`. It answers Codex round 5, which reviewed the change as `fff5021fe` (my `ab96718dc`). Earlier reports are in this branch's history.
+**Commit:** `ab5020ef2` on `claude/whole-lists-by-fsharp-equality-2208`, one commit on `origin/main` (`042684387`). It answers Codex round 6, which reviewed the change as `22e1b8bb6` (my `4baa52ae4`). Earlier reports are in this branch's history.
 
-## The two findings
+## The three findings
 
-**1. `symbol-numbers-check` is in the usage text and in `RESOLVING`.**
-- **Where:** the usage text is `fcs-dump`'s, and `RESOLVING` is the table in `crates/sema/tests/all/fcs_dump_unresolved_sdk.rs`, which requires every listed command to refuse when the SDK can't be found.
-- **Its row:** the same as `uses-project`'s: paths on stdin, exits nonzero.
-- **The test:** `fcs_dump_unresolved_sdk` passes (4 tests, ignored included).
+**1. `xmldoc-batch` took `symbolNumbers` and ignored it.**
+- **The fix:** `projectRequestOf takesSymbolNumbers` lists the field as known only for `uses-project-batch`. `xmldoc-batch` reads its request with `projectRequest = projectRequestOf false`, so a request that carries the field is refused as holding an unknown field.
+- **The test:** `fcs_dump_request_lines::only_uses_project_batch_takes_symbol_numbers` sends one request with `"symbolNumbers": true` to both ops. `uses-project-batch` answers with `SymbolNumbers`, and `xmldoc-batch` refuses.
 
-**2. Numbering is asked for.**
-- **The request field:** `uses-project-batch` takes `"symbolNumbers": true`, a new field that defaults to false. Only then is each record `projectSymbolUse`'s record extended with `SymbolNumbers` (`numberedSymbolUse`). Without it, no numbering code runs and no field is written.
-- **Who asks:** `corpus-diff`'s project oracle sets it, as the whole-list check reads it.
-- **Who doesn't:** every other path is unnumbered, as on main. That is the one-shot `uses-project`, the graph requests, the per-file requests and `check-currencies`.
-- **On the Rust side:** a record without numbers parses as unnumbered. A declaration of a compared kind without one fails the run, so a request that forgot to ask can't shrink the check quietly.
+**2. The changed copy was numbered too.** `uses_paths` takes `symbol_numbers`. The original project asks for numbers, and the changed copy (the perturbation) doesn't. The field is left out of the request unless it's true, so the copy's request is the same as on main.
 
-**Byte for byte.** I ran WoofWare.PawPrint.Domain (34 files) through `fcs-dump` built from this commit and from main. Main's build is the qualified-values branch, whose `fcs-dump` doesn't differ from main. Both gave the same bytes:
-- the one-shot `uses-project`: 26,317,046 bytes, identical;
-- a `uses-project-batch` request without `symbolNumbers`: 15,668,059 bytes, identical.
+**3. The URIs were rebuilt for each place.** `file_indices_by_uri` builds the map from URI to file once per project, and `read_answer` looks locations up in it. The unit test builds it the same way.
+
+**A fourth of the same kinds.** I went through the ops and the callers:
+- **Fields taken and ignored:** the new field now has one op. Of the one-shot `uses-project`, `symbol-numbers-check` and the graph requests, none takes it.
+- **Work other callers pay for:** one candidate was the unit test `a_planted_wrong_type_is_a_divergence`, which asks for numbers. I tried asking without them, but that test runs the whole-list check. The check failed loudly on every declaration ("F# gives a declaration of a compared kind no number"), which is the guard from round 5 doing its job. So the numbers are needed there, and I put the request back.
+- **The result:** I found no fourth.
+
+## One manifest line moved, from main
+
+Today's main brought #2559, "Decline a project's value where a library may have the path". It now declines `Map.merge` at WoofWare.Incremental's `DotUserInfo.fs:37`, where FSharp.Core's `Map` might also hold the path. So the list for the project's own `merge` (`Map.fs:6`) misses that use, and the check records it as `differs`, with one `missing` line. That is the check doing its job on a new resolver decline. It's the only move. The declaration count is unchanged, and `merge` was a `same` list before.
 
 ## PR text
 
 **Check find-references' whole lists against F#'s own symbol equality (#2208)**
 
-**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had five Codex rounds so far, and this is its sixth commit under review.
+**History.** This restarts `claude/parked-references-by-links-2208`, which reached Codex round 5 with a real defect. It narrows that change as an independent design review proposed: one symbol is whatever F#'s own equality says, and only module-level values and functions, types and union cases are compared. The restart has had six Codex rounds so far, and this is its seventh commit under review.
 
 **What the check does.**
 - **The claim:** for each compared symbol declared in a project's implementation file, the corpus gate asks find-references at the declaration, without the declaration, and compares the list with every record F# counts as the same symbol (`FSharpSymbol.IsEffectivelySameAs`, the relation `GetUsesOfSymbol` filters by).
 - **The manifest:** each symbol gets a line: `same`, `differs` (with the places missing, extra, not a use, or given twice), `declined`, or `not compared: <why>`.
 - **What it changes:** it's a test gate only. It doesn't change what the server answers.
 
-**Only the check asks for numbers.** `uses-project-batch` numbers symbols only for a request that sets `symbolNumbers`, which `corpus-diff`'s oracle does. Every other request, and the one-shot `uses-project`, answers byte for byte as on main.
+**Only the check asks for numbers.** `uses-project-batch` numbers symbols only for a request that sets `symbolNumbers`, which `corpus-diff`'s oracle does for the original project alone. No other op takes the field. Every other request, and the one-shot `uses-project`, answers byte for byte as on main.
 
 **How records are grouped.**
 - **The numbers:** `fcs-dump uses-project` numbers the declarations of the compared kinds and their constructors, once per request, and gives each record the numbers of those it equals.
@@ -41,13 +43,13 @@
 
 **What it counts.** Before probing, the check counts the declarations of the compared kinds in F#'s records, and fails on one that `fcs-dump` left without a number. Every other way a declaration could drop out fails the run or has a manifest line.
 
-**On the corpus:** 0 divergences. Of 1,602 declarations compared or refused, 1,309 lists are the same as F#'s, 272 differ, and 21 aren't compared.
+**On the corpus:** 0 divergences. Of 1,602 declarations compared or refused, 1,308 lists are the same as F#'s, 273 differ, and 21 aren't compared.
 
-**Why the 272 differ.** Each missing place is classified by what the manifest records there.
+**Why the 273 differ.** Each missing place is classified by what the manifest records there.
 
 | Why the place is missing | Lists missing only for this reason | Places, over all lists |
 |---|---|---|
-| The resolver declines qualified access | 56 | 1,384 |
+| The resolver declines qualified access | 57 | 1,385 |
 | The resolver records nothing there | 39 | 222 |
 | The resolver: unbound name | 7 | 103 |
 | The resolver: shadowable type | 3 | 103 |
@@ -75,7 +77,7 @@ https://claude.ai/code/session_01PDQgwLtepS6KME4RYrKxuT
 
 ## Checks
 
-All of these ran on `4baa52ae4`.
+All of these ran on `ab5020ef2`, or on its tree before the last amend, which only reverted the test change above.
 
 | Check | Result |
 |---|---|
@@ -84,7 +86,8 @@ All of these ran on `4baa52ae4`.
 | `cargo doc -p borzoi-corpus-diff`, `-D warnings`, private items | pass |
 | Lint job | pass |
 | `borzoi-corpus-diff` tests, ignored included | 111 + 81 + 6 pass |
-| `borzoi-sema`'s `fcs_dump_unresolved_sdk`, ignored included | 4 pass |
-| Corpus gate, regenerated | 0 divergences; the manifest is unchanged |
+| `borzoi-sema`'s `fcs_dump_unresolved_sdk` | 4 pass |
+| `borzoi`'s `fcs_dump_request_lines`, with the new test | 5 pass |
+| Corpus gate, regenerated | 0 divergences; 2 lines added (above) |
 
 I didn't run codex.
