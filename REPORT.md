@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `f7b9956` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
+**The commit:** `b16fa5e` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -39,6 +39,15 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **One question, asked in one place:** both ways to a project's value now end in `record_project_value`, which asks it first.
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
+
+## Codex's round 4 of the restart: a test again
+
+**The finding:** 20 of the 47 probes in the spelling test have no answer without the library either, so "no answer" proved nothing. `a_name_is_found_as_source_writes_it` now asks the question itself, for each module and name of the compiled library: that name yes, and another name no. F# finds the library's in each.
+
+**The same check for every other test that expects no answer:**
+
+- **With the product change off, each of them fails:** 17 tests, among them the five older grids, eight signature tests, one of `resolve_fsharp_core`, and three of the new file.
+- **Three of the 17 programs in `other_ways_to_a_librarys_module_agree_with_fcs` were empty:** we have no answer there without the library either, `module rec` among them. The test resolves each program without the library too now, and lists those three by name.
 
 ## Codex's round 3 of the restart: all about the tests
 
@@ -99,7 +108,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 - **`project_and_library_module_grid`** is new: 1,254 paths against F#. None is wrong, but for 9 cells that are #2473: there we take the library's module, as `main` does, and in 6 of them its `Leaf` too.
 - **Round 6's third finding is fixed there:** every name of a path is compared even if F# rejects a later one, and the line starts with `accepted` or `rejected`.
-- **17 programs in `other_ways_to_a_librarys_module_agree_with_fcs`.** Nine go through an abbreviation and take the project's. They're pinned under #2541, and the test fails if the list of wrong ones changes in either direction. The verdict expected eleven. The new one for `module rec` gives no answer.
+- **17 programs in `other_ways_to_a_librarys_module_agree_with_fcs`.** Nine go through an abbreviation and take the project's. They're pinned under #2541, and the test fails if the list of wrong ones changes in either direction. Five give no answer because of this change, and three give none with the library or without it.
 - **Every spelling that a simple model makes of a name is found** (`every_spelling_of_a_name_is_found`), and the keys take at most three times the space of the names.
 - **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 10 and 8.6 times for 8 times the input. With a lookup that reads every name, it grows 61 times and the test fails.
 - **Every moved line of the five older grid manifests** goes from an answer of `main` to none. I checked that with a script, once. No standing test does it.
@@ -134,6 +143,6 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
 
-**On 70531a8,** after round 3, which only changed tests and their harness, I ran again: Clippy, formatting, the docs, all tests of `borzoi-oracle-harness`, this grid, the scaling shapes and the causes. Every other group whose manifest moves ran on the same base, after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
+**On 70531a8,** after round 4, which only changed tests and a function for them, I ran again: Clippy, formatting, the docs, the tests of the new file and the check that the scaling shapes parse. The tests of `borzoi-oracle-harness` ran there after round 3, and every other group whose manifest moves after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
