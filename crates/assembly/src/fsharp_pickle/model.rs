@@ -123,6 +123,22 @@ impl<T: OsgnNode> PickledSlots<T> {
     pub fn linked(&self) -> impl Iterator<Item = &T> {
         self.slots.iter().flatten()
     }
+
+    /// Each linked node with its index.
+    pub(crate) fn linked_indexed(&self) -> impl Iterator<Item = (u32, &T)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| Some((u32::try_from(i).ok()?, slot.as_ref()?)))
+    }
+
+    /// Each linked node with its index, to change.
+    pub(crate) fn linked_mut(&mut self) -> impl Iterator<Item = (u32, &mut T)> {
+        self.slots
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, slot)| Some((u32::try_from(i).ok()?, slot.as_mut()?)))
+    }
 }
 
 /// Values, functions and members indexed by their local stamps.
