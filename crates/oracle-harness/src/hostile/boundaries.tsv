@@ -38,6 +38,7 @@ crates/assembly/tests/all/display_type.rs	pending	3
 crates/assembly/tests/all/doc_id_fsharp_overload_diff.rs	pending	3
 crates/assembly/tests/all/fact_matrix_diff.rs	pending	3
 crates/assembly/tests/all/fail_loud.rs	pending	3
+crates/assembly/tests/all/friend_view.rs	not-applicable	closed grids of F# and C# declarations, each with every public, internal and private access on a slot's overloads, properties, static members, constructors and fields, in classes, records, unions, modules and unit-of-measure classes, and with a signature file that gives the access or leaves a member out, compiled twice and held to the erased build's public view; the input is the compiled library's metadata and signature at a path the build chooses, and its identifiers are the generator's own, which no hostile kind reaches
 crates/assembly/tests/all/fsharp_pickle_fail_loud.rs	pending	3
 crates/assembly/tests/all/generative_source_diff.rs	pending	3
 crates/assembly/tests/all/modifier_metamorphic.rs	pending	3
