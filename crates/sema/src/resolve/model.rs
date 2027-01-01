@@ -3249,6 +3249,9 @@ pub enum DeclineCause {
     /// of the path. The target might still provide it through a union case or
     /// an extension.
     AliasOwnedTail,
+    /// Type arguments are written after the name of a library's function, and it
+    /// doesn't take that many.
+    TypeArgumentCount,
     /// In a pattern like `Type.Case`, the resolver found a declaration for
     /// `Type` but couldn't establish which union, if any, supplies `Case`.
     CasePatternHeadOccupied,
@@ -3422,6 +3425,7 @@ impl DeclineCause {
         DeclineCause::AliasTargetUnchaseable,
         DeclineCause::AliasCompanionModule,
         DeclineCause::AliasOwnedTail,
+        DeclineCause::TypeArgumentCount,
         DeclineCause::CasePatternHeadOccupied,
         DeclineCause::SelfModuleShadowed,
         DeclineCause::AbbreviationOpaque,
@@ -3496,6 +3500,7 @@ impl DeclineCause {
             DeclineCause::AliasTargetUnchaseable => "alias_target_unchaseable",
             DeclineCause::AliasCompanionModule => "alias_companion_module",
             DeclineCause::AliasOwnedTail => "alias_owned_tail",
+            DeclineCause::TypeArgumentCount => "type_argument_count",
             DeclineCause::CasePatternHeadOccupied => "case_pattern_head_occupied",
             DeclineCause::SelfModuleShadowed => "self_module_shadowed",
             DeclineCause::AbbreviationOpaque => "abbreviation_opaque",

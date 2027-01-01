@@ -339,6 +339,10 @@ pub(super) struct Indexes {
     /// from ([`ExportDef::Opaque`](super::model::ExportDef::Opaque)).
     /// Keyed and kept like [`Self::excluded_param_ranges`].
     pub(super) undecided_pattern_binders: HashSet<TextRange>,
+    /// The names of library functions whose answer a wrong number of type arguments takes
+    /// back ([`Resolver::withhold_by_type_arguments`](crate::resolve::Resolver::withhold_by_type_arguments)).
+    /// What is applied there is still a function.
+    pub(super) withheld_functions: HashSet<TextRange>,
     /// How many undecided pattern heads enclose the arguments being walked:
     /// the outermost one marks its whole subtree, so the ones inside it need
     /// not.
