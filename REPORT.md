@@ -1,3 +1,65 @@
+# #2473 restart, round 4
+
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
+`b099a79`, on `origin/main` `a8aefb1`. It answers Codex round 3 of the
+restart. That round found no wrong answer.
+
+## Round 3's findings
+
+1. **Punctuation in brackets counted as an unreadable operator.** The
+   parser writes a declared operator's name as a single identifier token
+   inside a `LONG_IDENT`, even `( .. .. )`. So the scan now goes by the
+   node: a token inside a name that isn't an identifier, parenthesis or
+   dot makes the module "any name". Punctuation anywhere else names
+   nothing.
+   - **Must-answer cells:** the grids' lent `Array` (and its signature)
+     gains `let shapes (_, _) () (_: int) ([]: int list) ([||]: int array)
+     = 0`, and `Array.length` stays must-answer everywhere but behind a
+     signature.
+   - **Not added:** `{| |}` as a parameter. F# has no anonymous-record
+     patterns, and our parser refuses it too, so it's no valid cell.
+   - **Undo check:** the previous commit's scan fails those cells
+     (`TopLevel/ArrayLength`, `Opened/…`, `SameFile/…`, `NotOpened/…`).
+   - The 17 moved lines of `self_opening_module_grid.txt` are FCS byte
+     offsets shifted by the new line; every verdict is unchanged.
+2. **The property missed two forms.** `fcs_module_names` now reads FCS's
+   declaring path and logical name, without parentheses, so it takes in
+   `(+.)` and `(|A|_|)`. An active pattern's cases, which FCS records
+   without a path, count where they lie inside their pattern's name.
+   - Each of the 18 forms now lists the names it declares, and the test
+     asserts that each form reached the comparison with all of them.
+   - **One exception:** a module abbreviation, which FCS records nowhere
+     under its module. We list its name anyway, and
+     `a_lent_module_holds_what_it_spells` now asserts that.
+   - **Undo check:** no longer listing an operator's spelling fails the
+     property (`+.` missing in three modules).
+
+## Figures against main
+
+- **Project corpus:** 26,728, main's.
+- **`resolve-corpus`:** 22,894 matches.
+- **`infer-corpus-dump`:** 25,404 / 20,275, main's.
+
+No answer moved this round.
+
+## Checks
+
+On `b099a79`, all passed:
+
+- fmt;
+- workspace clippy;
+- featureless sema clippy;
+- strict rustdoc, both ways;
+- `hostile::`;
+- `cargo test -p borzoi-oracle-harness`;
+- `cargo test -p borzoi-sema` (2,351 tests);
+- the four sweeps;
+- the project corpus.
+
+This round changed no LSP code. Round 3's LSP run passed, with 2,116 tests.
+
+---
+
 # #2473 restart, round 3
 
 Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
