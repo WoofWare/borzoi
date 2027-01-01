@@ -7,7 +7,9 @@
 //! F#'s checker takes what is generated beside what it is generated from.
 //!
 //! What it refuses is a table ([`REFUSED`]), with what F# says of the file the plugin would
-//! write.
+//! write. [`hidden`] gives it files with a part that the syntax wire can't express.
+
+mod hidden;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;

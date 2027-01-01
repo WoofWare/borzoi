@@ -42,7 +42,11 @@ fn check_parse(parse: &Parse) -> Result<Option<File>, String> {
         compared = compare((case.parsed)(parse), root);
     })
     .map_err(|e| e.to_string())?;
-    let nodes = compared?;
+    let nodes = compared?.len();
+    let marker = schema.types("Unsupported")[0];
+    if file.nodes.iter().any(|(ty, _)| *ty == marker) {
+        return Err("the wire has an `Unsupported`".to_owned());
+    }
     // Nothing is written that no accessor reaches, and nothing twice.
     if nodes != file.nodes.len() {
         return Err(format!("{nodes} nodes in a file of {}", file.nodes.len()));
@@ -235,6 +239,18 @@ const UNFILLED: &[&str] = &[
     "LibraryOnlyFieldGetExpr",
     "LibraryOnlyFieldGetExpr.field_num? true",
     "LibraryOnlyFieldGetExpr.object? true",
+    // Syntax that the facade doesn't have, which is an error in the parse.
+    "Expr::Unsupported",
+    "Measure::Unsupported",
+    "MemberDefn::Unsupported",
+    "ModuleDecl::Unsupported",
+    "Pat::Unsupported",
+    "RationalConst::Unsupported",
+    "SigDecl::Unsupported",
+    "Type::Unsupported",
+    "TypeDefnRepr::Unsupported",
+    "Unsupported",
+    "Unsupported.identifiers[] true",
 ];
 
 /// Those that none fills in one facade, as the syntax is newer than each version it

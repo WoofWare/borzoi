@@ -33,6 +33,13 @@
 //! `&str`. The host omits source ranges, so a name that usually comes with
 //! a range is just a name here. Methods that return only a range are absent.
 //!
+//! Each version also has a node that `borzoi_cst` doesn't: `Unsupported`, such as
+//! [`v11::Unsupported`]. A later host can put it in place of syntax that is newer
+//! than the version you asked for. Refuse the file if your generator needs that
+//! part, and ignore it otherwise. Be careful with code such as
+//! `if let MemberDefn::Member(m) = member`, which silently skips an unsupported
+//! member. Prefer a `match` that names every variant.
+//!
 //! The reader checks the whole file before returning it. Invalid bytes
 //! produce a [`ReadError`]. Once you have a file, you can call its accessors
 //! without checking the encoding again. Memory use is proportional to the
