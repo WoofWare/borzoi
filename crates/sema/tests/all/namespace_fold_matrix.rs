@@ -599,6 +599,12 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          namespace type stales EVERY earlier opened entry, including an unrelated \
          module-half value the later open does not even collide with",
     ),
+    (
+        "evict-dotted / member unique to the earlier type, expression",
+        "the matrix env's unreadable `[<assembly: AutoOpen(\"SemaAutoOpen.NoSuchPath\")>]` \
+         leaves the env's declarations unknown, so the later type may have the member by an \
+         extension (#2498)",
+    ),
 ];
 
 #[test]

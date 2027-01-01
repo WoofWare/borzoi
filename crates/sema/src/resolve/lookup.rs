@@ -10,6 +10,7 @@ use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
     EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    StaticLookup,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -3343,6 +3344,64 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether the reading `recs` of a path takes its first name for a
+    /// referenced assembly's type, and F# may take it for another (#2498). F#
+    /// tries the types of the name with the fewest type parameters first, and
+    /// of those the newest first
+    /// (`CheckForTypeLegitimacyAndMultipleGenericTypeAmbiguities`), and takes
+    /// the first that has the next name. One may have it by an extension
+    /// member, and we don't see which type an extension is of. So if some
+    /// extension has the next name, every other type of the first name counts
+    /// that F# tries before the type taken, and the rest too if the type taken
+    /// doesn't have the next name itself.
+    fn another_type_may_take_the_path(
+        &self,
+        segments: &[SyntaxToken],
+        source: &Segments,
+        recs: &[(TextRange, Resolution)],
+    ) -> bool {
+        let [_, next, ..] = source.texts.as_slice() else {
+            return false;
+        };
+        let head = segments[0].fcs_range();
+        let is_type = |h: &EntityHandle| !self.assemblies.is_authoritative_module(*h);
+        let Some(taken) = recs.iter().find_map(|&(range, res)| match res {
+            Resolution::Entity(h) if range == head && is_type(&h) => Some(h),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if !self.assemblies.a_static_extension_may_have(next) {
+            return false;
+        }
+        // A member with overloads is found, but not named.
+        let has_next = !matches!(
+            self.assemblies.static_lookup(taken, next),
+            StaticLookup::Absent
+        ) || recs.iter().any(|&(range, res)| {
+            range.end() > head.end() && !matches!(res, Resolution::Deferred(_))
+        });
+        let name = NameKey::new(source.names[0], &source.texts[0]);
+        let arity = |h: EntityHandle| self.assemblies.entity(h).generic_parameters.len();
+        let mut newer = true;
+        for contributor in self.contributors_in_order() {
+            let types: Vec<EntityHandle> = self
+                .assemblies
+                .public_entities_named_at(contributor.prefix.key(), name)
+                .into_iter()
+                .filter(is_type)
+                .collect();
+            let tried = |h: EntityHandle| {
+                !has_next || arity(h) < arity(taken) || (newer && arity(h) == arity(taken))
+            };
+            if types.iter().any(|&h| h != taken && tried(h)) {
+                return true;
+            }
+            newer &= !types.contains(&taken);
+        }
+        false
+    }
+
     /// Every declaration of a member at `path` (container + name) the walk
     /// knows of: earlier files' ([`ProjectItems::member_decl_files`](super::model::ProjectItems::member_decl_files))
     /// and this file's so far ([`Indexes::member_decl_counts`](crate::resolve::indexes::Indexes::member_decl_counts)), accessible or
@@ -4430,6 +4489,15 @@ impl<'a> Resolver<'a> {
                     true,
                     |_| ShadowVeto::None,
                 ) {
+                    TieredResolution::Resolved { payload, tier }
+                        if self.another_type_may_take_the_path(segments, &source, &payload) =>
+                    {
+                        declined_at = Some(DeclineSite {
+                            cause: DeclineCause::ContestedRooting,
+                            tier,
+                        });
+                        None
+                    }
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
                         declined_at = Some(site);

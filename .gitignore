@@ -37,6 +37,7 @@ crates/sema/tests/fixtures/module_head_env/Generated.fs
 crates/sema/tests/fixtures/type_and_module_env/Generated.fs
 crates/sema/tests/fixtures/type_and_module_other_env/Generated.fs
 crates/sema/tests/fixtures/library_module_env/Generated.fs
+crates/sema/tests/fixtures/two_types_env/Generated.fs
 crates/sema/tests/fixtures/companion_env/Generated.fs
 crates/sema/tests/fixtures/static_overload_cs/Generated.cs
 crates/sema/tests/fixtures/static_overload_fs/Generated.fs

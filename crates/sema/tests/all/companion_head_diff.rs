@@ -206,6 +206,13 @@ const EXTENSION_OVERLOAD: &str = "a static member path commits the type's own me
 const BASE_OVERLOAD: &str = "the type's own static is not the whole overload set (a base class's method of the name may \
      be picked), so the walk declines (#2114)";
 
+/// A cell whose decoy is a type of the head's name in a namespace opened later.
+/// It has no `Tail`, so FCS goes on to the older type. But the library has
+/// extension members named `Tail`, and we don't see which types those are of
+/// (#2498).
+const NEWER_TYPE_MAY_EXTEND: &str =
+    "a newer type of the head's name lacks the leaf, but may have it by an extension";
+
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
 ///
@@ -608,6 +615,54 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1eTSMX_h/head", MODULE_LACKS_LEAF),
     ("CB1eTSMX_x/head", MODULE_LACKS_LEAF),
     ("CB1eTUMX/head", MODULE_LACKS_LEAF),
+    ("CB0TFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0TUED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB0iTUED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1TUED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CB1eTUED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT0TUED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TFED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TFED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TRED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TRED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TSED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TSED/leaf", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TUED/head", NEWER_TYPE_MAY_EXTEND),
+    ("CT1TUED/leaf", NEWER_TYPE_MAY_EXTEND),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a

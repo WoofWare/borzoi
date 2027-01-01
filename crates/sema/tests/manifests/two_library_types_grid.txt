@@ -1,0 +1,831 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all two_library_types_grid::
+Auto Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Extension, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Extension, Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Extension, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Extension, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Second Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Second Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Extension, generic Second StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Extension, generic Second StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Inherited, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Inherited, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Inherited, Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Inherited, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Inherited, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Inherited, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto InstanceMember, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto InstanceMember, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto InstanceMember, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto InstanceMember, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto InstanceMember, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Nothing, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Nothing, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Nothing, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto Nothing, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Auto Nothing, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Second Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Second Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto StaticMember, generic Second StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto StaticMember, generic Second StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto UnionCase, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second Inherited, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second Inherited, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto UnionCase, Second InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto UnionCase, Second Nothing, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second Nothing, Two	fcs=Auto head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto UnionCase, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+Auto UnionCase, Second UnionCase, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Auto UnionCase, Second UnionCase, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing Extension, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing Extension, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing Extension, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing Extension, First Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, First Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing Extension, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing Extension, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing Extension, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Extension, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Extension, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Extension, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Extension, Second Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, Second Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing Extension, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing Extension, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing Extension, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Enclosing Extension, generic Auto Extension, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Auto Extension, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Auto StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Auto StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Enclosing Extension, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Enclosing Extension, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Extension, generic Enclosing Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Enclosing Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Extension, generic Enclosing StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Enclosing StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Extension, generic First Extension, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic First Extension, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, generic First Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic First Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, generic First StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic First StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, generic Second Extension, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Second Extension, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, generic Second Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Second Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Extension, generic Second StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Extension, generic Second StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Inherited, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Inherited, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing Inherited, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing Inherited, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing Inherited, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing Inherited, First Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, First Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Inherited, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing Inherited, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing Inherited, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing Inherited, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing Inherited, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Inherited, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Inherited, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Inherited, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Inherited, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Inherited, Second Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Inherited, Second Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Inherited, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing Inherited, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing Inherited, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing Inherited, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Enclosing InstanceMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing InstanceMember, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing InstanceMember, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing InstanceMember, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing InstanceMember, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing InstanceMember, First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing InstanceMember, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing InstanceMember, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing InstanceMember, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing InstanceMember, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing InstanceMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing InstanceMember, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing InstanceMember, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing InstanceMember, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing InstanceMember, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing InstanceMember, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing InstanceMember, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing InstanceMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing InstanceMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing InstanceMember, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing InstanceMember, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Enclosing Nothing, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing Nothing, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing Nothing, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing Nothing, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing Nothing, First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing Nothing, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing Nothing, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing Nothing, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Nothing, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing Nothing, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Nothing, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing Nothing, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing Nothing, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing Nothing, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Enclosing Nothing, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Enclosing Extension, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Enclosing Extension, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Nothing, generic Enclosing Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Enclosing Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Nothing, generic Enclosing StaticMember, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Enclosing StaticMember, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing Nothing, generic First Extension, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic First Extension, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, generic First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, generic First StaticMember, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic First StaticMember, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing Nothing, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Enclosing Nothing, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing StaticMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing StaticMember, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing StaticMember, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing StaticMember, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing StaticMember, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing StaticMember, First Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, First Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing StaticMember, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing StaticMember, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing StaticMember, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing StaticMember, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing StaticMember, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing StaticMember, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing StaticMember, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing StaticMember, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing StaticMember, Second Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, Second Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing StaticMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing StaticMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing StaticMember, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing StaticMember, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Enclosing StaticMember, generic Auto Extension, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Auto Extension, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Auto StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Auto StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Enclosing Extension, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Enclosing Extension, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Enclosing Nothing, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Enclosing Nothing, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Enclosing StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Enclosing StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing StaticMember, generic First Extension, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic First Extension, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic First Nothing, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic First Nothing, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic First StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic First StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing StaticMember, generic Second Extension, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Second Extension, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Second Nothing, Three	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Second Nothing, Two	fcs=Enclosing head=Enclosing leaf=Enclosing
+Enclosing StaticMember, generic Second StaticMember, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing StaticMember, generic Second StaticMember, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Enclosing UnionCase, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing UnionCase, First Inherited, Three	fcs=First head=First leaf=deferred:no-claim
+Enclosing UnionCase, First Inherited, Two	fcs=First head=First leaf=deferred:no-claim
+Enclosing UnionCase, First InstanceMember, Three	fcs=- head=First leaf=deferred:no-claim
+Enclosing UnionCase, First InstanceMember, Two	fcs=- head=First leaf=deferred:no-claim
+Enclosing UnionCase, First Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, First Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing UnionCase, First StaticMember, Three	fcs=First head=First leaf=First
+Enclosing UnionCase, First StaticMember, Two	fcs=First head=First leaf=First
+Enclosing UnionCase, First UnionCase, Three	fcs=First head=First leaf=First
+Enclosing UnionCase, First UnionCase, Two	fcs=First head=First leaf=First
+Enclosing UnionCase, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing UnionCase, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing UnionCase, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+Enclosing UnionCase, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+Enclosing UnionCase, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+Enclosing UnionCase, Second Nothing, Three	fcs=Enclosing head=deferred:no-claim leaf=deferred:no-claim
+Enclosing UnionCase, Second Nothing, Two	fcs=Enclosing head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+Enclosing UnionCase, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+Enclosing UnionCase, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+Enclosing UnionCase, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+Enclosing UnionCase, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First Extension, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First Extension, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First Extension, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First Extension, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First Extension, Second Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, Second Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First Extension, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First Extension, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First Extension, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First Extension, generic Auto Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Auto Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Auto StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Auto StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, generic First Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic First Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, generic First StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic First StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, generic Second Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Second Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, generic Second Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Second Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Extension, generic Second StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Extension, generic Second StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Inherited, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Inherited, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Inherited, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First Inherited, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First Inherited, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First Inherited, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First Inherited, Second Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First Inherited, Second Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Inherited, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First Inherited, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First Inherited, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First Inherited, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First InstanceMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First InstanceMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First InstanceMember, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First InstanceMember, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First InstanceMember, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First InstanceMember, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First InstanceMember, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First InstanceMember, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First InstanceMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First InstanceMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First InstanceMember, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First InstanceMember, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First Nothing, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First Nothing, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First Nothing, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First Nothing, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First Nothing, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First Nothing, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First Nothing, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First Nothing, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, generic Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First Nothing, generic First Extension, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic First Extension, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, generic First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, generic First StaticMember, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic First StaticMember, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First Nothing, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+First Nothing, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First StaticMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First StaticMember, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First StaticMember, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First StaticMember, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First StaticMember, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First StaticMember, Second Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, Second Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First StaticMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First StaticMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First StaticMember, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First StaticMember, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+First StaticMember, generic Auto Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, generic Auto Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, generic Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, generic Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, generic Auto StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, generic Auto StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+First StaticMember, generic First Extension, Three	fcs=First head=First leaf=First
+First StaticMember, generic First Extension, Two	fcs=First head=First leaf=First
+First StaticMember, generic First Nothing, Three	fcs=First head=First leaf=First
+First StaticMember, generic First Nothing, Two	fcs=First head=First leaf=First
+First StaticMember, generic First StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, generic First StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First StaticMember, generic Second Extension, Three	fcs=First head=First leaf=First
+First StaticMember, generic Second Extension, Two	fcs=First head=First leaf=First
+First StaticMember, generic Second Nothing, Three	fcs=First head=First leaf=First
+First StaticMember, generic Second Nothing, Two	fcs=First head=First leaf=First
+First StaticMember, generic Second StaticMember, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First StaticMember, generic Second StaticMember, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First UnionCase, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto Inherited, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto Inherited, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto InstanceMember, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto InstanceMember, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto UnionCase, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Auto UnionCase, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First UnionCase, Second Inherited, Three	fcs=Second head=Second leaf=deferred:no-claim
+First UnionCase, Second Inherited, Two	fcs=Second head=Second leaf=deferred:no-claim
+First UnionCase, Second InstanceMember, Three	fcs=- head=Second leaf=deferred:no-claim
+First UnionCase, Second InstanceMember, Two	fcs=- head=Second leaf=deferred:no-claim
+First UnionCase, Second Nothing, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+First UnionCase, Second Nothing, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+First UnionCase, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+First UnionCase, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+First UnionCase, Second UnionCase, Three	fcs=Second head=Second leaf=Second
+First UnionCase, Second UnionCase, Two	fcs=Second head=Second leaf=Second
+Second Extension, generic Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Second Extension, generic Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second Extension, generic Second Nothing, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Second Extension, generic Second Nothing, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second Extension, generic Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Second Extension, generic Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Second Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+Second Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second Nothing, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+Second Nothing, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+Second StaticMember, generic Second Extension, Three	fcs=Second head=Second leaf=Second
+Second StaticMember, generic Second Extension, Two	fcs=Second head=Second leaf=Second
+Second StaticMember, generic Second Nothing, Three	fcs=Second head=Second leaf=Second
+Second StaticMember, generic Second Nothing, Two	fcs=Second head=Second leaf=Second
+Second StaticMember, generic Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+Second StaticMember, generic Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Auto Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, Second Nothing, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, Second Nothing, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Extension, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Extension, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, generic Second Nothing, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, generic Second Nothing, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Extension, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Extension, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Nothing, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto Nothing, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto Nothing, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, Second Nothing, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, Second Nothing, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto StaticMember, Second StaticMember, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, Second StaticMember, Two	fcs=Second head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto StaticMember, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, generic Second Nothing, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, generic Second Nothing, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Auto StaticMember, generic Second StaticMember, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Auto StaticMember, generic Second StaticMember, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:value_evicted@pre_walk
+generic Enclosing Extension, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Auto Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Auto Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, First Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, First Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, First StaticMember, Three	fcs=First head=First leaf=First
+generic Enclosing Extension, First StaticMember, Two	fcs=First head=First leaf=First
+generic Enclosing Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, Second Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, Second Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic Enclosing Extension, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic Enclosing Extension, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Auto Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Auto Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic First Extension, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic First Extension, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, generic First Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic First Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, generic First StaticMember, Three	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing Extension, generic First StaticMember, Two	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing Extension, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, generic Second Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Extension, generic Second Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Extension, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic Enclosing Extension, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic Enclosing Nothing, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, First StaticMember, Three	fcs=First head=First leaf=First
+generic Enclosing Nothing, First StaticMember, Two	fcs=First head=First leaf=First
+generic Enclosing Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic Enclosing Nothing, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic Enclosing Nothing, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic First Extension, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic First Extension, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, generic First Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic First Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, generic First StaticMember, Three	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing Nothing, generic First StaticMember, Two	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic Enclosing Nothing, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic Enclosing Nothing, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic Enclosing StaticMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Auto Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Auto Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, First Extension, Three	fcs=First head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, First Extension, Two	fcs=First head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, First Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, First Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, First StaticMember, Three	fcs=First head=First leaf=First
+generic Enclosing StaticMember, First StaticMember, Two	fcs=First head=First leaf=First
+generic Enclosing StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, Second Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, Second Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic Enclosing StaticMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic Enclosing StaticMember, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Auto Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Auto Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic First Extension, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic First Extension, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, generic First Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic First Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, generic First StaticMember, Three	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing StaticMember, generic First StaticMember, Two	fcs=First<_> head=First<_> leaf=First<_>
+generic Enclosing StaticMember, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, generic Second Nothing, Three	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:no-claim
+generic Enclosing StaticMember, generic Second Nothing, Two	fcs=Enclosing<_> head=deferred:no-claim leaf=deferred:contested_rooting@enclosing_namespace
+generic Enclosing StaticMember, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic Enclosing StaticMember, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First Extension, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Auto Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Auto Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Extension, Second Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, Second Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Extension, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic First Extension, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic First Extension, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Auto Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Auto Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Extension, generic Second Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Extension, generic Second Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Extension, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First Extension, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First Nothing, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Nothing, Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Nothing, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic First Nothing, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic First Nothing, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, generic Auto Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, generic Auto Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First Nothing, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Nothing, generic Second Nothing, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+generic First Nothing, generic Second Nothing, Two	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First Nothing, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First Nothing, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First StaticMember, Auto Extension, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, Auto Extension, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, Auto Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, Auto Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, Auto StaticMember, Three	fcs=Auto head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, Auto StaticMember, Two	fcs=Auto head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, Second Extension, Three	fcs=Second head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, Second Extension, Two	fcs=Second head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First StaticMember, Second Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, Second Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First StaticMember, Second StaticMember, Three	fcs=Second head=Second leaf=Second
+generic First StaticMember, Second StaticMember, Two	fcs=Second head=Second leaf=Second
+generic First StaticMember, generic Auto Extension, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, generic Auto Extension, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, generic Auto Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, generic Auto Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, generic Auto StaticMember, Three	fcs=Auto<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, generic Auto StaticMember, Two	fcs=Auto<_> head=deferred:no-claim leaf=deferred:head_slot_unordered@pre_walk
+generic First StaticMember, generic Second Extension, Three	fcs=Second<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, generic Second Extension, Two	fcs=Second<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First StaticMember, generic Second Nothing, Three	fcs=First<_> head=deferred:no-claim leaf=deferred:no-claim
+generic First StaticMember, generic Second Nothing, Two	fcs=First<_> head=deferred:no-claim leaf=deferred:contested_rooting@explicit_open
+generic First StaticMember, generic Second StaticMember, Three	fcs=Second<_> head=Second<_> leaf=Second<_>
+generic First StaticMember, generic Second StaticMember, Two	fcs=Second<_> head=Second<_> leaf=Second<_>

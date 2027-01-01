@@ -81,6 +81,50 @@ fn member_name(m: &Member) -> &str {
     }
 }
 
+/// Two types `H`, of which the older has `Zero` and the newer has not. F#
+/// takes the older one, unless the newer has an extension member of that name.
+/// We don't see which type an extension is of. So an extension named `Zero`
+/// anywhere takes our answer away, and one of another name doesn't (#2498).
+#[test]
+fn an_extension_of_the_next_name_alone_withholds_a_type_from_the_path() {
+    let bytes = std::fs::read(ensure_assembly_fixture_built()).expect("read fixture dll");
+    let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
+    let calc = view
+        .enumerate_type_defs()
+        .expect("fixture types")
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let of = |namespace: &str, name: &str| {
+        let mut entity = calc.clone();
+        entity.namespace = vec![namespace.to_string()];
+        entity.name = name.to_string();
+        entity
+    };
+    let src = "module M\nopen Older\nopen Newer\nlet x = H.Zero()\n";
+    for (extension, taken) in [("Zero", false), ("Another", true)] {
+        let older = of("Older", "H");
+        let mut newer = of("Newer", "H");
+        newer.members = vec![];
+        let mut extensions = of("Elsewhere", "Extensions");
+        extensions.kind = EntityKind::Module;
+        extensions.members = vec![];
+        extensions.static_extension_member_names = vec![extension.to_string()];
+        let env = AssemblyEnv::from_entities(vec![older, newer, extensions]);
+        let older = env.lookup_type(&["Older".to_string()], "H", 0);
+        let got = match resolve(src, &env).resolution_at(at(src, "H")) {
+            Some(Resolution::Entity(h)) => Some(h),
+            Some(Resolution::Deferred(_)) | None => None,
+            Some(other) => panic!("{other:?}"),
+        };
+        assert_eq!(
+            got,
+            older.filter(|_| taken),
+            "with an extension named `{extension}`"
+        );
+    }
+}
+
 /// Regression: a computation-expression binder's LHS is a *deconstruction
 /// pattern*, not a function-binding head. A constructor-shaped head like
 /// `let! Ctor x = m` must leave `Ctor` a reference (only `x` binds), so a body

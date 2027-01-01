@@ -671,6 +671,15 @@ impl ExistenceSet {
             || !self.sites(name, is_static).is_empty()
     }
 
+    /// Whether an assembly whose index we read declares a static member that
+    /// may be an extension of `name`, or one whose index we couldn't read may.
+    /// An abbreviation that lends extensions doesn't count: it lends those of
+    /// a type that is listed itself. Neither does a synthetic assembly, whose
+    /// entities have the answer ([`Self::extensions_from_entities`]).
+    pub(crate) fn static_extension_indexed(&self, name: &str) -> bool {
+        self.unknowable || !self.sites(name, true).is_empty()
+    }
+
     /// Whether the container at `namespace` (a namespace, or a module's path)
     /// holds, anywhere in its entity tree, an abbreviation marked
     /// `[<Extension>]` or `[<AutoOpen>]` at any accessibility, which brings

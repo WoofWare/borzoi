@@ -5236,6 +5236,17 @@ impl AssemblyEnv {
         }
     }
 
+    /// Whether any referenced assembly may have a static extension member of
+    /// `name`, at any accessibility and in scope or not.
+    pub(crate) fn a_static_extension_may_have(&self, name: &str) -> bool {
+        self.existence.static_extension_indexed(name)
+            || (self.existence.extensions_from_entities()
+                && self
+                    .top_level_types
+                    .iter()
+                    .any(|&h| self.entity_tree_has_extension_named(h, name, true)))
+    }
+
     /// **EX-1 — the name-keyed extension gate.** Whether any referenced-assembly
     /// extension source in scope could contribute an extension member **named
     /// `name`** to a call whose receiver is a value (`is_static = false`) or a

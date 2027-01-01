@@ -556,6 +556,7 @@ crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of base chains (C# or F#, the other member one or two levels up, each member kind, staticness, parameter list and accessibility beside a derived static method, property or field), each call held to FCS; the chains' shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/tier_order_diff.rs	pending	3
 crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
+crates/sema/tests/all/two_library_types_grid.rs	not-applicable	a closed table of where a referenced assembly declares two types of one name, crossed with what each has of the next name and with the length of the path, every cell's declarations and probe well-formed F# that FCS checks; the tables are the dimension, and no name, path or source value but which scope holds what is read
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
 crates/sema/tests/all/type_name_env_grid.rs	pending	3
 crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
