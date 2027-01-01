@@ -46,7 +46,7 @@ pub struct LocatedFile {
 impl LocatedFile {
     /// The first item of `parses` that names `path`
     /// ([`ProjectParses::index_of`]), or `None` when no item does.
-    fn locate(
+    pub(crate) fn locate(
         project: PathBuf,
         symbols: &SymbolSet,
         parses: &ProjectParses,
@@ -328,37 +328,116 @@ impl SemanticState {
         first: &LocatedFile,
         watch: &Watch,
     ) -> Result<Option<FileResolution>, Superseded> {
-        let key = super::FoldKey::new(&located.project, &located.symbols);
-        let want_len = (located.idx + 1).min(located.parses.files().len());
-        if let Some(prefix) = self.resolved_projects.get(&key)
+        let prefix = self.fold_set_over(
+            &super::FoldKey::new(&located.project, &located.symbols),
+            &located.parses,
+            (located.idx + 1).min(located.parses.files().len()),
+            super::FoldEnvGiven {
+                env: Arc::clone(&given.env),
+                shortfall: given.shortfall,
+                retryable: given.retryable,
+            },
+            &super::FoldKey::new(&first.project, &first.symbols),
+            watch,
+        )?;
+        Ok(FileResolution::of(located, prefix))
+    }
+
+    /// The first `want_len` files of `parses`, `key`'s parses, folded over
+    /// `given`: `key`'s cached fold where it ran over the same parses and
+    /// env, else a fold over that env ([`SemanticState::fold_over`]), after a
+    /// look at `watch`, incremental from `key`'s own previous fold against it
+    /// or else from `first`'s. Every set after a request's first is folded
+    /// here.
+    fn fold_set_over(
+        &mut self,
+        key: &super::FoldKey,
+        parses: &ProjectParses,
+        want_len: usize,
+        given: super::FoldEnvGiven,
+        first: &super::FoldKey,
+        watch: &Watch,
+    ) -> Result<ResolvedPrefix, Superseded> {
+        if let Some(prefix) = self.resolved_projects.get(key)
             && Arc::ptr_eq(&prefix.env, &given.env)
-            && prefix.parses.same(&located.parses)
+            && prefix.parses.same(parses)
             && prefix.resolved.len() >= want_len
         {
-            return Ok(FileResolution::of(located, prefix.clone()));
+            return Ok(prefix.clone());
         }
         watch.check()?;
         let own = self
             .prev_resolved
-            .get(&key)
+            .get(key)
             .is_some_and(|prev| Arc::ptr_eq(&prev.env, &given.env));
-        let base = if own {
-            key.clone()
-        } else {
-            super::FoldKey::new(&first.project, &first.symbols)
+        let base = if own { key } else { first };
+        let base = base.clone();
+        Ok(self.fold_over(key, parses.clone(), want_len, given, &base))
+    }
+
+    /// The whole of `project` folded under `set`, through the project's
+    /// ordinary entry, which finds the SDK and the env: the first set of a
+    /// request over a project's symbol sets.
+    pub(crate) fn project_resolution_under(
+        &mut self,
+        project: &Path,
+        set: &SymbolSet,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<ResolvedPrefix>, Superseded> {
+        self.resolved_prefix_in(project, set, usize::MAX, workspace, docs, watch)
+    }
+
+    /// The whole of `project` folded under `set` over the env `given` (the
+    /// fold of the request's first set, `first`) was folded against
+    /// ([`Self::fold_set_over`]); `None` where the parses under `set` can't be
+    /// had.
+    pub(crate) fn project_resolution_over(
+        &mut self,
+        project: &Path,
+        set: &SymbolSet,
+        (first, given): (&SymbolSet, &ResolvedPrefix),
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<ResolvedPrefix>, Superseded> {
+        let Some(parses) = self.parses_in(project, set, workspace, docs, watch)? else {
+            return Ok(None);
         };
-        let prefix = self.fold_over(
-            &key,
-            located.parses.clone(),
+        let parses = parses.clone();
+        let want_len = parses.files().len();
+        self.fold_set_over(
+            &super::FoldKey::new(project, set),
+            &parses,
             want_len,
             super::FoldEnvGiven {
                 env: Arc::clone(&given.env),
                 shortfall: given.shortfall,
                 retryable: given.retryable,
             },
-            &base,
-        );
-        Ok(FileResolution::of(located, prefix))
+            &super::FoldKey::new(project, first),
+            watch,
+        )
+        .map(Some)
+    }
+
+    /// The whole inference of `project` under `set` over `prefix`, its
+    /// resolution under that set, which a request already holds
+    /// ([`SemanticState::infer_over`](super::SemanticState)).
+    pub(crate) fn project_inference_over(
+        &mut self,
+        project: &Path,
+        set: &SymbolSet,
+        prefix: ResolvedPrefix,
+        watch: &Watch,
+    ) -> Result<InferredPrefix, Superseded> {
+        self.infer_over(
+            &super::FoldKey::new(project, set),
+            prefix,
+            usize::MAX,
+            watch,
+        )
     }
 
     /// The inference through `located` over `resolution`, its resolution
