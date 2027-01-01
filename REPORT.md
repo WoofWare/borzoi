@@ -41,7 +41,7 @@ another function's own (FS0037), so only an extension member can be unrenamed th
    methods. One thing differs from the finding: I couldn't see `main` get `Foo limit -> limit`
    right. In `match 1 with IsUnder limit -> limit | _ -> ""`, where `IsUnder` returns a function
    and the file has an older `limit`, `main`'s reader binds a new `limit` as well. So that use is
-   as wrong as before, and #108's.
+   as wrong as before. It is #2172's.
 2. **The package sweep** groups by the number of parameters too. A test runs it over the generated
    library, which has a group that is told apart beside one of the same compiled name that isn't.
 3. **The type writer** has no dot in front of a type without a namespace, and the library has one.
