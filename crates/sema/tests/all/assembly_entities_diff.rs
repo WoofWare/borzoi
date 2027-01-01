@@ -13,6 +13,10 @@
 //! - Its extension rows from the pickle against the values that FCS reads there
 //!   and may take for extensions.
 //!
+//! The projection's `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`
+//! ([`compare_open_attributes`]) are held to FCS as well, which reads both from
+//! the signature.
+//!
 //! All the comparisons are exact multisets: a row either side lacks is a
 //! failure, whichever side lacks it. An F# assembly whose pickle the index
 //! cannot read fails too, for the assemblies here, whose pickles are all
@@ -22,12 +26,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer,
-    PickledEntityKind,
+    Access, Ecma335Assembly, EcmaView, Entity, EntityKind, ExistenceIndex, ExtensionRow,
+    IndexLayer, PickleLayer, PickledEntityKind,
 };
 
 use crate::common::assembly_entities::{
-    AssemblyEntities, ExtensionStyle, FcsAccess, FcsExtensionMember,
+    AssemblyEntities, ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind, FcsExtensionMember,
     invoke_fcs_dump_assembly_entities,
 };
 use crate::common::{
@@ -35,7 +39,8 @@ use crate::common::{
     ensure_attribute_alias_fixture_built, ensure_autoopen_fixture_built,
     ensure_existence_fixture_built, ensure_ext_universe_fixture_built, ensure_fsharp_core_dll,
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
-    ensure_module_value_fixture_built, ensure_rqa_union_fixture_built, ensure_system_runtime_dll,
+    ensure_module_value_fixture_built, ensure_rqa_union_fixture_built,
+    ensure_static_link_fixture_built, ensure_system_runtime_dll,
     ensure_union_case_autoopen_fixture_built, fixture_file,
 };
 
@@ -188,6 +193,239 @@ pub(crate) fn pickle_extension_failures(
     excess(&ours.collect::<Vec<_>>(), &theirs.collect::<Vec<_>>(), 20)
 }
 
+/// Where a declaration is: its namespace, then the compiled names of what it's
+/// in and its own, and whether it's an abbreviation. An abbreviation isn't in
+/// the IL, so its compiled name can be another declaration's. No other two
+/// declarations have one place.
+type Place = (Vec<String>, Vec<String>, bool);
+
+/// The rows of the projection `ours`, by where they are.
+fn projected_rows(ours: &[Entity]) -> BTreeMap<Place, Vec<&Entity>> {
+    fn walk<'a>(
+        namespace: &[String],
+        chain: &[String],
+        rows: &'a [Entity],
+        out: &mut BTreeMap<Place, Vec<&'a Entity>>,
+    ) {
+        for row in rows {
+            let namespace = match chain.is_empty() {
+                true => &row.namespace,
+                false => namespace,
+            };
+            let mut chain = chain.to_vec();
+            chain.push(row.compiled_name().unwrap_or(&row.name).to_owned());
+            walk(namespace, &chain, &row.nested_types, out);
+            let abbreviation = row.kind == EntityKind::Abbreviation;
+            out.entry((namespace.to_vec(), chain, abbreviation))
+                .or_default()
+                .push(row);
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(&[], &[], ours, &mut out);
+    out
+}
+
+/// Each of FCS's declarations as what it's in, outermost first, and then
+/// itself, with its [`Place`]. FCS names what a declaration is in by logical
+/// names, and the projection by compiled ones.
+fn placed(theirs: &[FcsEntity]) -> Vec<(Place, Vec<&FcsEntity>)> {
+    let by_name: BTreeMap<(&[String], Vec<&str>), &FcsEntity> = theirs
+        .iter()
+        .map(|e| {
+            let chain = e.enclosing.iter().chain([&e.logical_name]);
+            (
+                (e.namespace.as_slice(), chain.map(String::as_str).collect()),
+                e,
+            )
+        })
+        .collect();
+    theirs
+        .iter()
+        .map(|e| {
+            let mut chain: Vec<&FcsEntity> = (1..=e.enclosing.len())
+                .map(|n| {
+                    let enclosing = e.enclosing[..n].iter().map(String::as_str).collect();
+                    by_name[&(e.namespace.as_slice(), enclosing)]
+                })
+                .collect();
+            chain.push(e);
+            let names = chain.iter().map(|e| e.compiled_name.clone()).collect();
+            let abbreviation = e.kind == FcsEntityKind::Abbreviation;
+            ((e.namespace.clone(), names, abbreviation), chain)
+        })
+        .collect()
+}
+
+/// How [`compare_open_attributes`] graded the declarations of an assembly.
+#[derive(Debug, Default)]
+struct AttributeCensus {
+    failures: Vec<String>,
+    /// How many declarations were compared.
+    compared: usize,
+    /// The declarations that the projection leaves out, by accessibility and
+    /// kind. They can't be compared. Most have a representation that the reader
+    /// doesn't know, such as ``float`1`` with its unit of measure (#2201).
+    left_out: BTreeMap<String, usize>,
+    /// The public rows with either attribute that the assembly's own signature
+    /// doesn't describe, as those of a library that was linked into it. FCS was
+    /// asked about the assembly alone, so nothing confirms or refutes them.
+    foreign: usize,
+}
+
+impl AttributeCensus {
+    fn add(&mut self, other: AttributeCensus) {
+        self.failures.extend(other.failures);
+        self.compared += other.compared;
+        for (kind, n) in other.left_out {
+            *self.left_out.entry(kind).or_default() += n;
+        }
+        self.foreign += other.foreign;
+    }
+}
+
+/// Where each declaration is that the assembly's own signature describes, as the
+/// reader reads it.
+fn described(index: &ExistenceIndex) -> BTreeSet<Place> {
+    let PickleLayer::Read { rows, .. } = &index.pickle else {
+        return BTreeSet::new();
+    };
+    let compiled: BTreeMap<(&[String], Vec<&str>), &str> = rows
+        .iter()
+        .map(|row| {
+            let chain = row.enclosing.iter().chain([&row.logical_name]);
+            let at = (
+                row.namespace.as_slice(),
+                chain.map(String::as_str).collect(),
+            );
+            (at, row.compiled_name.as_str())
+        })
+        .collect();
+    rows.iter()
+        .map(|row| {
+            let mut names: Vec<String> = (1..=row.enclosing.len())
+                .filter_map(|n| {
+                    let chain = row.enclosing[..n].iter().map(String::as_str).collect();
+                    compiled.get(&(row.namespace.as_slice(), chain))
+                })
+                .map(|name| name.to_string())
+                .collect();
+            names.push(row.compiled_name.clone());
+            let abbreviation = row.kind == PickledEntityKind::Abbreviation;
+            (row.namespace.clone(), names, abbreviation)
+        })
+        .collect()
+}
+
+/// An F# name and its number of type parameters. FCS writes the number at the end
+/// of a generic type's name, and the projection doesn't.
+fn name_and_arity(logical_name: &str) -> (&str, usize) {
+    match logical_name.rsplit_once('`') {
+        Some((name, arity)) => match arity.parse() {
+            Ok(arity) => (name, arity),
+            Err(_) => (logical_name, 0),
+        },
+        None => (logical_name, 0),
+    }
+}
+
+/// Hold the projection's `[<AutoOpen>]` and `[<RequireQualifiedAccess>]` to FCS's,
+/// for each declaration of the assembly's own signature.
+///
+/// The projection leaves out no module, which would be a failure. Nor may a public
+/// row that the signature describes and FCS doesn't list have either attribute.
+fn compare_open_attributes(
+    ours: &[Entity],
+    theirs: &[FcsEntity],
+    index: &ExistenceIndex,
+) -> AttributeCensus {
+    let flags = |row: &Entity| (row.is_auto_open, row.is_require_qualified_access);
+    let mut census = AttributeCensus::default();
+    let all = projected_rows(ours);
+    let mut projected = all.clone();
+    let listed = placed(theirs);
+    let mut at_place: BTreeMap<&Place, usize> = BTreeMap::new();
+    for (place, _) in &listed {
+        *at_place.entry(place).or_default() += 1;
+    }
+    for (place, chain) in &listed {
+        let e = chain.last().expect("the declaration itself");
+        let theirs = (e.auto_open, e.require_qualified_access);
+        // Several abbreviations can have one compiled name, and F#'s names tell
+        // them apart.
+        let rows = match at_place[place] {
+            1 => projected.remove(place).unwrap_or_default(),
+            _ => {
+                let left = projected.entry(place.clone()).or_default();
+                let named = |row: &&Entity| {
+                    let name = row.source_name.as_deref().unwrap_or(&row.name);
+                    let (name, _) = name_and_arity(name);
+                    (name, row.generic_parameters.len()) == name_and_arity(&e.logical_name)
+                };
+                match left.iter().position(named) {
+                    Some(at) => vec![left.remove(at)],
+                    None => {
+                        census.failures.push(format!(
+                            "  several declarations are {place:?}, and none of ours is {}",
+                            e.logical_name
+                        ));
+                        continue;
+                    }
+                }
+            }
+        };
+        if rows.is_empty() {
+            if e.kind == FcsEntityKind::Module {
+                census
+                    .failures
+                    .push(format!("  the projection has no module {place:?}"));
+            }
+            let public = chain.iter().all(|e| e.access == FcsAccess::Public);
+            let access = if public { "public" } else { "hidden" };
+            *census
+                .left_out
+                .entry(format!("{access} {:?}", e.kind))
+                .or_default() += 1;
+            continue;
+        }
+        census.compared += 1;
+        for ours in rows.into_iter().map(flags).filter(|ours| *ours != theirs) {
+            census.failures.push(format!(
+                "  {:?} {place:?}: (auto-open, qualified access) is {theirs:?} to FCS and \
+                 {ours:?} to the projection",
+                e.kind
+            ));
+        }
+    }
+    // The compiler writes what a signature leaves out as internal, and an `open`
+    // in another assembly doesn't look at that.
+    let public = |(namespace, chain, abbreviation): &Place| {
+        (1..=chain.len()).all(|n| {
+            let itself = *abbreviation && n == chain.len();
+            let encloser = (namespace.clone(), chain[..n].to_vec(), itself);
+            all[&encloser].iter().any(|e| e.access == Access::Public)
+        })
+    };
+    let described = described(index);
+    for (place, rows) in projected.iter().filter(|(place, _)| public(place)) {
+        for claimed in rows
+            .iter()
+            .map(|row| flags(row))
+            .filter(|f| *f != (false, false))
+        {
+            if !described.contains(place) {
+                census.foreign += 1;
+                continue;
+            }
+            census.failures.push(format!(
+                "  {place:?} isn't one of FCS's declarations, and its (auto-open, qualified \
+                 access) is {claimed:?} to the projection"
+            ));
+        }
+    }
+    census
+}
+
 /// The lines one side has more often than the other, each with how many
 /// more, at most `limit` of them.
 fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
@@ -212,15 +450,20 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// What [`compare`] found.
+struct Compared {
+    failures: Vec<String>,
+    il_rows: usize,
+    pickle_rows: usize,
+    extension_rows: usize,
+    attributes: AttributeCensus,
+}
+
 /// Compare `graded` and `fsharp_fixtures` with the oracle and count the rows
 /// of each layer. The latter must carry an F# marker. `support` is referenced
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
-fn compare(
-    graded: &[PathBuf],
-    fsharp_fixtures: &[PathBuf],
-    support: &[PathBuf],
-) -> (Vec<String>, usize, usize, usize) {
+fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf]) -> Compared {
     let anchor = fixture_file(
         "assembly_entities_diff_anchor",
         "module Anchor\nlet x = 1\n",
@@ -234,14 +477,16 @@ fn compare(
     let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
+    let mut attributes = AttributeCensus::default();
     for (i, entities) in report.assemblies[..graded.len() + fsharp_fixtures.len()]
         .iter()
         .enumerate()
     {
         let file = &entities.file;
         let bytes = std::fs::read(file).expect("read the assembly");
-        let index = Ecma335Assembly::parse(&bytes)
-            .and_then(|a| a.existence_index())
+        let assembly = Ecma335Assembly::parse(&bytes).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let index = assembly
+            .existence_index()
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         if let Some(error) = &entities.il.error {
             failures.push(format!("{file}: the IL oracle failed: {error}"));
@@ -317,10 +562,30 @@ fn compare(
                         moved.join("\n")
                     ));
                 }
+                let projected = assembly
+                    .enumerate_type_defs()
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                let mut census =
+                    compare_open_attributes(&projected, &entities.fcs.entities, &index);
+                let mut moved = std::mem::take(&mut census.failures);
+                attributes.add(census);
+                moved.truncate(20);
+                if !moved.is_empty() {
+                    failures.push(format!(
+                        "{file}: the projection's attributes differ\n{}",
+                        moved.join("\n")
+                    ));
+                }
             }
         }
     }
-    (failures, il_rows, pickle_rows, extension_rows)
+    Compared {
+        failures,
+        il_rows,
+        pickle_rows,
+        extension_rows,
+        attributes,
+    }
 }
 
 /// The reference pack, FSharp.Core and the F# fixtures: the pickles hold
@@ -353,10 +618,17 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_ext_universe_fixture_built(),
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
+        crate::signature_attribute_grid::fixture(),
     ] {
         fsharp.push(fixture.to_path_buf());
     }
-    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &fsharp, &[]);
+    let Compared {
+        failures,
+        il_rows,
+        pickle_rows,
+        extension_rows,
+        attributes,
+    } = compare(&dlls, &fsharp, &[]);
     eprintln!(
         "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
          {extension_rows} extension members compared",
@@ -376,6 +648,45 @@ fn the_existence_index_is_what_both_readers_report() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+    // What the projection can't show, so that a change to it is noticed.
+    assert_eq!(
+        format!("{:?}", attributes.left_out),
+        r#"{"hidden Abbreviation": 7, "hidden Exception": 1, "public Abbreviation": 46, "public Type": 51}"#,
+        "{} declarations compared",
+        attributes.compared
+    );
+    // None of these has another library linked into it.
+    assert_eq!(attributes.foreign, 0);
+}
+
+/// The DLL of a library with another one linked into it holds the types of
+/// both, and the reader reads the first one's signature alone, though some of
+/// the other's types are at a name that the first library uses too.
+///
+/// The attributes of the other library's declarations come from the IL, where
+/// the two files' are together. No answer rests on them: after an `open` of a
+/// namespace in such a DLL, a name that it may bring in has none.
+#[test]
+fn a_statically_linked_librarys_attributes_are_the_ils() {
+    let dll = ensure_static_link_fixture_built();
+    let anchor = fixture_file("static_link_anchor", "module Anchor\nlet x = 1\n");
+    let report = invoke_fcs_dump_assembly_entities(&anchor, &[dll]);
+    let [entities] = report.assemblies.as_slice() else {
+        panic!("one assembly, not {}", report.assemblies.len());
+    };
+    assert_eq!(entities.fcs.error, None);
+    assert_eq!(entities.fcs.read_errors, Vec::<String>::new());
+    let bytes = std::fs::read(dll).expect("read the assembly");
+    let assembly = Ecma335Assembly::parse(&bytes).expect("parse the assembly");
+    let projected = assembly.enumerate_type_defs().expect("project the types");
+    let index = assembly.existence_index().expect("read the index");
+    let census = compare_open_attributes(&projected, &entities.fcs.entities, &index);
+    assert!(census.failures.is_empty(), "{}", census.failures.join("\n"));
+    // Every declaration of the library's own, and the other one's `Silent`.
+    assert_eq!(
+        (census.compared, census.left_out.len(), census.foreign),
+        (11, 0, 1)
     );
 }
 
@@ -438,6 +749,7 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     .collect();
     let mut failures = Vec::new();
     let (mut compared, mut il_rows, mut pickle_rows) = (0, 0, 0);
+    let mut attributes = AttributeCensus::default();
     for dll in &dlls {
         let bytes = std::fs::read(dll).expect("read");
         let Ok(assembly) = Ecma335Assembly::parse(&bytes) else {
@@ -453,14 +765,18 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
             .filter_map(|name| by_name.get(&name).cloned())
             .filter(|p| p != dll)
             .collect();
-        let (f, i, p, _) = compare(std::slice::from_ref(dll), &[], &support);
-        failures.extend(f);
+        let one = compare(std::slice::from_ref(dll), &[], &support);
+        failures.extend(one.failures);
         compared += 1;
-        il_rows += i;
-        pickle_rows += p;
+        il_rows += one.il_rows;
+        pickle_rows += one.pickle_rows;
+        attributes.add(one.attributes);
     }
     eprintln!(
-        "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities compared"
+        "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities \
+         compared; [<AutoOpen>] and [<RequireQualifiedAccess>] on {} declarations, with \
+         {:?} left out, and {} more with one of them from linked libraries",
+        attributes.compared, attributes.left_out, attributes.foreign
     );
     assert!(
         compared >= min,

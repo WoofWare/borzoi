@@ -26,6 +26,7 @@ use crate::fsharp_pickle::model::{
     IsType, PickledAttribute, PickledCcu, PickledEntity, PickledExnRepr, PickledMemberKind,
     PickledTcRef, TyparKind,
 };
+use crate::fsharp_pickle_merge::FslibAttributes;
 use crate::reader::{Accessibility, Image, TypeDefId};
 
 /// Declarations from one assembly, including those hidden from callers.
@@ -163,6 +164,8 @@ pub struct PickledEntityRow {
     /// Whether the declaration itself is public. Its enclosing module
     /// or type can still restrict access.
     pub public: bool,
+    /// The declaration carries FSharp.Core's own `[<AutoOpen>]`. A library's
+    /// class with the same full name doesn't count, as in F#.
     pub auto_open: bool,
     pub extension: bool,
 }
@@ -546,6 +549,7 @@ pub fn pickled_rows(
             });
         }
     }
+    let fslib = FslibAttributes::new(pickled).map_err(|error| error.to_string())?;
     let entities = order
         .into_iter()
         .map(|(entity, namespace, enclosing)| PickledEntityRow {
@@ -558,7 +562,7 @@ pub fn pickled_rows(
                 .unwrap_or_else(|| entity.logical_name.clone()),
             kind: pickled_entity_kind(entity),
             public: entity.access.is_empty(),
-            auto_open: carries(&entity.attribs, &AUTO_OPEN),
+            auto_open: fslib.find(&entity.attribs, AUTO_OPEN[3]).is_some(),
             extension: carries(&entity.attribs, &EXTENSION),
         })
         .collect();

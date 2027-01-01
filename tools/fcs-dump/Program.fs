@@ -4101,25 +4101,32 @@ let private hasIsReadOnlyAttribute (e: FSharpEntity) =
 let private hasIsByRefLikeAttribute (e: FSharpEntity) =
     hasAttributeByFullName "System.Runtime.CompilerServices.IsByRefLikeAttribute" e
 
-/// `true` when the entity carries `[Microsoft.FSharp.Core.AutoOpenAttribute]`.
+/// Whether `e` carries FSharp.Core's own attribute `name`. A library can declare
+/// a class with the same full name, which F# ignores
+/// (`EntityHasWellKnownAttribute`, by way of `resolveAttribPath`).
+let private entityHasCoreAttribute (name: string) (e: FSharpEntity) : bool =
+    let path = "Microsoft.FSharp.Core." + name
+    e.Attributes
+    |> Seq.exists (fun a ->
+        let t = a.AttributeType
+        t.AccessPath + "." + t.LogicalName = path && t.Assembly.SimpleName = "FSharp.Core")
+
+/// `true` when the entity carries FSharp.Core's `[<AutoOpen>]`.
 /// F#-only marker on a module meaning "consumers don't need an explicit
 /// `open <module>`". Mirrors `detect_autoopen_attribute` on the Rust side.
 /// FCS exposes a typed `IsFSharpAbbreviation`-style predicate for many
 /// F# attributes but not this one, so we walk the raw `Attributes`
-/// collection by full name — same shape as the `IsReadOnly` /
-/// `IsByRefLike` helpers above.
+/// collection.
 let private hasAutoOpenAttribute (e: FSharpEntity) =
-    hasAttributeByFullName "Microsoft.FSharp.Core.AutoOpenAttribute" e
+    entityHasCoreAttribute "AutoOpenAttribute" e
 
-/// `true` when the entity carries
-/// `[Microsoft.FSharp.Core.RequireQualifiedAccessAttribute]`. Marker
-/// attribute on modules / DUs that forces callers to fully qualify
+/// `true` when the entity carries FSharp.Core's
+/// `[<RequireQualifiedAccess>]`. Marker attribute on modules / DUs that forces callers to fully qualify
 /// member references. Mirrors `detect_require_qualified_access_attribute`
 /// on the Rust side. FCS has no typed predicate for this attribute, so
-/// we read it from the raw `Attributes` list — same shape as the
-/// `IsReadOnly` / `IsByRefLike` helpers above.
+/// we read it from the raw `Attributes` list.
 let private hasRequireQualifiedAccessAttribute (e: FSharpEntity) =
-    hasAttributeByFullName "Microsoft.FSharp.Core.RequireQualifiedAccessAttribute" e
+    entityHasCoreAttribute "RequireQualifiedAccessAttribute" e
 
 /// F# derived-impl policy cluster — `NoEquality`, `NoComparison`,
 /// `StructuralEquality`, `StructuralComparison`. All four live in
@@ -5655,6 +5662,27 @@ let rec private collectTopLevelEntities (entities: System.Collections.Generic.IL
                 yield projectEntity e
     }
 
+/// The referenced assembly that `file`, an absolute path, holds.
+///
+/// A file that another F# library was linked into (`--staticlink`) is several
+/// assemblies to FCS, one for each signature in it. The one that goes by the
+/// file's own assembly name is the one asked for.
+let private referencedAssemblyOf (context: FSharpProjectContext) (file: string) : FSharpAssembly option =
+    // FCS normalises paths, but not their case on every platform we run on.
+    let fromFile =
+        context.GetReferencedAssemblies()
+        |> List.filter (fun a ->
+            match a.FileName with
+            | Some f -> String.Equals(Path.GetFullPath f, file, StringComparison.OrdinalIgnoreCase)
+            | None -> false)
+    match fromFile with
+    | []
+    | [ _ ] -> List.tryHead fromFile
+    | several ->
+        match System.Reflection.AssemblyName.GetAssemblyName(file).Name with
+        | null -> None
+        | own -> several |> List.tryFind (fun a -> a.SimpleName = own)
+
 let private dumpEntities (dllAbsolute: string) =
     // Build minimal FSharpProjectOptions by feeding a synthetic .fsx that
     // does `#r "<dll>"`. ParseAndCheckProject forces FCS to import the
@@ -5721,19 +5749,7 @@ let private dumpEntities (dllAbsolute: string) =
         checker.ParseAndCheckProject(opts, userOpName = "fcs-dump-entities")
         |> Async.RunSynchronously
 
-    // Match referenced assemblies by file name. FCS normalises paths
-    // internally but case-insensitive compare on the absolute path is the
-    // robust choice on all three host platforms we care about.
-    let target =
-        projResults.ProjectContext.GetReferencedAssemblies()
-        |> List.tryFind (fun a ->
-            match a.FileName with
-            | Some f ->
-                String.Equals(
-                    Path.GetFullPath f,
-                    Path.GetFullPath dllAbsolute,
-                    System.StringComparison.OrdinalIgnoreCase)
-            | None -> false)
+    let target = referencedAssemblyOf projResults.ProjectContext (Path.GetFullPath dllAbsolute)
 
     match target with
     | None ->
@@ -9984,6 +10000,7 @@ type private AssemblyEntityRow =
       Kind: string
       Access: string
       AutoOpen: bool
+      RequireQualifiedAccess: bool
       Extension: bool }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
@@ -10007,11 +10024,10 @@ let private assemblyEntityAccess (a: FSharpAccessibility) : string =
     else failwith "FSharpAccessibility is none of Public/Internal/Private/Protected"
 
 /// Whether `e` carries an attribute whose type's *logical* path, its access
-/// path and logical name (`Microsoft.FSharp.Core.AutoOpenAttribute`), is
+/// path and logical name (`System.ObsoleteAttribute`), is
 /// `logicalPath`. The logical path, not `TryFullName`'s compiled one: an F#
-/// attribute `OtherAttribute` with `[<CompiledName("AutoOpenAttribute")>]` in
-/// `Microsoft.FSharp.Core` compiles to the name FSharp.Core's attribute has, and
-/// is not that attribute.
+/// attribute `OtherAttribute` with `[<CompiledName("ObsoleteAttribute")>]` in
+/// `System` compiles to the name .NET's attribute has, and is not that attribute.
 let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
     e.Attributes
     |> Seq.exists (fun a ->
@@ -10150,12 +10166,14 @@ let rec private collectAssemblyEntityRows
                 let kind = read "Kind" (fun () -> assemblyEntityKind e)
                 let access = read "Accessibility" (fun () -> assemblyEntityAccess e.Accessibility)
                 let autoOpen =
-                    read "AutoOpen" (fun () -> entityHasAttribute "Microsoft.FSharp.Core.AutoOpenAttribute" e)
+                    read "AutoOpen" (fun () -> hasAutoOpenAttribute e)
+                let requireQualifiedAccess =
+                    read "RequireQualifiedAccess" (fun () -> hasRequireQualifiedAccessAttribute e)
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext ->
+                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10164,6 +10182,7 @@ let rec private collectAssemblyEntityRows
                           Kind = k
                           Access = a
                           AutoOpen = ao
+                          RequireQualifiedAccess = rqa
                           Extension = ext }
                 | _ -> ()
             let nested =
@@ -10377,13 +10396,7 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
     let absolute = Path.GetFullPath file
     let fcs =
         try
-            let target =
-                checkResults.ProjectContext.GetReferencedAssemblies()
-                |> List.tryFind (fun a ->
-                    match a.FileName with
-                    | Some f -> String.Equals(Path.GetFullPath f, absolute, StringComparison.OrdinalIgnoreCase)
-                    | None -> false)
-            match target with
+            match referencedAssemblyOf checkResults.ProjectContext absolute with
             | None ->
                 {| Seen = false
                    Error = (null: string | null)
