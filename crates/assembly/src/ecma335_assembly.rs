@@ -806,7 +806,9 @@ impl Ecma335Assembly {
         } else {
             let resources = self.fsharp_resources()?;
             match primary_signature_resource_for_host(&resources, &self.identity.name) {
-                None => crate::PickleLayer::Unreadable("no host signature resource".to_string()),
+                None => crate::PickleLayer::Unreadable(
+                    "it has no signature resource of its own, or more than one".to_string(),
+                ),
                 Some(_) if foreign_signature_data_present(&resources, &self.identity.name) => {
                     crate::PickleLayer::Unreadable(
                         "foreign CCUs' signatures are embedded beside the host's".to_string(),
@@ -5203,12 +5205,12 @@ mod tests {
     //! compiler emits them), driven directly against synthetic input.
 
     use super::{Ecma335Assembly, FSharpReading};
-    use crate::ImportError;
     use crate::model::{
         Augmentation, Entity, FSharpConstraints, FsharpOverlayKind, Member, Nullability,
         ParamDefault, Parameter, Primitive, TypeRef,
     };
     use crate::reader::all_dlls;
+    use crate::{ImportError, PickleLayer};
 
     #[test]
     fn nested_drop_name_qualifies_under_the_top_level_namespace() {
@@ -5484,6 +5486,54 @@ mod tests {
              must not be treated as fully enumerable — an invisible one would outrank an \
              earlier open's value and produce a wrong target"
         );
+    }
+
+    /// F# reads every signature in an assembly. So where a project embeds an older one under
+    /// the resource name of its own, neither of the two has all that F# finds.
+    #[test]
+    fn an_assembly_with_two_signatures_of_its_own_has_none_that_we_read() {
+        use crate::reader::ManifestResource;
+        use crate::view::EcmaView;
+
+        let dll = all_dlls()
+            .into_iter()
+            .find(|path| path.file_name().and_then(|n| n.to_str()) == Some("MiniLibFs.dll"))
+            .expect("MiniLibFs fixture");
+        let bytes = std::fs::read(&dll).expect("fixture");
+        let parse = || Ecma335Assembly::parse(&bytes).expect("parse");
+        let resources = parse().fsharp_resources().expect("the resources");
+        let own = resources
+            .iter()
+            .find(|resource| resource.name == "FSharpSignatureCompressedData.MiniLibFs")
+            .expect("the library's own signature");
+
+        for second in [None, Some("Another"), Some("MiniLibFs")] {
+            let mut view = parse();
+            view.image
+                .resources
+                .extend(second.map(|name| ManifestResource {
+                    name: format!("FSharpSignatureData.{name}"),
+                    bytes: own.payload.clone(),
+                }));
+            let (_, skips) = view.enumerate_with_skips_impl().expect("project the IL");
+            let index = view.existence_index().expect("read the index");
+            let unread = second.is_some();
+            assert_eq!(
+                skips.fsharp_signature_non_authoritative, unread,
+                "{second:?}"
+            );
+            assert_eq!(skips.fsharp_abbreviations_unknowable, unread, "{second:?}");
+            assert_eq!(
+                skips.fsharp_extension_index_unknowable, unread,
+                "{second:?}"
+            );
+            let pickle = index.pickle;
+            assert_eq!(
+                matches!(pickle, PickleLayer::Unreadable(_)),
+                unread,
+                "{second:?}"
+            );
+        }
     }
 
     #[test]

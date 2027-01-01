@@ -133,16 +133,21 @@ fn deflate_limit_error(limit: usize) -> std::io::Error {
     )
 }
 
-/// Find the host assembly's primary F# signature, if present.
+/// Find the host assembly's primary F# signature, if there is exactly one.
 /// This includes the special resource name used by `FSharp.Core`.
 /// Use [`b_stream_signature_resource_for_host`] for the extra annotations.
+///
+/// F# reads every signature in an assembly. A project can embed an older one
+/// under the resource name of its own, and then neither has all that F# finds.
 pub(crate) fn primary_signature_resource_for_host<'a>(
     resources: &'a [FSharpResource],
     host_name: &str,
 ) -> Option<&'a FSharpResource> {
-    resources
-        .iter()
-        .find(|r| is_primary_signature_kind(r.kind) && resource_suffix_equals(&r.name, host_name))
+    let mut own = resources.iter().filter(|r| {
+        is_primary_signature_kind(r.kind) && resource_suffix_equals(&r.name, host_name)
+    });
+    let first = own.next()?;
+    own.next().is_none().then_some(first)
 }
 
 /// Find the host's optional secondary signature. F# 9 and later use this
