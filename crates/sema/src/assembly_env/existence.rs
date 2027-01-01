@@ -279,7 +279,7 @@ fn written_names(entry: &str) -> impl Iterator<Item = &str> {
 /// `name` without what a compiler may have added to it: a backtick and the
 /// number of type parameters, and `Module` at the end. It loses every `Module`
 /// there, unless nothing else is left, since a name can have one of its own.
-fn name_key(name: &str) -> &str {
+pub(super) fn name_key(name: &str) -> &str {
     let mut key = name.split('`').next().unwrap_or(name);
     while let Some(shorter) = key.strip_suffix("Module").filter(|s| !s.is_empty()) {
         key = shorter;

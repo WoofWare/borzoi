@@ -2,8 +2,10 @@
 // constructor is a MemberRef whose parent is a *local* TypeDef
 // (`Microsoft.FSharp.Core.AutoOpenAttribute`, declared in this assembly), and
 // an assembly-level attribute whose type is `TypeProviderAssemblyAttribute`
-// with its whole namespace moved into its name. Beside it, emit TwoFiles.dll,
-// whose one type is in another file.
+// with its whole namespace moved into its name. Beside it, emit two more:
+// TwoFiles.dll, whose one type is in another file; and OpenedType.dll, which has
+// `Holder.Inside`, and two `AutoOpen` attributes. One names the class `Holder`, and the
+// other a module that the assembly forwards to SemaExistenceFixture.dll.
 open System
 open System.Reflection
 open System.Reflection.Metadata
@@ -116,4 +118,36 @@ twoFiles.AddTypeDefinition(enum 0, StringHandle(), name "<Module>", EntityHandle
 let otherFile = twoFiles.AddAssemblyFile(name "Other.netmodule", twoFiles.GetOrAddBlob [| 0uy |], true)
 let exported = twoFiles.AddExportedType(TypeAttributes.Public, name "Elsewhere", name "Public", otherFile, 0)
 twoFiles.AddExportedType(TypeAttributes.NestedPublic, StringHandle(), name "Nested", exported, 0) |> ignore
-write twoFiles (IO.Path.Combine(nonNull (IO.Path.GetDirectoryName out), "TwoFiles.dll"))
+let beside (name: string) = IO.Path.Combine(nonNull (IO.Path.GetDirectoryName out), name)
+write twoFiles (beside "TwoFiles.dll")
+
+let openedType = MetadataBuilder()
+let own (s: string) = openedType.GetOrAddString s
+let reference (name: string) =
+    let token = openedType.GetOrAddBlob [| 0xb0uy; 0x3fuy; 0x5fuy; 0x7fuy; 0x11uy; 0xd5uy; 0x0auy; 0x3auy |]
+    openedType.AddAssemblyReference(own name, Version(10, 0, 0, 0), StringHandle(), token, enum 0, BlobHandle())
+openedType.AddModule(0, own "OpenedType.dll", openedType.GetOrAddGuid(Guid("7a1c2e1a-0b5e-4c8e-9a51-2d7c1f0e4b34")), GuidHandle(), GuidHandle()) |> ignore
+openedType.AddAssembly(own "OpenedType", Version(1, 0, 0, 0), StringHandle(), BlobHandle(), enum 0, AssemblyHashAlgorithm.Sha1) |> ignore
+let baseClass = openedType.AddTypeReference(reference "System.Runtime", own "System", own "Object")
+let define (attributes: TypeAttributes) (ns: StringHandle) (name: string) (baseType: EntityHandle) =
+    openedType.AddTypeDefinition(attributes, ns, own name, baseType, MetadataTokens.FieldDefinitionHandle 1, MetadataTokens.MethodDefinitionHandle 1)
+define (enum 0) (StringHandle()) "<Module>" (EntityHandle()) |> ignore
+let holder = define TypeAttributes.Public (own "OpenedByAttribute") "Holder" baseClass
+let inside = define TypeAttributes.NestedPublic (StringHandle()) "Inside" baseClass
+openedType.AddNestedType(inside, holder)
+let autoOpen = openedType.AddTypeReference(reference "FSharp.Core", own "Microsoft.FSharp.Core", own "AutoOpenAttribute")
+let takesAString =
+    let b = BlobBuilder()
+    BlobEncoder(b).MethodSignature(isInstanceMethod = true)
+        .Parameters(1, (fun r -> r.Void()), (fun p -> p.AddParameter().Type().String()))
+    openedType.GetOrAddBlob b
+let forwarder: TypeAttributes = TypeAttributes.Public ||| enum 0x00200000
+openedType.AddExportedType(forwarder, own "Existence.Kinds", own "Forwarded", reference "SemaExistenceFixture", 0) |> ignore
+let opensByAttribute = openedType.AddMemberReference(autoOpen, own ".ctor", takesAString)
+for path in [ "OpenedByAttribute.Holder"; "Existence.Kinds.Forwarded" ] do
+    let b = BlobBuilder()
+    b.WriteUInt16 1us
+    b.WriteSerializedString path
+    b.WriteUInt16 0us
+    openedType.AddCustomAttribute(EntityHandle.AssemblyDefinition, opensByAttribute, openedType.GetOrAddBlob b) |> ignore
+write openedType (beside "OpenedType.dll")
