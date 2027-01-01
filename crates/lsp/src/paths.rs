@@ -80,6 +80,21 @@ pub fn path_dedup_key(path: &Path) -> PathKey {
     }
 }
 
+/// The name that `path` ends in once it's normalised, in lower case, if it
+/// consists of ASCII letters, digits, `.`, `_` and `-` only. `None` for any
+/// other name: one file may have several such names, and which ones depends on
+/// the file system, so we don't try to tell.
+///
+/// Two paths to one file never give two different names, unless one leads to a
+/// link to the file itself.
+pub fn plain_file_name(path: &Path) -> Option<String> {
+    let path = lexically_normalize(path);
+    let name = path.file_name()?.to_str()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    // Windows drops a dot at the end.
+    (name.chars().all(plain) && !name.ends_with('.')).then(|| name.to_ascii_lowercase())
+}
+
 /// The key where [`paths_equal`] compares the bytes ignoring ASCII case:
 /// equal for two paths exactly when `eq_ignore_ascii_case` holds.
 fn ascii_case_fold(path: &Path) -> OsString {
@@ -96,6 +111,89 @@ fn component_fold(path: &Path) -> OsString {
 mod tests {
     use super::*;
     use std::ffi::{OsStr, OsString};
+
+    /// If the file system here says that two names are one file, they're the same
+    /// plain name or one of them isn't plain: for every two of the hostile
+    /// library's names, their twins and ordinary ones. Which names are one file
+    /// depends on the file system. So we also hold two names to it that differ
+    /// only in ASCII case.
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_one_file_are_never_two_plain_names() {
+        use borzoi_oracle_harness::hostile::name;
+        use std::os::unix::fs::MetadataExt as _;
+        let mut names: Vec<OsString> = [
+            "Lib.fsproj",
+            "lib.FSPROJ",
+            "My.Lib_2-x.fsproj",
+            "Lib2.fsproj",
+            "Lib\u{1e9e}.fsproj",
+            "Libss.fsproj",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        for entry in name::alphabet().entries() {
+            let rendered = entry.value.render("Lib", ".fsproj");
+            let twin = entry.value.twin("Lib", ".fsproj");
+            names.extend(
+                [Some(rendered), twin]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| {
+                        let component = n.component().ok()?;
+                        Some(component.to_owned())
+                    }),
+            );
+        }
+        names.sort();
+        names.dedup();
+        let text = |name: &OsStr| name.to_str().map(str::to_ascii_lowercase);
+        let (mut one_file, mut apart) = (0, 0);
+        for a in &names {
+            let tmp = tempfile::tempdir().expect("a temporary directory");
+            // A name that can't be made is no file's.
+            let made = std::fs::write(tmp.path().join(a), "").is_ok();
+            for b in &names {
+                let id = |name: &OsStr| {
+                    let file = crate::observed::host_fs::metadata(tmp.path().join(name)).ok()?;
+                    Some((file.dev(), file.ino()))
+                };
+                let same_file = made && id(a).is_some() && id(a) == id(b);
+                let must = same_file || text(a) == text(b);
+                let keys = [a, b].map(|name| plain_file_name(&Path::new("/w").join(name)));
+                let matches = keys[0].is_none() || keys[1].is_none() || keys[0] == keys[1];
+                assert!(
+                    !must || matches,
+                    "{a:?} and {b:?}, one file here: {same_file}"
+                );
+                one_file += usize::from(same_file);
+                apart += usize::from(!matches);
+            }
+        }
+        assert!(one_file > 50 && apart > 20, "{one_file}, {apart}");
+    }
+
+    #[test]
+    fn a_plain_file_name_is_the_last_one_of_the_normalised_path() {
+        let of = |path: &str| plain_file_name(Path::new(path));
+        for path in [
+            "/w/Alt/LIB.fsproj",
+            "../Lib/Lib.fsproj/dir/..",
+            "Lib.fsproj/",
+        ] {
+            assert_eq!(of(path).as_deref(), Some("lib.fsproj"), "{path}");
+        }
+        for path in [
+            "/",
+            "..",
+            "L b.fsproj",
+            "L%62.fsproj",
+            "Lib.fsproj.",
+            "L\u{ed}b.fsproj",
+        ] {
+            assert_eq!(of(path), None, "{path}");
+        }
+    }
 
     /// The defining property: `path_dedup_key` agrees with `paths_equal` for
     /// every pair — same key exactly when the paths are equal under the

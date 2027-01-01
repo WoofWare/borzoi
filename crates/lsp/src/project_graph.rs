@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::paths::lexically_normalize;
+use crate::paths::{lexically_normalize, plain_file_name};
 
 /// How a referenced project file is classified, by extension (case-insensitive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,51 @@ pub enum NodeTfm {
     NotEvaluated,
 }
 
+/// Projects that are asked for in another build, known by their file names
+/// alone. So taking some other project for one of them is possible, and only
+/// costs an answer. Missing one that's spelt differently isn't.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OtherBuilds {
+    /// Their names, where those are plain ([`plain_file_name`]).
+    names: HashSet<String>,
+    /// Whether one has a name that isn't, and may be any project.
+    any: bool,
+    /// Whether one is a C# project.
+    csharp: bool,
+}
+
+impl OtherBuilds {
+    /// Add the project at `path`.
+    pub fn insert(&mut self, path: &Path) {
+        self.csharp |= classify(path) == ProjectKind::CSharp;
+        match plain_file_name(path) {
+            Some(name) => {
+                self.names.insert(name);
+            }
+            None => self.any = true,
+        }
+    }
+
+    /// Add all of `others`.
+    pub fn extend(&mut self, others: OtherBuilds) {
+        self.names.extend(others.names);
+        self.any |= others.any;
+        self.csharp |= others.csharp;
+    }
+
+    /// Whether a reference to `target` may bring in one of these: if it may be
+    /// that project, or if both are C# projects. What a C# project references
+    /// is the sidecar's to find, so we don't see if one of these is there. (An
+    /// F# project behind a C# one isn't followed.)
+    pub fn may_come_with(&self, target: &Path) -> bool {
+        if self.any || self.names.is_empty() {
+            return self.any;
+        }
+        (self.csharp && classify(target) == ProjectKind::CSharp)
+            || plain_file_name(target).is_none_or(|name| self.names.contains(&name))
+    }
+}
+
 /// The injected resolver's answer for an F# project path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeResult {
@@ -96,6 +141,10 @@ pub enum NodeResult {
     /// we just can't see past it.)
     Resolved {
         edges: Vec<Edge>,
+        /// The projects that this one may ask MSBuild for another build of
+        /// (`ProjectEvaluation::other_builds`). It matters only for the entry:
+        /// what may bring in one of them gets no node, whatever leads to it.
+        other_builds: OtherBuilds,
         tfm: NodeTfm,
         /// See [`ProjectNode::output_name`]; from the same evaluation the
         /// TFM verdict came from.
@@ -119,6 +168,7 @@ impl NodeResult {
     pub fn resolved(edges: Vec<Edge>) -> NodeResult {
         NodeResult::Resolved {
             edges,
+            other_builds: OtherBuilds::default(),
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
@@ -235,6 +285,7 @@ pub fn build_graph(entry: &Path, mut resolve: impl FnMut(&Path) -> NodeResult) -
         visited: HashSet::new(),
         on_stack: HashSet::new(),
         deferred: Vec::new(),
+        other_builds: OtherBuilds::default(),
     };
     builder.walk_fsharp(entry, None, &mut resolve);
     // OutputOnly edges are processed only after the full walk, so that a
@@ -261,6 +312,8 @@ struct Builder {
     /// [`EdgeKind::OutputOnly`] edges (with their referrer), collected in
     /// encounter order during the walk and processed after it completes.
     deferred: Vec<(PathBuf, Edge)>,
+    /// The entry's [`NodeResult::Resolved::other_builds`].
+    other_builds: OtherBuilds,
 }
 
 impl Builder {
@@ -292,6 +345,7 @@ impl Builder {
             }
             NodeResult::Resolved {
                 edges: references,
+                other_builds,
                 tfm,
                 output_name,
                 compiled,
@@ -299,6 +353,9 @@ impl Builder {
                 references_incomplete,
             } => {
                 let key = lexically_normalize(path);
+                if via.is_none() {
+                    self.other_builds = other_builds;
+                }
                 self.visited.insert(key.clone());
                 self.on_stack.insert(key.clone());
                 self.nodes.push(ProjectNode {
@@ -312,6 +369,9 @@ impl Builder {
                     references_incomplete,
                 });
                 for edge in references {
+                    if self.other_builds.may_come_with(&edge.target) {
+                        continue;
+                    }
                     match edge.kind {
                         EdgeKind::Full => self.follow_edge(&key, edge, resolve),
                         EdgeKind::OutputOnly => self.deferred.push((key.clone(), edge)),
@@ -425,6 +485,7 @@ impl Builder {
                     }),
                     NodeResult::Resolved {
                         edges: references,
+                        other_builds: _,
                         tfm,
                         output_name,
                         compiled,
@@ -593,6 +654,112 @@ mod tests {
             // Each node appears exactly once.
             prop_assert_eq!(graph.nodes.len(), want.len());
         }
+
+        /// What the entry asks for in another build is left out as if nothing
+        /// referenced it. What any other project asks for changes nothing.
+        #[test]
+        fn other_builds_of_the_entry_are_left_out_wherever_they_are_referenced(
+            raw in kinded_strategy(),
+            asked in prop::collection::vec(prop::collection::hash_set(0usize..6, 0..3), 6),
+        ) {
+            let n = raw.len();
+            let edges = |keep: &dyn Fn(usize) -> bool| -> Vec<Vec<(usize, EdgeKind)>> {
+                raw.iter()
+                    .map(|es| {
+                        es.iter()
+                            .map(|&(e, oo)| {
+                                (e % n, if oo { EdgeKind::OutputOnly } else { EdgeKind::Full })
+                            })
+                            .filter(|&(e, _)| keep(e))
+                            .collect()
+                    })
+                    .collect()
+            };
+            let (all, kept) = (edges(&|_| true), edges(&|e| !asked[0].contains(&e)));
+            let mut plain = kinded_resolver(&all);
+            let graph = build_graph(&fsproj(0), |path| {
+                let mut result = plain(path);
+                if let (NodeResult::Resolved { other_builds, .. }, Some(i)) =
+                    (&mut result, index_of(path))
+                {
+                    asked[i].iter().for_each(|&j| other_builds.insert(&fsproj(j)));
+                }
+                result
+            });
+            let want = build_graph(&fsproj(0), kinded_resolver(&kept));
+            let paths = |graph: &ProjectGraph| -> Vec<PathBuf> {
+                graph.nodes.iter().map(|node| node.path.clone()).collect()
+            };
+            prop_assert_eq!(paths(&graph), paths(&want));
+            prop_assert_eq!(graph.problems, want.problems);
+        }
+    }
+
+    /// What several frameworks ask for, joined, is what one that asks for all of
+    /// it would.
+    #[test]
+    fn joined_other_builds_are_those_of_both() {
+        let of = |paths: &[&str]| {
+            let mut asked = OtherBuilds::default();
+            paths.iter().for_each(|path| asked.insert(Path::new(path)));
+            asked
+        };
+        // One is found by its name alone, and so is any odd name.
+        for (target, comes) in [
+            ("/q/a.FSPROJ", true),
+            ("/q/A b.fsproj", true),
+            ("/p/A/B.fsproj", false),
+            ("/p/A/A.csproj", false),
+        ] {
+            let asked = of(&["/p/A/A.fsproj"]);
+            assert_eq!(asked.may_come_with(Path::new(target)), comes, "{target}");
+            assert!(!of(&[]).may_come_with(Path::new(target)), "{target}");
+        }
+        let all = ["/p/A/A.fsproj", "/p/B/B.csproj", "/p/C d/C d.fsproj"];
+        for one in [&all[..0], &all[..1], &all[1..2], &all[2..]] {
+            for other in [&all[..0], &all[..1], &all[1..2], &all[2..]] {
+                let mut joined = of(one);
+                joined.extend(of(other));
+                assert_eq!(joined, of(&[one, other].concat()), "{one:?} {other:?}");
+            }
+        }
+    }
+
+    /// An entry that asks for another build of a C# project gets no C# project
+    /// at all, since any of them may bring that one in. One that asks for an F#
+    /// project keeps the C# ones, unless the name could be anybody's.
+    #[test]
+    fn a_csharp_project_may_bring_in_the_one_asked_for() {
+        for (asked, want) in [
+            ("/p/Cs/Cs.csproj", &["App.fsproj", "Fs.fsproj"][..]),
+            (
+                "/p/Lib/Lib.fsproj",
+                &["App.fsproj", "Fs.fsproj", "Mid.csproj"],
+            ),
+            ("/p/L b/L b.fsproj", &["App.fsproj"]),
+        ] {
+            let graph = build_graph(Path::new("/p/App/App.fsproj"), |path| {
+                let to = |target: &str| Edge {
+                    target: PathBuf::from(target),
+                    span: 0..0,
+                    kind: EdgeKind::Full,
+                };
+                let edges = match path.file_stem().and_then(|stem| stem.to_str()) {
+                    Some("App") => vec![to("/p/Fs/Fs.fsproj"), to("/p/Mid/Mid.csproj")],
+                    Some("Fs") => vec![to(asked)],
+                    _ => Vec::new(),
+                };
+                let mut result = NodeResult::resolved(edges);
+                if let NodeResult::Resolved { other_builds, .. } = &mut result {
+                    other_builds.insert(Path::new(asked));
+                }
+                result
+            });
+            let names: Vec<_> = (graph.nodes.iter())
+                .filter_map(|node| node.path.file_name()?.to_str())
+                .collect();
+            assert_eq!(names, want, "{asked}");
+        }
     }
 
     /// Adjacency with per-edge kinds: `(raw index, is_output_only)`.
@@ -668,6 +835,7 @@ mod tests {
     fn a_suppressed_list_does_not_escape_an_output_only_boundary() {
         let suppressed = |edges: Vec<Edge>| NodeResult::Resolved {
             edges,
+            other_builds: OtherBuilds::default(),
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
