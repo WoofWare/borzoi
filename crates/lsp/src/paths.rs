@@ -1,7 +1,7 @@
 //! Compare file names without reading the filesystem. A project can name a source
 //! file before the build creates it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 /// Remove `.` and cancel a name followed by `..`. Keep leading `..` in a relative
@@ -80,6 +80,43 @@ pub fn path_dedup_key(path: &Path) -> PathKey {
     }
 }
 
+/// What a file's name tells about which file it is, to be used only where taking
+/// two files for one is safe ([`Self::may_match`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FileNameKey {
+    /// A name of ASCII letters, digits, `.`, `_` and `-` only, in lower case.
+    Plain(String),
+    /// Any other name. One file may have several such names, and which ones
+    /// depends on the file system, so we don't try to tell.
+    Unknown,
+}
+
+impl FileNameKey {
+    /// The key of the name that `path` ends in, once it's normalised.
+    pub fn of(path: &Path) -> Self {
+        let path = lexically_normalize(path);
+        let plain = |name: &&str| {
+            let odd = |c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c));
+            // Windows drops a dot at the end.
+            !name.contains(odd) && !name.ends_with('.')
+        };
+        match path.file_name().and_then(OsStr::to_str).filter(plain) {
+            Some(name) => FileNameKey::Plain(name.to_ascii_lowercase()),
+            None => FileNameKey::Unknown,
+        }
+    }
+
+    /// Whether the two may be names of one file, whatever their folders. This
+    /// is true of every two spellings of one path, and of a path through a link
+    /// to a folder. It may be false for a link to the file itself.
+    pub fn may_match(&self, other: &Self) -> bool {
+        match (self, other) {
+            (FileNameKey::Plain(a), FileNameKey::Plain(b)) => a == b,
+            _ => true,
+        }
+    }
+}
+
 /// The key where [`paths_equal`] compares the bytes ignoring ASCII case:
 /// equal for two paths exactly when `eq_ignore_ascii_case` holds.
 fn ascii_case_fold(path: &Path) -> OsString {
@@ -95,7 +132,84 @@ fn component_fold(path: &Path) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::{OsStr, OsString};
+
+    /// Two names match if the file system here says that they're one file:
+    /// every two of the hostile library's names, their twins and ordinary ones.
+    /// Which names those are depends on the file system. So we also hold two
+    /// names to it that differ only in case, or of which one isn't plain.
+    #[cfg(unix)]
+    #[test]
+    fn file_names_of_one_file_match() {
+        use borzoi_oracle_harness::hostile::name;
+        use std::os::unix::fs::MetadataExt as _;
+        let mut names: Vec<OsString> = [
+            "Lib.fsproj",
+            "lib.FSPROJ",
+            "My.Lib_2-x.fsproj",
+            "Lib2.fsproj",
+            "Lib\u{1e9e}.fsproj",
+            "Libss.fsproj",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        for entry in name::alphabet().entries() {
+            let rendered = entry.value.render("Lib", ".fsproj");
+            let twin = entry.value.twin("Lib", ".fsproj");
+            names.extend(
+                [Some(rendered), twin]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| {
+                        let component = n.component().ok()?;
+                        Some(component.to_owned())
+                    }),
+            );
+        }
+        names.sort();
+        names.dedup();
+        let text = |name: &OsStr| name.to_str().map(str::to_ascii_lowercase);
+        let plain =
+            |name: &OsStr| matches!(FileNameKey::of(Path::new(name)), FileNameKey::Plain(_));
+        let (mut one_file, mut apart) = (0, 0);
+        for a in &names {
+            let tmp = tempfile::tempdir().expect("a temporary directory");
+            // A name that can't be made is no file's.
+            let made = std::fs::write(tmp.path().join(a), "").is_ok();
+            for b in &names {
+                let id = |name: &OsStr| {
+                    let file = crate::observed::host_fs::metadata(tmp.path().join(name)).ok()?;
+                    Some((file.dev(), file.ino()))
+                };
+                let same_file = made && id(a).is_some() && id(a) == id(b);
+                let must = same_file || text(a) == text(b) || !plain(a) || !plain(b);
+                let keys = [a, b].map(|name| FileNameKey::of(&Path::new("/w").join(name)));
+                let matches = keys[0].may_match(&keys[1]);
+                assert!(
+                    !must || matches,
+                    "{a:?} and {b:?}, one file here: {same_file}"
+                );
+                one_file += usize::from(same_file);
+                apart += usize::from(!matches);
+            }
+        }
+        assert!(one_file > 50 && apart > 20, "{one_file}, {apart}");
+
+        let of = |path: &str| FileNameKey::of(Path::new(path));
+        let lib = FileNameKey::Plain("lib.fsproj".to_owned());
+        for path in [
+            "/w/Alt/LIB.fsproj",
+            "../Lib/Lib.fsproj/dir/..",
+            "Lib.fsproj/",
+        ] {
+            assert_eq!(of(path), lib, "{path}");
+        }
+        for path in ["/w/Lib/..", "/", "L b.fsproj", "L%62.fsproj", "Lib.fsproj."] {
+            assert!(
+                !matches!(of(path), FileNameKey::Plain(name) if name != "w"),
+                "{path}"
+            );
+        }
+    }
 
     /// The defining property: `path_dedup_key` agrees with `paths_equal` for
     /// every pair — same key exactly when the paths are equal under the

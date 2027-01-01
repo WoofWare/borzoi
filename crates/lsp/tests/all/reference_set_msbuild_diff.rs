@@ -129,6 +129,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Version};
+use borzoi_oracle_harness::hostile::name::{self, Rendered};
+use borzoi_oracle_harness::hostile::{Dimension, coverage};
 use borzoi_spawn::BoundedCommand;
 use serde::Deserialize;
 
@@ -2358,4 +2360,312 @@ fn a_target_naming_the_transitive_policy_leaves_it_unknown() {
     );
     assert!(only_in(&ours, &theirs).is_empty(), "we fabricate nothing");
     assert!(incomplete);
+}
+
+/// Each name that can make MSBuild use another build of a reference, a value
+/// for it, and the file of Lib's that App is then really compiled against, if any. App
+/// also gets Lib plainly, through Mid. `SetTargetFramework` is the shape of the
+/// F# compiler's own `FSharp.Compiler.Service.Tests`.
+const OTHER_BUILDS: &[(&str, &str, Option<&str>)] = &[
+    ("BuildReference", "false", None),
+    ("Targets", "Clean", None),
+    (
+        "SetConfiguration",
+        "Configuration=Release",
+        Some("bin/Release/net10.0/Lib.dll"),
+    ),
+    (
+        "SetPlatform",
+        "Platform=x64",
+        Some("bin/x64/Debug/net10.0/Lib.dll"),
+    ),
+    (
+        "SetTargetFramework",
+        "TargetFramework=net8.0",
+        Some("bin/Debug/net8.0/Lib.dll"),
+    ),
+    (
+        "AdditionalProperties",
+        "Configuration=Release",
+        Some("bin/Release/net10.0/Lib.dll"),
+    ),
+    ("UndefineProperties", "TargetFramework", None),
+    ("Properties", "Configuration=Release", None),
+    ("GlobalPropertiesToRemove", "TargetFramework", None),
+    ("SkipGetTargetFrameworkProperties", "true", None),
+];
+
+/// The hostile names that [`two_ways_to_lib`] doesn't have.
+const NO_TWIN: &[(Dimension, &str)] = {
+    use Dimension::*;
+    const WHY: &str = "no such name has a twin that could be another spelling of it";
+    &[
+        (SwitchShaped, WHY),
+        (EarlyColon, WHY),
+        (Backslash, WHY),
+        (PercentEscape, WHY),
+        (ListSeparator, WHY),
+        (Quote, WHY),
+        (GlobChar, WHY),
+        (Expansion, WHY),
+        (XmlMarkup, WHY),
+        (LineBreak, WHY),
+        (ControlChar, WHY),
+        (EdgeDotOrSpace, WHY),
+        (DotName, WHY),
+        (Utf16Width, WHY),
+        (NonUtf8, WHY),
+        (Long, WHY),
+        (KindByExtension, WHY),
+    ]
+};
+
+/// The two paths by which App and Mid find Lib's project: through two spellings
+/// of its folder, or through a link and what it leads to. Each name in the
+/// hostile library that has a twin is here with it. At the end, the file's own
+/// name has two spellings. Where the file system tells the two apart, the first
+/// is made a link to the second.
+fn two_ways_to_lib() -> Vec<(Option<Dimension>, [String; 2])> {
+    let text = |rendered: Option<Rendered>| rendered?.to_str().map(str::to_owned);
+    let in_folders = |one: String, other: String| [one, other].map(|dir| dir + "/Lib.fsproj");
+    let twins = name::alphabet().entries().iter().filter_map(|entry| {
+        let (one, other) = (entry.value.render("Lib", ""), entry.value.twin("Lib", "")?);
+        let varies = entry.value.varies("Lib", "");
+        let paths = in_folders(text(Some(one))?, text(Some(other))?);
+        varies.then_some((Some(entry.dimension), paths))
+    });
+    let files = ["Lib/Lib\u{1e9e}.fsproj", "Lib/Libss.fsproj"].map(str::to_owned);
+    std::iter::once((None, in_folders("Alt".to_owned(), "Lib".to_owned())))
+        .chain(twins)
+        .chain([(None, files)])
+        .collect()
+}
+
+/// Where App asks for another build of Lib, every reference that we list is one
+/// of the real build's. Lib's ordinary build is on disk, as a user's own build
+/// of Lib leaves it, and we must not read that one just because Mid leads to it,
+/// even if App and Mid find Lib by two paths. The first row asks for nothing,
+/// and there both sides agree.
+#[test]
+fn fsharp_references_to_another_build_match_msbuild() {
+    const ORDINARY: &str = "bin/Debug/net10.0/Lib.dll";
+    let split = |path: &str| -> (String, String) {
+        let (folder, file) = path.split_once('/').expect("a folder and a file");
+        (folder.to_owned(), file.to_owned())
+    };
+    let census = coverage::open(file!(), "other_build_folders", NO_TWIN);
+    let root = fixture_root("fs-other-build");
+    let write = |dir: &Path, project: &str, name: &str, properties: &str, references: &str| {
+        let path = dir.join(project);
+        let dir = path.parent().expect("a project is in a folder");
+        std::fs::create_dir_all(dir).expect("create the project's directory");
+        std::fs::write(
+            dir.join("Code.fs"),
+            format!("module {name}\n\nlet marker = 1\n"),
+        )
+        .expect("write the source");
+        std::fs::write(
+            &path,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup>\
+                 <ItemGroup><Compile Include=\"Code.fs\" />{references}</ItemGroup></Project>"
+            ),
+        )
+        .expect("write the project");
+        path
+    };
+    let write_lib = |dir: &Path, project: &str| {
+        let properties = "<TargetFrameworks>net8.0;net10.0</TargetFrameworks>\
+                          <Platforms>AnyCPU;x64</Platforms><AssemblyName>Lib</AssemblyName>";
+        write(dir, project, "Lib", properties, "")
+    };
+    let prebuilt = root.join("prebuilt");
+    build_entry(&write_lib(&prebuilt, "Lib/Lib.fsproj"));
+
+    struct Row {
+        metadatum: Option<(&'static str, &'static str)>,
+        /// Which Lib the build has.
+        expected: Option<&'static str>,
+        /// Lib's project to App and to Mid, if they don't both find it in the
+        /// usual place.
+        paths: Option<(Option<Dimension>, [String; 2])>,
+    }
+    let plain = Row {
+        metadatum: None,
+        expected: Some(ORDINARY),
+        paths: None,
+    };
+    let rows: Vec<Row> = std::iter::once(plain)
+        .chain(OTHER_BUILDS.iter().map(|&(name, value, expected)| Row {
+            metadatum: Some((name, value)),
+            expected,
+            paths: None,
+        }))
+        .chain(two_ways_to_lib().into_iter().map(|paths| Row {
+            metadatum: Some(("SetConfiguration", "Configuration=Release")),
+            expected: Some("bin/Release/net10.0/Lib.dll"),
+            paths: Some(paths),
+        }))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let check = |at: usize| -> Result<(), String> {
+        let row = &rows[at];
+        let dir = root.join(format!("row{at}"));
+        let (to_app, to_mid) = match &row.paths {
+            Some((_, [one, other])) => (one.as_str(), other.as_str()),
+            None => ("Lib/Lib.fsproj", "Lib/Lib.fsproj"),
+        };
+        let lib_dir = write_lib(&dir, to_mid)
+            .parent()
+            .expect("Lib's folder")
+            .to_owned();
+        if crate::common::host_fs::canonicalize(dir.join(to_app)).is_err() {
+            let ((folder, file), (real_folder, real_file)) = (split(to_app), split(to_mid));
+            let (target, link) = if folder == real_folder {
+                (real_file, dir.join(folder).join(file))
+            } else {
+                (real_folder, dir.join(folder))
+            };
+            std::os::unix::fs::symlink(target, link).expect("link Lib");
+        }
+        // NuGet takes the two paths for two projects, which share an `obj`
+        // folder. It can't write to that for both at once.
+        std::fs::write(
+            dir.join("Directory.Build.props"),
+            "<Project><PropertyGroup><RestoreDisableParallel>true</RestoreDisableParallel>\
+             </PropertyGroup></Project>",
+        )
+        .expect("write the row's properties");
+        let one = "<TargetFramework>net10.0</TargetFramework>";
+        let lib = |project: &str, metadatum: &str| {
+            format!("<ProjectReference Include=\"../{project}\" {metadatum} />")
+        };
+        write(&dir, "Mid/Mid.fsproj", "Mid", one, &lib(to_mid, ""));
+        let asks = row.metadatum.map_or(String::new(), |(name, value)| {
+            lib(to_app, &format!("{name}=\"{value}\""))
+        });
+        let app = write(
+            &dir,
+            "App/App.fsproj",
+            "App",
+            one,
+            &format!("{asks}<ProjectReference Include=\"../Mid/Mid.fsproj\" />"),
+        );
+        let ordinary = lib_dir.join(ORDINARY);
+        for file in ["Lib.dll", "Lib.pdb"] {
+            let to = ordinary.with_file_name(file);
+            std::fs::create_dir_all(to.parent().unwrap()).expect("create Lib's output directory");
+            std::fs::copy(prebuilt.join("Lib").join(ORDINARY).with_file_name(file), to)
+                .expect("copy Lib's ordinary build");
+        }
+        let (theirs, ours) = both_references(&app);
+        let libs = |side: &BTreeSet<Reference>| -> Vec<PathBuf> {
+            let lib = crate::common::host_fs::canonicalize(&lib_dir).expect("Lib");
+            side.iter()
+                .filter(|reference| reference.identity.name == "Lib")
+                .filter_map(|reference| reference.file.as_ref())
+                .map(|file| file.strip_prefix(&lib).expect("it's Lib's").to_owned())
+                .collect()
+        };
+        let expected: Vec<PathBuf> = row.expected.map(PathBuf::from).into_iter().collect();
+        if libs(&theirs) != expected {
+            return Err(format!("the build has {:?}", libs(&theirs)));
+        }
+        let extra = only_in(&ours, &theirs);
+        if !extra.is_empty() {
+            return Err(format!("we list what the build doesn't have: {extra:?}"));
+        }
+        let asks = row.metadatum.is_some();
+        if asks != libs(&ours).is_empty() {
+            return Err(format!("we have {:?}", libs(&ours)));
+        }
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        if !asks {
+            compare_references(&theirs, &ours)?;
+        }
+        if graph.nodes[0].references_incomplete != asks {
+            return Err(format!("we don't call the list incomplete: {asks}"));
+        }
+        let drawn = (row.paths.iter()).filter_map(|(dimension, _)| *dimension);
+        let outcome = if asks { "left out" } else { "the build's" };
+        census.reached(&drawn.collect(), outcome);
+        Ok(())
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(row) = rows.get(at) else {
+                        break;
+                    };
+                    if let Err(why) = check(at) {
+                        let row = format!("{:?} {:?}: {why}", row.metadatum, row.paths);
+                        failures.lock().expect("no row panics here").push(row);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().expect("no row panics here");
+    assert!(failures.is_empty(), "{failures:#?}");
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all \
+         fsharp_references_to_another_build_match_msbuild",
+    );
+}
+
+/// What App says about Lib, where Mid references it plainly, if the two aren't
+/// both F# projects or if App doesn't use the output. We list nothing that the
+/// build doesn't have, and where App asks for nothing that it uses, exactly what
+/// the build has.
+#[test]
+fn references_to_another_build_by_kind_of_project_match_msbuild() {
+    const CLEAN: &str = "Targets=\"Clean\"";
+    const UNUSED: &str =
+        "SetConfiguration=\"Configuration=Release\" ReferenceOutputAssembly=\"false\"";
+    // Lib's kind, Mid's, App's metadata for Lib, and whether we have them all.
+    let cases = [
+        ("fsproj", "fsproj", UNUSED, true),
+        ("csproj", "csproj", UNUSED, true),
+        ("csproj", "csproj", CLEAN, false),
+        ("csproj", "fsproj", CLEAN, false),
+        ("fsproj", "csproj", CLEAN, false),
+    ];
+    for (lib, mid, metadata, complete) in cases {
+        let case = format!("{lib} through {mid}, {metadata}");
+        let root = fixture_root("other-build-kinds");
+        let to_lib = format!("../Lib/Lib.{lib}");
+        let write = |name: &str, kind: &str, references: &[&str]| match kind {
+            "csproj" => write_csproj(&root, name, references),
+            _ => write_fsproj(&root, name, references),
+        };
+        build_entry(&write("Lib", lib, &[]));
+        write("Mid", mid, &[&to_lib]);
+        let app = write_fsproj(&root, "App", &[&to_lib, &format!("../Mid/Mid.{mid}")]);
+        let text = crate::common::host_fs::read_to_string(&app).expect("App");
+        let plain = format!("Include=\"{to_lib}\"");
+        assert_eq!(text.matches(&plain).count(), 1, "{text}");
+        std::fs::write(&app, text.replace(&plain, &format!("{plain} {metadata}")))
+            .expect("write App");
+
+        let (theirs, ours) = both_references(&app);
+        assert_eq!(only_in(&ours, &theirs), Vec::<String>::new(), "{case}");
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        assert_eq!(graph.nodes[0].references_incomplete, !complete, "{case}");
+        if complete {
+            compare_references(&theirs, &ours).unwrap_or_else(|why| panic!("{case}: {why}"));
+        }
+    }
 }
