@@ -1,91 +1,71 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `c9729b5b1`, on `origin/main` `ee4d0671a`.
-- **Status:** rebased, pushed, ready for review. The one conflict was with a test that #2507 added at the same spot as one of mine. Both are kept, and the change itself is the same as before. It merges cleanly with `main` at `6688e4816`.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `8206299c8`, on `origin/main` `780c3559c`.
+- **Status:** pushed, ready for Codex's first round. It had none before, so this isn't a restart.
+- **This replaces the wide version** that earlier commits of this report describe. I cut it down in the light of the verdict on #2278.
 
 ## What was wrong
 
-We read a referenced F# library from `bin/<configuration>/<framework>/`. If Lib was built there once and then got a `RuntimeIdentifier` or an `OutputPath`, its old DLL stays, and no later build replaces it. We answered from it without a word. `Lib.value` was an `int` to us and a `string` to the compiler.
+We read a referenced F# library from `bin/<configuration>/<framework>/`. If Lib was built there once and then got a `RuntimeIdentifier` or an `OutputPath`, its old DLL stays, and no later build replaces it. We answered from it without a word: `Lib.value` was an `int` to us and a `string` to the compiler.
 
-`docs/output-dir-verdict-plan.md` said that nobody is served a wrong answer here. That was wrong, and it's corrected.
+## Why I cut it down
+
+The wide version claimed that a list of 78 properties, worked out from the SDKs, is everything that can move a build. That had the same flaw as #2278. Three real builds showed it, each with the `RuntimeIdentifier` in a file of its own:
+
+- `Directory.Build.props` imports the file if `'$(Configuration)' != 'Debug'`;
+- it does so in an `ImportGroup` with the condition `'$(Platform)' == ''`;
+- it does so by a property of its own that depends on `Configuration`.
+
+An ordinary build starts without a configuration and imports it. We evaluate with `Debug` and `AnyCPU`, and skip it. All three still give a wrong answer, and are now written down as not claimed.
 
 ## What we do now
 
-If anything in Lib's project can move its output, we don't read a DLL that we find in the ordinary folder. Lib then counts as not built, and the user gets the message that we have for that: it isn't built where the analyzer looks, and a project that builds elsewhere isn't found.
+If Lib, or a file of its own that it imports, writes any of **seven settings**, we don't read a DLL that we find in the ordinary folder. The value and any condition don't matter. Lib then counts as not built, and the user gets the message that we already have for that.
 
-- **We never work out where the build goes instead.** That was tried twice and given up, and the plan says why. This needs no value of the output path.
-- **It costs nothing if the ordinary folder is empty**, as we'd have found nothing there anyway.
-
-## Which settings count
-
-**The rule goes by what is written, not by the value at the end.** Of the 78 properties that decide the folder, 28 can move the build. If anybody but the SDK writes one of those, in whatever place and under whatever condition, Lib is left out, unless the text is the SDK's own default:
-
-| | Text that's allowed |
+| Setting | Why it's here |
 |---|---|
-| `Configuration`, `Platform`, `PlatformName` | `Debug`, `AnyCPU` |
-| `AppendTargetFrameworkToOutputPath`, `CopyBuildOutputToOutputDirectory` | `true` |
-| `UseArtifactsOutput`, `SkipCopyBuildProduct`, `AppendPlatformToOutputPath`, `SelfContained`, `UseCurrentRuntimeIdentifier` | `false` |
-| `BaseOutputPath`, `TargetExt` | `bin\` or `bin/`, `.dll` |
-| `OutDir`, `OutputPath`, `RuntimeIdentifier`, `ArtifactsPath`, `TargetPath` and others | none |
+| `OutputPath`, `RuntimeIdentifier`, `BaseOutputPath` | real projects write them (19, 19 and 3 of the 74 F# projects in the compiler's repository), and the issue names the first two |
+| `OutDir`, `ArtifactsPath`, `UseArtifactsOutput`, `AppendTargetFrameworkToOutputPath` | the SDK documents them for this; I found none in the projects that I have |
 
-- **The environment and globals** count in the same way, and so does a task's output, whatever it writes.
-- **By value, too:** if `RuntimeIdentifier` or `TargetExt` ends up as something else than usual, for whatever reason of the SDK's own.
-- **`SelfContained=true` counts** because in an executable it makes the SDK choose a `RuntimeIdentifier`, and that moves the build.
-- **A file that we can't read** may write any of them, so it counts. It leaves those two values in doubt, which is how we notice.
-- **One exception:** the SDK's WebAssembly manifest, which every project imports, writes `SelfContained=true` for its own kind of project. The check by value covers that.
-
-**Why not by value:** my first version did that, and the subagent broke it. The SDK reads these properties at several points, so `Directory.Build.targets` can put a value back after it was used. And we evaluate with `Configuration=Debug` and `Platform=AnyCPU`, where an ordinary build starts with neither, so a condition can go the other way.
-
-**How the list was made:** `output_folder_register` has each of the six SDKs write out a project with all its imports. It starts at the step that copies the DLL and at `TargetPath`, and follows every property that those are made from. The list in `output_folder.rs` must be exactly those. **It proves the names, not the reasons** beside the 50 that can't move the build by themselves.
-
-## How we know
-
-- **`outputs_elsewhere`:** 25 settings, each with two real builds of Lib. The first is ordinary. The second has the setting, and turns `Lib.value` into a string. If the second build went elsewhere, we must say that Lib isn't built. If it replaced the first, we must answer from it.
-- **Unit tests:** every property with 6 to 8 texts, in the project, put back later, under conditions that don't hold, in a target, in the environment and as a global; a task's output with an escaped name; a workload's manifest; files that we can't read.
-- **Undo checks:** ten, each caught. Two others showed code that no test noticed. One check now has a test. The other did nothing that the rest didn't, and is gone.
-
-## What the subagent found
-
-It ran 153 real cases against my first version and broke it in five ways. **Three are why the rule changed:** values put back later, MSBuild's other spellings of `true` (`yes`, `on`), and conditions that go the other way in a real build. The fourth was `Configuration` in the project, which I'd called harmless; it counts now. The fifth, `OtherFlags` with `--out:`, is listed below.
-
-**I ran all its cases again on the new rule.** 143 could be compared:
-- 3 are still wrong, all through `Directory.Build.rsp`, which is listed below.
-- 2 are wrong about the DLL's **name**, not its folder. See the follow-ups.
-- 1 looks wrong only to the probe. We're right.
-- 32 are needless declines. 8 of those are declined for another reason than this rule.
+`borzoi-msbuild` isn't touched any more. `main` already records which files write which properties, so the rule is a list and one line in `workspace.rs`. The register test, the 78 properties with their reasons, and the rules for values, the environment, globals and workloads are gone. **883 added lines are now 327.**
 
 ## What it doesn't claim
 
-- Properties from the command line or in `Directory.Build.rsp`, and which configuration was built last: we prefer `Debug`.
-- A target that writes one of these under a name worked out during the build, that builds the project again with other properties, or that copies, moves or deletes the DLL itself.
-- A compiler that's told in `OtherFlags` to write another file.
-- What App asks for, such as another platform for its references. That's #2278's.
-- The name of the DLL. See the follow-ups.
+Written beside the rule, on `may_build_elsewhere`:
+
+- other properties that can move the output, such as `Platform`, `Configuration`, `SelfContained` or `SkipCopyBuildProduct`, and names that are worked out or written with escapes;
+- a file that we skip because of our own `Configuration` or `Platform`, as above;
+- the environment, the command line, `Directory.Build.rsp`, and what App asks for;
+- a target that copies, moves or deletes the DLL.
+
+The wide version got the first and third of these right, other than `Directory.Build.rsp` and the command line. They're wrong again, as on `main`. None of the real projects that I searched writes one of those properties in a way that moves its build.
+
+## How we know
+
+- **`outputs_elsewhere`:** 15 settings, each with two real builds of Lib (SDK 10.0.401). The first is ordinary. The second has the setting, and turns `Lib.value` into a string. In 11, the build goes elsewhere, and we must say that Lib isn't built. In 4, it replaces the first, and we must answer from it.
+- **Undo check:** with the list switched off, all 11 fail: we say `int`. Each of the seven settings has a row in which it's the only one, so none can be dropped unnoticed.
 
 ## Cost
 
-It costs something only where a DLL is in the ordinary folder. Then these lose their answers needlessly, the likelier first:
+It costs something only where a DLL is in the ordinary folder. Then these lose their answers needlessly:
 
 - `OutputPath` written only for `Release`, or as `bin\Debug\`, as old templates do;
 - `RuntimeIdentifier` under a condition that doesn't hold here (another system, CI, publishing);
-- a target that nobody runs, such as `Deploy`, that writes `OutputPath`;
-- `SelfContained=true` in a library, where it does nothing.
+- a setting written with the SDK's own default, such as `UseArtifactsOutput=false`. The wide version allowed those, and I've seen none in a real project.
 
-**You asked to allow a value that leads to where we look.** The rule does so where the text is the SDK's own default, as in `<Platform>AnyCPU</Platform>`. For `OutputPath` there's no such text: `bin\Release\` would make us read an old Debug build.
-
-I couldn't measure how common any of these are, as this session can't fetch other repositories.
+In the F# compiler's repository, 33 of 74 projects write one of these. That repository really does build into `artifacts/bin`, so most of that is right.
 
 ## Follow-ups
 
-- **The DLL's name has the same weakness as its folder had.** I saw this on this branch. Nothing here changes how the name is found, so I expect the same of `main`. We take `TargetName` as it is at the end of the evaluation, with our `Configuration`. If `Directory.Build.props` says `<TargetName Condition="'$(Configuration)' != 'Debug'">Other</TargetName>`, a real build writes `Other.dll`, and we read an old `Lib.dll`. `AssemblyName` should be the same. I left it, because it's another rule with tests of its own.
-- More generally, **any condition on `Configuration` or `Platform` in `Directory.Build.props`** may go the other way in a build that isn't given them. This session only looked at output folders.
+- **The DLL's name has the same weakness.** If `Directory.Build.props` sets `TargetName` under a condition on `Configuration`, a real build writes `Other.dll`, and we read an old `Lib.dll`.
+- **Our guess of `Debug` and `AnyCPU` is behind most of these,** here and in #2278. An evaluation that starts without them, as an ordinary build does, would settle them together. I haven't looked at what that costs.
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, the hostile library's tests, which check `boundaries.tsv`, and all unit tests of `borzoi-msbuild` (1,692) and `borzoi` (1,266). Then `output_folder_register`, `definitions_diff` and the web-SDK tests, the 25 real cases of `outputs_elsewhere`, every comparison of references with a real build, and the web projects end to end. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, and all 1,274 unit tests of `borzoi`. Then 38 of its integration tests: the 15 real settings, every comparison of references with a real build, and the web projects end to end. All passed.
 
-**Before the rebase, on `df36a1cab`,** an almost identical version: all 824 integration tests of `borzoi`.
+It merges cleanly with `main` at `b631b496e`, and with `claude/leave-out-other-builds-2278`.
 
-**Not checked:** real builds with other SDKs than 10.0.401. The list of properties comes from all six.
+**Left to CI:** the other integration tests of `borzoi`, its sweeps, and `project-corpus-gate.sh`. Other SDKs than 10.0.401 had no real builds.
 
-**Left to CI:** the other integration tests of both crates on this commit, the corpus sweeps and `project-corpus-gate.sh`.
+**No fresh subagent saw this version,** to save quota. One broke the wide version's first draft, and what it found beyond these settings is now on the "doesn't claim" list.
