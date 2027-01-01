@@ -957,7 +957,12 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::TYPAR_CONSTRAINTS);
         self.bump_into(SyntaxKind::WHEN_TOK);
         self.parse_typar_constraint();
-        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
+        // The `and` must be the next raw token too: past the clause's own `)`,
+        // which the filtered stream lacks, it belongs to what holds the clause
+        // (`with get () = (x : 'T when 'T : null) and set v = …`).
+        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _)))
+            && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::And))
+        {
             self.bump_into(SyntaxKind::AND_TOK);
             self.parse_typar_constraint();
         }
