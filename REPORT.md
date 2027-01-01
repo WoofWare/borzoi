@@ -1,9 +1,11 @@
 # #1852 and #1530: two referenced DLLs with one simple name (second round)
 
-**Two commits, one on top of the other, on `d722e3827`:**
+**Two commits, one on top of the other, on `6688e4816`:**
 
-1. `8bfcca146` on `claude/first-reference-wins-1852`, the smaller claim that you asked for. It replaces `1185aa494`.
-2. `20cd888b9` on `claude/framework-wins-a-tie-1852`, which also settles ties.
+1. `0680ba610` on `claude/first-reference-wins-1852`, the smaller claim that you asked for. It replaces `1185aa494`.
+2. `15d0f91b9` on `claude/framework-wins-a-tie-1852`, which also settles ties.
+
+**Rebased on 1 January** (they were `8bfcca146` and `20cd888b9`). The conflict was one place in `semantic.rs`: `main` now counts a DLL as unread if its AutoOpen attributes can't be read (#2516), so the flag beside our line is gone. Nothing in the product changed otherwise, and the second commit didn't change at all. The first also gained a row in the table of hostile inputs, for the random tests in `reference_choice/tests.rs`: it was missing, and CI would have failed on it.
 
 ## Please merge both or neither
 
@@ -72,6 +74,10 @@ It had the first commit only. Nobody but me has tried to break the second.
 | Format, workspace clippy, strict docs | Pass | Pass |
 | All of `borzoi`'s tests | 1264 library and 824 integration tests pass, on `7ffdad020` | 1266 library and 824 integration tests pass, on `066dfe007` and before the fix for that hole |
 | After the last changes and rebases: format, clippy for `borzoi`, the unit tests, `reference_choice_msbuild_diff` and `same_name_unification_diff` | Pass | Pass |
+| Rebased, on `6688e4816`: format, workspace clippy, `borzoi`'s strict docs, and `borzoi`'s unit tests | Pass (1275 tests) | Pass (1277 tests) |
+| The same: the comparisons with real builds, `fsc` and FCS (`reference_choice`, `same_name`, `alias`) | 8 pass | 8 pass |
+| The table of hostile inputs, after the new row | Pass | Pass |
+| A little earlier, on `ee4d0671a`: every integration test about references, assets and frameworks | 152 pass | 152 pass |
 | `borzoi-assembly`: tests, featureless clippy and docs | not touched | Pass |
 
 **Left to CI:** the other crates' suites, the sweeps and the whole-project gate. None of the gate's six projects has an unsettled clash, so I don't expect its manifest to move.
@@ -80,4 +86,4 @@ It had the first commit only. Nobody but me has tried to break the second.
 
 ## #1028
 
-Paused, with the work so far on `claude/intermediate-output-path-1028`. I'm going back to it now.
+Its report follows this one, on `claude/cloud-report/1028`.
