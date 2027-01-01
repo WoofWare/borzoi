@@ -271,6 +271,9 @@ pub fn project_corpus_manifest(
 /// handler, the cursor position tested, the outcome and the expectation.
 /// Group unexpected hover types by symbol and list the positions that
 /// produced each result.
+/// For each symbol, record what came of its whole references list (`same`,
+/// `differs`, `declined` or `not compared`), and each place where a list
+/// differs ([`crate::handler_diff::whole_lists`]).
 ///
 /// If another project owns the file, record the skip. If FCS couldn't
 /// check the modified copy, record that separately with any diagnostics.
@@ -360,6 +363,84 @@ fn add_handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    let whole = &handlers.whole_lists;
+    let at_place = |path: &Path| {
+        plain.get(path).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a references list's place in {}, which is not a source of {}",
+                path.display(),
+                record.project.display()
+            ))
+        })
+    };
+    // Every declaration the check looked at came to one outcome, so a file's
+    // `same` lists are its count less its listed symbols.
+    let mut outcomes: BTreeMap<&Path, usize> = BTreeMap::new();
+    for symbol in &whole.symbols {
+        *outcomes.entry(symbol.file.as_path()).or_default() += 1;
+    }
+    let declared: BTreeMap<&Path, usize> = whole
+        .declarations
+        .iter()
+        .map(|(path, n)| (path.as_path(), *n))
+        .collect();
+    if outcomes != declared {
+        return Err(ManifestError::Entry(format!(
+            "whole lists: {} declarations by file, but {} outcomes",
+            declared.values().sum::<usize>(),
+            outcomes.values().sum::<usize>()
+        )));
+    }
+    for (path, n) in &declared {
+        items.push((
+            format!(
+                "{} references whole lists",
+                file_key(root, &record.project, project, path)?
+            ),
+            format!("{n} declarations"),
+        ));
+    }
+    for symbol in &whole.symbols {
+        use crate::handler_diff::whole_lists::Outcome;
+        if symbol.outcome == Outcome::Same {
+            continue;
+        }
+        let file = file_key(root, &record.project, project, &symbol.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_place(&symbol.file)?, symbol.range),
+                symbol.name
+            ),
+            match &symbol.outcome {
+                Outcome::Same => "same".to_string(),
+                Outcome::Differs => "differs".to_string(),
+                Outcome::Declined(message) => format!(
+                    "declined: {}",
+                    message
+                        .replace(&format!("{}/", root.display()), "")
+                        .replace("\n\n", " ¶ ")
+                        .replace('\n', " ")
+                ),
+                Outcome::NotCompared(why) => format!("not compared: {}", why.label()),
+            },
+        ));
+    }
+    for place in &whole.places {
+        let file = file_key(root, &record.project, project, &place.file)?;
+        let (at_path, start, end) = &place.at;
+        let at = file_key(root, &record.project, project, at_path)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list {} {at}:{}",
+                span(at_place(&place.file)?, place.range),
+                place.name,
+                place.how.label(),
+                span(at_place(at_path)?, (*start, *end)),
+            ),
+            "-".to_string(),
         ));
     }
     for path in &handlers.owned_elsewhere {

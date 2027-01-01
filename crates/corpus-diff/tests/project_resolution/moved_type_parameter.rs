@@ -291,6 +291,7 @@ fn only_a_members_own_annotation_is_taken_for_the_header() {
             start: declared.0,
             end: declared.1,
         }),
+        symbols: Vec::new(),
         symbol_kind: Some("genericparameter".to_string()),
         assembly: None,
         full_name: None,
