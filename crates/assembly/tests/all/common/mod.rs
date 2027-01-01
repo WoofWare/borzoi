@@ -992,6 +992,15 @@ pub fn compile_generated_without_interface_data(source: &str) -> Result<PathBuf,
     compile_generated_inner(Lang::FSharp, None, source, false, "--nointerfacedata")
 }
 
+/// [`compile_generated`] with `other_flags` passed to the compiler.
+pub fn compile_generated_with_flags(
+    lang: Lang,
+    source: &str,
+    other_flags: &str,
+) -> Result<PathBuf, String> {
+    compile_generated_inner(lang, None, source, false, other_flags)
+}
+
 /// [`compile_generated`] for an F# source with a signature file, with
 /// `other_flags` passed to the compiler.
 pub fn compile_generated_with_signature(
