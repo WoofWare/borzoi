@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{
+    AssemblyEnv, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject,
+};
 use lsp_types::{Location, ReferenceParams, Uri};
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
@@ -51,6 +53,17 @@ pub enum UsesUnknown {
     UndecidedDefines,
     /// The analyzer could not analyse the file.
     NotAnalysed,
+    /// The project's files read `#if` names its build may add, and under the
+    /// ways the build may define them (its symbol sets) the symbol at the
+    /// cursor is the same but the uses found for it differ: `found` is every
+    /// use any of their answers lists, in no order. A value of its own, so
+    /// that another reason a list is incomplete can be joined to it.
+    UsesDifferBySymbols { found: Vec<Location> },
+    /// The project's files read `#if` names its build may add, and under the
+    /// ways the build may define them the cursor names different symbols, is
+    /// in code some of them skip or on a conditional directive's line, or
+    /// some of them give a list and others, or other reasons, none.
+    TargetDiffersBySymbols,
     /// The cursor is on a name that is, or may be, a named argument's label,
     /// naming a parameter, which find-references does not look up: the left of
     /// `?name = value`, which is one, or of `name = value` in an application
@@ -85,6 +98,26 @@ impl UsesUnknown {
                                               doesn't know which code is compiled."
                 .to_string(),
             UsesUnknown::NotAnalysed => "The analyzer couldn't analyse this file.".to_string(),
+            UsesUnknown::UsesDifferBySymbols { found } => format!(
+                "This project's `#if` directives read names the build may or may not define. \
+                 Under every way it may define them this position names the same symbol, but \
+                 the uses found for it differ between them, so find-references can't tell \
+                 which are the build's. The {} found under any of them are in this error's \
+                 data.",
+                match found.len() {
+                    1 => "1 use".to_string(),
+                    n => format!("{n} uses"),
+                }
+            ),
+            UsesUnknown::TargetDiffersBySymbols => "This project's `#if` directives read names \
+                                                   the build may or may not define, and \
+                                                   find-references can't tell that this \
+                                                   position names the same symbol under every \
+                                                   way it may define them: it names different \
+                                                   symbols, is in code or on a directive's line \
+                                                   that some of them skip, or can't be \
+                                                   identified under some of them."
+                .to_string(),
             UsesUnknown::PossibleLabel => "This is, or may be, a named argument's label, which \
                                            names a parameter of what is applied, and \
                                            find-references doesn't look that parameter up. It \
@@ -155,29 +188,32 @@ pub fn handle_watched(
             project_reason,
         ),
     };
-    let scan = answer.scan.as_ref().ok();
     span.record("mode", answer.mode);
     span.record("target_kind", answer.target_kind);
     span.record("project_files", answer.project_files as i64);
-    span.record("files_scanned", scan.map_or(0, |s| s.files_scanned) as i64);
+    span.record("files_scanned", answer.files_scanned as i64);
+    span.record("resolutions_scanned", answer.resolutions_scanned as i64);
     span.record(
-        "resolutions_scanned",
-        scan.map_or(0, |s| s.resolutions_scanned) as i64,
+        "result_count",
+        answer.scan.as_ref().map_or(0, Vec::len) as i64,
     );
-    span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
     span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    Ok(answer.scan)
 }
 
 struct ReferencesAnswer {
     mode: &'static str,
     target_kind: &'static str,
     project_files: usize,
-    scan: Result<ReferenceScan, UsesUnknown>,
+    /// The uses, or why there is no list of them.
+    scan: Result<Vec<Location>, UsesUnknown>,
+    /// What was scanned to answer, whatever the answer.
+    files_scanned: usize,
+    resolutions_scanned: usize,
     /// What the project's label filter cost; nothing where it did not run.
     label_cost: LabelCost,
 }
@@ -220,6 +256,8 @@ fn resolution_kind(resolution: Resolution) -> &'static str {
 /// the fold ran over.
 struct ProjectFold {
     resolved: Arc<ResolvedProject>,
+    /// The env `resolved` ran against, which its handles index into.
+    env: Arc<AssemblyEnv>,
     /// `Some` where the answer read inference: every item inferred, against
     /// the env `resolved` ran against (the two are one
     /// [`crate::semantic::SemanticState::inferred_prefix_watched`] fold).
@@ -289,7 +327,15 @@ fn project_references(
     let Some(prefix) =
         semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
     else {
-        return Ok(alone);
+        return Ok(references_over_symbol_sets(
+            state,
+            &path,
+            uri,
+            byte,
+            include_declaration,
+            watch,
+        )?
+        .unwrap_or(alone));
     };
     // The cursor's item is found in the parses the fold ran over, so the
     // index names the item the fold resolved there.
@@ -319,6 +365,7 @@ fn project_references(
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
+            env: Arc::clone(inferred.prefix().env()),
             inferred: Some(inferred.inference().clone()),
             parses: inferred.prefix().parses().clone(),
             shortfall: inferred.prefix().reference_shortfall(),
@@ -326,20 +373,104 @@ fn project_references(
     } else {
         ProjectFold {
             resolved: Arc::clone(prefix.resolved()),
+            env: Arc::clone(prefix.env()),
             inferred: None,
             parses: prefix.parses().clone(),
             shortfall: prefix.reference_shortfall(),
         }
     };
-    let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(alone);
+    Ok(answer_in_fold(&fold, &path, uri, byte, include_declaration, docs, watch)?.0)
+}
+
+/// What a references answer names, where it scanned for uses: a declaration
+/// in a project file, or a referenced assembly's symbol as the env the fold
+/// ran against names it. The answers over several symbol sets are compared
+/// by it.
+#[derive(Debug)]
+enum Target {
+    /// A declaration in a project file: its name's range, what kind of name it
+    /// declares, and the syntax that holds it, each node's kind and start from
+    /// the name out to the file. The same text declares a parameter under one
+    /// set and a value under another (`let f` or `let` before a shared
+    /// `x = 1`), so the range alone doesn't make two the same.
+    Source {
+        path: std::path::PathBuf,
+        range: TextRange,
+        kind: DefKind,
+        holders: Vec<(borzoi_cst::syntax::SyntaxKind, borzoi_cst::syntax::TextSize)>,
+    },
+    Referenced {
+        env: Arc<AssemblyEnv>,
+        res: Resolution,
+    },
+    /// A project item with no declaration to anchor it: the same as nothing.
+    Unanchored,
+}
+
+impl Target {
+    /// Whether `self` and `other` are the same symbol: the same declaration,
+    /// of the same kind and held by the same syntax, or the same handle in
+    /// the same env. Where that isn't shown, they differ.
+    fn same(&self, other: &Target) -> bool {
+        match (self, other) {
+            (
+                Target::Source {
+                    path,
+                    range,
+                    kind,
+                    holders,
+                },
+                Target::Source {
+                    path: other_path,
+                    range: other_range,
+                    kind: other_kind,
+                    holders: other_holders,
+                },
+            ) => {
+                path == other_path
+                    && range == other_range
+                    && kind == other_kind
+                    && holders == other_holders
+            }
+            (
+                Target::Referenced { env, res },
+                Target::Referenced {
+                    env: other_env,
+                    res: other_res,
+                },
+            ) => Arc::ptr_eq(env, other_env) && res == other_res,
+            _ => false,
+        }
+    }
+}
+
+/// The answer `fold` gives at `byte` of the Compile item at `path`, and, where
+/// it scanned for uses, the target whose uses they are.
+fn answer_in_fold(
+    fold: &ProjectFold,
+    path: &std::path::Path,
+    uri: &Uri,
+    byte: usize,
+    include_declaration: bool,
+    docs: &Vfs,
+    watch: &Watch,
+) -> Result<(ProjectAnswer, Option<Target>), Superseded> {
+    let alone = ProjectAnswer::NotServed {
+        analysis: Analysis::SingleFile,
+        project_reason: None,
+    };
+    let Some(idx) = fold.parses.index_of(path) else {
+        return Ok((alone, None));
     };
     // A signature item is inert in the folds, and hover reads it on its own.
     let Some(impl_file) = fold.parses.files()[idx].file.as_impl() else {
-        return Ok(ProjectAnswer::NotServed {
-            analysis: Analysis::Signature,
-            project_reason: None,
-        });
+        return Ok((
+            ProjectAnswer::NotServed {
+                analysis: Analysis::Signature,
+                project_reason: None,
+            },
+            None,
+        ));
     };
     // What hover explains at the cursor, over the fold this answer reads.
     let project_reason = || {
@@ -357,32 +488,82 @@ fn project_references(
     let Some((target_range, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
     else {
-        return Ok(ProjectAnswer::NotServed {
-            analysis: Analysis::SingleFile,
-            project_reason: Some(project_reason()),
-        });
+        return Ok((
+            ProjectAnswer::NotServed {
+                analysis: Analysis::SingleFile,
+                project_reason: Some(project_reason()),
+            },
+            None,
+        ));
     };
     let project_files = fold.resolved.len();
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
-            mode: "project",
-            target_kind: resolution_kind(target_res),
-            project_files,
-            scan: Err(project_reason()),
-            label_cost: LabelCost::default(),
-        }));
+        return Ok((
+            ProjectAnswer::Answer(ReferencesAnswer {
+                mode: "project",
+                target_kind: resolution_kind(target_res),
+                project_files,
+                scan: Err(project_reason()),
+                files_scanned: 0,
+                resolutions_scanned: 0,
+                label_cost: LabelCost::default(),
+            }),
+            None,
+        ));
     }
-    let mut labels = ProjectLabels::new(&fold);
+    let mut labels = ProjectLabels::new(fold);
     if labels.ambiguous_ranges_in(idx).contains(&target_range) {
-        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
-            mode: "project",
-            target_kind: resolution_kind(target_res),
-            project_files,
-            scan: Err(UsesUnknown::PossibleLabel),
-            label_cost: labels.cost,
-        }));
+        return Ok((
+            ProjectAnswer::Answer(ReferencesAnswer {
+                mode: "project",
+                target_kind: resolution_kind(target_res),
+                project_files,
+                scan: Err(UsesUnknown::PossibleLabel),
+                files_scanned: 0,
+                resolutions_scanned: 0,
+                label_cost: labels.cost,
+            }),
+            None,
+        ));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
+    let kind = match target_res {
+        Resolution::Local(id) => Some(fold.resolved.file(idx).def(id).kind),
+        _ => fold.resolved.item_def(target_res).map(|(_, def)| def.kind),
+    };
+    let target = match (decl_anchor, kind) {
+        (Some((file, range)), Some(kind)) => Target::Source {
+            path: fold.parses.paths()[file].clone(),
+            range,
+            kind,
+            holders: fold.parses.files()[file]
+                .file
+                .syntax()
+                .token_at_offset(range.start())
+                .right_biased()
+                .and_then(|token| token.parent())
+                .into_iter()
+                .flat_map(|node| node.ancestors())
+                .map(|node| (node.kind(), node.text_range().start()))
+                .collect(),
+        },
+        // A declaration whose kind isn't known is the same as no other
+        // set's; so is an item with no declaration to anchor it, which is
+        // numbered by its fold.
+        (Some(_), None) => Target::Unanchored,
+        (None, _)
+            if matches!(
+                target_res,
+                Resolution::Item(_) | Resolution::EarlierFileType { .. }
+            ) =>
+        {
+            Target::Unanchored
+        }
+        (None, _) => Target::Referenced {
+            env: Arc::clone(&fold.env),
+            res: target_res,
+        },
+    };
     let scan = collect_locations(
         &mut labels,
         uri,
@@ -392,13 +573,273 @@ fn project_references(
         docs,
         watch,
     )?;
-    Ok(ProjectAnswer::Answer(ReferencesAnswer {
-        mode: "project",
-        target_kind: resolution_kind(target_res),
-        project_files,
-        scan: Ok(scan),
-        label_cost: labels.cost,
-    }))
+    Ok((
+        ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Ok(scan.locations),
+            files_scanned: scan.files_scanned,
+            resolutions_scanned: scan.resolutions_scanned,
+            label_cost: labels.cost,
+        }),
+        Some(target),
+    ))
+}
+
+/// Find-references over the symbol sets of the project of the file at
+/// `path`, where the project's own fold is refused only because its files
+/// read names the build may add (`SemanticState::symbol_sets_for`): `None`
+/// where that isn't so, or where the first set can't be read, and the
+/// single-file analysis answers as for any project that isn't served.
+///
+/// The first set is folded through the project's ordinary entry, every
+/// other over the env it got. Each set's answer is its fold's
+/// ([`answer_in_fold`]). Where every set names the same target and finds the
+/// same uses, those are the answer; where they name the same target and
+/// their uses differ, the answer is [`UsesUnknown::UsesDifferBySymbols`],
+/// carrying every use any set's answer lists; where they name different targets, or
+/// some set skips the code at the cursor, or it is on a conditional
+/// directive's line, it is [`UsesUnknown::TargetDiffersBySymbols`]. A set
+/// with no list (a possible label, a name it can't identify, or nothing at
+/// the cursor) gives its reason, which is the answer where every set gives
+/// the same one; where sets give different reasons, or some a list and some
+/// none, the answer is [`UsesUnknown::TargetDiffersBySymbols`]. Once a set
+/// has been read, one that can't be makes the answer that error too: the
+/// single-file analysis never answers for a project whose sets were tried.
+fn references_over_symbol_sets(
+    state: &mut State,
+    path: &std::path::Path,
+    uri: &Uri,
+    byte: usize,
+    include_declaration: bool,
+    watch: &Watch,
+) -> Result<Option<ProjectAnswer>, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some((project, sets)) = semantic.symbol_sets_for(path, workspace, watch)? else {
+        return Ok(None);
+    };
+    // What the folds scanned, added up over the sets.
+    let over_sets = |scan: Result<Vec<Location>, UsesUnknown>, files: usize, tally: &Tally| {
+        ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "symbol-sets",
+            target_kind: "over-symbol-sets",
+            project_files: files,
+            scan,
+            files_scanned: tally.files_scanned,
+            resolutions_scanned: tally.resolutions_scanned,
+            label_cost: LabelCost {
+                head_steps: tally.head_steps,
+                export_entries: tally.export_entries,
+            },
+        })
+    };
+    let mut tally = Tally::default();
+    // The one reason every set so far gives for having no list.
+    let mut refused: Option<UsesUnknown> = None;
+    if docs
+        .request_text(uri)
+        .is_some_and(|text| crate::semantic::on_a_directive_line(&text, byte))
+    {
+        return Ok(Some(over_sets(
+            Err(UsesUnknown::TargetDiffersBySymbols),
+            0,
+            &tally,
+        )));
+    }
+    let mut first: Option<(
+        &crate::workspace::SymbolSet,
+        crate::semantic::ResolvedPrefix,
+    )> = None;
+    let mut agreed: Option<(Target, HashSet<(String, lsp_types::Range)>)> = None;
+    let mut found: Vec<Location> = Vec::new();
+    let mut seen: HashSet<(String, lsp_types::Range)> = HashSet::new();
+    let mut differ = false;
+    let mut files = 0;
+    for set in &sets {
+        // Once a set has answered, the single-file analysis may not: a set
+        // that can't be read makes the answer an error.
+        let later = first.is_some();
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = &mut *state;
+        let prefix = match &first {
+            None => {
+                let Some(prefix) =
+                    semantic.project_resolution_under(&project, set, workspace, docs, watch)?
+                else {
+                    return Ok(None);
+                };
+                // References not resolved this time are tried again by the
+                // next request: the sets are left there.
+                if prefix.retryable() {
+                    return Ok(None);
+                }
+                first = Some((set, prefix.clone()));
+                prefix
+            }
+            Some((first_set, given)) => {
+                let Some(prefix) = semantic.project_resolution_over(
+                    &project,
+                    set,
+                    (first_set, given),
+                    workspace,
+                    docs,
+                    watch,
+                )?
+                else {
+                    return Ok(Some(over_sets(
+                        Err(UsesUnknown::TargetDiffersBySymbols),
+                        0,
+                        &tally,
+                    )));
+                };
+                prefix
+            }
+        };
+        files = prefix.resolved().len();
+        let Some(located) =
+            crate::semantic::LocatedFile::locate(project.clone(), set, prefix.parses(), path)
+        else {
+            return Ok(
+                later.then(|| over_sets(Err(UsesUnknown::TargetDiffersBySymbols), files, &tally))
+            );
+        };
+        if located.file().file.as_impl().is_none() {
+            return Ok(
+                later.then(|| over_sets(Err(UsesUnknown::TargetDiffersBySymbols), files, &tally))
+            );
+        }
+        if !located.reads(byte) {
+            return Ok(Some(over_sets(
+                Err(UsesUnknown::TargetDiffersBySymbols),
+                files,
+                &tally,
+            )));
+        }
+        let idx = located.index();
+        let reads_inference = match resolver_verdict(prefix.resolved().file(idx), byte) {
+            ResolverVerdict::Served(_, res) => inference_can_name(res),
+            ResolverVerdict::Undecided(_) => true,
+        };
+        let fold = if reads_inference {
+            let inferred = semantic.project_inference_over(&project, set, prefix, watch)?;
+            ProjectFold {
+                resolved: Arc::clone(inferred.prefix().resolved()),
+                env: Arc::clone(inferred.prefix().env()),
+                inferred: Some(inferred.inference().clone()),
+                parses: inferred.prefix().parses().clone(),
+                shortfall: inferred.prefix().reference_shortfall(),
+            }
+        } else {
+            ProjectFold {
+                resolved: Arc::clone(prefix.resolved()),
+                env: Arc::clone(prefix.env()),
+                inferred: None,
+                parses: prefix.parses().clone(),
+                shortfall: prefix.reference_shortfall(),
+            }
+        };
+        let (answer, target) = answer_in_fold(
+            &fold,
+            path,
+            uri,
+            byte,
+            include_declaration,
+            &state.docs,
+            watch,
+        )?;
+        if let ProjectAnswer::Answer(answer) = &answer {
+            tally.head_steps += answer.label_cost.head_steps;
+            tally.export_entries += answer.label_cost.export_entries;
+            tally.files_scanned += answer.files_scanned;
+            tally.resolutions_scanned += answer.resolutions_scanned;
+        }
+        let (
+            ProjectAnswer::Answer(ReferencesAnswer {
+                scan: Ok(locations),
+                ..
+            }),
+            Some(target),
+        ) = (&answer, target)
+        else {
+            // A possible label, a name this set can't identify, or nothing
+            // at the cursor. Its reason is the answer only where every set
+            // gives it, since it says what holds at the cursor; and the
+            // single-file analysis never lists uses here.
+            let why = match answer {
+                ProjectAnswer::Answer(answer) => answer.scan.err(),
+                ProjectAnswer::NotServed { project_reason, .. } => project_reason,
+            };
+            match (&agreed, &refused, why) {
+                (None, None, Some(why)) => refused = Some(why),
+                (None, Some(earlier), Some(why)) if *earlier == why => {}
+                _ => {
+                    return Ok(Some(over_sets(
+                        Err(UsesUnknown::TargetDiffersBySymbols),
+                        files,
+                        &tally,
+                    )));
+                }
+            }
+            continue;
+        };
+        if refused.is_some() {
+            return Ok(Some(over_sets(
+                Err(UsesUnknown::TargetDiffersBySymbols),
+                files,
+                &tally,
+            )));
+        }
+        let uses: HashSet<(String, lsp_types::Range)> = locations
+            .iter()
+            .map(|location| (location.uri.as_str().to_string(), location.range))
+            .collect();
+        match &agreed {
+            None => agreed = Some((target, uses)),
+            Some((agreed_target, agreed_uses)) => {
+                if !agreed_target.same(&target) {
+                    return Ok(Some(over_sets(
+                        Err(UsesUnknown::TargetDiffersBySymbols),
+                        files,
+                        &tally,
+                    )));
+                }
+                differ |= *agreed_uses != uses;
+            }
+        }
+        for location in locations {
+            if seen.insert((location.uri.as_str().to_string(), location.range)) {
+                found.push(location.clone());
+            }
+        }
+    }
+    Ok(Some(over_sets(
+        match refused {
+            Some(why) => Err(why),
+            None if differ => Err(UsesUnknown::UsesDifferBySymbols { found }),
+            None => Ok(found),
+        },
+        files,
+        &tally,
+    )))
+}
+
+/// What the folds of a request over symbol sets scanned, added up.
+#[derive(Default)]
+struct Tally {
+    files_scanned: usize,
+    resolutions_scanned: usize,
+    head_steps: usize,
+    export_entries: usize,
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -646,6 +1087,8 @@ fn single_file_references(
         target_kind,
         project_files: 1,
         scan: Err(project_reason.clone().unwrap_or(why)),
+        files_scanned: 0,
+        resolutions_scanned: 0,
         label_cost: LabelCost::default(),
     };
     // A parse the defines verdict does not decide declines (#1246).
@@ -722,11 +1165,9 @@ fn single_file_references(
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        scan: Ok(out),
+        files_scanned,
+        resolutions_scanned,
         label_cost: LabelCost::default(),
     }
 }

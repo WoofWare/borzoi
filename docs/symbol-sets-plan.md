@@ -95,8 +95,9 @@ Each merges alone. Steps 1 and 2 change no answer.
    served. Hover isn't answered over the worlds yet, but in an implementation
    file where they are tried it no longer says there is no definition, which
    go-to-definition may find. The message that explains the
-   refusal says that go-to-definition sees other files only where every way the build
-   may define the project's `#if` names agrees. Held by the two tests below, two fixed
+   refusal says that go-to-definition (and, from step 5, find-references) sees other
+   files only where every way the build may define the project's `#if` names agrees,
+   and hover doesn't yet. Held by the two tests below, two fixed
    shapes (a path split by an `#if`, a module two files declare), and a server that
    was edited, interrupted or asked twice, which answers definition, hover and the
    message as a fresh one does (`symbol_sets_states`).
@@ -119,7 +120,17 @@ Each merges alone. Steps 1 and 2 change no answer.
    message says whether the worlds are tried, and where not, why: past the limit, it
    names the undecided names and the bound.
 5. **References, document and workspace symbols, semantic tokens, completion.** By the
-   table below.
+   table below. References goes first. The whole project is folded once per world: the
+   first through the project's entry, every other over its env. Where every world
+   names the same target (the same declaration, or the same handle in the same env),
+   and finds the same uses, those are the answer. Where the worlds find different
+   uses, the answer is an error (`RequestFailed`) whose `data` holds every use any
+   world found: a use a world's own answer leaves out (as the filter for argument
+   labels does in `(f) (a = 1)`, worlds or not) is not there either. Where the target
+   differs, the cursor is in code a world skips or on a directive's line, or the worlds
+   give different reasons for having no list, or some a list and some none, it is an
+   error with no uses. Where every world gives the same reason, that reason is the
+   answer.
 6. **Diagnostics.** A file's list is published where every world gives the same list,
    and withheld otherwise, as now.
 7. **Projects whose `DefineConstants` is unknown** (`DecidedSymbols::Only`): every name
@@ -133,7 +144,7 @@ An answer is given only where every world gives it.
 |---|---|---|
 | definition | the same file and range | no answer |
 | hover | the same text and range | no answer |
-| references | the same set of locations | a use in only some worlds makes the sets differ: no answer. The intersection would hide a real use |
+| references | the same target and set of locations | the cursor there: an error with no uses. A use there makes the sets differ: an error carrying every world's uses. The intersection would hide a real use |
 | completion | the same list | no answer |
 | document and workspace symbols | the same list for the file | a declaration some world skips: no list for the file |
 | semantic tokens | token by token | no tokens there: less colour, not a false claim |
