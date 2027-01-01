@@ -8,7 +8,7 @@ Rules for a project for which we read no FSharp.Core, measured on about 81,900 a
 | no .NET type whose name FSharp.Core has | 18 | 23 |
 | **this commit:** the same, but only before a dot, and only if the type lacks the name after it | **18** | **0** |
 
-**The commit:** `ccd61fe` on `claude/no-fsharp-core-names-2472`, on top of `main` at 870379e. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
+**The commit:** `ca9e23e` on `claude/no-fsharp-core-names-2472`, on top of `main` at 870379e. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
 
 ## PR text
 
@@ -34,6 +34,10 @@ Now a library's type gets no answer if it's the first name of a path, it lacks t
 The names of FSharp.Core are a fixed list, and a test compares it with the real DLL.
 
 **It doesn't cover** a function that the project declares and FSharp.Core has too, such as `failwith`, with an `open` of FSharp.Core's namespace after it. We still take the project's there, and F# takes FSharp.Core's.
+
+## Codex's round 3
+
+**The finding:** an env built from types alone has no list of its assemblies, so it counted as having no FSharp.Core even with FSharp.Core's types in it. It now looks at the types' own assemblies then, as `unique_assembly_key_for_name` does. `types_alone_say_whether_there_is_an_fsharp_core` tries both. The server always has the list, so nothing changes for it, and the numbers from Fable stand.
 
 ## Codex's round 2
 
@@ -93,7 +97,7 @@ None of the three findings applies any more: the shortfall, its hover text and t
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and its manifest doesn't move |
 | undoing 11 parts, one at a time | a test fails each time |
 
-**On 870379e,** the newest `main`, I ran formatting and the tests that this change adds or touches.
+**On 870379e,** after round 3, I ran formatting, Clippy, the docs, the tests that this change adds or touches, and those of `assembly_env`.
 
 **On 70531a8,** after round 2, I ran again: the docs, formatting, Clippy, all tests of `borzoi`, the tests of `borzoi-sema` that bear on this, and the undo checks of the two new notes. With the renamed library left out of what we read, the grid fails as well. The rest is from e142fe1 and b52bd09.
 
@@ -107,5 +111,25 @@ None of the three findings applies any more: the shortfall, its hover text and t
 
 ## Also seen on the way, both on `main`
 
-- **The server panics in debug builds** on hover over a string that has a backtick in it, such as `"System.Nullable`1"` in Fable's `Transforms.Util.fs`, or the ones in `WarningCodes.fs`. `quotes_are_fenced` in `hover.rs` takes the double backticks around the whole text for F#'s. It's a `debug_assert`, so released builds aren't affected.
+- **The server panics in debug builds** on hover over a string that has a backtick in it. The text of an issue for it is at the end.
 - **17 right answers in `FSharp2Fable.Util.fs` went** between ba7d25d and 6688e48. All are names in the arguments of an active pattern, such as `ctx` in `Some(Transform com ctx body) ->`, and two uses that follow. I think that's the intended cost of #1989 and #1847, which withhold a name that may be a pattern's parameter.
+
+## The issue for the debug panic, ready to file
+
+I haven't filed it: my brief says that I don't open issues. I found none that names `quotes_are_fenced`.
+
+**Title:** lsp: a debug server panics on hover over a string with a backtick in it
+
+> Hover over this string stops a server that's built with debug assertions:
+>
+> ```fsharp
+> let name = "System.Nullable`1"
+> ```
+>
+> `make_hover` in `crates/lsp/src/handlers/hover.rs` asserts that no line of a hover has F#'s double backticks outside a code span (`quotes_are_fenced`). The signature here is ``` ``"System.Nullable`1"`` ``` with its kind after it. That is a correct code span: Markdown needs two backticks around a text that has one in it. But the check takes every line with two backticks in a row for wrong unless it has three.
+>
+> Released builds aren't affected, as it's a `debug_assert`.
+>
+> Found on Fable's own source: `Transforms.Util.fs` and `Global/WarningCodes.fs` each stop the server.
+>
+> **Done when** hover over such a string works in a debug build, and the check still fails for F#'s double backticks outside a code span.
