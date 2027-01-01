@@ -33,8 +33,11 @@ most once per set, with at most 32 sets.
 ## Where it stands
 
 Branch `claude/references-over-symbol-sets-1254`, one commit (86842964)
-on main 822ce008 (step 4's merge). Product code: 650 lines added, 72
-removed. Codex round 2's findings are fixed; ready for round 3.
+on main 822ce008, **unchanged since round 2**. Round 3 proposes a new rule
+for when two sets name one symbol. I haven't built it: my stress test of it
+is below, and it is a structural redesign mid-review, which CLAUDE.md says
+needs an independent design review first (see the end of the next
+section).
 
 Checked on 60c2e971: fmt, workspace and featureless Clippy, strict
 rustdoc, the 4 `symbol_sets_references` tests, all 53 integration and 21
@@ -88,6 +91,64 @@ Undo checks, each fails a test: only the last set's uses carried
 no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
+
+## Codex round 3 (on 79a851d3): the rule, before I build it
+
+Findings: `static member P` with `()` only under `TRACE` (property or
+method, both `DefKind::Member`); `module` then `A` or `B` by an `#if`, then
+a shared `let x` (same holder kinds and starts, other names). Both get past
+round 2's feature comparison. The proposed rule: two sets name the same
+source symbol only if the name has the same file and range, its holders
+have the same kinds and starts, and no directive line stands inside its own
+declaration or inside the head of any holder.
+
+I looked for a hole and found none that breaks it. What building it needs
+to pin down:
+
+1. **Where a head ends.** It has to run to the start of the holder's first
+   content, not to the end of its name. `type T =`, then `| A` under
+   `#if TRACE` or `{ A: int }` under `#else`: the directives sit between
+   the head and the first case or field. So a head is [holder start, start
+   of its first content child).
+2. **Checked in each set's own parse.** A node's start can differ by set:
+   with `#if TRACE` / `[<Literal>]` / `#endif` / `let x = 1`, under `TRACE`
+   the binding starts at the attribute and holds the `#endif`; under the
+   other it starts at `let` and holds none. The answer is "same" only if
+   every set's parse shows no directive.
+3. **Holders that aren't declarations** (`if`, `match`, a lambda, an
+   application) have no head I can place. Per "anything you can't place
+   counts as inside", their whole prefix before the child holding the name
+   counts. A local in an `else` branch whose `then` branch holds an `#if`
+   then loses its list.
+4. **A type as the target.** "Up to the `=`" is said for `let`s. After a
+   type's `=`, a directive can make it a union or a record or an
+   abbreviation. I'd take the whole type declaration, unless F# counts
+   those as one symbol.
+5. **Earlier siblings** (a directive in module contents before the
+   declaration) are rightly left out. A directive there that moves the
+   declaration into another holder changes the holder chain, which is
+   compared. I found no way for it to change which symbol is declared while
+   leaving the chain, the declaration and the heads alone.
+6. **The file's own head** runs from byte 0 to its first declaration. An
+   `#if` before that (`#if INTERACTIVE` around `#r` lines, or a namespace
+   chosen by `#if`) makes every symbol of the file differ. That is where I
+   expect most of the cost.
+
+**F# as the judge** is available: `fcs-dump uses-project` under each set's
+defines. The generator would compare the symbol at the name (full name,
+kind, declaration range) between the sets, with a directive at each token
+boundary of a declaration and its holders' heads.
+
+**Cost.** Counting lists before and after over step 4's table means
+find-references at every position of those projects, twice. That is a
+large run for this week's quota. I'd like you to confirm it, or name a
+smaller sample.
+
+**Process.** Round 3's findings chain to round 2's fix, and the answer is
+a structural redesign mid-review. CLAUDE.md says to stop there and ask for
+an independent design review that hasn't seen my reasoning. You've asked
+for no subagents, so that review is yours to arrange, or to waive. I've
+built nothing; the branch is still 86842964.
 
 ## Codex round 2 (on 6fcb7488)
 
