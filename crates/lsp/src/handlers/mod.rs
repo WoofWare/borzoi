@@ -48,13 +48,14 @@ pub fn single_file_env() -> AssemblyEnv {
 /// [`single_file_env`], without inference, as hover, references and
 /// go-to-definition read a file no project's folds serve. Each call is one
 /// `single_file.resolve` span, so a request's resolutions can be counted.
-pub(crate) fn resolve_alone(file: &ImplFile) -> ResolvedFile {
+/// `parse` is the one `file` is the tree of.
+pub(crate) fn resolve_alone(file: &ImplFile, parse: &borzoi_cst::parser::Parse) -> ResolvedFile {
     let _span = tracing::info_span!("single_file.resolve").entered();
     resolve_file(
         file,
         &ProjectItems::default(),
         &single_file_env(),
-        &SyntaxRecovery::without_inference(),
+        &SyntaxRecovery::without_inference(parse),
     )
 }
 

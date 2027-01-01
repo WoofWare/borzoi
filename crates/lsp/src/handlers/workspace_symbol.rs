@@ -189,7 +189,10 @@ pub fn handle_watched(
         if may_be_linked && !reads_only_compiled {
             continue;
         }
-        let Some(outline) = source.outline(&SyntaxRecovery::without_inference()) else {
+        let Some(outline) = source
+            .parse()
+            .and_then(|parse| source.outline(&SyntaxRecovery::without_inference(parse)))
+        else {
             continue;
         };
         collect_matching(&mut out, &mut seen, &query, &outline, &src.uri);
