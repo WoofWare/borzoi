@@ -40,7 +40,9 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
+use crate::semantic::{
+    FileInference, LocatedFile, PerhapsOldBuild, ReferenceShortfall, SemanticState,
+};
 use crate::server::{State, path_extension};
 use crate::workspace::Workspace;
 use crate::xml_doc::inherit::Outcome;
@@ -183,7 +185,11 @@ fn definition_unavailable_hover(
     byte: usize,
     prefix: Option<&FilePrefix>,
 ) -> Option<Hover> {
-    match project_unavailable(prefix, text, byte) {
+    let left_out = prefix.map_or(Vec::new(), |prefix| {
+        let env = prefix.inference.resolution().env();
+        state.semantic.perhaps_old_builds(env)
+    });
+    match project_unavailable(prefix, text, byte, left_out) {
         ProjectClassify::InProject(hover) => hover,
         ProjectClassify::NotInProject => {
             single_file_unavailable(state, uri, text, byte, Analysis::SingleFile)
@@ -197,7 +203,12 @@ fn definition_unavailable_hover(
 /// Classify the cursor against the project's resolution (non-degraded). Returns
 /// [`ProjectClassify::NotInProject`] whenever the file can't be located in an
 /// evaluated project, so the caller falls back to single-file mode.
-fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> ProjectClassify {
+fn project_unavailable(
+    prefix: Option<&FilePrefix>,
+    text: &str,
+    byte: usize,
+    left_out: Vec<PerhapsOldBuild>,
+) -> ProjectClassify {
     // Only this file's own resolution is inspected, from the prefix up to it —
     // the same slice as `project_hover`, folded against the same env.
     let Some(FilePrefix { located, inference }) = prefix else {
@@ -221,8 +232,8 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         root,
         text,
         byte,
-        Analysis::Project,
         inference.resolution().reference_shortfall(),
+        left_out,
     ))
 }
 
@@ -302,17 +313,20 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
 /// `shortfall` is why the env `file` was resolved against is incomplete,
 /// where it is
-/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)),
+/// and `left_out` the builds that were found and not read into it.
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
     root: &SyntaxNode,
     text: &str,
     byte: usize,
-    analysis: Analysis,
     shortfall: Option<ReferenceShortfall>,
+    left_out: Vec<PerhapsOldBuild>,
 ) -> Option<Hover> {
-    let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
+    let explanation = classify(file, inferred, root, byte, Analysis::Project)?
+        .in_env(shortfall)
+        .beside(left_out);
     let range = explanation_range(file, inferred, root, byte)?;
     Some(make_hover(explanation.explain(), text, range))
 }

@@ -9,7 +9,10 @@ use borzoi_sema::FcsRange as _;
 use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 
 use super::served_resolution_with_range;
-use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined};
+use crate::project_graph::BuildsElsewhere;
+use crate::semantic::{
+    DeclinedReferences, PerhapsOldBuild, ReferenceShortfall, ReferencesDeclined,
+};
 
 /// Why go-to-definition couldn't offer a location at this cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,10 +72,13 @@ pub enum Analysis {
 }
 
 /// Why navigation failed and what information was available during the search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinitionUnavailable {
     pub reason: UnavailableReason,
     pub analysis: Analysis,
+    /// The builds of referenced projects that we found and didn't read, where
+    /// one of them might explain this failure ([`Self::beside`]).
+    pub left_out: Vec<PerhapsOldBuild>,
 }
 
 impl DefinitionUnavailable {
@@ -115,7 +121,24 @@ impl DefinitionUnavailable {
             }
             (analysis, _) => analysis,
         };
-        DefinitionUnavailable { reason, analysis }
+        DefinitionUnavailable {
+            reason,
+            analysis,
+            left_out: self.left_out,
+        }
+    }
+
+    /// Adjust the explanation to name `left_out`, the builds of referenced
+    /// projects that we found and didn't read
+    /// ([`SemanticState::perhaps_old_builds`](crate::semantic::SemanticState::perhaps_old_builds)),
+    /// if one of them might be behind this failure.
+    pub fn beside(mut self, left_out: Vec<PerhapsOldBuild>) -> Self {
+        if self.reason == UnavailableReason::IncompleteAssemblies
+            || self.reason.an_unbuilt_reference_may_be_behind()
+        {
+            self.left_out = left_out;
+        }
+        self
     }
 
     /// Explain the failure in Markdown under the heading **No definition available**.
@@ -136,8 +159,37 @@ impl DefinitionUnavailable {
             body.push_str("\n\n");
             body.push_str(&note);
         }
+        for build in &self.left_out {
+            body.push_str("\n\n");
+            body.push_str(&left_out_note(build));
+        }
         body
     }
+}
+
+/// The note for the build of a referenced project that we found and didn't read.
+/// It names the project, what it says, and the build, so that it can be
+/// understood without the server's log or the project itself.
+fn left_out_note(build: &PerhapsOldBuild) -> String {
+    let PerhapsOldBuild { project, sign, dll } = build;
+    let says = match sign {
+        BuildsElsewhere::OutputPath => "writes an `OutputPath` of its own",
+        BuildsElsewhere::RuntimeIdentifier => {
+            "has a `RuntimeIdentifier`, which gives its build a folder of its own"
+        }
+        BuildsElsewhere::PerhapsRuntimeIdentifier => {
+            "may have a `RuntimeIdentifier`, which would give its build a folder of its own, and \
+             the analyzer can't work out if it does"
+        }
+    };
+    format!(
+        "_The analyzer didn't read the build of a referenced project that it found, `{}`. The \
+         project, `{}`, {says}. So that DLL may be an old one, and the analyzer doesn't look for \
+         the current one in any other folder. This name may come from that project. Building it \
+         again doesn't change this._",
+        dll.display(),
+        project.display()
+    )
 }
 
 /// The note for a file of a project whose references were not resolved: why,
@@ -400,7 +452,11 @@ pub fn classify(
             }
         }
     };
-    Some(DefinitionUnavailable { reason, analysis })
+    Some(DefinitionUnavailable {
+        reason,
+        analysis,
+        left_out: Vec::new(),
+    })
 }
 
 /// Like [`classify`] for a signature file. Also return the span to highlight.
@@ -411,6 +467,7 @@ pub fn classify_signature(
 ) -> Option<(DefinitionUnavailable, TextRange)> {
     let range = identifier_token_range(root, byte)?;
     let unavailable = DefinitionUnavailable {
+        left_out: Vec::new(),
         reason: UnavailableReason::UntrackedName,
         analysis,
     };
@@ -471,6 +528,63 @@ mod tests {
     use borzoi_cst::syntax::{AstNode, ImplFile};
     use borzoi_sema::{ProjectItems, SyntaxRecovery, resolve_file};
     use proptest::prelude::*;
+
+    /// A build that we found and didn't read is told by its project, what the
+    /// project says, and its path. Nobody is told that there's no build, or to
+    /// build. It's told only where that project may be behind the failure.
+    #[test]
+    fn a_build_that_was_found_and_not_read_is_named() {
+        for (sign, says) in [
+            (
+                BuildsElsewhere::OutputPath,
+                "writes an `OutputPath` of its own",
+            ),
+            (
+                BuildsElsewhere::RuntimeIdentifier,
+                "has a `RuntimeIdentifier`",
+            ),
+            (
+                BuildsElsewhere::PerhapsRuntimeIdentifier,
+                "may have a `RuntimeIdentifier`",
+            ),
+        ] {
+            let build = PerhapsOldBuild {
+                project: "/w/Lib/Lib.fsproj".into(),
+                sign,
+                dll: "/w/Lib/bin/Debug/net10.0/Lib.dll".into(),
+            };
+            let explain = |reason, left_out| {
+                let unavailable = DefinitionUnavailable {
+                    reason,
+                    analysis: Analysis::Project,
+                    left_out: Vec::new(),
+                };
+                let unavailable = unavailable.in_env(Some(ReferenceShortfall::Unread));
+                unavailable.beside(left_out).explain()
+            };
+            for (reason, told) in [
+                (UnavailableReason::IncompleteAssemblies, true),
+                (UnavailableReason::QualifiedAccess, true),
+                (UnavailableReason::UntrackedName, false),
+            ] {
+                let text = explain(reason, vec![build.clone()]);
+                let plain = explain(reason, Vec::new());
+                assert_eq!(text != plain, told, "{text}");
+                let note = text.strip_prefix(&plain).expect("the note comes last");
+                for part in [
+                    "`/w/Lib/Lib.fsproj`",
+                    "`/w/Lib/bin/Debug/net10.0/Lib.dll`",
+                    says,
+                    "Building it again doesn't change this",
+                ] {
+                    assert_eq!(note.contains(part), told, "{part} in {note}");
+                }
+                for wrong in ["no built output", "Build the referenced projects"] {
+                    assert!(!text.contains(wrong), "{wrong} in {text}");
+                }
+            }
+        }
+    }
 
     /// Parse `src` and resolve it as the handlers do a buffer analysed alone
     /// (against [`crate::handlers::single_file_env`]), returning the resolved file and its
@@ -578,12 +692,12 @@ mod tests {
             let byte = pick.index(snippet.len() + 1);
             let plain = classify(&file, None, &root, byte, Analysis::Project);
             let degraded = classify(&file, None, &root, byte, Analysis::SingleFile);
-            prop_assert_eq!(plain.map(|u| u.reason), degraded.map(|u| u.reason));
+            prop_assert_eq!(plain.as_ref().map(|u| u.reason), degraded.as_ref().map(|u| u.reason));
             prop_assert_eq!(plain.is_some(), degraded.is_some());
-            prop_assert_eq!(plain.map(|u| u.analysis), plain.map(|_| Analysis::Project));
+            prop_assert_eq!(plain.as_ref().map(|u| u.analysis), plain.as_ref().map(|_| Analysis::Project));
             prop_assert_eq!(
-                degraded.map(|u| u.analysis),
-                degraded.map(|_| Analysis::SingleFile)
+                degraded.as_ref().map(|u| u.analysis),
+                degraded.as_ref().map(|_| Analysis::SingleFile)
             );
         }
 
@@ -677,6 +791,7 @@ mod tests {
     #[test]
     fn explain_has_header_reason_and_no_degraded_note_when_in_project() {
         let u = DefinitionUnavailable {
+            left_out: Vec::new(),
             reason: UnavailableReason::UnboundName,
             analysis: Analysis::Project,
         };
@@ -689,6 +804,7 @@ mod tests {
     #[test]
     fn explain_adds_the_degraded_note_in_single_file_mode() {
         let u = DefinitionUnavailable {
+            left_out: Vec::new(),
             reason: UnavailableReason::UnboundName,
             analysis: Analysis::SingleFile,
         };
@@ -698,6 +814,7 @@ mod tests {
     #[test]
     fn a_signature_file_is_not_explained_as_out_of_its_project() {
         let u = DefinitionUnavailable {
+            left_out: Vec::new(),
             reason: UnavailableReason::UnboundName,
             analysis: Analysis::Signature,
         };
@@ -815,8 +932,14 @@ mod tests {
                         _ => analysis,
                     };
                     assert_eq!(
-                        DefinitionUnavailable { reason, analysis }.in_env(shortfall),
                         DefinitionUnavailable {
+                            left_out: Vec::new(),
+                            reason,
+                            analysis
+                        }
+                        .in_env(shortfall),
+                        DefinitionUnavailable {
+                            left_out: Vec::new(),
                             reason: want,
                             analysis: want_analysis
                         },
@@ -839,6 +962,7 @@ mod tests {
         for declined in declined_shortfalls() {
             for reason in REASONS {
                 let body = DefinitionUnavailable {
+                    left_out: Vec::new(),
                     reason,
                     analysis: Analysis::WithoutReferences(declined),
                 }
@@ -935,6 +1059,7 @@ mod tests {
     fn a_decline_an_unbuilt_reference_may_be_behind_says_to_build_it() {
         for reason in REASONS {
             let body = DefinitionUnavailable {
+                left_out: Vec::new(),
                 reason,
                 analysis: Analysis::Project,
             }
@@ -990,6 +1115,7 @@ mod tests {
             Some(ReferenceShortfall::UnreadAndNotBuilt),
         ] {
             let body = DefinitionUnavailable {
+                left_out: Vec::new(),
                 reason: UnavailableReason::QualifiedAccess,
                 analysis: Analysis::Project,
             }
@@ -1056,8 +1182,12 @@ mod tests {
         for reason in REASONS {
             for declined in declined_shortfalls() {
                 for analysis in analyses {
-                    let explained = DefinitionUnavailable { reason, analysis }
-                        .in_env(Some(ReferenceShortfall::Declined(declined)));
+                    let explained = DefinitionUnavailable {
+                        left_out: Vec::new(),
+                        reason,
+                        analysis,
+                    }
+                    .in_env(Some(ReferenceShortfall::Declined(declined)));
                     let body = explained.explain();
                     assert!(
                         !body.contains("log"),
@@ -1079,6 +1209,7 @@ mod tests {
             ReferenceShortfall::UnreadAndNotBuilt,
         ] {
             let body = DefinitionUnavailable {
+                left_out: Vec::new(),
                 reason: UnavailableReason::IncompleteAssemblies,
                 analysis: Analysis::Project,
             }
@@ -1106,6 +1237,7 @@ mod tests {
         {
             for analysis in [Analysis::Project, Analysis::SingleFile, Analysis::Signature] {
                 let body = DefinitionUnavailable {
+                    left_out: Vec::new(),
                     reason: UnavailableReason::ShadowableType,
                     analysis,
                 }
