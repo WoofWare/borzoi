@@ -3,7 +3,7 @@
 Branch `claude/library-module-in-own-namespace-2481`: one commit, `d891a2b`,
 on `origin/main` `cf2f47f`. Pushed as it stands, at the coordinator's
 request (quota). **Not finished:** the fresh reviewer's findings below are
-not addressed, and the gate ran on the commit before its last two changes.
+not addressed.
 
 ## What it does
 
@@ -47,13 +47,17 @@ isn't plain counts as held.
 
 ## Where it stands
 
-- The full gate ran on the first commit. `sema` had 2 failures there,
-  both fixed since:
-  - `dotted_head_order_grid`'s manifest, now regenerated;
-  - `assembly_container_precedence_grid`'s `S2`/`S6`, the last-name rule.
+- **The full gate passed on `d891a2b`'s code:**
+  - fmt;
+  - clippy, with and without features;
+  - strict rustdoc, both ways;
+  - `hostile::`;
+  - `cargo test -p borzoi-oracle-harness`;
+  - `cargo test -p borzoi-sema` (2,346 tests);
+  - the four sweeps;
+  - the project corpus (26,728, main's).
 
-  After those, only the three affected grids were rerun, and they pass. A
-  full gate on `d891a2b` was running when I was asked to stop.
+  The commit's message was amended after the gate; its code wasn't.
 - **The fresh reviewer's findings, not yet addressed:**
   1. **A library's root-level module** (no namespace), or one in a
      root-level `[<AutoOpen>]` module, is newer in F#'s order than
