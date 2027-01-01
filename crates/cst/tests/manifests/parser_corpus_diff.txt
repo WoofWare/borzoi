@@ -319,7 +319,7 @@ tests/service/data/SyntaxTree/Exception/Missing name 01.fs	both-reject exact 1/1
 tests/service/data/SyntaxTree/Exception/Missing name 02.fs	both-reject outside-damage 1/1/3
 tests/service/data/SyntaxTree/Exception/Missing name 03.fs	both-reject exact 1/1/3
 tests/service/data/SyntaxTree/Exception/Recover Function Type 01.fs	both-reject outside-damage 2/2/3
-tests/service/data/SyntaxTree/Expression/AnonymousRecords-01.fs	both-reject outside-damage 5/5/7
+tests/service/data/SyntaxTree/Expression/AnonymousRecords-01.fs	both-reject exact 5/5/7
 tests/service/data/SyntaxTree/Expression/AnonymousRecords-02.fs	both-reject exact 0/0/2
 tests/service/data/SyntaxTree/Expression/AnonymousRecords-03.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Expression/AnonymousRecords-04.fs	both-reject exact 0/0/2
@@ -385,9 +385,9 @@ tests/service/data/SyntaxTree/Expression/Rarrow 02.fs	both-reject outside-damage
 tests/service/data/SyntaxTree/Expression/Rarrow 03.fs	both-reject outside-damage 0/0/2
 tests/service/data/SyntaxTree/Expression/Record - Anon 02.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Expression/Record - Anon 03.fs	both-reject outside-damage 1/1/2
-tests/service/data/SyntaxTree/Expression/Record - Anon 04.fs	both-reject outside-damage 1/1/2
-tests/service/data/SyntaxTree/Expression/Record - Anon 05.fs	both-reject outside-damage 1/1/2
-tests/service/data/SyntaxTree/Expression/Record - Anon 06.fs	both-reject outside-damage 1/1/2
+tests/service/data/SyntaxTree/Expression/Record - Anon 04.fs	both-reject exact 1/1/2
+tests/service/data/SyntaxTree/Expression/Record - Anon 05.fs	both-reject exact 1/1/2
+tests/service/data/SyntaxTree/Expression/Record - Anon 06.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Expression/Record - Anon 07.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Expression/Record - Anon 08.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Expression/Record - Anon 10.fs	both-reject outside-damage 1/1/2

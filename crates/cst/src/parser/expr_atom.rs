@@ -53,6 +53,21 @@ enum RecordHead {
     FieldsNamedByOperator,
 }
 
+/// What a `{| … |}`'s body starts with
+/// ([`Parser::classify_anon_recd_body`]).
+#[derive(Clone, Copy)]
+enum AnonRecdHead {
+    /// A binding (`{| F = e; … |}`, `{| ...e |}`), or nothing.
+    Bindings,
+    /// A field whose name is one that [`RecordHead::FieldsNamedByOperator`]
+    /// has (`{| (+) = e |}`).
+    FieldNamedByOperator,
+    /// An expression, FCS's `recdExprCore: appExpr WITH …`: the source of a
+    /// copy-and-update (`{| r with F = e |}`, `{| f 1 with F = e |}`), or an
+    /// error when no `with` follows it.
+    AppExpr,
+}
+
 impl<'src> Parser<'src> {
     /// Parse one atomic expression — the level below tuple-formation —
     /// followed by any postfix tail ([`Self::parse_postfix_tail`]) — FCS's
@@ -1905,14 +1920,14 @@ impl<'src> Parser<'src> {
                 self.drain_raw_up_to(raw_span.start);
             }
         }
-        let copy_update = self.peek_anon_recd_is_copy_update();
+        let head = self.classify_anon_recd_body();
         self.bump_into(SyntaxKind::LBRACE_BAR_TOK);
         // Drain trivia between `{|` and the body so it attaches to the
         // anon-record node, symmetric to `parse_brace_expr`.
         if let Some((_, raw_span)) = self.next_non_trivia_raw_at_pos_with_span() {
             self.drain_raw_up_to(raw_span.start);
         }
-        self.parse_anon_recd_body(copy_update);
+        self.parse_anon_recd_body(head);
         // The `|}` closer is a real filtered token (unlike the record `}`), so
         // bump it directly rather than via `bump_swallowed_closer`.
         if matches!(
@@ -2108,27 +2123,43 @@ impl<'src> Parser<'src> {
         self.builder.finish_node();
     }
 
-    /// `true` if a `{| … |}` body is the copy-and-update form `{| e with … |}`.
-    /// The cursor is at the `{|` (`self.filtered.pos()`); scans the *filtered* tokens after
-    /// it for a longident head followed by `with`, mirroring the copy-update
-    /// arm of [`Self::classify_brace_body`].
-    fn peek_anon_recd_is_copy_update(&self) -> bool {
+    /// What the body of a `{| … |}` starts with, FCS's `recdExprCore`. The
+    /// cursor is at the `{|`; this reads the *filtered* tokens after it without
+    /// consuming any, as [`Self::classify_brace_body`] does for `{ … }`.
+    fn classify_anon_recd_body(&self) -> AnonRecdHead {
+        let tokens = self.filtered.tokens();
         let mut i = self.filtered.pos() + 1; // past `{|`
-        if !matches!(
-            self.filtered.tokens().get(i),
-            Some((
-                Ok(FilteredToken::Raw(
-                    Token::Ident(_) | Token::QuotedIdent(_) | Token::Global
-                )),
-                _
-            ))
-        ) {
-            return false;
+        if self.operator_field_name_end(i).is_some() {
+            return AnonRecdHead::FieldNamedByOperator;
         }
-        i += 1;
-        while (self.filtered.tokens().kind_at(i) == Some(FilteredKind::Token(TokenKind::Dot)))
+        match tokens.get(i) {
+            Some((
+                Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_) | Token::Global)),
+                _,
+            )) => i += 1,
+            // Any other `appExpr` is a copy source, not a field's name. The
+            // guards are [`Self::classify_brace_body`]'s, for its reasons.
+            Some((Ok(FilteredToken::Raw(t)), _))
+                if raw_starts_atomic_expr(&t) && self.is_expr_start_at(i) =>
+            {
+                return AnonRecdHead::AppExpr;
+            }
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if is_prefix_op_text(text) => {
+                return AnonRecdHead::AppExpr;
+            }
+            Some((Ok(FilteredToken::Raw(Token::Underscore)), _)) if self.at_dot_lambda(i) => {
+                return AnonRecdHead::AppExpr;
+            }
+            Some((Ok(FilteredToken::Raw(Token::QMark)), _))
+                if self.qmark_opens_optional_arg_at(i) =>
+            {
+                return AnonRecdHead::AppExpr;
+            }
+            _ => return AnonRecdHead::Bindings,
+        }
+        while tokens.kind_at(i) == Some(FilteredKind::Token(TokenKind::Dot))
             && matches!(
-                self.filtered.tokens().get(i + 1),
+                tokens.get(i + 1),
                 Some((
                     Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
                     _
@@ -2137,30 +2168,75 @@ impl<'src> Parser<'src> {
         {
             i += 2;
         }
-        matches!(
-            self.filtered.tokens().get(i),
-            Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
-                | Some((Ok(FilteredToken::Raw(Token::With)), _))
-        )
+        match tokens.get(i) {
+            // A field, whole or cut short after its name.
+            Some((
+                Ok(
+                    FilteredToken::Raw(Token::Equals | Token::Semi | Token::BarRBrace)
+                    | FilteredToken::Virtual(Virtual::BlockSep),
+                )
+                | Err(_),
+                _,
+            ))
+            | None => AnonRecdHead::Bindings,
+            // The path is an `appExpr` by itself (`{| r with … |}`), or the
+            // start of a longer one (`{| f 1 with … |}`).
+            _ => AnonRecdHead::AppExpr,
+        }
     }
 
     /// Parse an anon-record body (after `{|` and trivia): an optional
     /// `<copy-source> with` prefix, then a `;`/offside-separated `RECORD_FIELD`
     /// list. Mirrors [`Self::parse_record_body`] but stops at the real filtered
     /// `|}` closer ([`Token::BarRBrace`]) instead of the swallowed `}`.
-    fn parse_anon_recd_body(&mut self, copy_update: bool) {
-        // Whether the first binding, a spread, is already parsed.
+    fn parse_anon_recd_body(&mut self, head: AnonRecdHead) {
+        // Whether the first binding is already parsed.
         let mut first_parsed = false;
-        if copy_update {
-            // Copy source — `parse_expr` stops at the `Virtual::With`.
-            if self.peek_is_expr_start() {
-                self.parse_expr();
+        let mut offside_with = false;
+        if matches!(head, AnonRecdHead::AppExpr) {
+            // The copy source, FCS's `recdExprCore: appExpr WITH …`. Parsed at
+            // exactly that level, so that `{| a + b with … |}` is an error.
+            let start = self
+                .peek()
+                .map_or(self.source.len(), |(_, span)| span.start);
+            let errors_before = self.error_mark();
+            self.parse_app_expr();
+            let source_span = start..self.raw_consumed_end;
+            if self.copy_with_follows() {
+                offside_with = self.bump_copy_with();
+            } else {
+                // FCS's `recdExprCore: appExpr` keeps the expression as the
+                // copy source and reports the missing binding over it, and
+                // `appExpr EQUALS …` reports a name that is no long identifier,
+                // at the `=`. A value after such a name is read into a field
+                // without one, so that the bindings after it and the `|}` are
+                // still found. An expression with an error of its own, such as
+                // a bare `base`, gets no second one.
+                let equals = self.field_equals_follows().map(|(_, span)| span);
+                let names_a_field = equals.is_some();
+                if !self.errors_added_since(errors_before) {
+                    self.push_in_place_recovery_error(ParseError {
+                        message: FIELD_BINDING_FORM.to_string(),
+                        span: equals.unwrap_or(source_span),
+                    });
+                }
+                if names_a_field {
+                    self.builder.start_node(SyntaxKind::RECORD_FIELD);
+                    self.parse_record_field_value();
+                    self.builder.finish_node();
+                }
+                first_parsed = true;
             }
-            self.bump_copy_with();
+        } else if matches!(head, AnonRecdHead::FieldNamedByOperator) {
+            self.builder.start_node(SyntaxKind::RECORD_FIELD);
+            self.parse_record_operator_field_name();
+            self.parse_record_field_value();
+            self.builder.finish_node();
+            first_parsed = true;
         } else if self.peek_is_dot_dot_dot() && self.expr_start_at(self.filtered.pos() + 1) {
             // `{| ...e; … |}`, or FS3903's `{| ...e with … |}`.
             if self.parse_spread_head() {
-                self.bump_copy_with();
+                offside_with = self.bump_copy_with();
             } else {
                 first_parsed = true;
             }
@@ -2199,8 +2275,18 @@ impl<'src> Parser<'src> {
 
         // A copy-update closes with a `Virtual::End` (FCS's `appExpr OWITH …
         // OEND`) at the `|}` position; consume it zero-width so the real
-        // `|}` still reaches the closer bump.
-        self.eat_zero_width_virtual(Virtual::End);
+        // `|}` still reaches the closer bump. Where a line to the left ended
+        // the `with`'s block before the `|}`, FCS rejects the `|}`.
+        if !self.eat_zero_width_virtual(Virtual::End)
+            && offside_with
+            && at_bar_rbrace(self)
+            && let Some((_, span)) = self.peek().cloned()
+        {
+            self.errors.push(ParseError {
+                message: "unexpected `|}`".to_string(),
+                span,
+            });
+        }
     }
 
     /// Lookahead disambiguating a non-`new`-headed `{ … }` brace body
@@ -2296,7 +2382,8 @@ impl<'src> Parser<'src> {
             // by whether a `with` follows ([`Self::parse_app_head_brace`]).
             //
             // Two guards keep this from routing a head `parse_app_expr` can't
-            // handle: (1) the head must start an *atomic* expr, so the
+            // handle (`_.F` and `?x` pass neither, and are routed below by their
+            // shape): (1) the head must start an *atomic* expr, so the
             // computation-expression keyword heads (`yield`/`return`/`let!`/`if`/
             // `match`/`do!`/… — not atomic) and the unmodelled `_` records stay
             // on the CE path; (2) [`Self::is_expr_start_at`] must agree the
@@ -2317,6 +2404,14 @@ impl<'src> Parser<'src> {
                     BraceBody::AppExprHead
                 }
                 Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if is_prefix_op_text(text) => {
+                    BraceBody::AppExprHead
+                }
+                Some((Ok(FilteredToken::Raw(Token::Underscore)), _)) if self.at_dot_lambda(i) => {
+                    BraceBody::AppExprHead
+                }
+                Some((Ok(FilteredToken::Raw(Token::QMark)), _))
+                    if self.qmark_opens_optional_arg_at(i) =>
+                {
                     BraceBody::AppExprHead
                 }
                 _ => BraceBody::Computation,
@@ -2565,16 +2660,20 @@ impl<'src> Parser<'src> {
 
     /// The `with` of a copy-and-update record or anonymous record, as a
     /// `WITH_TOK`: `Virtual::With` is the `OWITH` relabel of a raw `Token::With`
-    /// at the same span (the `MATCH`/`WITH_TOK` pattern).
-    fn bump_copy_with(&mut self) {
+    /// at the same span (the `MATCH`/`WITH_TOK` pattern). Returns whether it was
+    /// that one, which FCS's grammar closes with an `OEND`.
+    fn bump_copy_with(&mut self) -> bool {
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
             self.emit_text(SyntaxKind::WITH_TOK, with_span);
             self.raw_pos += 1;
             self.filtered.advance();
-        } else if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
+            return true;
+        }
+        if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
             self.bump_into(SyntaxKind::WITH_TOK);
         }
+        false
     }
 
     /// The filtered index of the `=` after a record's first field name at
