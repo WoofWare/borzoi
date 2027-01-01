@@ -3,8 +3,8 @@
 use crate::FcsRange as _;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
-    AppExpr, AstNode, Expr, InterpStringPart, MatchClause, Pat, RecordExprItem, SyntaxToken,
-    TypeAppExpr,
+    AppExpr, AstNode, Expr, InterpStringPart, LongIdentExpr, MatchClause, Pat, RecordExprItem,
+    SyntaxToken, TypeAppExpr,
 };
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
@@ -1584,15 +1584,53 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     Some((op_app.arg(), outer.arg()))
 }
 
+/// Whether F# might read `el`, an element of a union case's argument, as a field
+/// given by name: `=` applied to a single name (`TryGetNamedArg`).
+///
+/// F# doesn't mind how the `=` is written, so `op_Equality x e` and `(=) x e` both
+/// give the field `x`, as `x = e` does. Unusual spellings count as `=` here.
+pub(crate) fn may_name_a_field(el: &Expr) -> bool {
+    let Expr::App(outer) = el else {
+        return false;
+    };
+    let Some(Expr::App(inner)) = outer.func() else {
+        return false;
+    };
+    let is_dotted = |path: &LongIdentExpr| {
+        let path = path.long_ident();
+        path.is_some_and(|path| path.idents().nth(1).is_some())
+    };
+    let is_name = match inner.arg() {
+        Some(Expr::Ident(_)) | None => true,
+        Some(Expr::LongIdent(path)) => !is_dotted(&path),
+        Some(_) => false,
+    };
+    let may_be_equals =
+        |op: &Expr| sole_token(op).is_none_or(|t| t.text() == "=" || id_text(&t) == "op_Equality");
+    let is_equals = match inner.func() {
+        Some(Expr::LongIdent(path)) if is_dotted(&path) => false,
+        Some(op @ (Expr::Ident(_) | Expr::LongIdent(_))) => may_be_equals(&op),
+        Some(_) => false,
+        None => true,
+    };
+    is_name && is_equals
+}
+
 /// Whether `op` is the operator `=`: its one token, whatever comments and
 /// whitespace stand around it.
 fn is_equals(op: &Expr) -> bool {
-    let mut tokens = op
+    sole_token(op).is_some_and(|t| t.text() == "=")
+}
+
+/// The only token in `e`, not counting comments and whitespace.
+fn sole_token(e: &Expr) -> Option<SyntaxToken> {
+    let mut tokens = e
         .syntax()
         .descendants_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| !t.kind().is_trivia());
-    tokens.next().is_some_and(|t| t.text() == "=") && tokens.next().is_none()
+    let sole = tokens.next()?;
+    tokens.next().is_none().then_some(sole)
 }
 
 /// What an application applies, as far as F#'s reading of an `x = y`
