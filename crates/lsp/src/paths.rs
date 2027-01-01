@@ -80,6 +80,26 @@ pub fn path_dedup_key(path: &Path) -> PathKey {
     }
 }
 
+/// A key that two spellings of one path share, whatever the folder: it goes by
+/// the file's name alone, without regard to case. All names that aren't plain
+/// ASCII have one key, since one such name can be spelt in several ways.
+///
+/// Many different files share a key too, so use this only where taking two
+/// files for one is safe. It doesn't see through a link whose own file name
+/// differs.
+pub fn file_name_key(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let folded: String = (name.chars())
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect();
+    if folded.is_ascii() {
+        folded
+    } else {
+        String::new()
+    }
+}
+
 /// The key where [`paths_equal`] compares the bytes ignoring ASCII case:
 /// equal for two paths exactly when `eq_ignore_ascii_case` holds.
 fn ascii_case_fold(path: &Path) -> OsString {
@@ -96,6 +116,36 @@ fn component_fold(path: &Path) -> OsString {
 mod tests {
     use super::*;
     use std::ffi::{OsStr, OsString};
+
+    /// Two spellings of one file name share a key: every hostile name and its
+    /// twin that differ in case or in normal form.
+    #[test]
+    fn file_name_key_is_shared_by_every_spelling_of_a_name() {
+        use borzoi_oracle_harness::hostile::{Dimension, name};
+        let mut pairs = 0;
+        for entry in name::alphabet().entries() {
+            let spelling = [Dimension::CaseFold, Dimension::Normalisation];
+            let (stem, ext) = ("Lib", ".fsproj");
+            let Some(twin) = entry.value.twin(stem, ext) else {
+                continue;
+            };
+            let names = [entry.value.render(stem, ext), twin].map(|name| name.to_os_string());
+            // No file system takes this one for its twin, `i`.
+            let apart = names[0].to_string_lossy().contains('\u{130}');
+            if !spelling.contains(&entry.dimension) || apart {
+                continue;
+            }
+            let [a, b] = names.map(|name| file_name_key(&Path::new("/w/a").join(name)));
+            assert_eq!(a, b, "{}", entry.why);
+            pairs += 1;
+        }
+        assert!(pairs >= 8, "{pairs}");
+        let key = |path: &str| file_name_key(Path::new(path));
+        assert_eq!(key("/w/Alt/Lib.fsproj"), key("/w/Lib/LIB.fsproj"));
+        assert_ne!(key("/w/Lib/Lib.fsproj"), key("/w/Lib/Lib2.fsproj"));
+        assert_ne!(key("/w/Lib/Lib.fsproj"), key("/w/Lib/Lib.csproj"));
+        assert_ne!(key("/w/Lib/Lib.fsproj"), key("/w/Lib/L\u{ed}b.fsproj"));
+    }
 
     /// The defining property: `path_dedup_key` agrees with `paths_equal` for
     /// every pair — same key exactly when the paths are equal under the

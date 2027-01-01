@@ -3099,6 +3099,7 @@ fn resolve_node_uncached(
         return NodeResult::resolved(Vec::new());
     };
     let outer_edges = edges_of(outer, purpose, is_entry);
+    let outer_others = other_builds_of(outer, purpose, is_entry);
     let outer_suppressed = references_suppressed(outer);
     let outer_incomplete = references_incomplete(outer, purpose, is_entry);
     if outer.not_an_inner_build {
@@ -3114,6 +3115,7 @@ fn resolve_node_uncached(
         // for any TFM-unresolved node.
         return NodeResult::Resolved {
             edges: outer_edges,
+            other_builds: outer_others,
             tfm: NodeTfm::Unresolved,
             output_name: None,
             compiled: None,
@@ -3124,6 +3126,7 @@ fn resolve_node_uncached(
     if caller_owns_target_framework(extra_build_properties) {
         return NodeResult::Resolved {
             edges: outer_edges,
+            other_builds: outer_others,
             tfm: match &outer.chosen_tfm {
                 Some(tfm) => NodeTfm::Known(tfm.clone()),
                 None => NodeTfm::NoneDeclared,
@@ -3148,6 +3151,7 @@ fn resolve_node_uncached(
         // `edges_of`), so an edge that survived is TFM-invariant.
         return NodeResult::Resolved {
             edges: outer_edges,
+            other_builds: outer_others,
             tfm: NodeTfm::Unresolved,
             output_name: None,
             compiled: None,
@@ -3160,6 +3164,7 @@ fn resolve_node_uncached(
         // restore recorded.
         return NodeResult::Resolved {
             edges: outer_edges,
+            other_builds: outer_others,
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
             compiled: evaluated_compiled(outer),
@@ -3189,6 +3194,7 @@ fn resolve_node_uncached(
         if let Some(tfm) = tfm {
             return NodeResult::Resolved {
                 edges: outer_edges,
+                other_builds: outer_others,
                 output_name: evaluated_output_name(path, outer),
                 compiled: evaluated_compiled(outer),
                 tfm,
@@ -3208,6 +3214,7 @@ fn resolve_node_uncached(
             {
                 return NodeResult::Resolved {
                     edges: outer_edges,
+                    other_builds: outer_others,
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
                     compiled: evaluated_compiled(outer),
@@ -3225,6 +3232,7 @@ fn resolve_node_uncached(
                 // invisible to the first-declared `outer` above.
                 Some(inner) if inner.not_an_inner_build => NodeResult::Resolved {
                     edges: edges_of(&inner, purpose, is_entry),
+                    other_builds: other_builds_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
                     compiled: None,
@@ -3233,6 +3241,7 @@ fn resolve_node_uncached(
                 },
                 Some(inner) => NodeResult::Resolved {
                     edges: edges_of(&inner, purpose, is_entry),
+                    other_builds: other_builds_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Known(current.clone()),
                     // The name must come from the same (inner) evaluation as
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
@@ -3312,6 +3321,8 @@ fn resolve_node_uncached(
     // may contribute less than the build references, leaves the
     // intersection short of it too.
     let mut any_incomplete = outer_incomplete;
+    // The build may be the one of any framework that asks.
+    let mut other_builds = outer_others;
     let outer_tfm = outer.chosen_tfm.as_deref();
     for tfm in declared
         .iter()
@@ -3322,6 +3333,7 @@ fn resolve_node_uncached(
         let Some(branch) = evaluate_recorded(&map) else {
             return NodeResult::Resolved {
                 edges: Vec::new(),
+                other_builds: HashSet::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
                 compiled: None,
@@ -3335,6 +3347,7 @@ fn resolve_node_uncached(
         };
         any_suppressed |= references_suppressed(&branch);
         any_incomplete |= references_incomplete(&branch, purpose, is_entry);
+        other_builds.extend(other_builds_of(&branch, purpose, is_entry));
         let branch_kinds = by_target(
             &mut edges_of(&branch, purpose, is_entry)
                 .into_iter()
@@ -3359,6 +3372,7 @@ fn resolve_node_uncached(
     }
     NodeResult::Resolved {
         edges: surviving,
+        other_builds,
         tfm: NodeTfm::Unresolved,
         output_name: None,
         compiled: None,
@@ -3418,6 +3432,21 @@ fn references_suppressed(evaluated: &EvaluatedProject) -> bool {
     // never sees, and the declared-structure walk would report cycles through
     // references the build may lack (#1176).
     evaluated.evaluation().drops_reference_edges()
+}
+
+/// The projects that the entry asks for in another build
+/// ([`ProjectEvaluation::other_builds`]). Only the compile closure leaves them
+/// out: the project's declared structure has them like any other.
+fn other_builds_of(
+    evaluated: &EvaluatedProject,
+    purpose: GraphWalkPurpose,
+    is_entry: bool,
+) -> HashSet<String> {
+    if is_entry && purpose == GraphWalkPurpose::CompileClosure {
+        evaluated.evaluation().other_builds()
+    } else {
+        HashSet::new()
+    }
 }
 
 fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: bool) -> Vec<Edge> {
@@ -8060,6 +8089,158 @@ mod tests {
         );
     }
 
+    /// An entry that asks for another build of C, by any of the names that can,
+    /// has no node for C. That holds whether it also references C plainly or
+    /// gets it through Mid, in either order, however C is spelt, and if only
+    /// one of its frameworks asks. If Mid asks, C stays: MSBuild builds C for
+    /// the entry in the ordinary way. It stays too if the build uses nothing of
+    /// the reference that asks.
+    #[test]
+    fn a_target_asked_for_in_another_build_is_left_out_everywhere() {
+        const PLAIN: &str = r#"<ProjectReference Include="../C/C.fsproj" />"#;
+        const MID: &str = r#"<ProjectReference Include="../Mid/Mid.fsproj" />"#;
+        const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
+        const TWO: &str = "<TargetFrameworks>net10.0;net8.0</TargetFrameworks>";
+        for name in [
+            "BuildReference",
+            "Targets",
+            "SetConfiguration",
+            "SetPlatform",
+            "SetTargetFramework",
+            "AdditionalProperties",
+            "UndefineProperties",
+            "Properties",
+            "GlobalPropertiesToRemove",
+            "SkipGetTargetFrameworkProperties",
+        ] {
+            let asks = format!(r#"<ProjectReference Include="../C/C.fsproj" {name}="x" />"#);
+            let spelt = asks.replace("../C/", "../A/.././C/");
+            // A project of the same file name may be the same one, through a
+            // link to its folder.
+            let linked = asks.replace("../C/", "../Alt/");
+            let unused = asks.replace("/>", r#"ReferenceOutputAssembly="false" />"#);
+            let gated = |tfm: &str| {
+                asks.replace(
+                    "/>",
+                    &format!(r#"Condition="'$(TargetFramework)' == '{tfm}'" />"#),
+                )
+            };
+            for (tfms, entry, mid, has_c) in [
+                (ONE, asks.clone(), PLAIN, false),
+                (ONE, format!("{PLAIN}{asks}"), PLAIN, false),
+                (ONE, format!("{asks}{PLAIN}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{spelt}"), PLAIN, false),
+                (ONE, format!("{MID}{linked}"), PLAIN, false),
+                (ONE, format!("{MID}{asks}"), PLAIN, false),
+                (ONE, format!("{asks}{MID}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{MID}{asks}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{MID}"), &*asks, true),
+                (ONE, MID.to_string(), &*format!("{asks}{PLAIN}"), true),
+                (ONE, format!("{unused}{MID}"), PLAIN, true),
+                (TWO, format!("{MID}{}", gated("net10.0")), PLAIN, false),
+                (TWO, format!("{MID}{}", gated("net8.0")), PLAIN, false),
+                (TWO, format!("{PLAIN}{}", gated("net8.0")), PLAIN, false),
+                (TWO, format!("{PLAIN}{MID}"), PLAIN, true),
+            ] {
+                let tmp = TempDir::new().unwrap();
+                let project = |properties: &str, items: &str| {
+                    format!(
+                        "<Project><PropertyGroup>{properties}</PropertyGroup>\
+                         <ItemGroup>{items}</ItemGroup></Project>"
+                    )
+                };
+                let a = tmp.path().join("A/A.fsproj");
+                let c = tmp.path().join("C/C.fsproj");
+                write_file(&a, &project(tfms, &entry));
+                write_file(&tmp.path().join("Mid/Mid.fsproj"), &project(ONE, mid));
+                write_file(&c, &project(ONE, ""));
+                let ws = Workspace::default();
+                let graph =
+                    ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+                let case = format!("{tfms} {entry}, Mid: {mid}");
+                let paths = node_paths(&graph);
+                assert_eq!(paths.contains(&lexically_normalize(&c)), has_c, "{case}");
+                assert_eq!(
+                    graph.nodes[0].references_incomplete, !has_c,
+                    "the entry says whether something is missing: {case}"
+                );
+            }
+        }
+    }
+
+    /// An entry with one, two or three frameworks, when we don't know which one
+    /// is built. A project has no node if any of the frameworks asks for
+    /// another build of it, whether the reference stands in the entry itself or
+    /// in a file that it imports, and even if all of them reference it plainly
+    /// too. Every other project that all of them reference has one.
+    #[test]
+    fn a_multi_target_entry_leaves_out_what_any_framework_asks_for() {
+        let all = ["net10.0", "net9.0", "net8.0"];
+        // Which frameworks have each of two references to another build.
+        let having: [&[&str]; 5] = [&all, &all[..1], &all[1..2], &all[2..], &[]];
+        for (count, choice) in (1..=3).flat_map(|n| (0..25).map(move |choice| (n, choice))) {
+            let tfms = &all[..count];
+            let (x, y) = (having[choice % 5], having[choice / 5]);
+            let other = |name: &str, having: &[&str]| -> String {
+                (having.iter())
+                    .map(|tfm| {
+                        format!(
+                            r#"<ProjectReference Include="../{name}/{name}.fsproj" SetPlatform="x" Condition="'$(TargetFramework)' == '{tfm}'" />"#
+                        )
+                    })
+                    .collect()
+            };
+            let plain =
+                |name: &str| format!(r#"<ProjectReference Include="../{name}/{name}.fsproj" />"#);
+            let items = [other("X", x), other("Y", y), plain("P"), plain("Y")].concat();
+            let group = format!("<ItemGroup>{items}</ItemGroup>");
+            for imported in [false, true] {
+                let body = if imported {
+                    r#"<Import Project="Refs.props" />"#
+                } else {
+                    &group
+                };
+                let tmp = TempDir::new().unwrap();
+                let a = tmp.path().join("A/A.fsproj");
+                write_file(
+                    &a,
+                    &format!(
+                        "<Project><PropertyGroup><TargetFrameworks>{}</TargetFrameworks>\
+                         </PropertyGroup>{body}</Project>",
+                        tfms.join(";")
+                    ),
+                );
+                write_file(
+                    &tmp.path().join("A/Refs.props"),
+                    &format!("<Project>{group}</Project>"),
+                );
+                let project = |name: &str| tmp.path().join(format!("{name}/{name}.fsproj"));
+                for name in ["X", "Y", "P"] {
+                    write_file(&project(name), &fsproj_with_refs(&[]));
+                }
+                let ws = Workspace::default();
+                let graph =
+                    ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+                let asks = |having: &[&str]| tfms.iter().any(|tfm| having.contains(tfm));
+                let mut want = vec!["A", "P"];
+                if !asks(y) {
+                    want.push("Y");
+                }
+                let want: BTreeSet<PathBuf> = (want.into_iter())
+                    .map(|name| lexically_normalize(&project(name)))
+                    .collect();
+                let got: BTreeSet<PathBuf> = node_paths(&graph).into_iter().collect();
+                let case = format!("{tfms:?}, imported: {imported}, {items}");
+                assert_eq!(got, want, "{case}");
+                assert_eq!(
+                    graph.nodes[0].references_incomplete,
+                    asks(x) || asks(y),
+                    "{case}"
+                );
+            }
+        }
+    }
+
     /// #1181, on an unseeded multi-target entry, where a blocked edge degrades
     /// to the target's output: an edge one TFM demotes to `OutputOnly` loses
     /// what flows through it under the other TFM, so the node is incomplete;
@@ -8967,23 +9148,28 @@ mod tests {
 
     #[test]
     fn project_graph_reports_cycle() {
-        // A → B → A.
-        let tmp = TempDir::new().unwrap();
-        let a = tmp.path().join("A/A.fsproj");
-        let b = tmp.path().join("B/B.fsproj");
-        write_file(&a, &fsproj_with_refs(&["../B/B.fsproj"]));
-        write_file(&b, &fsproj_with_refs(&["../A/A.fsproj"]));
+        // A → B → A. It's a cycle too if A asks for another build of B.
+        for asks in ["", r#" SetPlatform="x""#] {
+            let tmp = TempDir::new().unwrap();
+            let a = tmp.path().join("A/A.fsproj");
+            let b = tmp.path().join("B/B.fsproj");
+            let to_b = fsproj_with_refs(&["../B/B.fsproj"]);
+            let asking = to_b.replace("/>", &format!("{asks} />"));
+            assert_eq!(asking.contains("SetPlatform"), !asks.is_empty(), "{asking}");
+            write_file(&a, &asking);
+            write_file(&b, &fsproj_with_refs(&["../A/A.fsproj"]));
 
-        let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &ws.reads_begin());
+            let ws = Workspace::default();
+            let graph = ws.project_graph(&a, &ws.reads_begin());
 
-        let cycles = graph
-            .problems
-            .iter()
-            .filter(|p| matches!(p, GraphProblem::Cycle { .. }))
-            .count();
-        assert_eq!(cycles, 1, "{:?}", graph.problems);
-        assert_eq!(graph.nodes.len(), 2);
+            let cycles = graph
+                .problems
+                .iter()
+                .filter(|p| matches!(p, GraphProblem::Cycle { .. }))
+                .count();
+            assert_eq!(cycles, 1, "{:?}", graph.problems);
+            assert_eq!(graph.nodes.len(), 2);
+        }
     }
 
     #[test]
