@@ -1,50 +1,38 @@
 # Report: #2231, only the panic
 
-**Commit `ee89bd1`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
-`origin/main`, `822ce00`. `claude/backtick-attribute-panic-2231` goes on top of this. I'm
+**Commit `367375b`** on `claude/no-panic-on-a-bad-character-2231`, one commit on the newest
+`origin/main`, `cf2f47f`: 56 lines of product code in four files. `claude/backtick-attribute-panic-2231` goes on top of this. I'm
 rebasing it, with round 2's two findings fixed.
 
-## Round 2
+## Round 3
 
-Both findings are fixed, and no product code changed.
+1. **Fixed from its cause.** Where an item was found past bad characters, after attributes
+   that it can't have, those characters are now taken first, as errors, with any attribute
+   lists between them. Then the item is read at its own keyword. That's 17 lines. A new test
+   checks that `inherit B()` and `interface I` come out as one item each.
 
-1. **The manifest.** Made again on top of #2593. Two lines of `fsyacc_units_hostile.txt` move.
-   Each is the same generated text with another of the hostile long runs at its end (empty
-   lines for a comment of `é`, and `中` for `a`), and has the same verdict. I also ran the
-   other tests in `cst`, the server and the harness that draw hostile texts, with #2593's
-   new one, and they pass. Not the one in `corpus-diff`.
-2. **The timing test.** All five short runs now come first, and the long one is held to the
-   shortest of them. With the old look-ahead 717 of the 2,312 cells fail. With the new one
-   none does, also with six busy loops beside it on four cores. There's no counter of tokens
-   looked at that a test outside the crate could read, and CPU time also catches a slow scan
-   in another place.
+   This can't be done for all eight callers here. `main` doesn't panic on `\\ member M`, say, and
+   its tree makes a member of each backslash, which has to stay. It does go in the next
+   change, whose parser never stands on a bad character.
+2. **Round 1's other parts are gone**: the index of the next token, the clock for CPU time, the
+   timing test, and the hostile text with its manifest lines.
 
-## Round 1: the time a long run takes
+   **I didn't put the run into `repetition_shapes`.** Each of those has to parse without an
+   error when it's short, and `sema` and the server walk the same list. No file with a bad
+   character does. The new test holds the tree instead: one bad character is one token.
 
-The finding is right, and **`main` has the same slowdown** wherever it doesn't panic.
-`type T() =⏎    \\\…\ member _.M = 1` with no attribute, in a release build:
+**How long it takes** (release build, 8,000 of each):
 
-| backslashes | `main` | now |
+| before the item | `main` | now |
 |---|---|---|
-| 10,000 | 204 ms | 15 ms |
-| 20,000 | 747 ms | 31 ms |
-| 40,000 | 2,793 ms | 65 ms |
+| `[<A>] \\\…\ inherit B()` | 6 ms | 3 ms |
+| `[<A>] \ [<A>] \ … inherit B()` | 30 ms | 24 ms |
+| `\\\…\ member _.M = 1` | 120 ms | the same |
+| `[<A>] \\\…\ member _.M = 1` | 122 ms | the same |
+| `[<A>] \ [<A>] \ … member _.M = 1` | 1,063 ms | the same |
 
-The reported file, with `[<A>]`, panics on `main` in a release build, so Codex's 10 ms was
-probably the time to a panic. It has no tree on `main` to keep. Ours is the one that `main`
-gives for the same file without the attribute.
-
-- **The fix is in the look-ahead itself**, as eight callers share it, and the six other places
-  that take an approved keyword are behind it. In a file with a lexer error the parser now has
-  the place of the next token for each entry, so a run is stepped over in one go. No tree and
-  no error changes: I compared the 2.9 million parses below with the version you reviewed, in
-  a release build and with debug assertions.
-- **The grid has a run before every keyword**: 34 starts in 17 contexts, after nothing, `[<A>]`,
-  `static` and `member`, 2,312 cells. A run four times as long may take up to 8 times the CPU
-  time. Linear is 4 and quadratic 16.
-- **The hostile source texts have such a run** before a `member val`, under `long-run`. Two
-  things follow. A test of the directives held that hostile text has no lexer error, and now
-  leaves out the backslash. And two lines of a manifest move, as above.
+The last three grow with the square, as on `main`. I don't think they need an issue: I've
+tried the single run on the next change, and there it's linear before every keyword.
 
 **Yes, the panic can be had alone.** Nothing else changes but one kind of file, below.
 
@@ -80,7 +68,7 @@ keywords. So the check is where the keyword is taken.
 
 I took 1,449,245 sources: the 5,440 files of the grid, and a bad character in nine ways at
 each gap of the tests' snippets. Each was parsed as an implementation and as a signature
-file, on `main` and with the fix, and I compared a hash of the whole tree and of every
+file, on today's `main` and with the fix, and I compared a hash of the whole tree and of every
 error.
 
 | | release build | debug assertions |
@@ -110,18 +98,16 @@ Undoing the first fix, and each kind of the second, fails these tests.
 ## Checks
 
 On this commit:
-- `cargo fmt --check`, and Clippy on `cst` and the harness, all targets and features.
-- The grid, every test in `cst` and the server that draws hostile texts, and all of the
-  harness's tests.
+- `cargo fmt --check`, and Clippy on `cst` with all targets and features.
+- The grid and `parser_panic_sweep`: 9 passed. Undoing round 3's part fails the new test.
+- The 2.9 million parses above, in both builds.
 
-On the versions before, which differ in the tests and in what `main` has since:
-- All `cst` tests passed but three: the two that the hostile text broke, and the timing
-  test. All three are fixed, and pass here.
-- The `parser-corpus-diff` sweep, 4 of 4, and no manifest moves. The ignored panic sweeps.
+On the version before, which differs in round 3's part and in what `main` has since: all `cst`
+tests, but for the three that round 1's tests had broken; the `parser-corpus-diff` sweep, 4
+of 4; and the ignored panic sweeps.
 
-**Not run to its end: `layout_perturbation_sweep`** with the new insertions. I stopped it twice
-to change this branch. The 2.9 million parses above cover the same insertions, for panics
-and for changed trees.
+The `parser-corpus-diff` sweep, `layout_perturbation_sweep` and all `cst` tests are running on
+this commit. I'll change this report if one fails.
 
 **Left to CI:** the other sweeps, and everything that depends on `cst`.
 
@@ -145,12 +131,13 @@ With debug assertions it also panicked where a bad character stands between two 
 such as `member` and then `` `val `` on the next line. It now reports the missing keyword. A
 release build gave an "internal parser error" there, and the same tree.
 
-A look-ahead that passes over bad characters also took time that grows with the square of a
-long run of them, on `main` too: 2.8 s for 40,000 backslashes before a `member`, and now
-65 ms.
+Where attributes stand before an item that can't have any (`[<A>] \ inherit B`), the bad
+characters are now errors on their own, and the item is read at its keyword.
 
 How it was checked: 2.9 million parses with a bad character in them, before and after. 504
 panicked in a release build and 2,114 with debug assertions, and none does now. Of the
 rest, only the files that the parser used to drop the end of have another tree.
 
-How well we read on in such a file is for the next change.
+How well we read on in such a file is for the next change. So is the time that a very long run
+of bad characters takes before a `member`, which grows with the square of its length as
+before.
