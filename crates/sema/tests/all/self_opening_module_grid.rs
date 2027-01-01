@@ -1,0 +1,749 @@
+//! Tests for #2473: a project module nested in a module that opens itself
+//! (`[<AutoOpen>]`) is in scope by its short name, and F# tries it before a
+//! library's module or type of the same name. Each cell is graded against
+//! FCS.
+//!
+//! The grid crosses:
+//!
+//! - where the **lender** is ([`Lender`]), the self-opening module that holds
+//!   the project's `Result`, `Array`, `Text`, `Diagnostics` and `IO`: a
+//!   top-level `[<AutoOpen>] module N.Shims` read in `namespace N`; an
+//!   `[<AutoOpen>]` module in `namespace N` read after `open N`; one in the
+//!   probe's own file; one in a namespace the probe neither is in nor opens;
+//!   one without the attribute; a `private` one read from another file of
+//!   its namespace; one in a probe file with no `module` line; one after the
+//!   probe in a `module rec`; one that only its signature file makes
+//!   `[<AutoOpen>]`, public or `private`; and one whose lent `Array` holds
+//!   an `[<AutoOpen>]` module of its own, declaring `length`;
+//! - the **probe** ([`Probe`]): `Result.map` and `Array.map`, which the
+//!   project's modules hold too; `Array.twice`, which only the project's
+//!   holds; `Array.length`, which only FSharp.Core's holds; the pattern
+//!   `Result.Ok`, which the project's `Result` holds as a union case but F#
+//!   still reads as FSharp.Core's; the type `Text.StringBuilder` after
+//!   `open System`; the attribute `Diagnostics.DebuggerDisplay`; and
+//!   `open type IO.Path`, whose static `GetTempPath` is then read bare.
+//!
+//! Every answer in the probe file must be one of FCS's records at its range
+//! ([`grade`]). Where no module opens itself, every probe but the attribute
+//! and the `open type` must be answered, and so must `Array.length`, which
+//! the lent `Array` doesn't hold, so the grid can't pass by declining everything. Each
+//! cell's verdict is pinned in `tests/manifests/self_opening_module_grid.txt`.
+
+use std::path::Path;
+
+use crate::common::answer_grade::grade;
+use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::{
+    ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+};
+use crate::global_root_grid::render_all;
+use crate::resolve_signatures::project;
+use crate::unmodelled_contributor_grid::env_of;
+use borzoi_cst::syntax::TextRange;
+use borzoi_oracle_harness::manifest::Manifest;
+use borzoi_sema::{Resolution, resolve_project_files};
+
+/// The project's modules, as the lender holds them.
+const LENT: &str = "\
+module Result =
+    let map (f: int -> int) (x: int) = f x
+    type R = Ok of int | Bad
+module Array =
+    let twice (a: int array) = a
+    let map (f: int -> int) (a: int array) = a
+    let ``length|width`` = 0
+module Text =
+    type StringBuilder() = class end
+module Diagnostics =
+    type DebuggerDisplayAttribute(s: string) =
+        inherit System.Attribute()
+module IO =
+    type Path() =
+        static member GetTempPath() = 42
+";
+
+/// [`LENT`]'s signature.
+const LENT_SIGNATURE: &str = "\
+module Result =
+    val map: f: (int -> int) -> x: int -> int
+    type R = Ok of int | Bad
+module Array =
+    val twice: a: int array -> int array
+    val map: f: (int -> int) -> a: int array -> int array
+    val ``length|width``: int
+module Text =
+    type StringBuilder =
+        new: unit -> StringBuilder
+module Diagnostics =
+    type DebuggerDisplayAttribute =
+        inherit System.Attribute
+        new: s: string -> DebuggerDisplayAttribute
+module IO =
+    type Path =
+        new: unit -> Path
+        static member GetTempPath: unit -> int
+";
+
+/// Where the self-opening module that holds [`LENT`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lender {
+    /// An earlier file's `[<AutoOpen>] module N.Shims`, read in
+    /// `namespace N`.
+    TopLevel,
+    /// An earlier file's `[<AutoOpen>] module Helpers` in `namespace N`,
+    /// read in `namespace Other` after `open N`.
+    Opened,
+    /// `[<AutoOpen>] module Helpers` earlier in the probe's own module.
+    SameFile,
+    /// As [`Lender::Opened`], but the probe doesn't open `N`.
+    NotOpened,
+    /// As [`Lender::Opened`], without `[<AutoOpen>]`.
+    NotAutoOpen,
+    /// An earlier file's `[<AutoOpen>] module private Helpers` in
+    /// `namespace N`, read in `namespace N`: F# lets the namespace's other
+    /// files see it.
+    Private,
+    /// `[<AutoOpen>] module Helpers` in the probe's file, which has no
+    /// `module` or `namespace` line.
+    Headerless,
+    /// `[<AutoOpen>] module Helpers` after the probe, in a `module rec`.
+    RecAfter,
+    /// As [`Lender::Opened`], but only the module's signature file says
+    /// `[<AutoOpen>]`, which is what F# reads.
+    Signature,
+    /// As [`Lender::TopLevel`], `private`, and `[<AutoOpen>]` only in its
+    /// signature file.
+    PrivateSignature,
+    /// As [`Lender::Opened`], with an `[<AutoOpen>] module More` in the
+    /// lent `Array` that declares `length`: such a module may hold any name.
+    OpensItself,
+}
+
+impl Lender {
+    const ALL: [Lender; 11] = [
+        Lender::TopLevel,
+        Lender::Opened,
+        Lender::SameFile,
+        Lender::NotOpened,
+        Lender::NotAutoOpen,
+        Lender::Private,
+        Lender::Headerless,
+        Lender::RecAfter,
+        Lender::Signature,
+        Lender::PrivateSignature,
+        Lender::OpensItself,
+    ];
+
+    /// Whether the lent modules are in scope at the probe.
+    fn lends(self) -> bool {
+        !matches!(self, Lender::NotOpened | Lender::NotAutoOpen)
+    }
+
+    /// The files before the probe's.
+    fn earlier(self) -> Vec<(&'static str, String)> {
+        let nested = indent(LENT, "    ");
+        let opened = format!("namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n{nested}");
+        match self {
+            Lender::TopLevel => vec![(
+                "Earlier.fs",
+                format!("[<AutoOpen>]\nmodule N.Shims\n\n{LENT}"),
+            )],
+            Lender::Opened | Lender::NotOpened => vec![("Earlier.fs", opened)],
+            Lender::NotAutoOpen => vec![(
+                "Earlier.fs",
+                format!("namespace N\n\nmodule Helpers =\n{nested}"),
+            )],
+            Lender::Private => vec![(
+                "Earlier.fs",
+                format!("namespace N\n\n[<AutoOpen>]\nmodule private Helpers =\n{nested}"),
+            )],
+            Lender::Signature => vec![
+                (
+                    "Earlier.fsi",
+                    format!(
+                        "namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n{}",
+                        indent(LENT_SIGNATURE, "    ")
+                    ),
+                ),
+                (
+                    "Earlier.fs",
+                    format!("namespace N\n\nmodule Helpers =\n{nested}"),
+                ),
+            ],
+            Lender::PrivateSignature => vec![
+                (
+                    "Earlier.fsi",
+                    format!("[<AutoOpen>]\nmodule private N.Shims\n\n{LENT_SIGNATURE}"),
+                ),
+                ("Earlier.fs", format!("module private N.Shims\n\n{LENT}")),
+            ],
+            Lender::OpensItself => {
+                let more = LENT.replace(
+                    "module Array =\n",
+                    "module Array =\n    [<AutoOpen>]\n    module More =\n        let length (a: int array) = 0\n",
+                );
+                vec![(
+                    "Earlier.fs",
+                    format!(
+                        "namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n{}",
+                        indent(&more, "    ")
+                    ),
+                )]
+            }
+            Lender::SameFile | Lender::Headerless | Lender::RecAfter => Vec::new(),
+        }
+    }
+
+    /// The probe file, with `decl` as its last declaration, or in a
+    /// [`Lender::RecAfter`] its first.
+    fn probe_file(self, decl: &str) -> String {
+        let nested = indent(LENT, "    ");
+        let lender = format!("[<AutoOpen>]\nmodule Helpers =\n{nested}");
+        let inner = indent(decl, "    ");
+        match self {
+            Lender::TopLevel | Lender::Private | Lender::PrivateSignature => {
+                format!("namespace N\n\nopen System\n\nmodule Probe =\n{inner}")
+            }
+            Lender::Opened | Lender::NotAutoOpen | Lender::Signature | Lender::OpensItself => {
+                format!("namespace Other\n\nopen System\nopen N\n\nmodule Probe =\n{inner}")
+            }
+            Lender::NotOpened => {
+                format!("namespace Other\n\nopen System\n\nmodule Probe =\n{inner}")
+            }
+            Lender::SameFile => format!("module Probe\n\nopen System\n\n{lender}\n{decl}\n"),
+            Lender::Headerless => format!("open System\n\n{lender}\n{decl}\n"),
+            Lender::RecAfter => format!("module rec Probe\n\nopen System\n\n{decl}\n\n{lender}"),
+        }
+    }
+}
+
+fn indent(text: &str, by: &str) -> String {
+    text.lines().map(|l| format!("{by}{l}\n")).collect()
+}
+
+/// The use graded in each cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Probe {
+    ResultMap,
+    ArrayMap,
+    ArrayTwice,
+    ArrayLength,
+    ResultOkPattern,
+    TextAnnotation,
+    DiagnosticsAttribute,
+    OpenType,
+}
+
+impl Probe {
+    const ALL: [Probe; 8] = [
+        Probe::ResultMap,
+        Probe::ArrayMap,
+        Probe::ArrayTwice,
+        Probe::ArrayLength,
+        Probe::ResultOkPattern,
+        Probe::TextAnnotation,
+        Probe::DiagnosticsAttribute,
+        Probe::OpenType,
+    ];
+
+    /// The declaration, and the text whose last occurrence is the probe.
+    fn decl(self) -> (&'static str, &'static str) {
+        match self {
+            Probe::ResultMap => ("let p f x = Result.map f x", "Result.map"),
+            Probe::ArrayMap => ("let p f a = Array.map f a", "Array.map"),
+            Probe::ArrayTwice => ("let p (a: int array) = Array.twice a", "Array.twice"),
+            Probe::ArrayLength => ("let p (a: int array) = Array.length a", "Array.length"),
+            Probe::ResultOkPattern => (
+                "let p r = match r with Result.Ok x -> x | _ -> 0",
+                "Result.Ok",
+            ),
+            Probe::TextAnnotation => ("let p (x: Text.StringBuilder) = x", "Text.StringBuilder"),
+            Probe::DiagnosticsAttribute => (
+                "[<Diagnostics.DebuggerDisplay(\"x\")>] type P() = class end",
+                "Diagnostics.DebuggerDisplay",
+            ),
+            Probe::OpenType => ("open type IO.Path\nlet p () = GetTempPath ()", "IO.Path"),
+        }
+    }
+}
+
+struct Cell {
+    label: String,
+    files: Vec<(&'static str, String)>,
+    probe: TextRange,
+    must_answer: bool,
+}
+
+fn cells() -> Vec<Cell> {
+    let mut out = Vec::new();
+    for lender in Lender::ALL {
+        for probe in Probe::ALL {
+            // Only the project's `Array` has `twice`.
+            if probe == Probe::ArrayTwice && !lender.lends() {
+                continue;
+            }
+            let (decl, name) = probe.decl();
+            let source = lender.probe_file(decl);
+            let start = source.rfind(name).expect("the probe's name");
+            let span = TextRange::new(
+                u32::try_from(start).unwrap().into(),
+                u32::try_from(start + name.len()).unwrap().into(),
+            );
+            let mut files = Vec::new();
+            files.extend(lender.earlier());
+            files.push(("Probe.fs", source));
+            out.push(Cell {
+                label: format!("{lender:?}/{probe:?}"),
+                files,
+                probe: span,
+                // We already give no answer for the attribute there, nor at
+                // the type an `open type` names.
+                // A lent `Array` that declares no `length` doesn't take
+                // `Array.length`, whatever opens itself inside it: F# reads
+                // only what a module declares directly. (Behind a public
+                // module's signature, the signature's own screen already
+                // gives no answer.)
+                must_answer: (lender == Lender::NotAutoOpen
+                    && !matches!(probe, Probe::DiagnosticsAttribute | Probe::OpenType))
+                    || (probe == Probe::ArrayLength && lender != Lender::Signature),
+            });
+        }
+    }
+    out
+}
+
+/// Every cell, graded against FCS.
+#[test]
+fn every_self_opening_module_cell_agrees_with_fcs() {
+    let fsharp_core = ensure_fsharp_core_dll();
+    let system_runtime = ensure_system_runtime_dll();
+    let refs = system_runtime.parent().expect("the reference pack");
+    let netstandard = refs.join("netstandard.dll");
+    let env = env_of(&[
+        fsharp_core.as_path(),
+        system_runtime.as_path(),
+        netstandard.as_path(),
+    ]);
+    let all = cells();
+    let ask = |files: &[(&str, String)]| {
+        let borrowed: Vec<(&str, &str)> = files.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        let (_, written) = fixture_tree("self_opening_module_grid", &borrowed);
+        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+        let fcs = parse_fcs_uses_project(&json, &written);
+        (written, fcs)
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers: Vec<std::sync::Mutex<Option<_>>> =
+        all.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(cell) = all.get(i) else { break };
+                    *answers[i].lock().unwrap() = Some(ask(&cell.files));
+                }
+            });
+        }
+    });
+
+    let mut failures = Vec::new();
+    let mut entries = Vec::new();
+    for (cell, answer) in all.iter().zip(answers) {
+        let (written, fcs) = answer.into_inner().unwrap().expect("every cell was asked");
+        let last = fcs.len() - 1;
+        let rendered = render_all(&fcs[last], cell.probe);
+        let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+        if !errors.is_empty() {
+            failures.push(format!(
+                "  {} [FCS ERRORS] {errors:?}\n    files: {:?}",
+                cell.label, cell.files
+            ));
+            continue;
+        }
+        let borrowed: Vec<(&str, &str)> =
+            cell.files.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        let proj = resolve_project_files(&project(&borrowed), &env);
+        let (graded, _) = grade(
+            &cell.label,
+            &env,
+            &proj,
+            &written,
+            &fcs,
+            &[written.len() - 1],
+            |_, _, _| false,
+        );
+        failures.extend(graded);
+        // Once for each lender: the names we read for each lent module hold
+        // every one F# declares directly in it, a union case read through
+        // its type, unless we say it may hold any name. More only cost
+        // answers.
+        if cell.label.ends_with("/ResultMap") {
+            let lends = !cell.label.starts_with("NotAutoOpen/");
+            for module in ["Result", "Array", "Text", "Diagnostics", "IO"] {
+                let Some(ours) = proj.lent_module_names(module) else {
+                    if lends {
+                        failures.push(format!("  {} [NOT LENT: {module}]", cell.label));
+                    }
+                    continue;
+                };
+                if !lends {
+                    failures.push(format!("  {} [LENT: {module}]", cell.label));
+                    continue;
+                }
+                let Some(ours) = ours else {
+                    continue;
+                };
+                let theirs = fcs_module_names(&fcs, module);
+                if !theirs.is_subset(&ours) {
+                    failures.push(format!(
+                        "  {} [NAMES OF {module}]\n    ours: {ours:?}\n    FCS:  {theirs:?}",
+                        cell.label
+                    ));
+                }
+            }
+        }
+        // Every answer at the probe's last name or the whole path, in either
+        // map: a type is answered at its name, and FCS may span it wider.
+        let file = proj.file(last);
+        let answered = [file.resolutions(), file.attribute_resolutions()]
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .any(|(range, res)| {
+                range.end() == cell.probe.end()
+                    && range.start() >= cell.probe.start()
+                    && !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+            });
+        if cell.must_answer && !answered {
+            failures.push(format!(
+                "  {} [MUST ANSWER]\n    FCS:  {rendered}\n    files: {:?}",
+                cell.label, cell.files
+            ));
+        }
+        entries.push(format!(
+            "{} | fcs {rendered} | ours {}",
+            cell.label,
+            if answered { "answer" } else { "decline" }
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures over {} cells:\n{}",
+        failures.len(),
+        all.len(),
+        failures.join("\n")
+    );
+    let manifest = Manifest::from_entries(entries).expect("manifest entries");
+    check_manifest(
+        "self_opening_module_grid",
+        &manifest,
+        &regenerate("self_opening_module_grid::every_self_opening_module_cell"),
+    );
+}
+
+/// The names F# declares directly in the lent module `module`, from its
+/// definitions' full names: one segment below `<lender>.module`, or two for
+/// a union case, which F# reads through its type.
+fn fcs_module_names(
+    fcs: &[crate::common::FileUses],
+    module: &str,
+) -> std::collections::BTreeSet<String> {
+    let lenders = ["Shims", "Helpers"];
+    let mut out = std::collections::BTreeSet::new();
+    for u in fcs
+        .iter()
+        .flat_map(|f| &f.uses)
+        .filter(|u| u.is_from_definition)
+    {
+        let (Some(full), Some(kind)) = (&u.full_name, &u.kind) else {
+            continue;
+        };
+        let segs: Vec<&str> = full.split('.').collect();
+        let Some(k) =
+            (1..segs.len()).find(|&k| segs[k] == module && lenders.contains(&segs[k - 1]))
+        else {
+            continue;
+        };
+        let below = &segs[k + 1..];
+        let name = match (below, kind.as_str()) {
+            ([name], _) => *name,
+            ([_, case], "unioncase") => *case,
+            _ => continue,
+        };
+        // FCS spells a name that needs it with its backticks.
+        let name = name
+            .strip_prefix("``")
+            .and_then(|n| n.strip_suffix("``"))
+            .unwrap_or(name);
+        if !name.is_empty() {
+            out.insert(name.to_string());
+        }
+    }
+    out
+}
+
+/// How an attribute list is written ([`every_attribute_cell_agrees_with_fcs`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attribute {
+    None,
+    AutoOpen,
+    /// `[<AO>]`, where an earlier declaration says `type AO = AutoOpenAttribute`.
+    Alias,
+    RequireQualifiedAccess,
+}
+
+impl Attribute {
+    const ALL: [Attribute; 4] = [
+        Attribute::None,
+        Attribute::AutoOpen,
+        Attribute::Alias,
+        Attribute::RequireQualifiedAccess,
+    ];
+
+    fn line(self, indent: &str) -> String {
+        match self {
+            Attribute::None => String::new(),
+            Attribute::AutoOpen => format!("{indent}[<AutoOpen>]\n"),
+            Attribute::Alias => format!("{indent}[<AO>]\n"),
+            Attribute::RequireQualifiedAccess => format!("{indent}[<RequireQualifiedAccess>]\n"),
+        }
+    }
+
+    fn opens(self) -> bool {
+        matches!(self, Attribute::AutoOpen | Attribute::Alias)
+    }
+}
+
+/// The attribute on the lender and on a module nested in the lent `Array`
+/// (`Extras`, declaring `length`), each none, `AutoOpen`, an alias of it, or
+/// `RequireQualifiedAccess`, graded against FCS. `Array.map`, which the lent
+/// `Array` declares, must be answered where the lender can't open itself;
+/// `Array.length`, which it doesn't, must be answered whatever `Extras`
+/// carries, as F# doesn't look into it. Where a cell writes the alias, no
+/// written attribute name can be trusted, so those cells only must not be
+/// wrong.
+#[test]
+fn every_attribute_cell_agrees_with_fcs() {
+    let fsharp_core = ensure_fsharp_core_dll();
+    let system_runtime = ensure_system_runtime_dll();
+    let refs = system_runtime.parent().expect("the reference pack");
+    let netstandard = refs.join("netstandard.dll");
+    let env = env_of(&[
+        fsharp_core.as_path(),
+        system_runtime.as_path(),
+        netstandard.as_path(),
+    ]);
+    let mut failures = Vec::new();
+    let mut entries = Vec::new();
+    for lender in Attribute::ALL {
+        for nested in Attribute::ALL {
+            // An alias of `AutoOpen` makes every written attribute name one we
+            // can't trust, so it is declared only where a cell writes it.
+            let alias = if lender == Attribute::Alias || nested == Attribute::Alias {
+                "type AO = AutoOpenAttribute\n\n"
+            } else {
+                ""
+            };
+            let earlier = format!(
+                "namespace N\n\n{alias}{}module Helpers =\n    module Array =\n        let map (f: int -> int) (a: int array) = a\n{}        module Extras =\n            let length (a: int array) = 0\n",
+                lender.line(""),
+                nested.line("        "),
+            );
+            for (decl, name, must) in [
+                (
+                    "let p f a = Array.map f a",
+                    "Array.map",
+                    !lender.opens() && alias.is_empty(),
+                ),
+                (
+                    "let p (a: int array) = Array.length a",
+                    "Array.length",
+                    alias.is_empty(),
+                ),
+            ] {
+                let probe = format!("namespace Other\n\nopen N\n\nmodule Probe =\n    {decl}\n");
+                let label = format!("{lender:?}/{nested:?}/{name}");
+                let files = [
+                    ("Earlier.fs", earlier.as_str()),
+                    ("Probe.fs", probe.as_str()),
+                ];
+                let (_, written) = fixture_tree("self_opening_module_attributes", &files);
+                let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+                let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+                let fcs = parse_fcs_uses_project(&json, &written);
+                let errors: Vec<&std::sync::Arc<str>> =
+                    fcs.iter().flat_map(|f| &f.errors).collect();
+                if !errors.is_empty() {
+                    failures.push(format!("  {label} [FCS ERRORS] {errors:?}"));
+                    continue;
+                }
+                let proj = resolve_project_files(&project(&files), &env);
+                let (graded, _) = grade(
+                    &label,
+                    &env,
+                    &proj,
+                    &written,
+                    &fcs,
+                    &[written.len() - 1],
+                    |_, _, _| false,
+                );
+                failures.extend(graded);
+                let start = probe.rfind(name).expect("the probe's name");
+                let end = start + name.len();
+                let answered = proj.file(1).resolutions().iter().any(|(range, res)| {
+                    usize::from(range.end()) == end
+                        && usize::from(range.start()) >= start
+                        && !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+                });
+                if must && !answered {
+                    failures.push(format!("  {label} [MUST ANSWER]"));
+                }
+                let span = TextRange::new(
+                    u32::try_from(start).unwrap().into(),
+                    u32::try_from(end).unwrap().into(),
+                );
+                entries.push(format!(
+                    "{label} | fcs {} | ours {}",
+                    render_all(&fcs[1], span),
+                    if answered { "answer" } else { "decline" }
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let manifest = Manifest::from_entries(entries).expect("manifest entries");
+    check_manifest(
+        "self_opening_module_attributes",
+        &manifest,
+        &regenerate("self_opening_module_grid::every_attribute_cell"),
+    );
+}
+
+/// A lender file that doesn't parse lends any name under each module it
+/// lends, whether or not its parse's record comes with it: `Array.length`,
+/// which its `Array` doesn't declare where it parses, gets no answer in a
+/// later file, and the file publishes its `Array` as holding any name.
+#[test]
+fn a_broken_lender_lends_any_name() {
+    let fsharp_core = ensure_fsharp_core_dll();
+    let system_runtime = ensure_system_runtime_dll();
+    let refs = system_runtime.parent().expect("the reference pack");
+    let netstandard = refs.join("netstandard.dll");
+    let env = env_of(&[
+        fsharp_core.as_path(),
+        system_runtime.as_path(),
+        netstandard.as_path(),
+    ]);
+    let probe =
+        "namespace Other\n\nopen N\n\nmodule Probe =\n    let p (a: int array) = Array.length a\n";
+    for (label, earlier, lent) in [
+        (
+            "parses",
+            "namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n    module Array =\n        let map (f: int -> int) (a: int array) = a\n",
+            true,
+        ),
+        (
+            "broken",
+            "namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n    module Array =\n        let map (f: int -> int) (a: int array) = a\n    let broken = (1 +\n",
+            false,
+        ),
+        // As the LSP's folds hand it over: without the parse's record.
+        (
+            "broken, unretained",
+            "namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n    module Array =\n        let map (f: int -> int) (a: int array) = a\n    let broken = (1 +\n",
+            false,
+        ),
+    ] {
+        // Parsed as the LSP hands over a file that doesn't parse: with its
+        // recovery.
+        let parsed: Vec<_> = [earlier, probe]
+            .into_iter()
+            .map(borzoi_cst::parser::parse)
+            .collect();
+        let sources: Vec<borzoi_sema::SourceFile> = parsed
+            .iter()
+            .map(|p| {
+                borzoi_sema::SourceFile::Impl(
+                    <borzoi_cst::syntax::ImplFile as borzoi_cst::syntax::AstNode>::cast(
+                        p.root.clone(),
+                    )
+                    .expect("an implementation file"),
+                )
+            })
+            .collect();
+        let paths = [
+            std::path::PathBuf::from("/probe/Earlier.fs"),
+            std::path::PathBuf::from("/probe/Probe.fs"),
+        ];
+        let qnofs = borzoi_sema::qualified_names(&sources, &paths);
+        let files: Vec<borzoi_sema::ProjectFile> = sources
+            .into_iter()
+            .zip(qnofs)
+            .zip(&parsed)
+            .map(|((file, qnof), p)| {
+                let recovery = if label.ends_with("unretained") {
+                    borzoi_sema::SyntaxRecovery::Unretained
+                } else {
+                    borzoi_sema::SyntaxRecovery::of(p)
+                };
+                borzoi_sema::ProjectFile::new(file, qnof, recovery)
+            })
+            .collect();
+        assert_eq!(
+            parsed[0].errors.is_empty(),
+            label == "parses",
+            "{label}: parses"
+        );
+        let proj = resolve_project_files(&files, &env);
+        // Whole, it holds `map` and not `length`; broken, any name.
+        let holds = proj.lent_module_names("Array").expect("`Array` is lent");
+        assert_eq!(
+            holds
+                .as_ref()
+                .map(|names| names.contains("map") && !names.contains("length")),
+            lent.then_some(true),
+            "{label}: what `Array` holds: {holds:?}"
+        );
+        let start = probe.rfind("Array.length").expect("the probe") + "Array.".len();
+        let answered = proj.file(1).resolutions().iter().any(|(range, res)| {
+            usize::from(range.end()) == start + "length".len()
+                && !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+        });
+        assert_eq!(
+            answered,
+            label == "parses",
+            "{label}: `Array.length` answered"
+        );
+    }
+}
+
+/// A lent module holds every name it spells: an active pattern's name as a
+/// whole and each of its cases, an operator by its spelling and its
+/// compiled name, and a module in it by its name alone. A name it can't put
+/// into words (an active pattern's in double backticks) makes it hold any.
+#[test]
+fn a_lent_module_holds_what_it_spells() {
+    let env = borzoi_sema::AssemblyEnv::default();
+    let lender = |body: &str| {
+        format!("namespace N\n\n[<AutoOpen>]\nmodule Helpers =\n    module Lent =\n{body}")
+    };
+    let spelled = lender(
+        "        let (|Active|_|) (x: int) = Some x\n        let (+.) (a: int) (b: int) = a\n        module Inner =\n            let hidden = 0\n",
+    );
+    let proj = resolve_project_files(&project(&[("Earlier.fs", spelled.as_str())]), &env);
+    let names = proj
+        .lent_module_names("Lent")
+        .expect("`Lent` is lent")
+        .expect("`Lent` holds names");
+    for name in ["|Active|_|", "Active", "+.", "op_PlusDot", "Inner"] {
+        assert!(names.contains(name), "{name} in {names:?}");
+    }
+    assert!(!names.contains("hidden"), "{names:?}");
+    let escaped = lender(
+        "        let ``|Odd|Even|`` (x: int) = if x % 2 = 1 then Choice1Of2 () else Choice2Of2 ()\n",
+    );
+    let proj = resolve_project_files(&project(&[("Earlier.fs", escaped.as_str())]), &env);
+    assert_eq!(proj.lent_module_names("Lent"), Some(None), "any name");
+}

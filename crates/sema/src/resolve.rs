@@ -1944,6 +1944,12 @@ fn signature_slot(
         surface.exports,
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
+    // A signature's `[<AutoOpen>]` is what F# reads, and its modules are
+    // what later files see.
+    // The walk resolves no attribute of a signature, so any attribute may
+    // open its module.
+    rf.surface.contributions.lent_modules =
+        contributors::LentModules::of(sig.syntax(), &|spellings: &[String]| !spellings.is_empty());
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the
@@ -3516,6 +3522,9 @@ mod export_decl_tests {
             "module M\nlet v : System.String. = failwith \"\"\n",
             "module M\nlet f (x : int[ ) = x\n",
             "module M\ntype Outer =\n    type Nested = int\n",
+            // A lender, whole and broken: what it lends is the tree's to say.
+            "module M\n[<AutoOpen>]\nmodule H =\n    module Array =\n        let map f a = a\nlet y = Array.length [||]\n",
+            "module M\n[<AutoOpen>]\nmodule H =\n    module Array =\n        let map f a = a\n    let broken = (1 +\nlet y = Array.length [||]\n",
         ];
         let mut saw_a_difference = false;
         for src in sources {
