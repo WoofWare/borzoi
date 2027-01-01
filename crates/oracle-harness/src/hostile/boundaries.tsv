@@ -447,6 +447,7 @@ crates/sema/src/resolve/lookup/nesting_reference.rs	pending	3
 crates/sema/src/resolve/name_order.rs	not-applicable	generates the order opens are read in (implicit opens, explicit ones with their readings, and the enclosing namespace), as paths over a closed alphabet of segments, and holds the list walked to a written-out ladder; a segment is a name no lookup reads here, so its spelling cannot move the order, and no file, value or source text is drawn
 crates/sema/src/resolve/open_certify.rs	not-applicable	generates an open's facts and the assemblies' internal type rows, as paths over two- and three-letter alphabets that make bases, written paths and entities meet, and holds the certification to the domain its module docs state; the segments are opaque names the existence set compares, whose spellings existence.rs grades, so no source text, value or path on disk reaches it
 crates/sema/src/resolve/open_name_screen.rs	pending	3
+crates/sema/src/resolve/open_scope.rs	not-applicable	random sequences of `open`s, of signature files and of others, over a few names, and which names each signature declares, held to a model that replays the opens; the order of the opens is the dimension, and no value is drawn from a hostile alphabet, as no text is read
 crates/sema/src/resolve/path_set.rs	pending	3
 crates/sema/src/resolve/state.rs	pending	3
 crates/sema/src/resolve/unknowables.rs	pending	3
@@ -539,6 +540,8 @@ crates/sema/tests/all/resolve_self_qualifier_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_straddle_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_target_fold.rs	pending	3
 crates/sema/tests/all/signature_attribute_grid.rs	not-applicable	a closed table of what carries [<AutoOpen>] or [<RequireQualifiedAccess>] in a referenced library (a module at each placement, a class, a union), crossed with which of its signature file and source file writes the attribute and whether it is FSharp.Core's or the library's own of the same name, each use held to FCS; which file writes it is the dimension, so no value is drawn from a hostile alphabet, and the names are the fixture's own
+crates/sema/tests/all/signature_module_open_grid.rs	not-applicable	a closed table of the kinds of declaration a signature file can hold, crossed with how a later file opens the module, what had the names before and which name it uses, each use held to FCS; the kind of declaration is the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
+crates/sema/tests/all/signature_names_sweep.rs	not-applicable	reads each signature file of a corpus and holds our list of what it declares to FCS's; it generates nothing, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of base chains (C# or F#, the other member one or two levels up, each member kind, staticness, parameter list and accessibility beside a derived static method, property or field), each call held to FCS; the chains' shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/tier_order_diff.rs	pending	3

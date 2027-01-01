@@ -630,7 +630,7 @@ pub enum OpenFoldSpace {
 /// Used only by the fold ([`AssemblyEnv::fold_container_into`], for `open
 /// <module>` / `open <namespace>`); the caller has already established the
 /// container is an authoritative F# module.
-fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> {
+pub(crate) fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> {
     let inner = name.strip_prefix('|')?.strip_suffix('|')?;
     let parts: Vec<&str> = inner.split('|').collect();
     // FCS: partial iff the LAST `|`-segment is the wildcard marker `_`.

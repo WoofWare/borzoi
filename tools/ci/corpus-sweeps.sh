@@ -129,7 +129,10 @@ run_step() { # name
     definitions-soak) ignored --test all definitions_diff:: ;;
     nuget-soak) ignored --test all soak:: ;;
     resolver-soak) ignored --test all resolver_diff::randomised_soundness_soak ;;
-    resolve-corpus) ignored --test all resolve_corpus_diff:: ;;
+    resolve-corpus)
+      # With it, the names that an `open` of each signature's module brings in.
+      ignored_filters resolve_corpus_diff:: signature_names_sweep::
+      ;;
     attr-resolution) ignored --test all attr_resolution_sweep:: ;;
     silent-region) ignored --test all silent_region_sweep:: ;;
     auto-open-member) ignored --test all auto_open_member_sweep:: ;;

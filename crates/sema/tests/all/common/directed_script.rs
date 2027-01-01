@@ -159,13 +159,13 @@ pub const DIRECTED: &[DirectedScript] = &[
         snapshots: &[
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type S = { T : int }\n",
+                "type S = { T : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type T = { S : int }\n",
+                "type T = { S : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],
