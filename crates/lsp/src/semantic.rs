@@ -4049,6 +4049,9 @@ struct FsharpRefTarget {
     /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
     /// output's debug file is held to ([`crate::built_from`]).
     compiled: Option<Vec<PathBuf>>,
+    /// Whether its build may put the output somewhere else
+    /// ([`crate::project_graph::ProjectNode::builds_elsewhere`]).
+    builds_elsewhere: bool,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -4089,6 +4092,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
                         compiled: node.compiled.clone(),
+                        builds_elsewhere: node.builds_elsewhere,
                     });
                 }
             }
@@ -4815,6 +4819,8 @@ fn fsharp_project_ref_outcome(
     // now ([`crate::built_from`]). What deciding that reads joins the
     // resolution's reads, so saving a source resolves again.
     match located {
+        // An old build, from before the project was told to build elsewhere.
+        OutputLocation::Found(_) if t.builds_elsewhere => ReferenceOutcome::NotBuilt,
         OutputLocation::Found(dll) => {
             match crate::built_from::changed_source(observer, &dll, t.compiled.as_deref()) {
                 Some(changed) => {
@@ -4954,7 +4960,8 @@ fn locate_fsharp_output_dll(
 ///
 /// [`Self::Absent`] grades as [`ReferenceOutcome::NotBuilt`], and so does a
 /// [`Self::Found`] output one of whose project's sources has changed since it
-/// was built ([`crate::built_from::changed_source`]). `Absent` means **the
+/// was built ([`crate::built_from::changed_source`]), or whose project may
+/// build elsewhere now ([`FsharpRefTarget::builds_elsewhere`]). `Absent` means **the
 /// standard layout held no matching output** — not that no output exists. A project whose `OutDir` /
 /// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
 /// elsewhere is built and still lands here, because deciding otherwise needs
@@ -7878,6 +7885,7 @@ mod tests {
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: false,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -7914,6 +7922,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: false,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7947,6 +7956,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: false,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -8356,6 +8366,7 @@ mod tests {
             tfm,
             output_name,
             compiled: None,
+            builds_elsewhere: false,
         }
     }
 
@@ -8497,6 +8508,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
             compiled: None,
+            builds_elsewhere: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8528,6 +8540,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            builds_elsewhere: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8560,6 +8573,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
             compiled: None,
+            builds_elsewhere: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8588,6 +8602,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            builds_elsewhere: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8806,6 +8821,7 @@ mod tests {
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: false,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -9056,6 +9072,7 @@ mod tests {
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
                     compiled: None,
+                    builds_elsewhere: false,
                 }],
                 &BTreeMap::new()
             ),

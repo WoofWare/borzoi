@@ -192,6 +192,8 @@ pub enum NodeResult {
         /// See [`ProjectNode::compiled`]; from the same evaluation as
         /// `output_name`.
         compiled: Option<Vec<PathBuf>>,
+        /// See [`ProjectNode::builds_elsewhere`].
+        builds_elsewhere: bool,
         /// See [`ProjectNode::references_uncertain`].
         references_uncertain: bool,
         /// See [`ProjectNode::references_incomplete`].
@@ -212,6 +214,7 @@ impl NodeResult {
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: false,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -249,6 +252,11 @@ pub struct ProjectNode {
     /// the list ([`borzoi_msbuild::ParsedProject::items_uncertain`]), and
     /// where MSBuild rejects the project.
     pub compiled: Option<Vec<PathBuf>>,
+    /// Whether this project says that it builds into another folder than usual
+    /// (`workspace::may_build_elsewhere`). A DLL found in
+    /// `bin/<configuration>/<target framework>/` may then be an old build that
+    /// nothing replaces, and isn't read.
+    pub builds_elsewhere: bool,
     /// Whether this node's `<ProjectReference>` list was **suppressed** rather
     /// than empty: the evaluator could not trust it
     /// ([`borzoi_msbuild::ParsedProject::project_references()`] withholds it — an
@@ -389,6 +397,7 @@ impl Builder {
                 tfm,
                 output_name,
                 compiled,
+                builds_elsewhere,
                 references_uncertain,
                 references_incomplete,
             } => {
@@ -405,6 +414,7 @@ impl Builder {
                     tfm,
                     output_name,
                     compiled,
+                    builds_elsewhere,
                     references_uncertain,
                     references_incomplete,
                 });
@@ -483,6 +493,7 @@ impl Builder {
                         tfm: NodeTfm::NotEvaluated,
                         output_name: None,
                         compiled: None,
+                        builds_elsewhere: false,
                         references_uncertain: false,
                         references_incomplete: false,
                     });
@@ -529,6 +540,7 @@ impl Builder {
                         tfm,
                         output_name,
                         compiled,
+                        builds_elsewhere,
                         references_uncertain: _,
                         references_incomplete: _,
                     } => {
@@ -540,6 +552,7 @@ impl Builder {
                             tfm,
                             output_name,
                             compiled,
+                            builds_elsewhere,
                             // Reached only through an output-only edge, whose
                             // whole point is that this target's references do
                             // *not* flow to the consumer — MSBuild keeps them
@@ -1005,6 +1018,7 @@ mod tests {
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: false,
             references_uncertain: true,
             references_incomplete: false,
         };

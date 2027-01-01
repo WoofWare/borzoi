@@ -23,9 +23,13 @@ reported unbuilt. An unbuilt reference leaves the consumer's assembly env
 incomplete, so every name the consumer reads out of a referenced assembly, the
 framework's included, is declined, however often the producer is built.
 
-The scan is *sound*: it sweeps every configuration on disk and either finds a
-DLL under the standard layout or declines. It is only incomplete, and only for
-redirecting producers.
+By itself the scan is not sound: a producer that was built under the standard
+layout, and told to build elsewhere afterwards, leaves its old DLL there, and no
+later build replaces it. So a DLL that the scan finds isn't read if the producer
+writes an `OutputPath`, whatever the value, or has a `RuntimeIdentifier`
+(`may_build_elsewhere` in [`workspace.rs`](../crates/lsp/src/workspace.rs),
+#2504). That doesn't cover everything that can redirect a build, and its
+documentation says what it leaves out.
 
 ## What both attempts tried
 
@@ -161,8 +165,9 @@ The `bin` scan covers every producer that does not redirect, and redirecting is
 the minority shape. A redirecting one degrades to a decline — its consumer is
 answered nothing out of its referenced assemblies — which is the failure mode
 the whole env fold is built around tolerating, and the same one an unbuilt
-producer produces. Nobody is served a wrong answer, which is why a mechanism
-that can serve one is a bad trade for this much coverage.
+producer produces. Since #2504, that holds for a producer that redirects in one of these two ways
+even with an old build in the standard place. So a mechanism that can serve a
+wrong answer is a bad trade for this much coverage.
 
 What the user is told in the meantime says so: the hover over a name this
 declines (`UnavailableReason::ReferencesNotBuilt`), the note after another
