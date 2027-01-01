@@ -1,4 +1,4 @@
-# 2502, part 2: plan (no code yet)
+# 2502, part 2: plan (no code yet; starts once part 1 lands)
 
 Choose, for each referenced library, the friend view
 (`EcmaView::enumerate_type_defs_as_friend_with_skips`, part 1) when its
@@ -23,12 +23,23 @@ run; the resolver and inference don't change.
    - a `Named` grant equal to it: the friend view;
    - no grant, or only `Named` grants of other names: the public view;
    - an `Unread` grant, or the name is `None` (only `analyzers.fsproj`
-     NoTargets projects in the corpus), or the friend view is refused
-     (`FriendViewUnread`: an F# signature that doesn't describe the whole
-     image, e.g. a dotted `[<CompiledName>]`): the library counts as unread
-     for this project, the existing seal for an unreadable DLL. Count these
-     first over the corpus and the friend projects; tell before building if
-     it's an ordinary case.
+     NoTargets projects in the corpus): the library counts as unread for
+     this project, the existing seal for an unreadable DLL. Count these first
+     over the corpus and the friend projects; tell before building if it's an
+     ordinary case.
+   - the friend view refused because a row can't be placed (a dotted
+     `[<CompiledName>]`, whose `Displaced` join makes the signature
+     non-authoritative): **the library gets its public view, as today, and
+     never counts as unread**. A `CompiledName` may never silence a whole
+     library (the user's ruling); #2577 is where reading such a library gets
+     better. For this, the reader's refusal says why: `FriendViewUnread`
+     grows a cause (a row it can't place; another library's signature
+     copied in by `--staticlink`), so the choice isn't made on its message.
+   - the friend view refused because another library's signature is copied
+     in (`--staticlink`): open question for you/the user, whether that is
+     also the public view or counts as unread. My suggestion: the public
+     view, for the same reason, as one odd build option mustn't silence a
+     library either; it is no worse than today.
    - C# libraries and F# built without a signature give their public view
      from part 1; whether a grant there should seal the library (F# lets a
      friend see even private nested C# types) is the open question of the
