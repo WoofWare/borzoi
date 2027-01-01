@@ -2155,7 +2155,7 @@ fn grade(shapes: &[Shape], pairs: &[Pair], library: &Path, env: &AssemblyEnv) ->
         let theirs: Vec<String> = theirs.into_iter().collect();
         // Which value or case has a name by itself doesn't depend on the `open` of a
         // project module, and the walk has it wrong in some of these pairs (#999,
-        // #2097, #2101, #2104, #2171, #2205). The manifest has each of those.
+        // #2097, #2101, #2171, #2205, #2502). The manifest has each of those.
         let is_a_value = matches!(
             res,
             Resolution::Member { .. } | Resolution::UnionCase { .. }

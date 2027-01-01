@@ -122,6 +122,12 @@ pub(super) struct OpenScope {
     /// earlier opens stay resolvable. Block-scoped (reset per top-level block,
     /// saved/restored across nested modules) like `imports`.
     pub(super) open_generation: usize,
+    /// The names of the union cases that are open here and that their assembly keeps to
+    /// itself (`type U = private | A`). FCS finds the case by the name and reports an
+    /// error, unless something else of the name came later. Which did isn't asked:
+    /// the name has no answer ([`Resolver::withhold_if_private_case`]). The walk
+    /// decides nothing by them.
+    pub(super) private_cases: HashSet<String>,
     /// The start offset of the latest `open` (of any kind) in scope in this
     /// top-level block: an open is scoped to its module, so leaving a nested
     /// module restores it. The positional contest of the attribute and type
@@ -292,6 +298,15 @@ impl<'a> PrefixRef<'a> {
 }
 
 impl OpenScope {
+    /// Add `names` to [`Self::private_cases`].
+    pub(super) fn add_private_cases(&mut self, names: &[String]) {
+        #[cfg(feature = "surface-reference")]
+        if !names.is_empty() && !super::private_case_reference::takes_note() {
+            return;
+        }
+        self.private_cases.extend(names.iter().cloned());
+    }
+
     /// The scope at the start of a top-level block: only the implicit
     /// auto-opens are in scope (`imports` and `shortening`), no explicit open
     /// has raised any opacity, and the block's header supplies the rest.
@@ -311,6 +326,7 @@ impl OpenScope {
             module_open_prefixes: Vec::new(),
             assembly_open_prefixes: Vec::new(),
             open_generation: 0,
+            private_cases: HashSet::default(),
             latest_open_pos: 0,
             pattern_suppressed_case_ids: HashSet::default(),
             opacity: OpenOpacityState::default(),

@@ -3492,6 +3492,56 @@ pub fn ensure_static_link_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the library behind `private_case_open_grid`
+/// (`tests/fixtures/private_cases_env`, `SemaPrivateCasesFixture.dll`) once per
+/// test binary and return its `.dll` path. The grid writes its signature file
+/// and its source file.
+pub fn ensure_private_cases_fixture_built(signature: &str, source: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private_cases_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fsi"), signature).expect("write Generated.fsi");
+            std::fs::write(project.join("Generated.fs"), source).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build private cases fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaPrivateCasesFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the two libraries of `private_case_withdrawal`
+/// (`tests/fixtures/private_case_pair_env/first` and `second`) once per test
+/// binary and return their `.dll` paths. The test writes the source of each.
+pub fn ensure_private_case_pair_built(first: &str, second: &str) -> (&'static Path, &'static Path) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    let (first, second) = BUILT.get_or_init(|| {
+        let root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private_case_pair_env");
+        let mut builds = lock_fixture_builds();
+        let mut build = |name: &str, assembly: &str, source: &str| {
+            let project = root.join(name);
+            std::fs::write(project.join("Generated.fs"), source).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build private case pair fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join(format!("{assembly}.dll"))
+        };
+        (
+            build("first", "SemaPrivateCasePairFirst", first),
+            build("second", "SemaPrivateCasePairSecond", second),
+        )
+    });
+    (first.as_path(), second.as_path())
+}
+
 /// Build the **tier-order** corpus (`tests/fixtures/tier_env` and
 /// `tests/fixtures/tier_decoy_env`) once per test binary and return both
 /// `.dll` paths, contributor first.

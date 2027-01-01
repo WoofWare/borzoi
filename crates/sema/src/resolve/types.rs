@@ -3951,6 +3951,7 @@ impl<'a> Resolver<'a> {
                         // head (`Red`) is a provisional binder, resolved in the
                         // binders loop, so it is skipped here.
                         self.record(single.fcs_range(), res);
+                        self.withhold_if_private_case(&id_text(single), single.fcs_range());
                         // A case whose attributes FCS may reject abandons the
                         // pattern under it. A head behind an entity that may
                         // carry an error-level attribute may be no case at all

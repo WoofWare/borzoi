@@ -133,6 +133,8 @@ pub mod fold_field;
 pub mod inference_demand;
 pub mod missing;
 pub mod names;
+#[cfg(feature = "surface-reference")]
+pub mod private_cases;
 pub mod unread_reference_rows;
 
 /// The namespace and enclosing declarations that FCS reports for a symbol.

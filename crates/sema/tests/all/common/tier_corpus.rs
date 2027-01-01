@@ -1183,6 +1183,7 @@ fn entity(asm: &str, namespace: Vec<String>, name: &str, kind: EntityKind, arity
         union_cases: UnionCases::Unknowable,
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
+        private_case_names: Vec::new(),
         is_extension_container: false,
         custom_attrs: vec![],
         abbreviation_target: None,

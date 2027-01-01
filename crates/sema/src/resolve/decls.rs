@@ -1587,6 +1587,12 @@ impl<'a> Resolver<'a> {
                         let assembly_ns_applies = has_reading
                             && self.assemblies.has_namespace(gp)
                             && !(project_readings_only && !project_ns);
+                        if has_reading {
+                            let assemblies = self.assemblies;
+                            for surface in assemblies.open_namespace_fold_surfaces(gp) {
+                                self.scope.add_private_cases(&surface.private_cases);
+                            }
+                        }
                         let group = self.assembly_fold_group(gp, &handles, assembly_ns_applies);
                         if group.barrier() {
                             self.scope.open_generation += 1;
