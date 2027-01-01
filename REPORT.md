@@ -1,3 +1,18 @@
+# Update: Codex round 2 (P2) fixed, now d9f3a3381 on main 0bd00bcdc
+
+`parse_fcs_uses_project` looks a file up by the path the project writes
+first, and by its canonical path only if exactly one project file has that;
+a path that is canonically two project files panics, naming both. So two
+Compile entries that link one file (`A.fsi` linked to `A.fs`) stay two.
+
+New tests: `files_linked_to_one_file_are_told_apart` (fails without the
+written-path lookup) and `a_path_that_is_two_project_files_is_refused`.
+Checks: fmt, clippy (`-p borzoi --all-targets --all-features`), the six
+groups that use the parser (12 pass), and WoofWare.PawPrint.Test unchanged
+(2 divergences, both #2502's).
+
+---
+
 # Update: Codex round 1 (P1) fixed, now 158ec69ac on main 71dcd6d9b
 
 The two places that still went by file name now use the full path that
