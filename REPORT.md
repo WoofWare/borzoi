@@ -41,7 +41,10 @@ its `ERROR` token.
 | files with an error in a later declaration | 3,491 | 1,831 |
 | all | 8,165 | 3,433, of which 91 are new |
 
-The list of what gets worse began at 618. Three small fixes took it down to 91:
+The list of what gets worse began at 618 and is now 91. Part of that is two changes to
+what the grid counts, for `main` and for us alike: a declaration that only we keep is
+no loss (222 of them), and an error counts on every line that it covers, not only where
+it starts. The rest is three small fixes:
 - a `with` or a type's `=` whose block holds only the bad character now reads on into
   the members after it;
 - a `namespace` right after a bad character on the same line no longer throws away
