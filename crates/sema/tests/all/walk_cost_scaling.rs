@@ -841,6 +841,135 @@ fn nested_modules_resolve_in_linear_memory_in_their_depth() {
     );
 }
 
+/// The [`signature_probe_child`] entry's path, for
+/// [`run_case`](stack_probe::run_case).
+const SIGNATURE_CHILD: &str = "walk_cost_scaling::signature_probe_child";
+
+/// The variable a [`signature_probe_child`] reads its case from: a
+/// [`SignatureShape`]'s name and a count.
+const SIGNATURE_CASE_VAR: &str = "BORZOI_SEMA_SIGNATURE_CASE";
+
+/// A project that opens modules with a signature file.
+struct SignatureShape {
+    name: &'static str,
+    /// The signature, its implementation and the program, for a count.
+    texts: fn(usize) -> [String; 3],
+}
+
+const SIGNATURE_SHAPES: &[SignatureShape] = &[
+    // As many names as `open`s of them: a walk that copied the names at each
+    // would hold the product.
+    SignatureShape {
+        name: "repeated_opens",
+        texts: |n| {
+            let cases: String = (0..n).map(|i| format!("exception E{i}\n")).collect();
+            [
+                format!("module N\n{cases}"),
+                format!("module N\n{cases}"),
+                format!("module App\n{}let used = E0\n", "open N\n".repeat(n)),
+            ]
+        },
+    },
+    SignatureShape {
+        name: "modules_side_by_side",
+        texts: |n| {
+            let modules = |line: fn(usize) -> String| -> String {
+                let module = |i| format!("module M{i} =\n    {}\n", line(i));
+                format!("module N\n{}", (0..n).map(module).collect::<String>())
+            };
+            let opens: String = (0..n).map(|i| format!("open N.M{i}\n")).collect();
+            [
+                modules(|i| format!("val first{i}: int")),
+                modules(|i| format!("let first{i} = 1")),
+                format!("module App\n{opens}let used = first0\n"),
+            ]
+        },
+    },
+];
+
+/// The project that `texts` makes.
+fn signature_project(texts: &[String; 3]) -> Vec<ProjectFile> {
+    let kinds = [
+        (Kind::Sig, "/probe/N.fsi"),
+        (Kind::Impl, "/probe/N.fs"),
+        (Kind::Impl, "/probe/App.fs"),
+    ];
+    let parsed: Vec<_> = kinds
+        .iter()
+        .zip(texts)
+        .map(|((kind, _), text)| parse_kind(*kind, text))
+        .collect();
+    let files: Vec<SourceFile> = kinds
+        .iter()
+        .zip(&parsed)
+        .map(|((kind, _), parsed)| {
+            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+            let root = parsed.root.clone();
+            match kind {
+                Kind::Impl => SourceFile::Impl(ImplFile::cast(root).expect("a source file")),
+                Kind::Sig => SourceFile::Sig(SigFile::cast(root).expect("a signature file")),
+            }
+        })
+        .collect();
+    let paths = kinds.map(|(_, path)| PathBuf::from(path));
+    let names = qualified_names(&files, &paths);
+    files
+        .into_iter()
+        .zip(names)
+        .zip(&parsed)
+        .map(|((file, name), parsed)| ProjectFile::new(file, name, SyntaxRecovery::of(parsed)))
+        .collect()
+}
+
+/// Child entry: the most that resolving one [`SignatureShape`] holds.
+#[test]
+#[ignore = "child-process entry for walk_cost_scaling's signature probe"]
+fn signature_probe_child() {
+    let Some(case) = stack_probe::requested_case(SIGNATURE_CASE_VAR) else {
+        return;
+    };
+    let (name, count) = case.split_once(' ').expect("a shape and a count");
+    let count: usize = count.parse().expect("a count");
+    let shape = SIGNATURE_SHAPES.iter().find(|shape| shape.name == name);
+    let texts = (shape.expect("a shape's name").texts)(count);
+    let peak = stack_probe::on_stack(WALK_STACK_BYTES, move || {
+        let files = signature_project(&texts);
+        let env = AssemblyEnv::default();
+        let base = alloc_limit::live_bytes();
+        alloc_limit::reset_peak();
+        let resolved = resolve_project_files(&files, &env);
+        let peak = alloc_limit::peak_bytes().saturating_sub(base);
+        drop(resolved);
+        peak
+    });
+    stack_probe::report(&peak.to_string());
+}
+
+/// What resolving `shape` at `count` holds at most.
+fn signature_peak(shape: &str, count: usize) -> usize {
+    let case = format!("{shape} {count}");
+    match stack_probe::run_case(SIGNATURE_CHILD, SIGNATURE_CASE_VAR, &case) {
+        stack_probe::Outcome::Survived(facts) => facts.parse().expect("a byte count"),
+        stack_probe::Outcome::Overflowed => panic!("{shape} overflowed the stack at {count}"),
+    }
+}
+
+/// An `open` of a module with a signature hides the names that the signature
+/// writes, and holds no copy of them.
+#[test]
+fn opens_of_modules_with_a_signature_resolve_in_linear_memory() {
+    for shape in SIGNATURE_SHAPES.iter().map(|shape| shape.name) {
+        let (short, long) = (40, 40 * FACTOR);
+        let (at_short, at_long) = (signature_peak(shape, short), signature_peak(shape, long));
+        let ratio = at_long as f64 / at_short as f64;
+        println!("{shape}: peak {at_short} B at {short} -> {at_long} B at {long} ({ratio:.1}x)");
+        assert!(
+            ratio <= MAX_MEMORY_RATIO,
+            "{shape}: {at_short} B at {short} and {at_long} B at {long} ({ratio:.1}x)"
+        );
+    }
+}
+
 /// The most the allocations a nested shape's body costs resolution may grow
 /// from [`MODULE_NEST`]` / `[`FACTOR`] enclosing modules to [`MODULE_NEST`].
 /// Like the bytes a walk holds, how many allocations it makes is the same on

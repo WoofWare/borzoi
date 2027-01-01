@@ -364,7 +364,7 @@ fn walk_file(
         // winning over the seed.
         let seeded = fold_phase!(IMPLICIT_SEED_SPAN, {
             let retained = r.lexical.module_frame().len();
-            let generation = r.scope.open_generation;
+            let generation = r.scope.open_generation();
             let seed: Vec<state::ScopeEntry> =
                 r.assemblies.implicit_seed().at(generation).collect();
             debug_assert_eq!(
@@ -744,7 +744,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 fn collect_auto_open_type_containers(
     container: &[String],
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     collect_auto_open_type_containers_under(&mut container.to_vec(), decls, out);
 }
@@ -755,7 +755,7 @@ fn collect_auto_open_type_containers(
 fn collect_auto_open_type_containers_under(
     container: &mut Vec<String>,
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     for decl in decls {
         match decl {
@@ -763,14 +763,18 @@ fn collect_auto_open_type_containers_under(
                 // Before any of the export walker's `continue`s: a type it
                 // skips (an accessibility modifier, a dotted name) still
                 // publishes members if it is auto-open.
-                if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
-                    out.push(container.to_vec());
+                if types.defns().any(|defn| attrs_auto_open(defn.attributes())) {
+                    out.certain.push(container.to_vec());
+                } else if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
+                    out.if_renamed.push(container.to_vec());
                 }
             }
             // An exception is a type too, and may carry static members.
             SigDecl::Exception(exn) => {
-                if may_publish_statics(exn.attributes(), exn.syntax(), false) {
-                    out.push(container.to_vec());
+                if attrs_auto_open(exn.attributes()) {
+                    out.certain.push(container.to_vec());
+                } else if may_publish_statics(exn.attributes(), exn.syntax(), false) {
+                    out.if_renamed.push(container.to_vec());
                 }
             }
             SigDecl::NestedModule(nm) => {
@@ -938,7 +942,7 @@ fn collect_sig_container_exports(
     access_floor: Option<usize>,
     defs: &mut DefArena,
     exports: &mut Vec<model::SigExport>,
-    auto_open_type_containers: &mut Vec<Vec<String>>,
+    auto_open_type_containers: &mut model::AutoOpenTypeContainers,
 ) {
     let decls: Vec<SigDecl> = decls.collect();
     // Every container shape — a named `module M.N` header, a namespace-direct
@@ -1154,11 +1158,12 @@ fn mark_under_attributed_module(
 fn signature_surface(
     sig: &SigFile,
     qnof: &QualifiedNameOfFile,
+    recovery: &SyntaxRecovery,
     names: &NameTable,
 ) -> SignatureSurface {
     let mut roots = Vec::new();
     let mut auto_open_nested = Vec::new();
-    let mut auto_open_type_containers = Vec::new();
+    let mut auto_open_type_containers = model::AutoOpenTypeContainers::default();
     let mut value_paths = Vec::new();
     let mut bare_value_paths: Vec<Vec<String>> = Vec::new();
     let mut namespaces: HashSet<Vec<String>> = HashSet::default();
@@ -1260,7 +1265,7 @@ fn signature_surface(
                             // cannot list: the namespace hides behind the
                             // barrier, as an `[<AutoOpen>]` type's does.
                             if types.defns().any(|defn| sig_has_unnamed_case(&defn)) {
-                                auto_open_type_containers.push(ns.clone());
+                                auto_open_type_containers.certain.push(ns.clone());
                             }
                             for defn in types.defns() {
                                 if let Some(ident) = sig_type_slot_name(&defn) {
@@ -1316,14 +1321,14 @@ fn signature_surface(
                                     bare_value_paths.push(path.clone());
                                     value_paths.push(path);
                                 }
-                                None => auto_open_type_containers.push(ns.clone()),
+                                None => auto_open_type_containers.certain.push(ns.clone()),
                             }
                         }
                         // A `val` cannot sit directly under a namespace (FCS
                         // rejects it); if one parses, nothing here lists
                         // the name it would bring, so the namespace is
                         // treated as publishing names it cannot list.
-                        SigDecl::Val(_) => auto_open_type_containers.push(ns.clone()),
+                        SigDecl::Val(_) => auto_open_type_containers.certain.push(ns.clone()),
                         // An `open`, a directive, and a module abbreviation
                         // (file-local) put nothing in the namespace.
                         SigDecl::Open(_) | SigDecl::HashDirective(_) | SigDecl::ModuleAbbrev(_) => {
@@ -1401,6 +1406,7 @@ fn signature_surface(
     let screen = Arc::new(model::SigScreen {
         roots,
         names: sig_token_names(sig),
+        opened_names: opened_names(sig, recovery),
         auto_open_nested,
         auto_open_type_containers,
         value_paths,
@@ -1444,6 +1450,115 @@ fn sig_token_names(sig: &SigFile) -> HashSet<String> {
         }
     }
     names
+}
+
+/// [`model::SigScreen::opened_names`] of a signature.
+pub(crate) fn opened_names(sig: &SigFile, recovery: &SyntaxRecovery) -> Option<HashSet<String>> {
+    recovery.is_clean().then(|| sig_opened_names(sig)).flatten()
+}
+
+/// The names that an `open` of a module of the signature can bring in
+/// ([`model::SigScreen::opened_names`]), as the scope has them: an operator by its
+/// compiled name, and a case of an active pattern by itself. `None` if any
+/// declaration has a name that this doesn't read for certain.
+///
+/// It can have more than F# brings in. What is private, or in a module that doesn't
+/// open itself, or under `[<RequireQualifiedAccess>]` is there too.
+fn sig_opened_names(sig: &SigFile) -> Option<HashSet<String>> {
+    let mut names = HashSet::default();
+    let mut left: Vec<SigDecl> = Vec::new();
+    for module in sig.modules() {
+        left.extend(module.sig_decls());
+    }
+    while let Some(decl) = left.pop() {
+        match decl {
+            SigDecl::Val(val) => {
+                let val = val.val_sig()?;
+                let name = match val.active_pat_name() {
+                    Some(pattern) => {
+                        let cases: Vec<String> = pattern.case_tokens().map(text_of).collect();
+                        format!("|{}|", cases.join("|"))
+                    }
+                    // This can be a pattern's function too, in double backticks.
+                    None => text_of(val.ident()?),
+                };
+                if name.contains('|') {
+                    names.extend(plain_active_pattern_cases(&name)?);
+                }
+                names.insert(name);
+            }
+            SigDecl::Types(types) => {
+                for defn in types.defns() {
+                    names.insert(text_of(defn.long_id()?.idents().last()?));
+                    names.extend(sig_case_names(&defn)?);
+                }
+            }
+            SigDecl::Exception(exn) => {
+                names.insert(text_of(exn.union_case()?.ident()?));
+            }
+            SigDecl::NestedModule(module) => {
+                names.insert(text_of(module.long_id()?.idents().last()?));
+                left.extend(module.sig_decls());
+            }
+            // A module abbreviation is for its own file.
+            SigDecl::ModuleAbbrev(_) | SigDecl::Open(_) | SigDecl::HashDirective(_) => {}
+        }
+    }
+    Some(names)
+}
+
+/// The cases of the active pattern whose function is called `name`, if it is plain
+/// identifiers between single bars. In double backticks a name can be anything, as
+/// ``|A||B|``, which has the cases `A` and `|B`.
+fn plain_active_pattern_cases(name: &str) -> Option<Vec<String>> {
+    let cases: Vec<&str> = name
+        .strip_prefix('|')?
+        .strip_suffix('|')?
+        .split('|')
+        .collect();
+    let plain = |case: &&str| {
+        case.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && case
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+    };
+    let all_plain = cases.iter().all(plain);
+    all_plain.then(|| cases.into_iter().map(str::to_string).collect())
+}
+
+/// The names that the cases of a union or an enum have in scope, `op_Nil` for `([])`
+/// and `op_ColonColon` for `(::)`, and the one that `type T = A` may have. `None` if
+/// any can't be read.
+fn sig_case_names(defn: &TypeDefn) -> Option<Vec<String>> {
+    let name = |ident: Option<SyntaxToken>, operator: Option<(&'static str, TextRange)>| {
+        let operator = operator.map(|(name, _)| name.to_string());
+        ident.map(text_of).or(operator)
+    };
+    match defn.repr() {
+        Some(TypeDefnRepr::Union(u)) => {
+            let cases = u.cases();
+            cases.map(|c| name(c.ident(), c.operator_name())).collect()
+        }
+        Some(TypeDefnRepr::Enum(e)) => {
+            let cases = e.cases();
+            cases.map(|c| name(c.ident(), c.operator_name())).collect()
+        }
+        Some(TypeDefnRepr::Abbrev(a)) => {
+            let case = abbrev_target_single_ident(&a.ty()?);
+            Some(case.into_iter().map(text_of).collect())
+        }
+        None
+        | Some(
+            TypeDefnRepr::Record(_)
+            | TypeDefnRepr::ObjectModel(_)
+            | TypeDefnRepr::Delegate(_)
+            | TypeDefnRepr::InlineIl(_),
+        ) => Some(Vec::new()),
+    }
+}
+
+fn text_of(token: SyntaxToken) -> String {
+    id_text(&token).to_string()
 }
 
 /// Resolve a list of implementation files in compilation order. A file can use
@@ -1936,7 +2051,7 @@ fn signature_slot(
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
 ) -> ResolvedFile {
-    let surface = signature_surface(sig, &pf.qnof, assemblies.names());
+    let surface = signature_surface(sig, &pf.qnof, &pf.recovery, assemblies.names());
     let mut rf = ResolvedFile::signature_slot(
         preceding.next_base(),
         surface.screen,
@@ -3158,6 +3273,7 @@ mod signature_surface_tests {
         ] {
             let parsed = parse_sig(src);
             assert!(parsed.errors.is_empty(), "{label}: {:?}", parsed.errors);
+            let recovery = SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -3166,9 +3282,13 @@ mod signature_surface_tests {
             .pop()
             .expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = signature_surface(&sig, &qnof, env.names());
+            let surface = signature_surface(&sig, &qnof, &recovery, env.names());
             assert!(
-                surface.screen.auto_open_type_containers.contains(&expected),
+                surface
+                    .screen
+                    .auto_open_type_containers
+                    .certain
+                    .contains(&expected),
                 "{label}: {expected:?} missing from {:?}",
                 surface.screen.auto_open_type_containers
             );

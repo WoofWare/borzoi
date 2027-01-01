@@ -10797,6 +10797,66 @@ let private namesInScopeAtEnd
     |> List.sort
     |> List.toArray
 
+/// The cases of the active pattern whose function is called `name`, or none if it
+/// isn't one: FCS's internal `ActivePatternInfoOfValName`.
+let private activePatternCasesOf: string -> string list =
+    let flags = BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    let find what (found: 'T | null) : 'T =
+        match found with
+        | null -> failwithf "fcs-dump: FCS has no %s" what
+        | found -> found
+    let info =
+        typeof<FSharpChecker>.Assembly.GetType "FSharp.Compiler.Syntax.PrettyNaming"
+        |> find "PrettyNaming"
+        |> fun t -> t.GetMethod("ActivePatternInfoOfValName", flags)
+        |> find "ActivePatternInfoOfValName"
+    fun name ->
+        match info.Invoke(null, [| box name; box Range.range0 |]) with
+        | null -> []
+        | some ->
+            let pattern = find "Value" (some.GetType().GetProperty "Value")
+            let pattern = find "pattern" (pattern.GetValue some)
+            let tags =
+                pattern.GetType().GetProperty("ActiveTags", flags ||| BindingFlags.Instance)
+                |> find "ActiveTags"
+            unbox<string list> (find "tags" (tags.GetValue pattern))
+
+/// What the modules of a signature file bring into scope where they are opened, by
+/// name: values, active patterns and their cases, types, union cases, exceptions
+/// and modules, each once. Of a namespace, it's what its modules and it declare. The
+/// module that the whole file is isn't among them, as only its contents come in.
+///
+/// The values come from the tree, as FCS leaves out one whose type it can't find,
+/// and a signature is checked without the files before it. The rest comes from the
+/// check: whether `type T = A` has the case `A` is for it to say.
+let private openedNames (parse: FSharpParseFileResults) (check: FSharpCheckFileResults) : string[] =
+    let names = System.Collections.Generic.SortedSet<string>(StringComparer.Ordinal)
+    let add name = names.Add name |> ignore
+    let rec decls (ds: SynModuleSigDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleSigDecl.Val(SynValSig(ident = SynIdent(ident, _)), _) ->
+                add ident.idText
+                List.iter add (activePatternCasesOf ident.idText)
+            | SynModuleSigDecl.NestedModule(moduleDecls = ds) -> decls ds
+            | _ -> ()
+    let isOneModule =
+        match parse.ParseTree with
+        | ParsedInput.SigFile(ParsedSigFileInput(contents = fragments)) ->
+            for SynModuleOrNamespaceSig(decls = ds) in fragments do
+                decls ds
+            fragments |> List.exists (fun (SynModuleOrNamespaceSig(kind = kind)) -> kind.IsModule)
+        | ParsedInput.ImplFile _ -> failwith "opened-names: not a signature file"
+    let rec entity (isFile: bool) (e: FSharpEntity) =
+        if not e.IsNamespace && not isFile then add e.DisplayNameCore
+        for c in e.UnionCases do
+            add c.Name
+        for c in e.NestedEntities do
+            entity (isFile && e.IsNamespace) c
+    for e in check.PartialAssemblySignature.Entities do
+        entity isOneModule e
+    Seq.toArray names
+
 /// Resident, multi-projection single-file oracle: the amortised-startup engine
 /// behind `sema`'s per-case differential loops (`resolve_diff`, `infer_*_diff`,
 /// `attr_resolution_diff`, `overloads_oracle`, …). Each of those otherwise spawns
@@ -10936,6 +10996,9 @@ let private fileBatchCore () =
                 | "names-in-scope" ->
                     let names = namesInScopeAtEnd parseResults checkResults text
                     JsonSerializer.Serialize({| Names = names; Errors = errorLines () |}, compact)
+                | "opened-names" ->
+                    // See `openedNames`. Batch-only.
+                    JsonSerializer.Serialize({| Names = openedNames parseResults checkResults |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every
                     // accessibility: FCS's view of the loaded assembly and an
