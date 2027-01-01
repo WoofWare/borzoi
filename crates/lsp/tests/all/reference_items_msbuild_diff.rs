@@ -24,12 +24,12 @@ use crate::reference_set_msbuild_diff::{
     MSBUILD_TIMEOUT, dotnet_command, fixture_root, server_workspace,
 };
 
-fn write(path: &Path, text: &str) {
+pub(crate) fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).expect("make a fixture's directory");
     std::fs::write(path, text).expect("write a fixture");
 }
 
-fn project(framework: &str, properties: &str, sources: &str, rest: &str) -> String {
+pub(crate) fn project(framework: &str, properties: &str, sources: &str, rest: &str) -> String {
     format!(
         "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    \
          <TargetFramework>{framework}</TargetFramework>\n{properties}  </PropertyGroup>\n  \
@@ -38,7 +38,7 @@ fn project(framework: &str, properties: &str, sources: &str, rest: &str) -> Stri
 }
 
 /// Run `targets` on `projects` in one MSBuild process.
-fn build(root: &Path, name: &str, projects: &[&PathBuf], targets: &str) {
+pub(crate) fn build(root: &Path, name: &str, projects: &[&PathBuf], targets: &str) {
     let driver = root.join(format!("{name}.proj"));
     let mut text = String::from("<Project>\n  <ItemGroup>\n");
     for project in projects {
@@ -70,7 +70,7 @@ fn build(root: &Path, name: &str, projects: &[&PathBuf], targets: &str) {
 
 /// Compile every case as far as the compiler's arguments, and give the files
 /// that each is handed as references, in order.
-fn compiler_references(root: &Path, cases: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+pub(crate) fn compiler_references(root: &Path, cases: &[PathBuf]) -> Vec<Vec<PathBuf>> {
     let hook = root.join("write-arguments.targets");
     write(
         &hook,
@@ -115,12 +115,12 @@ fn compiler_references(root: &Path, cases: &[PathBuf]) -> Vec<Vec<PathBuf>> {
         .collect()
 }
 
-fn real(path: &Path) -> PathBuf {
+pub(crate) fn real(path: &Path) -> PathBuf {
     host_fs::canonicalize(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// Our references for the project at `path`, and the reasons to doubt them.
-fn our_dlls(path: &Path) -> (Vec<PathBuf>, Vec<String>) {
+pub(crate) fn our_dlls(path: &Path) -> (Vec<PathBuf>, Vec<String>) {
     let mut workspace = server_workspace();
     let dotnet_root = workspace.dotnet_root_for_project(path);
     let framework = workspace.served_tfm_for_project(path);
