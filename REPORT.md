@@ -2,6 +2,8 @@
 
 Branch `claude/measure-parameters-2207`, commit `d7b9f25b6`, one commit on `origin/main` `870379e66`.
 
+**Where it stands (1 January, paused until the quota resets):** all five findings of Codex's round 1 are fixed and pushed as `7de8ca1af`, on top of `a53d8f3e6` (`agrees` as it was before its own round 1), so it needs a rebase. Lints pass and so does the extended grid (4 tests). I undid 22 of the 26 parts, and a test failed each time. Still to do: the other four parts, the full assembly and sema tests, the corpora with the line on the cost in real code, and this report. **The rest of this report is about the older `d7b9f25b6`.**
+
 ## In short
 
 - The reader now counts the units among each type's parameters, from the F# signature. `Entity::fsharp_parameter_count()` is F#'s number, or `None` if we can't tell.
