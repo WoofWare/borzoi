@@ -1,11 +1,52 @@
-# 2502, part 1: the friend view in the reader (round 2)
+# 2502, part 1: the friend view in the reader (round 3)
 
-Branch `claude/friends-see-internal-names-2502`, one commit **94b2594e0** on
-`origin/main` 814728031. Round 2 of the restart of
-`claude/names-of-a-friend-2502`; answers Codex round 1 (reviewed as
-cd8192e94 = my bdb12254d rebased). Nothing uses the view yet.
+Branch `claude/friends-see-internal-names-2502`, one commit **73dc2765d** on
+`origin/main` 814728031. Answers Codex round 2 (reviewed as 15d6ef26b = my
+94b2594e0 rebased). Nothing uses the view yet.
 
-## What changed: the view starts from the signature
+## Round 3: marks under the right names, nothing refuses for one declaration
+
+- **One function of names** (`lookup_names`): source name, compiled name,
+  `[<CompiledName>]`, and for each accessor name (`get_X`) the property's.
+  Every mark goes under all of them (findings 3, 4). Module groups, member
+  slots and unplaced values all mark through `friend_view::mark`.
+- **Every friend claim ends shown or marked** (`friend_view::Claim`): a slot
+  with no member left for a friend's value is marked (finding 5), except for
+  values fsc made (`ValFlags.IsCompilerGenerated`, the record/union
+  `CompareTo`/`Equals`/`GetHashCode`), whose members the public view omits
+  too. Marking those cost a mark on every internal record and union.
+- **Case makers by identity** (finding P1): a member is raised as a maker
+  only if it equals one of the methods the metadata names a maker
+  (`union_case_makers`), never by name. `MethodLike` carries no token, so
+  equality of the projected method stands in for it.
+- **No row, no refusal** (P2): an exception abbreviation (no TypeDef) is
+  skipped by the member overlay and the entity raise; every other per-item
+  `FriendViewUnread` is gone. The one left: an F# assembly whose signature
+  doesn't describe all of it (e.g. `--standalone`). That's the whole
+  signature unreadable, not one declaration; the consumer (part 2) should
+  treat the library as incomplete for a friend. Say if you want it otherwise.
+- Generator: `[<CompiledName>]`s colliding with an accessor's name
+  (`get_P`), an overload's (`M`) and a non-nullary case's `get_` name. (A
+  real maker's name, `NewB`, is FS0023 in fsc.)
+- New hand cases: a member named like a case maker, an internal exception
+  abbreviation, renamed overloads (marks `M` and `Other`), a property renamed
+  behind its signature (marks `P` and `get_P`; asserted on the marks, as the
+  renamed IL property `Another` stays internal where the erased build makes
+  it public, and F# never looks it up by that name).
+
+Undo checks (each fails a test): marks by slot name only, empty slots
+unmarked, generated values marked, makers by name, module marks without
+names.
+
+Census of the 442 DLLs: none refused; **4 have a marked type**: Argu (1
+type, 2 names), FSharp.SystemTextJson (1, 3), FsCheck (2, 6), Fantomas.FCS
+(7, 29). (Round 2: 2; more now because marks carry every name and empty
+friend slots are marked.)
+
+---
+
+## Round 2 (still holds)
+
 
 For an F# library with a signature, a member is a friend's only where one
 entry of the signature (val, field, case) claims it one for one with the
@@ -65,9 +106,7 @@ field names (backticked) aren't generated.
 
 ## Real libraries
 
-442 DLLs (friend projects' packages and builds, the corpus's packages):
-none refused; **2 have a marked type**, one name each: Argu, Fantomas.FCS.
-FSharp.Core, FsCheck, PawPrint, Expect, FSharp.SystemTextJson: no marks.
+(Round 2 census superseded above.)
 
 ## Earlier answers for part 2 (unchanged)
 
