@@ -186,18 +186,7 @@ fn check(src: &str, seen: &mut BTreeSet<RawKind>) {
 /// `Token::from_kind` arm every plain kind shares. A generator that stops
 /// reaching one of them has stopped testing that rule.
 fn special_kinds() -> Vec<RawKind> {
-    let mut kinds = vec![
-        RawKind::HashLine,
-        RawKind::WarnDirective,
-        RawKind::HashIf,
-        RawKind::HashElse,
-        RawKind::HashElif,
-        RawKind::HashEndif,
-        RawKind::InactiveCode,
-        RawKind::UnterminatedString,
-        RawKind::UnterminatedComment,
-        RawKind::UnknownToken,
-    ];
+    let mut kinds = RawKind::NOT_LEXED.to_vec();
     kinds.extend(
         [
             TokenKind::Less,

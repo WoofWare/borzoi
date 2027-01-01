@@ -489,9 +489,10 @@ fn normalise_decl_with(d: &ModuleDecl, recurse: bool) -> NormalisedDecl {
 /// `true` for a `#light` / `#light "off"` directive. FCS's lexer consumes the
 /// light-syntax directive and emits **no** `SynModuleDecl.HashDirective` for it
 /// (unlike ordinary directives such as `#I` / `#load`, which do reach the
-/// parser). Our lexer surfaces `#light` as `# light`, so the parser builds a
-/// `HASH_DIRECTIVE_DECL` (keeping the tree lossless); it is dropped from the
-/// projected decl list here so the result matches FCS.
+/// parser). Our lexer skips one that has its line to itself too. It surfaces any
+/// other as `# light` (#2570), so the parser builds a `HASH_DIRECTIVE_DECL`
+/// (keeping the tree lossless); it is dropped from the projected decl list here
+/// so the result matches FCS.
 fn is_light_hash_directive(d: &ModuleDecl) -> bool {
     let ModuleDecl::HashDirective(h) = d else {
         return false;

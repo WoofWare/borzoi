@@ -41,6 +41,8 @@ pub enum RawKind {
     HashLine,
     /// [`TriviaToken::WarnDirective`].
     WarnDirective,
+    /// [`TriviaToken::HashLight`].
+    HashLight,
     /// [`TriviaToken::HashIf`].
     HashIf,
     /// [`TriviaToken::HashElse`].
@@ -68,6 +70,7 @@ impl RawKind {
     pub const NOT_LEXED: &'static [RawKind] = &[
         RawKind::HashLine,
         RawKind::WarnDirective,
+        RawKind::HashLight,
         RawKind::HashIf,
         RawKind::HashElse,
         RawKind::HashElif,
@@ -90,6 +93,7 @@ impl RawKind {
             RawKind::Lexed(_) => None,
             RawKind::HashLine => Some(SyntaxKind::HASH_LINE),
             RawKind::WarnDirective => Some(SyntaxKind::WARN_DIRECTIVE),
+            RawKind::HashLight => Some(SyntaxKind::HASH_LIGHT),
             RawKind::HashIf => Some(SyntaxKind::HASH_IF),
             RawKind::HashElse => Some(SyntaxKind::HASH_ELSE),
             RawKind::HashElif => Some(SyntaxKind::HASH_ELIF),
@@ -114,6 +118,7 @@ impl RawKind {
             Ok(TriviaToken::Lexed(token)) => RawKind::Lexed(token.kind()),
             Ok(TriviaToken::HashLine) => RawKind::HashLine,
             Ok(TriviaToken::WarnDirective) => RawKind::WarnDirective,
+            Ok(TriviaToken::HashLight) => RawKind::HashLight,
             Ok(TriviaToken::HashIf) => RawKind::HashIf,
             Ok(TriviaToken::HashElse) => RawKind::HashElse,
             Ok(TriviaToken::HashElif) => RawKind::HashElif,
@@ -132,6 +137,7 @@ impl RawKind {
             RawKind::Lexed(kind) => Ok(TriviaToken::Lexed(Token::from_kind(kind, text))),
             RawKind::HashLine => Ok(TriviaToken::HashLine),
             RawKind::WarnDirective => Ok(TriviaToken::WarnDirective),
+            RawKind::HashLight => Ok(TriviaToken::HashLight),
             RawKind::HashIf => Ok(TriviaToken::HashIf),
             RawKind::HashElse => Ok(TriviaToken::HashElse),
             RawKind::HashElif => Ok(TriviaToken::HashElif),
@@ -306,7 +312,8 @@ impl<'src> RawTokens<'src> {
 
     /// Iterate over tokens and lexer errors in active code. This skips
     /// conditional compilation directives, line directives, `#nowarn` and
-    /// `#warnon`. You still get the tokens for `#load` and `#r`.
+    /// `#warnon`, and a `#light` that has its line to itself. You still get
+    /// the tokens for `#load` and `#r`.
     pub fn active(
         &self,
     ) -> impl Iterator<Item = (Result<Token<'src>, LexError>, Range<usize>)> + '_ {
@@ -322,6 +329,7 @@ impl<'src> RawTokens<'src> {
                     RawKind::UnknownToken => Err(LexError::Unknown),
                     RawKind::HashLine
                     | RawKind::WarnDirective
+                    | RawKind::HashLight
                     | RawKind::HashIf
                     | RawKind::HashElse
                     | RawKind::HashElif

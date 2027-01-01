@@ -7,9 +7,9 @@
 //! token is between them. Blank lines, ordinary comments and the directives that the
 //! lexer skips may be.
 //!
-//! F#'s lexer skips a few directives that ours doesn't, such as `#light`, so the
-//! answer can be wrong in a file with one. `borzoi_generator::skipped_directive` finds
-//! them.
+//! F#'s lexer skips a few directives that ours doesn't, such as a `#light` after other
+//! code on its line, so the answer can be wrong in a file with one.
+//! `borzoi_generator::skipped_directive` finds them.
 //!
 //! The position that F# files a comment under has 22 bits for the column. So if a line
 //! is longer than 4,194,303 columns, F# can attach one comment to two declarations on
