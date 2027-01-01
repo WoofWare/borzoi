@@ -2458,7 +2458,43 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
         .unwrap()
         .as_str()
         .to_string();
+    // A project whose first file reads a name the build may add, so that
+    // go-to-definition folds it under each of its symbol sets (#1254).
+    let t_dir = world.root.join("T");
+    std::fs::create_dir_all(&t_dir).unwrap();
+    std::fs::write(
+        t_dir.join("T.fsproj"),
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"T0.fs\" />\n    \
+         <Compile Include=\"T1.fs\" />\n  </ItemGroup>\n</Project>\n",
+    )
+    .unwrap();
+    let t0_text = "module T0\n#if NET8_0\n#endif\nlet a = 1\n";
+    let t1_text = "module T1\nlet b = T0.a\n";
+    std::fs::write(t_dir.join("T0.fs"), t0_text).unwrap();
+    std::fs::write(t_dir.join("T1.fs"), t1_text).unwrap();
+    let t_uri = |name: &str| {
+        Uri::from_file_path(t_dir.join(name))
+            .unwrap()
+            .as_str()
+            .to_string()
+    };
+    let (t0, t1) = (t_uri("T0.fs"), t_uri("T1.fs"));
     vec![
+        LatencyScenario {
+            name: "a cold definition over a project's two symbol sets",
+            setup: vec![did_open(&t0, t0_text), did_open(&t1, t1_text)],
+            rewrite: Vec::new(),
+            replace: Vec::new(),
+            reaches: &["resolve_project"],
+            request: request(
+                "definition",
+                "textDocument/definition",
+                json!({
+                    "textDocument": { "uri": t1 },
+                    "position": { "line": 1, "character": 11 },
+                }),
+            ),
+        },
         LatencyScenario {
             name: "a hover whose ownership walk evaluates three projects again",
             setup: vec![did_open(&x, "module X\n\nlet x = 1\n")],

@@ -203,6 +203,13 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
     ),
     (
         Dimension::LongRun,
+        AppendRun(b"#if ", b"A", 100_000, b"_OR_GREATER\nlet hostileLongName = 1\n#endif\n"),
+        "an `#if` that reads a name of a hundred thousand letters the build may define (one \
+         ending `_OR_GREATER`), which a reader that copies the names a file reads into each of \
+         its parses holds once for every file",
+    ),
+    (
+        Dimension::LongRun,
         AppendRun(b"// ", "\u{e9}".as_bytes(), 100_000, b"\n"),
         "a line comment of a hundred thousand two-byte characters",
     ),
@@ -727,6 +734,11 @@ mod tests {
                 format!("{}\n", "\u{e9}".repeat(100_000)).into_bytes(),
                 format!("{}\n", "\u{4e2d}".repeat(100_000)).into_bytes(),
                 format!("x{}\n", "a\u{e9}\u{4e2d}_'1".repeat(20_000)).into_bytes(),
+                format!(
+                    "#if {}_OR_GREATER\nlet hostileLongName = 1\n#endif\n",
+                    "A".repeat(100_000)
+                )
+                .into_bytes(),
                 format!("// {}\n", "\u{e9}".repeat(100_000)).into_bytes(),
                 format!("module ``{}`` =\n    let x = 1\n", "\u{e9}".repeat(100_000)).into_bytes(),
             ])
