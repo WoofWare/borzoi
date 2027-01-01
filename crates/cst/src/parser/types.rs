@@ -9,6 +9,31 @@ enum SubtypeShorthandHead {
     Anon,
 }
 
+/// Which of FCS's grammars a type is read by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum TypeGrammar {
+    /// `typ`: a type anywhere but in a signature.
+    Typ,
+    /// `topType`: a signature's type, whose arrow arguments and tuple elements
+    /// may be labelled parameters (`x: int`, `?x: int`) or have attributes.
+    TopType,
+    /// The type after `yield e :` or `return e :`, where FCS's grammar has both
+    /// `YIELD declExpr COLON typ` and `YIELD declExpr COLON
+    /// topTypeWithTypeConstraints`. Its parser can't tell which it is reading
+    /// until the type's first element is over: a `*` or `/` after an element
+    /// with no label or attribute settles on `typ`, which can't end in a `when`
+    /// (`yield x : int * 'T when 'T : null` is an error), and anything else on
+    /// `topType`.
+    TypOrTopType,
+}
+
+impl TypeGrammar {
+    /// Whether the next arrow argument or tuple element may be labelled.
+    fn has_labels(self) -> bool {
+        self != TypeGrammar::Typ
+    }
+}
+
 impl<'src> Parser<'src> {
     /// Entry into the type grammar — `SynType`-equivalent productions.
     /// Layered to match FCS's `typ → tupleType RARROW typ` precedence
@@ -26,7 +51,7 @@ impl<'src> Parser<'src> {
     /// (between `:` and the type) lands as a sibling of the type rather
     /// than as a first child, matching the trivia model used elsewhere.
     pub(super) fn parse_type(&mut self) {
-        self.parse_type_impl(false);
+        self.parse_type_impl(TypeGrammar::Typ);
     }
 
     /// As [`Self::parse_type`], but in FCS's `topType` context (`pars.fsy:6055`):
@@ -37,10 +62,14 @@ impl<'src> Parser<'src> {
     /// (those reset to the general `typ` grammar), so a named param is recognised
     /// only where `topType` allows it.
     pub(super) fn parse_top_type(&mut self) {
-        self.parse_type_impl(true);
+        self.parse_type_impl(TypeGrammar::TopType);
     }
 
-    fn parse_type_impl(&mut self, top: bool) {
+    /// Parse a type under `grammar`, returning the grammar it turned out to be
+    /// read by: `grammar` itself, or for [`TypeGrammar::TypOrTopType`] the one
+    /// FCS's parser settles on.
+    pub(super) fn parse_type_impl(&mut self, grammar: TypeGrammar) -> TypeGrammar {
+        let mut settled = grammar;
         // Depth-guarded: the type recursion chokepoint. Nested generics
         // (`list<list<…>>`), tuple types, and the right-associative arrow
         // (`int -> int -> …`, recursed below) all re-enter here, so bounding
@@ -66,12 +95,13 @@ impl<'src> Parser<'src> {
             // reports "Expecting type" and recovers with a `FromParseError`, phase
             // 11.)
             //
-            // In `top` context an optional parameter (`?x: int`) starts with `?`,
+            // In a `topType` an optional parameter (`?x: int`) starts with `?`,
             // and an *attributed* parameter (`[<A>] x: int`) with `[<`; neither is
             // a general type-starter, so admit both via the sig-param lookahead so
             // the head element reaches `parse_signature_parameter`.
             if !(p.peek_starts_type()
-                || (top && (p.peek_is_signature_parameter() || p.peek_at_type_attribute())))
+                || (grammar.has_labels()
+                    && (p.peek_is_signature_parameter() || p.peek_at_type_attribute())))
             {
                 let span = p
                     .peek()
@@ -95,7 +125,7 @@ impl<'src> Parser<'src> {
             // is consistent across `LongIdent`, `Var`, `Paren`, `Tuple`,
             // and `Fun`).
             let cp = p.builder.checkpoint();
-            p.parse_tuple_type_impl(top);
+            settled = p.parse_tuple_type_impl(grammar);
 
             // Gate the arrow continuation on the next non-trivia *raw*
             // token: a LexFilter-swallowed `)` between the LHS and the next
@@ -110,12 +140,14 @@ impl<'src> Parser<'src> {
                 p.builder.start_node_at(cp, SyntaxKind::FUN_TYPE);
                 p.bump_into(SyntaxKind::RARROW_TOK);
                 // Recursive call — handles the return type, including
-                // further arrows (right-associative). `top` propagates: the return
-                // type is itself a `topType`, so its arguments may be labelled.
-                p.parse_type_impl(top);
+                // further arrows (right-associative). The grammar propagates: a
+                // `topType`'s return type is itself a `topType`, so its
+                // arguments may be labelled.
+                p.parse_type_impl(settled);
                 p.builder.finish_node();
             }
         });
+        settled
     }
 
     /// Tuple-type layer (`tupleType` in `pars.fsy:6243`). Parses one
@@ -148,7 +180,11 @@ impl<'src> Parser<'src> {
     /// a tuple type, so we likewise loop only on `*` / `/`. The raw-stream
     /// gate (rather than filtered `peek`) preserves the same swallowed-`)`
     /// invariant the arrow layer relies on.
-    fn parse_tuple_type_impl(&mut self, top: bool) {
+    ///
+    /// Returns the grammar the rest of the type is read by, as
+    /// [`Self::parse_type_impl`] does: this is where a
+    /// [`TypeGrammar::TypOrTopType`] settles.
+    fn parse_tuple_type_impl(&mut self, grammar: TypeGrammar) -> TypeGrammar {
         let cp = self.builder.checkpoint();
         // A leading `/` has no head type; skip straight to the separator loop
         // (which bumps the `/` as the first `SLASH_TOK` segment). Otherwise
@@ -156,20 +192,37 @@ impl<'src> Parser<'src> {
         let leading_slash = self
             .next_non_trivia_raw_at_pos()
             .is_some_and(|t| matches!(t, Token::Op("/")));
+        let labelled =
+            !leading_slash && (self.peek_is_signature_parameter() || self.peek_at_type_attribute());
         if !leading_slash {
-            self.parse_top_app_type_element(top);
-            if !self
-                .next_non_trivia_raw_at_pos()
-                .is_some_and(|t| matches!(t, Token::Op("*" | "/")))
-                || !self.next_tokens_unbroken(1)
+            self.parse_top_app_type_element(grammar.has_labels());
+            // `topType` has no `/`: after a labelled element it isn't part of
+            // the type.
+            let slash_separates = match grammar {
+                TypeGrammar::Typ => true,
+                TypeGrammar::TopType => false,
+                TypeGrammar::TypOrTopType => !labelled,
+            };
+            if !self.next_non_trivia_raw_at_pos().is_some_and(|t| {
+                matches!(t, Token::Op("*")) || (slash_separates && matches!(t, Token::Op("/")))
+            }) || !self.next_tokens_unbroken(1)
             {
-                return;
+                return match grammar {
+                    TypeGrammar::TypOrTopType => TypeGrammar::TopType,
+                    settled => settled,
+                };
             }
         }
+        let settled = match grammar {
+            TypeGrammar::TypOrTopType if labelled => TypeGrammar::TopType,
+            TypeGrammar::TypOrTopType => TypeGrammar::Typ,
+            settled => settled,
+        };
 
         self.builder.start_node_at(cp, SyntaxKind::TUPLE_TYPE);
-        self.sweep_tuple_type_separators(top);
+        self.sweep_tuple_type_separators(settled.has_labels());
         self.builder.finish_node();
+        settled
     }
 
     /// The `( STAR | SLASH ) topAppType` separator loop shared by the flat
@@ -182,7 +235,8 @@ impl<'src> Parser<'src> {
         let mut separators = 0usize;
         while let Some(sep_kind) = self.next_non_trivia_raw_at_pos().and_then(|t| match t {
             Token::Op("*") => Some(SyntaxKind::STAR_TOK),
-            Token::Op("/") => Some(SyntaxKind::SLASH_TOK),
+            // `topType` has no `/`.
+            Token::Op("/") if !top => Some(SyntaxKind::SLASH_TOK),
             _ => None,
         }) && self.next_tokens_unbroken(1)
         {

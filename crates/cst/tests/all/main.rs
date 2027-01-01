@@ -57,6 +57,7 @@ mod parser_diff_access;
 mod parser_diff_accessor_rules;
 mod parser_diff_active_pattern_expr;
 mod parser_diff_active_patterns;
+mod parser_diff_annotation_constraints_grid;
 mod parser_diff_anon_recd;
 mod parser_diff_app_nesting;
 mod parser_diff_arg_name_generator;

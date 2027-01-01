@@ -588,9 +588,9 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::SEQUENTIAL_EXPR);
             self.builder.finish_node();
         }
-        // `typedSequentialExpr: sequentialExpr COLON typ` (FCS `pars.fsy:4088`):
-        // an optional trailing `: T` binds the *whole* sequence, yielding
-        // `SynExpr.Typed`. Every `parse_seq_block_body` caller is a
+        // `typedSequentialExpr: sequentialExpr COLON typeWithTypeConstraints`
+        // (FCS `pars.fsy:4088`): an optional trailing `: T` binds the *whole*
+        // sequence, yielding `SynExpr.Typed`. Every `parse_seq_block_body` caller is a
         // `typedSequentialExpr` position (a lambda / `if` / `try` / paren body,
         // a `match`-clause result), so the annotation belongs here — wrapping the
         // gatherer's single expr or `SEQUENTIAL_EXPR` (`(a; b : int)` is
@@ -607,7 +607,11 @@ impl<'src> Parser<'src> {
         if allow_typed && count >= 1 && self.at_typed_annotation_colon() {
             self.builder.start_node_at(cp, SyntaxKind::TYPED_EXPR);
             self.bump_into(SyntaxKind::COLON_TOK);
-            self.parse_type();
+            // FCS's `typeWithTypeConstraints`: a `when` after the type is the
+            // type's (`x : 'T when 'T : comparison`), never the start of a
+            // static optimization, which can follow only an expression with no
+            // annotation of its own.
+            self.parse_type_with_constraints();
             self.builder.finish_node();
         }
         count

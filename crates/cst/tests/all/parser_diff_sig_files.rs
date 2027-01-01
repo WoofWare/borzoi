@@ -2598,3 +2598,17 @@ fn diff_sig_member_sig_typars_and_constraints() {
         "module M\ntype T =\n  member M<'U when 'U :> System.IDisposable> : 'U -> int\n",
     );
 }
+
+/// A property's `with get` after a type whose last constraint is a member
+/// constraint belongs to the property, not to the member signature inside the
+/// constraint's parentheses.
+#[test]
+fn diff_sig_accessors_after_a_member_constraint() {
+    assert_sig_asts_match(concat!(
+        "module M\n",
+        "type T =\n",
+        "    member P : 'T when 'T : (member M : int) with get\n",
+        "    member Q : 'T when 'T : (member M : int with get) with get, set\n",
+        "    abstract R : 'T when 'T : (member M : int) with get, set\n",
+    ));
+}
