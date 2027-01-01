@@ -107,18 +107,15 @@ of #108 has the last two as well.
 
 ## Checks
 
-**These are of `4fd6592`, the same change on an older `main`.** I've since rebased it, without
-conflicts, and all its checks are running again. Please wait for them before a review.
+All on this commit, but for the dump:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
-- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- The new tests, the sweep over packages and the dump of 191 DLLs: pass. (An earlier push of
-  this report said that the dump had this rule. It hadn't, and I've repeated it: the same 39
-  methods.)
-- `borzoi-sema`: the whole suite passed on the version before the subagent's finding. I'll run it
-  on this one, with the project gate's first step, once part 1's has finished, and update this
-  report.
+- `borzoi-assembly`: all pass (596 library, 501 others, 7 doctests).
+- `borzoi-sema`: all pass (377 library, 1,946 others, 4 doctests).
+- The new tests and the sweep over packages: pass.
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
+- The dump of 191 DLLs, on the same change before the last rebase: the 39 methods above.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
   `sema` and `lsp` sweeps, and the gate's other steps.
 
