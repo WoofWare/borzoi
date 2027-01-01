@@ -43,6 +43,7 @@ crates/sema/tests/fixtures/static_overload_fs/Generated.fs
 crates/sema/tests/fixtures/fsharp_member_env/Generated.fs
 crates/sema/tests/fixtures/measure_env/Generated.fs
 crates/sema/tests/fixtures/measure_fn_env/Generated.fs
+crates/sema/tests/fixtures/signature_only_env/Generated.fs
 crates/sema/tests/fixtures/module_value_env/Generated.fs
 crates/sema/tests/fixtures/own_module_grids_env/Generated.fs
 crates/sema/tests/fixtures/own_module_grids_all_env/Generated.fs

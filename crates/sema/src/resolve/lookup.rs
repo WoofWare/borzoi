@@ -218,6 +218,7 @@ fn assembly_slot_class(kind: EntityKind, is_struct: bool) -> SlotClass {
         | EntityKind::Union
         | EntityKind::Record
         | EntityKind::Module
+        | EntityKind::SignatureOnly
         | EntityKind::Measure => SlotClass::Keeps,
         // Undecidable — a delegate is feature-gated in FCS
         // (`DelegateTypeNameResolutionFix`), an abbreviation chases its target
@@ -1498,6 +1499,27 @@ impl<'a> Resolver<'a> {
         });
     }
 
+    /// Take account of the types and modules nested in the opened assembly
+    /// modules `handles`. We don't look them up by name, so a public one makes
+    /// the scope opaque. A type of [`EntityKind::SignatureOnly`] can only be what
+    /// its own name stands for in a type position, so it is kept for
+    /// [`Resolver::decide_type_path`].
+    pub(super) fn open_nested_types_of(&mut self, handles: &[EntityHandle]) {
+        for &module in handles {
+            for &child in self.assemblies.children(module) {
+                if !self.assemblies.is_public(child) {
+                    continue;
+                }
+                let kept = &mut self.scope.opened_modules_with_signature_only_types;
+                if self.assemblies.entity(child).kind != EntityKind::SignatureOnly {
+                    self.scope.opacity.raise_dotted();
+                } else if kept.last() != Some(&module) {
+                    kept.push(module);
+                }
+            }
+        }
+    }
+
     /// The fold behind [`Self::open_own_enclosing_namespace`], returning what
     /// its project namespace half wrote.
     fn fold_own_enclosing_namespace(&mut self, namespace: &[String]) -> RecordedFold {
@@ -1615,14 +1637,7 @@ impl<'a> Resolver<'a> {
             // nested member. The accessibility filter is load-bearing, since an
             // F# module's `let`s compile to non-public closure classes that
             // surface as children and can never be a dotted-head prefix.
-            if handles.iter().any(|&h| {
-                self.assemblies
-                    .children(h)
-                    .iter()
-                    .any(|&c| self.assemblies.is_public(c))
-            }) {
-                self.scope.opacity.raise_dotted();
-            }
+            self.open_nested_types_of(&handles);
         }
         self.apply_assembly_fold_group(&namespace, group, 0);
         // The project namespace half's own cases/exceptions and its

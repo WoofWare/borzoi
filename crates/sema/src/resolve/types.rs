@@ -2107,6 +2107,13 @@ impl<'a> Resolver<'a> {
         if self.scope.opacity.any() {
             return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
         }
+        // An opened module may bring a type of this name that only its signature
+        // has.
+        if let [only] = names
+            && self.opened_module_has_signature_only_type(only, Some(arity))
+        {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
+        }
 
         // A path that descends **into a project nested module** (`Sub.Calc` where
         // `Sub` is a nested `module`) must defer: F# binds the nested module's own
@@ -2149,7 +2156,8 @@ impl<'a> Resolver<'a> {
         // definition every type-position walk shares.
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         let core = |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity);
-        let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, names);
+        let shadow_at =
+            |prefix: PrefixRef<'_>| self.type_with_arity_shadow_at(prefix, names, arity);
 
         // A manifest auto-open — `[<assembly: AutoOpen("N.Ops")>]` naming a
         // module, or `[<assembly: AutoOpen("N")>]` naming a namespace some
@@ -2389,11 +2397,53 @@ impl<'a> Resolver<'a> {
         let [only] = names else {
             return false;
         };
-        let only = NameKey::of(self.assemblies.names(), only);
-        self.every_contributor().any(|prefix| {
-            self.assemblies
-                .declares_type_at_any_arity_at(prefix.key(), only)
-        })
+        let key = NameKey::of(self.assemblies.names(), only);
+        self.opened_module_has_signature_only_type(only, None)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .declares_type_at_any_arity_at(prefix.key(), key)
+                    || self
+                        .assemblies
+                        .auto_open_modules_in_namespace_have_signature_only_type(
+                            prefix.key(),
+                            only,
+                            None,
+                        )
+            })
+    }
+
+    /// Whether a module opened from a referenced assembly holds a type `name`
+    /// of [`EntityKind::SignatureOnly`](borzoi_assembly::EntityKind::SignatureOnly),
+    /// with `arity` type parameters if given.
+    fn opened_module_has_signature_only_type(&self, name: &str, arity: Option<usize>) -> bool {
+        self.scope
+            .opened_modules_with_signature_only_types
+            .iter()
+            .any(|&module| self.assemblies.has_signature_only_type(module, name, arity))
+    }
+
+    /// [`Self::type_position_shadow_at`] for a type with `arity` parameters.
+    /// Only there can F# find a type of
+    /// [`EntityKind::SignatureOnly`](borzoi_assembly::EntityKind::SignatureOnly)
+    /// in an `[<AutoOpen>]` module, and only as the whole path.
+    fn type_with_arity_shadow_at(
+        &self,
+        prefix: PrefixRef<'_>,
+        names: &[String],
+        arity: usize,
+    ) -> ShadowVeto {
+        if let [only] = names
+            && self
+                .assemblies
+                .auto_open_modules_in_namespace_have_signature_only_type(
+                    prefix.key(),
+                    only,
+                    Some(arity),
+                )
+        {
+            return ShadowVeto::Vetoed(DeclineCause::AssemblyAutoOpenShadow);
+        }
+        self.type_position_shadow_at(prefix, names)
     }
 
     /// EX-3 §2(d) (`docs/extension-scope-enumeration-plan.md`): resolve the
@@ -3225,7 +3275,7 @@ impl<'a> Resolver<'a> {
                 .map(|c| (c.kind(), c.prefix)),
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),
             false,
-            |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names),
+            |prefix: PrefixRef<'_>| self.type_with_arity_shadow_at(prefix, &names, arity),
         ) {
             TieredResolution::Resolved { .. } => return None,
             TieredResolution::ShadowDeferred(_) => {

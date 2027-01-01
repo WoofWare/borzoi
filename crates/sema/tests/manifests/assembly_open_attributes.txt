@@ -14,58 +14,7 @@ projection | Existence.Kinds InternalAbbrev (abbreviation) | InternalAbbrev 0 | 
 projection | Existence.Kinds InternalExnAbbrev | - 0 | auto-open=false qualified=false
 projection | Existence.Kinds PrivateAbbrev (abbreviation) | PrivateAbbrev 0 | auto-open=false qualified=false
 projection | Existence.Kinds mAbbrev (abbreviation) | mAbbrev 0 | auto-open=false qualified=false
-projection | FSharpMeasure Tagged`1 | - 1 | auto-open=false qualified=false
 projection | Lib Hidden (abbreviation) | Hidden 0 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core [,]`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core []`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core byref`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core byref`2 | - 2 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core byte`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core decimal`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core float32`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core float`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core ilsigptr`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core int16`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core int64`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core int`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core nativeint`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core nativeptr`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core sbyte`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core uint16`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core uint64`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core uint`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core unativeint`1 | - 1 | auto-open=false qualified=false
-projection | Microsoft.FSharp.Core voidptr | - 0 | auto-open=false qualified=false
 projection | Microsoft.FSharp.Data.UnitSystems.SI.UnitNames becquerel (abbreviation) | becquerel 0 | auto-open=false qualified=false
 projection | Microsoft.FSharp.Data.UnitSystems.SI.UnitNames coulomb (abbreviation) | coulomb 0 | auto-open=false qualified=false
 projection | Microsoft.FSharp.Data.UnitSystems.SI.UnitNames farad (abbreviation) | farad 0 | auto-open=false qualified=false

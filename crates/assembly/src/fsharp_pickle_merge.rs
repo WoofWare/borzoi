@@ -26,7 +26,7 @@ use crate::model::{
 };
 use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
-    RowPath, visit_rows_mut,
+    RowPath, has_own_type_def, is_namespace, visit_rows_mut,
 };
 use std::collections::HashMap;
 
@@ -380,9 +380,7 @@ pub(crate) fn apply_typar_constraints(
             if let Some(readings) = pickled_typar_constraints(pickled, entity) {
                 targets.push(TyparConstraintTarget {
                     stamp,
-                    abbreviation_name: entity
-                        .type_abbrev
-                        .is_some()
+                    abbreviation_name: (!has_own_type_def(entity))
                         .then(|| abbreviation_lookup_name(entity)),
                     readings,
                 });
@@ -422,7 +420,7 @@ pub(crate) fn apply_typar_constraints(
                 };
                 let is_marker = |e: &Entity| {
                     namespace.as_ref().is_none_or(|ns| e.namespace == *ns)
-                        && e.kind == EntityKind::Abbreviation
+                        && matches!(e.kind, EntityKind::Abbreviation | EntityKind::SignatureOnly)
                         && e.source_name.as_deref().unwrap_or(&e.name) == name
                         && e.generic_parameters.len() == target.readings.len()
                 };
@@ -2484,6 +2482,9 @@ struct AbbrevMarkerSite {
     /// value and pattern scope (codex round 22). A plain type abbreviation is
     /// `false` and keeps [`EntityKind::Abbreviation`].
     is_exception: bool,
+    /// The type is no abbreviation, but one that F# defines by inline IL or with
+    /// a unit: the marker takes [`EntityKind::SignatureOnly`].
+    is_signature_only: bool,
     /// The pickled `[<AutoOpen>]` and `[<RequireQualifiedAccess>]`, carried
     /// onto the marker: FCS auto-opens an `[<AutoOpen>] type Alias = Target`'s
     /// static content, so a marker without the flag would read as a complete,
@@ -2777,6 +2778,13 @@ fn decode_nonlocal_named(
 /// consumer of the projected tree, and a name resolver that trusts the tree
 /// binds a *different* same-named type where FCS binds the abbreviation.
 ///
+/// fsc emits no TypeDef either for a type that F# defines by inline IL
+/// (`voidptr`, `byref<'T>`: only FSharp.Core has those) or as a type with a
+/// unit (`float<'m>`, or FSharp.UMX's `string<'m>`). F# puts these names in
+/// scope too, so each gets an [`EntityKind::SignatureOnly`] marker.
+/// [`has_own_type_def`] follows the compiler's rule for which declarations get
+/// a TypeDef.
+///
 /// The markers carry **no members and no base type** — only the name, the
 /// pickled typar names (as `generic_parameters`, so arity-keyed lookups treat
 /// them faithfully), and the decoded **logical target**
@@ -2841,6 +2849,7 @@ pub(crate) fn apply_abbreviation_markers(
                     source_name: None,
                     typar_names: Vec::new(),
                     is_exception: true,
+                    is_signature_only: false,
                     open_attributes: OpenAttributes::read(&fslib, entity),
                     is_extension_container: false,
                     obsolete: pickled_obsolete(pickled, &entity.attribs),
@@ -2852,9 +2861,9 @@ pub(crate) fn apply_abbreviation_markers(
                 });
                 return Ok(());
             }
-            let Some(abbrev_ty) = &entity.type_abbrev else {
+            if is_namespace(entity) || has_own_type_def(entity) {
                 return Ok(());
-            };
+            }
             if entity.typar_kind == TyparKind::Measure {
                 return Ok(());
             }
@@ -2886,8 +2895,10 @@ pub(crate) fn apply_abbreviation_markers(
                 }
                 _ => None,
             };
-            let abbreviation_target =
-                decode_abbreviation_target(pickled, entity, abbrev_ty, &local_fqns)?;
+            let abbreviation_target = match &entity.type_abbrev {
+                Some(target) => decode_abbreviation_target(pickled, entity, target, &local_fqns)?,
+                None => None,
+            };
             targets.push(AbbrevMarkerSite {
                 stamp,
                 name: clr_name(entity),
@@ -2895,6 +2906,7 @@ pub(crate) fn apply_abbreviation_markers(
                 source_name,
                 typar_names,
                 is_exception: false,
+                is_signature_only: entity.type_abbrev.is_none(),
                 open_attributes: OpenAttributes::read(&fslib, entity),
                 is_extension_container: has_extension_attribute(pickled, &entity.attribs),
                 obsolete: pickled_obsolete(pickled, &entity.attribs),
@@ -2960,6 +2972,8 @@ fn abbreviation_marker(
         name: target.name.clone(),
         kind: if target.is_exception {
             EntityKind::Exception
+        } else if target.is_signature_only {
+            EntityKind::SignatureOnly
         } else {
             EntityKind::Abbreviation
         },
@@ -4729,9 +4743,9 @@ mod tests {
     use crate::fsharp_pickle::model::{
         CcuRef, FSharpTyparConstraint, IsType, Measure, Nullness, PickledAccess,
         PickledArgReprInfo, PickledCPath, PickledConst, PickledExnRepr, PickledHeader,
-        PickledILScopeRef, PickledIdent, PickledMemberFlags, PickledMemberInfo, PickledMemberKind,
-        PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
-        PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
+        PickledILScopeRef, PickledILType, PickledIdent, PickledMemberFlags, PickledMemberInfo,
+        PickledMemberKind, PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef,
+        PickledPos, PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
         PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
         PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
         PickledVals, PickledXmlDoc, TupleKind, TyparKind,
@@ -8293,6 +8307,49 @@ mod tests {
         assert!(
             nested.namespace.is_empty(),
             "nested entities carry an empty namespace (path lives on the outermost type)"
+        );
+    }
+
+    /// F# puts a type in scope that it defines by inline IL or as a type with
+    /// a unit, and the metadata has nothing for either.
+    #[test]
+    fn synthesises_markers_for_types_that_only_the_signature_has() {
+        let any = PickledType::Var {
+            typar_index: 0,
+            nullness: Nullness::Ambivalent,
+        };
+        let mut inline_il = make_entity(
+            "InlineIl",
+            PickledTyconRepr::AsmRepr(PickledILType::Void),
+            empty_modul_typ(),
+        );
+        inline_il.flags = 0;
+        let mut measured = make_entity(
+            "Measured",
+            PickledTyconRepr::Measureable(any),
+            empty_modul_typ(),
+        );
+        measured.flags = 0;
+        let mut lib_modul = empty_modul_typ();
+        lib_modul.entities = vec![2, 3];
+        let lib = make_entity("Lib", PickledTyconRepr::NoRepr, lib_modul); // 1
+        let mut root_modul = empty_modul_typ();
+        root_modul.entities = vec![1];
+        let root = make_entity("Test", PickledTyconRepr::NoRepr, root_modul); // 0
+        let pickled = make_ccu(vec![root, lib, inline_il, measured], Vec::new(), 0);
+        let mut entities = Vec::new();
+        apply_abbreviation_markers(&mut entities, &pickled, &dummy_assembly())
+            .expect("marker synthesis");
+        let markers: Vec<_> = entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.kind, &e.abbreviation_target))
+            .collect();
+        assert_eq!(
+            markers,
+            [
+                ("InlineIl", EntityKind::SignatureOnly, &None),
+                ("Measured", EntityKind::SignatureOnly, &None),
+            ]
         );
     }
 

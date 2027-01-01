@@ -195,7 +195,17 @@ pub enum EntityKind {
     Module,
     Union,
     Record,
+    /// An F# type abbreviation, such as `type IntId = int`.
     Abbreviation,
+    /// A type that has no `TypeDef` because F# defines it by inline IL, such as
+    /// `voidptr`, or as another type with a unit of measure, such as
+    /// `float<'m>` or `string<'m>` in FSharp.UMX.
+    ///
+    /// F# finds such a type when it looks for a type, as in `x : float<m>`. It
+    /// never finds one in an expression or a pattern: the type has no members
+    /// or constructors of its own there, and it leaves its name to anything
+    /// else that has it, such as the function `float`.
+    SignatureOnly,
     Exception,
     /// An F# unit of measure, such as `[<Measure>] type m`. A reader using IL
     /// alone sees a class.

@@ -137,7 +137,7 @@ const KNOWN_WRONG: [(&str, &str); 6] = [
 
 /// FSharp.Core types we deny though FCS binds them: abbreviations of inline IL
 /// types, which nothing in the env stands for (#1945).
-const KNOWN_DENIALS: [&str; 4] = ["byref", "ilsigptr", "nativeptr", "voidptr"];
+const KNOWN_DENIALS: [&str; 0] = [];
 
 /// Where a probe writes the name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

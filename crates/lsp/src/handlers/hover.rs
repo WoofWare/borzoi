@@ -826,9 +826,11 @@ fn entity_context(entity: &Entity) -> Option<String> {
 /// `module` / `exception` keyword, or the `[<Struct>]` / `[<Measure>]` attribute.
 fn entity_qualifier(entity: &Entity) -> Option<&'static str> {
     match entity.kind {
-        EntityKind::Module | EntityKind::Exception | EntityKind::Struct | EntityKind::Measure => {
-            None
-        }
+        EntityKind::Module
+        | EntityKind::Exception
+        | EntityKind::Struct
+        | EntityKind::Measure
+        | EntityKind::SignatureOnly => None,
         other => Some(entity_kind_word(other)),
     }
 }
@@ -1151,6 +1153,7 @@ fn entity_kind_word(kind: EntityKind) -> &'static str {
         EntityKind::Union => "union",
         EntityKind::Record => "record",
         EntityKind::Abbreviation => "type abbreviation",
+        EntityKind::SignatureOnly => "type",
         EntityKind::Exception => "exception",
         EntityKind::Measure => "unit of measure",
     }
