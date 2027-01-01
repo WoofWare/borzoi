@@ -47,11 +47,13 @@ line for each variant. What follows `--` is a comment. Every schema has these:
   reader need not refuse a node written twice, or one that the root does not lead
   to.
 - `Node` is a union with a variant for each of the facade's node types, whose
-  fields are the type's accessors, by their names.
+  fields are the type's accessors, by their names. It has one more, `Unsupported`, which
+  [no facade has](#syntax-that-the-version-doesnt-have).
 - `&T`, for a node type `T`, is a reference to a node of that type.
 - `&T =`, for one of the facade's dispatch enums, such as `Expr`, has a line for
   each of the enum's variants. An `&Expr` is a reference to a node of any of the
-  types those lines name, and which variant it is of is by that type.
+  types those lines name, and which variant it is of is by that type. Most of them have a last
+  line for `Unsupported`.
 
 What a facade's accessors answer is written as it is, but for this:
 
@@ -93,7 +95,63 @@ or an `AutoProperty`, the fields `getter_access` and `setter_access` hold those 
 A property whose accessors have bodies, such as `member x.P with get () = 1`, is a `GetSetMember`.
 Its accessors are in the fields `getter` and `setter`, and each has its own `access`.
 
+### Syntax that the version doesn't have
+
+Suppose that your generator asks for a file as F# 11, and that the project uses a later version of F#
+that has a new kind of expression. A later Doggerel can still give you that file as F# 11, with an
+`Unsupported` in place of each piece of syntax that F# 11 doesn't have. So a new kind of expression
+in one function doesn't keep you from reading the types of the same file.
+
+No Doggerel writes an `Unsupported` yet, but it has to be in the format now. If it were added later, the
+generators that people had already built couldn't read it.
+
+An `Unsupported` stands for exactly one piece of syntax. These references can be to one: `&Expr`,
+`&Measure`, `&MemberDefn`, `&ModuleDecl`, `&Pat`, `&RationalConst`, `&SigDecl`, `&Type` and
+`&TypeDefnRepr`. Syntax can also be new in a part of the file that has none of these, such as a new
+modifier on a union case. Then the `Unsupported` stands for the nearest thing around it that can be
+one, which here is all the cases of the union together.
+
+**A generator has to refuse if it needs a part of the file that is an `Unsupported`.** It can ignore
+one anywhere else. An `Unsupported` is never the same as something that is absent:
+
+- Don't treat it as the end of a list, or as a `None`.
+- Look out for code that picks out the variants that it knows and skips the others, such as
+  `if let MemberDefn::Member(m) = member` in Rust. That silently skips a member that is an
+  `Unsupported`. Instead, `match` on every variant, with no `_`.
+
+It has two fields:
+
+- `identifiers` is every identifier in the source that the `Unsupported` stands for, once each, in the
+  order of their first appearance. They are written as in the source, so some have double backticks.
+  Words such as `get` that F# only treats specially in some places are included, and the name of a
+  type parameter is there without its `'` or `^`. Keywords, operators, comments and the inactive
+  branches of an `#if` are not.
+- `what` says what the syntax is, for a person to read. You can put it in the reason when you refuse.
+  It can change in any release, so a program shouldn't look at what it says.
+
+`identifiers` is the only thing that a program should read. An `Unsupported` can only hide a
+declaration, an attribute or a use of a name if the name is one of them. For example, to find the types
+with the attribute `[<MyMarker>]`, a generator looks at every declaration. If a declaration is an
+`Unsupported`, the generator takes the backticks off each identifier:
+
+- If one of them is `MyMarker` or `MyMarkerAttribute`, the generator refuses. It can't tell whether
+  there is a type with the attribute in there, or only another use of the name.
+- Otherwise, no type in there has the attribute, and the generator can go on.
+
+To look for a type by its name, compare the last part of the name in the same way. But if something
+isn't in `identifiers`, that only tells you about names. It tells you nothing else about what is hidden,
+such as whether it is a type. Nor does it tell you about an operator, whose name is not an identifier.
+
+If a node has two lists that can contain the same thing, or that divide things between them, then the
+`Unsupported` is in both. These are `decls` and `sig_decls`, and the `members` and `extra_impls` of an
+`ObjExpr`. An item of a record is never an `Unsupported` itself, because it would be missing from
+`fields`. Instead, the `Unsupported` stands for the whole record: its `&TypeDefnRepr` in a type, or its
+`&Expr` in an expression.
+
 ## What has no wire
+
+If a file has syntax that the version doesn't have, and nothing around it that can be an
+`Unsupported`, then it has no wire. An example is a new modifier on the module at the top of the file.
 
 A file whose parse has an error has no wire. The host refuses to answer with it,
 and says what the errors are.
@@ -130,8 +188,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0xe26e15e3e32a2e6e` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xa920e5c6fee511be` |
-| 8.0 | `v8.txt` | `0xfb7adf0e24a9c7d5` |
-| 9.0, 10.0 | `v9.txt` | `0xc51c41f6ad46251f` |
-| 11.0 | `v11.txt` | `0x9b7e52596bce3514` |
+| 4.6, 4.7 | `v4_6.txt` | `0xfc9ea97321afdcfa` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xeb18ab9084d1a23d` |
+| 8.0 | `v8.txt` | `0x67e6c82d29bf81c7` |
+| 9.0, 10.0 | `v9.txt` | `0x10ff212950ad0fc8` |
+| 11.0 | `v11.txt` | `0xbedff1e9bc8dd811` |

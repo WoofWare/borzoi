@@ -6,14 +6,15 @@
 //!
 //! Pass the bytes from the host to [`File::read`], then call [`File::root`].
 //! The nodes have the same names and accessors as `borzoi_cst::syntax::v11`,
-//! except that the host omits source ranges. The schema is in
+//! except that the host omits source ranges, and that [`Unsupported`] can stand in
+//! the place of some of them. The schema is in
 //! `crates/syntax-wire/schemas/v11.txt`.
 
 use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0x9b7e52596bce3514,
+    schema: 0xbedff1e9bc8dd811,
     nodes: NODES,
     root: PARSED_INPUT,
 };
@@ -1961,7 +1962,34 @@ impl<'t> UnionRepr<'t> {
     }
 }
 
-node_type!(UpcastExpr, 159);
+node_type!(
+/// Syntax that this version of F# doesn't have.
+///
+/// It stands for exactly one piece of syntax: a whole expression, declaration, type
+/// and so on. It never means that something is absent. If your generator needs the
+/// part of the file that this stands for, it has to refuse. Otherwise it can ignore it.
+///
+/// The marker can hide a declaration, an attribute or a use of a name only if the
+/// name is in [`identifiers`](Self::identifiers).
+///
+Unsupported, 159);
+
+impl<'t> Unsupported<'t> {
+    /// Every identifier in the source that this stands for, as the source writes it, so
+    /// with any double backticks. Each is given once, in the order of its first appearance.
+    ///
+    /// This is the only thing about the hidden syntax that a program can rely on.
+    pub fn identifiers(self) -> impl Iterator<Item = &'t str> + 't {
+        self.0.iter(0)
+    }
+    /// Says what the syntax is, for a person to read. The words can change in any
+    /// release, so don't compare them.
+    pub fn what(self) -> &'t str {
+        self.0.get(1)
+    }
+}
+
+node_type!(UpcastExpr, 160);
 
 impl<'t> UpcastExpr<'t> {
     pub fn expr(self) -> Option<Expr<'t>> {
@@ -1972,7 +2000,7 @@ impl<'t> UpcastExpr<'t> {
     }
 }
 
-node_type!(ValDecl, 160);
+node_type!(ValDecl, 161);
 
 impl<'t> ValDecl<'t> {
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
@@ -1983,7 +2011,7 @@ impl<'t> ValDecl<'t> {
     }
 }
 
-node_type!(ValField, 161);
+node_type!(ValField, 162);
 
 impl<'t> ValField<'t> {
     pub fn access(self) -> Option<&'t str> {
@@ -2006,7 +2034,7 @@ impl<'t> ValField<'t> {
     }
 }
 
-node_type!(ValSig, 162);
+node_type!(ValSig, 163);
 
 impl<'t> ValSig<'t> {
     pub fn access(self) -> Option<&'t str> {
@@ -2038,7 +2066,7 @@ impl<'t> ValSig<'t> {
     }
 }
 
-node_type!(VarType, 163);
+node_type!(VarType, 164);
 
 impl<'t> VarType<'t> {
     pub fn ident(self) -> Option<&'t str> {
@@ -2049,7 +2077,7 @@ impl<'t> VarType<'t> {
     }
 }
 
-node_type!(WhileBangExpr, 164);
+node_type!(WhileBangExpr, 165);
 
 impl<'t> WhileBangExpr<'t> {
     pub fn body(self) -> Option<Expr<'t>> {
@@ -2060,7 +2088,7 @@ impl<'t> WhileBangExpr<'t> {
     }
 }
 
-node_type!(WhileExpr, 165);
+node_type!(WhileExpr, 166);
 
 impl<'t> WhileExpr<'t> {
     pub fn body(self) -> Option<Expr<'t>> {
@@ -2071,7 +2099,7 @@ impl<'t> WhileExpr<'t> {
     }
 }
 
-node_type!(WildcardPat, 166);
+node_type!(WildcardPat, 167);
 
 impl<'t> WildcardPat<'t> {
     pub fn underscore(self) -> Option<&'t str> {
@@ -2079,7 +2107,7 @@ impl<'t> WildcardPat<'t> {
     }
 }
 
-node_type!(WithNullType, 167);
+node_type!(WithNullType, 168);
 
 impl<'t> WithNullType<'t> {
     pub fn bar_token(self) -> Option<&'t str> {
@@ -2090,7 +2118,7 @@ impl<'t> WithNullType<'t> {
     }
 }
 
-node_type!(YieldExpr, 168);
+node_type!(YieldExpr, 169);
 
 impl<'t> YieldExpr<'t> {
     pub fn inner(self) -> Option<Expr<'t>> {
@@ -2157,10 +2185,11 @@ node_enum!(Expr {
     TypeApp(TypeAppExpr) = 150,
     TypeTest(TypeTestExpr) = 153,
     Typed(TypedExpr) = 154,
-    Upcast(UpcastExpr) = 159,
-    While(WhileExpr) = 165,
-    WhileBang(WhileBangExpr) = 164,
-    Yield(YieldExpr) = 168,
+    Upcast(UpcastExpr) = 160,
+    While(WhileExpr) = 166,
+    WhileBang(WhileBangExpr) = 165,
+    Yield(YieldExpr) = 169,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(Measure {
@@ -2173,6 +2202,7 @@ node_enum!(Measure {
     Product(MeasureProduct) = 91,
     Seq(MeasureSeq) = 92,
     Var(MeasureVar) = 93,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(MemberDefn {
@@ -2185,7 +2215,8 @@ node_enum!(MemberDefn {
     LetBindings(MemberLetBindings) = 95,
     Member(MemberMethod) = 96,
     MemberSig(MemberSig) = 97,
-    ValField(ValField) = 161,
+    ValField(ValField) = 162,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(ModuleDecl {
@@ -2199,6 +2230,7 @@ node_enum!(ModuleDecl {
     NestedModule(NestedModuleDecl) = 103,
     Open(OpenDecl) = 109,
     Types(TypeDefnsDecl) = 152,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(ParsedInput {
@@ -2225,7 +2257,8 @@ node_enum!(Pat {
     Record(RecordPat) = 124,
     Tuple(TuplePat) = 142,
     Typed(TypedPat) = 155,
-    Wildcard(WildcardPat) = 166,
+    Wildcard(WildcardPat) = 167,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(RationalConst {
@@ -2233,6 +2266,7 @@ node_enum!(RationalConst {
     Negate(RationalConstNegate) = 118,
     Paren(RationalConstParen) = 119,
     Rational(RationalConstRational) = 120,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(RecordExprItem {
@@ -2252,7 +2286,8 @@ node_enum!(SigDecl {
     NestedModule(NestedModuleDecl) = 103,
     Open(OpenDecl) = 109,
     Types(TypeDefnsDecl) = 152,
-    Val(ValDecl) = 160,
+    Val(ValDecl) = 161,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(Type {
@@ -2274,8 +2309,9 @@ node_enum!(Type {
     StaticConstNamed(StaticConstNamedType) = 133,
     StaticConstNull(StaticConstNullType) = 134,
     Tuple(TupleType) = 143,
-    Var(VarType) = 163,
-    WithNull(WithNullType) = 167,
+    Var(VarType) = 164,
+    WithNull(WithNullType) = 168,
+    Unsupported(Unsupported) = 159,
 });
 
 node_enum!(TypeDefnRepr {
@@ -2286,6 +2322,7 @@ node_enum!(TypeDefnRepr {
     ObjectModel(ObjectModelRepr) = 108,
     Record(RecordRepr) = 126,
     Union(UnionRepr) = 158,
+    Unsupported(Unsupported) = 159,
 });
 
 /// Which accessors the `with` clause of a member names, where the member is
@@ -2595,34 +2632,34 @@ impl<'t> Answer<'t> for TyparDeclsForm {
 const EXPR: &[u16] = &[
     2, 4, 8, 10, 14, 15, 23, 24, 25, 29, 30, 31, 32, 33, 34, 35, 36, 44, 45, 46, 47, 53, 54, 57,
     58, 59, 61, 64, 67, 68, 70, 71, 75, 78, 80, 81, 84, 104, 105, 107, 112, 115, 121, 129, 138,
-    139, 140, 141, 148, 150, 153, 154, 159, 164, 165, 168,
+    139, 140, 141, 148, 150, 153, 154, 159, 160, 165, 166, 169,
 ];
 
-const MEASURE: &[u16] = &[82, 83, 86, 87, 88, 89, 91, 92, 93];
+const MEASURE: &[u16] = &[82, 83, 86, 87, 88, 89, 91, 92, 93, 159];
 
-const MEMBER_DEFN: &[u16] = &[0, 20, 50, 60, 63, 94, 95, 96, 97, 161];
+const MEMBER_DEFN: &[u16] = &[0, 20, 50, 60, 63, 94, 95, 96, 97, 159, 162];
 
-const MODULE_DECL: &[u16] = &[19, 39, 40, 42, 52, 69, 98, 103, 109, 152];
+const MODULE_DECL: &[u16] = &[19, 39, 40, 42, 52, 69, 98, 103, 109, 152, 159];
 
 const PARSED_INPUT: &[u16] = &[55, 130];
 
 const PAT: &[u16] = &[
-    3, 11, 13, 16, 26, 66, 72, 76, 85, 102, 106, 110, 111, 113, 116, 124, 142, 155, 166,
+    3, 11, 13, 16, 26, 66, 72, 76, 85, 102, 106, 110, 111, 113, 116, 124, 142, 155, 159, 167,
 ];
 
-const RATIONAL_CONST: &[u16] = &[117, 118, 119, 120];
+const RATIONAL_CONST: &[u16] = &[117, 118, 119, 120, 159];
 
 const RECORD_EXPR_ITEM: &[u16] = &[122, 127];
 
 const RECORD_REPR_ITEM: &[u16] = &[123, 128];
 
-const SIG_DECL: &[u16] = &[39, 52, 98, 103, 109, 152, 160];
+const SIG_DECL: &[u16] = &[39, 52, 98, 103, 109, 152, 159, 161];
 
 const TYPE: &[u16] = &[
-    5, 7, 9, 12, 27, 48, 51, 65, 74, 77, 90, 114, 131, 132, 133, 134, 135, 143, 163, 167,
+    5, 7, 9, 12, 27, 48, 51, 65, 74, 77, 90, 114, 131, 132, 133, 134, 135, 143, 159, 164, 168,
 ];
 
-const TYPE_DEFN_REPR: &[u16] = &[28, 38, 62, 108, 126, 149, 158];
+const TYPE_DEFN_REPR: &[u16] = &[28, 38, 62, 108, 126, 149, 158, 159];
 
 const AUTO_PROPERTY_KIND: &[Variant] = &[
     Variant { fields: &[] },
@@ -2778,7 +2815,7 @@ static NODES: &[NodeType] = &[
             },
             Field {
                 name: "val_sig",
-                shape: Shape::Option(Elem::Node(&[162])),
+                shape: Shape::Option(Elem::Node(&[163])),
             },
         ],
     },
@@ -3689,7 +3726,7 @@ static NODES: &[NodeType] = &[
         fields: &[
             Field {
                 name: "typar",
-                shape: Shape::Option(Elem::Node(&[163])),
+                shape: Shape::Option(Elem::Node(&[164])),
             },
             Field {
                 name: "types",
@@ -4143,7 +4180,7 @@ static NODES: &[NodeType] = &[
             },
             Field {
                 name: "val_sig",
-                shape: Shape::Option(Elem::Node(&[162])),
+                shape: Shape::Option(Elem::Node(&[163])),
             },
         ],
     },
@@ -4988,6 +5025,19 @@ static NODES: &[NodeType] = &[
         ],
     },
     NodeType {
+        name: "Unsupported",
+        fields: &[
+            Field {
+                name: "identifiers",
+                shape: Shape::List(Elem::Text),
+            },
+            Field {
+                name: "what",
+                shape: Shape::One(Elem::Text),
+            },
+        ],
+    },
+    NodeType {
         name: "UpcastExpr",
         fields: &[
             Field {
@@ -5009,7 +5059,7 @@ static NODES: &[NodeType] = &[
             },
             Field {
                 name: "val_sig",
-                shape: Shape::Option(Elem::Node(&[162])),
+                shape: Shape::Option(Elem::Node(&[163])),
             },
         ],
     },
