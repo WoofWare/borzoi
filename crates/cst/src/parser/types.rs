@@ -9,6 +9,14 @@ enum SubtypeShorthandHead {
     Anon,
 }
 
+/// What [`Parser::peek_infix_op`] has for FCS's `INFIX_AT_HAT_OP`: `@`, `^`, and
+/// those that start the same way.
+const AT_HAT_BINDING: (u16, u16) = (40, 40);
+
+/// What [`Parser::peek_infix_op`] has for FCS's `INFIX_STAR_DIV_MOD_OP` and the
+/// tokens of its precedence, `STAR` and `PERCENT_OP`.
+const STAR_DIV_MOD_BINDING: (u16, u16) = (70, 71);
+
 impl<'src> Parser<'src> {
     /// Entry into the type grammar — `SynType`-equivalent productions.
     /// Layered to match FCS's `typ → tupleType RARROW typ` precedence
@@ -496,6 +504,7 @@ impl<'src> Parser<'src> {
         if self.parse_app_type_without_null_at(cp) {
             return;
         }
+        self.report_infix_operator_in_type(&[AT_HAT_BINDING, STAR_DIV_MOD_BINDING]);
 
         // Gate on the *raw* stream first, exactly as the tuple `*` and
         // dot-chain layers do. A LexFilter-swallowed `)` (the close paren
@@ -537,6 +546,38 @@ impl<'src> Parser<'src> {
         self.bump_into(SyntaxKind::BAR_TOK);
         self.bump_into(SyntaxKind::NULL_TOK);
         self.builder.finish_node();
+        self.report_infix_operator_in_type(&[STAR_DIV_MOD_BINDING]);
+    }
+
+    /// Report the next token if it's an operator of one of the kinds in `bindings`
+    /// ([`Self::peek_infix_op`]), which FCS's grammar reads as a part of the type
+    /// just parsed, and then refuses:
+    ///
+    /// * `INFIX_AT_HAT_OP` starts an exponent (`m^2`) or, after the whole type, a
+    ///   type variable (`int[] ^a`). Only `^` and `^-` can. After `| null` neither
+    ///   can stand, and the operator ends the type.
+    /// * `INFIX_STAR_DIV_MOD_OP` comes between the parts of a tuple type, where only
+    ///   `*` and `/` can stand.
+    ///
+    /// The operator isn't consumed, so a cast before it (`x :> int @ y`) becomes its
+    /// left operand.
+    fn report_infix_operator_in_type(&mut self, bindings: &[(u16, u16)]) {
+        let Some((Ok(FilteredToken::Raw(operator)), span)) = self.peek().cloned() else {
+            return;
+        };
+        let refused = self.peek_infix_op().is_some_and(|b| bindings.contains(&b))
+            // `%` and `%%` are a token of their own, `PERCENT_OP`.
+            && !matches!(operator, Token::Op("*" | "/" | "%" | "%%"));
+        // A `)` that the lex filter swallowed ends the type before the operator.
+        let adjacent = self
+            .next_non_trivia_raw_at_pos_with_span()
+            .is_some_and(|(_, raw)| raw.start <= span.start && span.start < raw.end);
+        if refused && adjacent {
+            self.errors.push(ParseError {
+                message: "unexpected infix operator in a type".to_string(),
+                span,
+            });
+        }
     }
 
     /// `appTypeWithoutNull` (`pars.fsy:6371`) — the layer directly beneath
