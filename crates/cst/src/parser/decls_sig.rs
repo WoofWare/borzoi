@@ -167,15 +167,14 @@ impl<'src> Parser<'src> {
         // RHS). LexFilter frames the RHS as `OBLOCKBEGIN declExpr OBLOCKEND` — the
         // same shape a `let` binding RHS uses — so reuse `parse_let_equals_rhs`: it
         // consumes the `=` + opening `OBLOCKBEGIN`, gathers the expression into the
-        // open `VAL_SIG` (a one-sided seq block), and leaves the closing
-        // `OBLOCKEND` for the enclosing sig-decl loop (so a following sibling spec
+        // open `VAL_SIG`, and leaves the closing `OBLOCKEND` for the enclosing sig-decl loop (so a following sibling spec
         // is reached). The RHS is a full `SynExpr` (usually a `Const`, but `1 + 2`
         // / `E.A` parse too).
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Equals)), _))
         ) {
-            self.parse_let_equals_rhs(false);
+            self.parse_let_equals_rhs(RhsGrammar::DeclExpr);
         }
         self.builder.finish_node(); // VAL_SIG
         self.builder.finish_node(); // VAL_DECL
@@ -1638,7 +1637,7 @@ impl<'src> Parser<'src> {
                 self.peek(),
                 Some((Ok(FilteredToken::Raw(Token::Equals)), _))
             ) {
-            self.parse_let_equals_rhs(false);
+            self.parse_let_equals_rhs(RhsGrammar::DeclExpr);
             true
         } else {
             false
@@ -1648,10 +1647,14 @@ impl<'src> Parser<'src> {
         // FCS records the `PropertyGet`/`Set`/`GetSet` kind in `flags`. The
         // `with` is the relabelled `Virtual::With` (`OWITH`); reuse the shared
         // [`Self::parse_member_sig_get_set_clause`] (also used by abstract slots).
+        // It must be the next raw token too: for a member constraint
+        // (`match e : 'T when 'T : (member M : int) with …`) the filtered stream
+        // shows whatever `with` follows the `)` that closes the constraint.
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
-        ) {
+        ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
+        {
             // A constructor sig (`NEW COLON topType`) has no accessor tail in
             // FCS's grammar — `new : T with get` is invalid. Flag it (so we, like
             // FCS, report an error) but still consume the clause so it is captured

@@ -1,0 +1,15 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_annotation_constraints_grid::
+"module M\nlet f x = async { do! x : 'T when 'T : (member M : int) done in return 1 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { do! x : 'T when 'T : comparison done in return 1 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { do! x : 'T when 'T :> A done in return 1 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { do! x : int done in return 1 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\ntype T() =\n    member _.P with get () = x : 'T when 'T : (member M : int) do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P with get () = x : 'T when 'T : comparison do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P with get () = x : 'T when 'T :> A do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P with get () = x : int do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P\n        with get () = 1\n        and set v = x : 'T when 'T : (member M : int) do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P\n        with get () = 1\n        and set v = x : 'T when 'T : comparison do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P\n        with get () = 1\n        and set v = x : 'T when 'T :> A do y\nlet after = 1\n" | we accept, FCS rejects
+"module M\ntype T() =\n    member _.P\n        with get () = 1\n        and set v = x : int do y\nlet after = 1\n" | we accept, FCS rejects

@@ -120,8 +120,38 @@ impl<'src> Parser<'src> {
                 // type is itself a `topType`, so its arguments may be labelled.
                 p.parse_type_impl(top);
                 p.builder.finish_node();
+            } else if !top {
+                p.report_operator_after_type();
             }
         });
+    }
+
+    /// Report an operator straight after a `typ` that FCS's grammar reads as the
+    /// type's own. `tupleType` takes every `INFIX_STAR_DIV_MOD_OP` after an
+    /// element and rejects each but `/`, and an atomic type takes every
+    /// `INFIX_AT_HAT_OP` as a measure's power and rejects each but `^` with a
+    /// number after it. So `x :> A *> y` and `let y = 1 in x : A @ y` are errors,
+    /// and not operators between an expression and `y`.
+    fn report_operator_after_type(&mut self) {
+        let Some((Ok(FilteredToken::Raw(tok)), span)) = self.peek().cloned() else {
+            return;
+        };
+        let is_types = match &tok {
+            Token::Op("*" | "/" | "%" | "%%") => false,
+            Token::Op(text) => matches!(classify_op_text(text), Some((70 | 40, _))),
+            Token::Mod => true,
+            _ => false,
+        };
+        // Past a swallowed `)` the operator is an expression's: `(x : A) *> y`.
+        if is_types && self.next_non_trivia_raw_at_pos().as_ref() == Some(&tok) {
+            self.errors.push(ParseError {
+                message: format!(
+                    "unexpected operator `{}` after a type",
+                    &self.source[span.clone()]
+                ),
+                span,
+            });
+        }
     }
 
     /// Tuple-type layer (`tupleType` in `pars.fsy:6243`). Parses one
