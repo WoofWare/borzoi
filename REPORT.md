@@ -1,57 +1,61 @@
-# qualified-values: after Codex round 2
+# qualified-values: after Codex round 3
 
-**Commit:** `38b07e3b6` on `claude/references-miss-qualified-values`.
-- **Its base:** one commit on `origin/main` `1375e0e7a`, which has the whole-list check merged (#2578). The figures below are against main's own manifest.
-- **This round:** it answers Codex round 2, which reviewed `a5b3f2f5e` (my `d5b12bd18`). Earlier reports are in this branch's history.
+**Commit:** `559e3904e` on `claude/references-miss-qualified-values`, one commit on `origin/main` `0bd00bcdc`.
+**This round** answers Codex round 3, which reviewed `c11b15f1b` (my `38b07e3b6`). The round-3 report is in this branch's history.
 
-## This one change is also 2208a's fix
+## A question for you first
 
-2208a was to be the fix for the 100 "other" lists in WoofWare.Incremental. Those are values declared in files with a `.fsi`, whose uses later files reach through the signature. This change refuses every one of them (checked against the manifest: of WoofWare.Incremental's 220 differing lists, 177 are now refused, and each of the 43 left misses only places the resolver declined or uses in signature files; across the corpus no list differs for any other reason). So there's no second change to build: this one does both.
+**A subagent given only the code and the issue broke the change, outside what round 3 asked about.** It confirmed four projects where find-references gives a list missing a use inside a `.fsi`. In each, the target is declared in an earlier file that has no signature of its own:
+
+1. `type Tee` in `P.fs`, and a later `Q.fsi` has `val f : P.Tee -> int`. The list at `Tee` leaves out `Q.fsi`'s `P.Tee`.
+2. `[<Literal>] let Msg` in `P.fs`, used in a later signature's attribute `[<System.Obsolete(P.Msg)>]`.
+3. An enum case `E.Alpha` in `P.fs`, used in a later signature's attribute argument.
+4. `type Num = int` in `P.fs`, and `val f : P.Num -> int` in a later `Q.fsi`.
+
+- **Why:** the scan never reads a `.fsi`, because a signature is inert in the folds. This commit refuses only a target whose own file has a signature.
+- **It's old:** the gap predates this change. It's the "misses uses in signature files" part of the 95 lists that still differ (11 miss only those, 15 miss those and places the resolver declined).
+- **The subagent's view of the approach:** the spelled-name test is sound for what it covers. It found no hole in `op_` names, the three-case type, the `.fsi`-first check, pairing, or the export kinds.
+- **Its proposed rule:** refuse whenever any `.fsi` at or after the declaring file spells the name as a whole word. Same spelled test; it catches all four cases.
+
+**Should this change take on that wider rule, or should it be a follow-up of its own?** I haven't built it.
+- **For taking it on here:** a file with no signature still gets confident lists that miss signature uses. It's the same spelled test, one loop wider, and it would be tested with rows where `Q.fsi` comes after the declaring file.
+- **Against:** it goes past what round 3 found.
+- **The repo's rule on this:** round 3's `op_` finding chains to round 2's fix, the spelled-name rule, as round 2's chained to round 1's. That's the trigger for an independent design review before more review rounds. The subagent is the nearest thing I have to one, but it's yours to call.
 
 ## The three findings
 
-**1. Being a local proves nothing, so the rule is the signature's text.**
-- **The rule now:** in a file that has a signature (or in the signature itself), a target keeps its list only if its name isn't spelled anywhere in the signature file's text.
-- **How the name is looked for:** as a whole word, backticks off, so `(|Even|Odd|)` spells `Even`.
-- **What counts as spelled:** a name that isn't a plain identifier (an operator, or one needing backticks), since another file might write it another way.
-- **Why:** another file can't name what the signature doesn't spell.
-- **Which target:** it's judged by the key the whole project uses, and its declaration is found from that key.
-- **In the signature file itself:** everything there is refused.
+**1. `op_` names.** A name that begins `op_` now counts as spelled in the signature: it's an operator's compiled name.
+- **The test:** a row in `references_through_signature` has `val (+) : int -> int -> int` in `Q.fsi`, `let op_Addition (x: int) (y: int) = x - y` in `Q.fs`, and `open Q` then `3 + 2` in `U.fs`.
+- **Mutation:** without the `op_` rule, the test fails: at `Q.fs`'s `op_Addition` it lists `[]`, while FCS has the use `+` in `U.fs`.
+- **Active patterns** were already refused: their row shows it, as `Even` is spelled in `val (|Even|Odd|)`.
 
-**2. The test now groups by F#'s equality.**
-- **`Same`:** `fcs-dump symbol-numbers-check` also prints `Same`, numbers over every symbol of any kind by `IsEffectivelySameAs`, compared pairwise. That's fine for the test's small projects. It also prints `IsFromDefinition`.
-- **How the test uses it:** `references_through_signature` takes FCS's list for the symbol at a place as every record whose `Same` shares a number with that place's record. It no longer groups by declaration range.
-- **The rows now:** a static member row is added (Codex's case). The active pattern's row now refuses, as `Even` is spelled in the signature. The local row keeps its list.
-- **Mutation:** with round 2's rule (a local keeps its list), the test fails at the active pattern: `Q.fs`'s `Even` lists `[]`, while FCS counts the use in `U.fs` as the same symbol.
+**2. A three-case type.** `signature: Option<PathBuf>` is now `NamedThrough`: through this signature, through none, or not known. Each path states one, so none takes "not known" for "none".
+- **A `.fsi` buffer** is recognised from its name first, so it's refused through itself, whatever the folds know.
+- **Where the folds don't serve the file:**
+  - a project whose Compile set is uncertain, or whose evaluation failed, gives a new refusal, `SignatureNotKnown`: "the project isn't analysed, so find-references can't tell whether this file has one";
+  - a buffer with no file, a file under no project, and a file its project's certain Compile set leaves out are in no compilation, so nothing pairs with them. They keep the single-file answer, as before.
+- **Why that last line:** a project that evaluated and doesn't compile the file pairs nothing with it, the same as no project. Treating that as "not known" would have refused every such file. I read membership from the workspace's existing `membership` (Member / NotMember / Unknown).
+- **The test:** `a_file_the_projects_analysis_does_not_serve_gives_no_list`. `Q.fsi` and `Q.fs` sit beside a project that compiles only `U.fs`:
+  - with an `Import` missing (Compile set uncertain), no place in `Q.fsi` gets a list, `Box` there names `Q.fsi`, and `Q.fs` is refused as not known;
+  - with the project certain, a local of `Q.fs` keeps its list.
+- **Mutations:**
+  - the old behaviour ("no signature" wherever the folds are missing): `Box` in `Q.fsi` gets a one-place list;
+  - skipping the `.fsi` check: `Box` is refused as `SignatureNotKnown` instead of naming `Q.fsi`;
+  - treating every file as possibly compiled: the certain project's local is refused, and the defines grid's `Certain` rows are refused.
 
-**3. Refused before the project is scanned.** When the target may be named through a signature, the project's answer returns at once, with no scan and no results counted.
+**3. The oracle asks F# directly.** `fcs-dump symbol-numbers-check` now gives each use its `Index` and `SameAs`: the indices of every use whose symbol is `IsEffectivelySameAs` its own, asked pair by pair. The test takes FCS's list for the symbol at a place as the non-definition uses in that record's `SameAs`. It doesn't group by shared numbers any more.
+- **No mutation:** no row tells the two groupings apart. The change makes the oracle what the test says it is.
 
-## The price, against main's merged manifest
+## What moved
 
-The whole-list check underneath grades every list it gives. 0 divergences.
-
-| Outcome, of 1,602 lists | The check alone | With this commit |
-|---|---|---|
-| The list is F#'s | 1,308 | 1,219 |
-| The list differs from F#'s | 273 | 95 |
-| Refused: used through a signature file | 0 | 267 |
-| Not compared | 21 | 21 |
-
-- **Wrong lists gone:** 178 of 273.
-- **Right lists lost:** 89 of 1,308, against 139 under round 2's rule.
-- **The parameter rule's cost is in those 89.** That's a parameter named like a word of the signature, such as `x` beside `val f: x: int -> int`. I haven't split it out.
-- **Lists that become right:** none. This change only refuses; it never changes a list it gives.
-- **What still differs (95 lists):**
-  - 69 where only the resolver declined a place;
-  - 11 that miss only uses in signature files;
-  - 15 with both.
-
-## Other manifest moves
-
-All are the same refusal, seen at requests the corpus makes one at a time:
-- 815 request lines (`handlers plain references` and the like, at first, middle and last places) go from a served answer to `declined`, all at targets in a file with a signature or in the signature itself.
-- 102 lines that were `referenced` become `declined` for the same reason.
-- `whole_list_outcomes.txt` (the test fixtures): the `linked` project's `X.fs`, which has `X.fsi`, now refuses its 9 targets; 5 of them had differed from F#'s, missing uses in `Use.fs`.
+- **The corpus:** nothing. The regenerated manifests are identical to round 3's. Against main's merged manifest, the figures are the same as last round:
+  - 178 wrong lists are refused;
+  - 89 right ones are refused with them;
+  - none becomes right.
+- **Tests whose pinned answers changed, all by refusing as not known:**
+  - the partial-project test (an unresolved `Import`) now expects `SignatureNotKnown`; it was `orphan_file_falls_back_to_single_file_references`;
+  - the defines grid expects references refused in its `Failed` and `InnerBuildDiscarded` projects, whose Compile set is uncertain;
+  - the refusal census's project that doesn't evaluate: 15 places that had a list (or `[]`) are refused as "signature not known". Its check that a refusal means nothing is known exempts this reason, as the target may be known.
 
 ## PR text
 
@@ -60,20 +64,24 @@ All are the same refusal, seen at requests the corpus makes one at a time:
 **The price, on the test projects: of 1,602 lists, 178 wrong ones are now refused, and 89 right ones with them.**
 - **The wrong ones** include 100 in WoofWare.Incremental that left out every use in a later file, some answering `[]` for a value that is used.
 - **The right ones** are of files with a signature whose signature spells the name, and whose uses the search happened to reach.
+- **Also refused:** a file of a project whose Compile set is uncertain, where the project's analysis isn't available, as whether a signature pairs with it isn't known.
 
 **The bug.** A later file names what a signature file declares through the signature, and F# records those uses against the signature's declaration. The search from the implementation's declaration doesn't follow them. With `Q.fsi` (`val height : int -> int`), `Q.fs` and `U.fs` (`Q.height 3`), find-references at `Q.fs`'s `height` answered an empty list.
 
-**The fix.** Find-references now refuses, with `ThroughSignature { signature }`, a target declared in a signature file, or in an implementation file that a signature pairs with, unless the signature file's text doesn't spell its name. Another file can't name what the signature doesn't spell.
+**The fix.** Find-references now refuses, with `ThroughSignature { signature }`, a target declared in a signature file, or in an implementation file that a signature pairs with. It keeps the list only where the signature file's text doesn't spell the target's name. Another file can't name what the signature doesn't spell.
+- **What counts as spelled:** the name as a whole word, backticks off. A name that isn't a plain identifier counts, and so does one that begins `op_`.
 - **How it's decided:** by the key the whole project uses, before the project is scanned.
-- **A file answered alone,** whether a signature or a file with one, gives no list.
-- **The message** names the signature file.
+- **Whether a signature may name the target** is a value of three cases: through this signature, through none, not known. "Not known" refuses, with `SignatureNotKnown`.
+- **A file answered alone** gives no list if it's a signature (known from its name), if the folds pair it with one, or if its project's Compile set is uncertain.
+- **Still not covered:** a target of a file with no signature that a later signature names. See the follow-up.
 - **What keeps its list:** a referenced assembly's symbol.
-- **Answering these instead** would need each `.fsi` item paired with its `.fs` item, which is a change of its own.
 
-**Tests.** `references_through_signature` holds each kind of thing a signature can declare to a refusal or exactly FCS's list, asked at every place in the `.fsi`, the `.fs` and a later file.
-- **The kinds:** a value, a function, a type, a union case, a field, an exception, an active pattern, a nested module, a member and a static member, plus a local.
-- **FCS's side:** its uses are grouped by F#'s own equality (`fcs-dump symbol-numbers-check`'s new `Same`).
-- **Also:** a handler test of the smallest project, and both refusal censuses name the new reason.
+**Tests.**
+- **`references_through_signature`** holds each kind of thing a signature can declare to a refusal or exactly FCS's list, asked at every place in the `.fsi`, the `.fs` and a later file.
+  - **The kinds:** a value, a function, a type, a union case, a field, an exception, an active pattern, a nested module, a member, a static member and an operator declared by its compiled name, plus a local.
+  - **FCS's side:** its list is the uses F# calls the same as the symbol at that place (`fcs-dump symbol-numbers-check`'s `SameAs`).
+- **Handler tests:** one for the smallest project, and one for files the project's analysis doesn't serve.
+- **Also:** both refusal censuses name the new reasons.
 
 **On the corpus.** This sits on the whole-list check. 0 divergences. Of 1,602 lists:
 - 1,219 are F#'s;
@@ -85,22 +93,29 @@ All are the same refusal, seen at requests the corpus makes one at a time:
 
 https://claude.ai/code/session_01PDQgwLtepS6KME4RYrKxuT
 
+## Where the others stand
+
+I've started nothing else, as you asked.
+- **2483** is pushed as it stands: `6fba83ceb` on `claude/type-lists-need-every-spelling-2483`.
+  - **Its base:** round-3 qualified-values (`38b07e3b6`), not this round's.
+  - **Since its last report:** its round-4 work, plus two fixes found on that base:
+    - the early refusal's scan result lacked 2483's new fields;
+    - the type scan counted zero-width ERROR tokens, the parser's markers, about 4 extra per line, so `a_types_check_visits_each_identifier_once` failed at 4,023 against 810. It now skips empty tokens; with the fix it passes, without it it fails.
+  - **Not done:** the manifests weren't regenerated. The whole-list fixture manifest is known to be stale: four `kinds` type lists that differed are now refused. Only the find-references unit tests were run. The commit message says so.
+- **1474-own-file** is unchanged at `ec4badffa` on `claude/empty-references-own-file-1474`, on an old 2483. It needs rebasing, and it has no report.
+
 ## Checks
 
-Base `1375e0e7a`. After these ran, main moved on to `71dcd6d9b` (#2592). The branch merges into it without conflict, but I haven't checked it there. main had moved three times during the checks, each rerun takes about 50 minutes, so I stopped chasing it.
-
-On `1375e0e7a`:
-- corpus gate (`cargo run -p borzoi-corpus-diff --features surface-reference`): 0 divergences; regenerated manifest identical to the committed one;
-- pinned outcomes (`every_symbol_has_one_pinned_outcome`), regenerated: no change;
-- workspace clippy `--all-targets --all-features -D warnings`: clean;
-- `cargo test -p borzoi-corpus-diff --features surface-reference --include-ignored` (less the corpus run itself and `explain_token_at_position`): 111 + 81 + 6 passed;
-- `cargo test -p borzoi`: 1,283 + 846 + 6 + 3 passed.
-
-On `118bc97ea`, one base earlier, all of the above plus:
-- fmt, doc (`-D warnings --document-private-items`, borzoi and borzoi-corpus-diff), and the hostile-table lint: clean;
-- `--test all -- --include-ignored references`: 53 passed;
-- `tools/ci/corpus-sweeps.sh lsp`: 11 passed.
-
-The mutation evidence is in the round-2 report, and this round's is under finding 2 above.
+All on `0bd00bcdc`. After they ran, main moved to `9536cf3ad` (#2604). The branch merges into it without conflict, but I haven't checked it there.
+- **Corpus gate:** 0 divergences. The regenerated manifest is identical to the committed one, and so are the regenerated pinned outcomes.
+- **Clean:**
+  - fmt;
+  - workspace clippy, `--all-targets --all-features -D warnings`;
+  - doc, with `-D warnings --document-private-items`, on borzoi and borzoi-corpus-diff;
+  - the hostile-table lint.
+- **`cargo test -p borzoi-corpus-diff --features surface-reference --include-ignored`**, less the corpus run itself and `explain_token_at_position`: 111 + 82 + 6 passed.
+- **`cargo test -p borzoi`:** 1,291 + 857 + 6 + 3 passed.
+- **`--test all -- --include-ignored references`:** 54 passed.
+- **`tools/ci/corpus-sweeps.sh lsp`:** 11 passed.
 
 I didn't run codex.
