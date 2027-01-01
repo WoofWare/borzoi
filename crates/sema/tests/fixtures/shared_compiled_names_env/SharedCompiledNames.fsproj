@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The library behind shared_compiled_names_diff
+       (tests/all/shared_compiled_names_diff.rs): functions with F# names of
+       their own that `[<CompiledName>]` compiles to one name. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SharedCompiledNames</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Signed.fsi" />
+    <Compile Include="Signed.fs" />
+    <Compile Include="Global.fs" />
+    <Compile Include="Library.fs" />
+  </ItemGroup>
+
+</Project>
