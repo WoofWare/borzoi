@@ -151,8 +151,37 @@ pub enum Basis {
     /// doubt.
     Content,
     /// Nothing: the read is of installed contents, which D3's axiom trusts
-    /// never to change in place.
+    /// never to change in place, and a [`Route`] says are still the ones there.
     Installed,
+}
+
+#[cfg(test)]
+impl Route {
+    pub fn version(&self) -> &Path {
+        &self.version
+    }
+}
+
+/// A read set's checks, by how each read is known still to give its answer.
+#[derive(Debug, Default)]
+pub struct SplitChecks {
+    /// Asked in every generation.
+    pub confirmed: Vec<Check>,
+    /// Of what installed versions hold: trusted while `routes` lead where they did, and
+    /// asked after a watch event that the caller says may be about them.
+    pub trusted: Vec<Check>,
+    /// The way to each version that some of `trusted` lies in.
+    pub routes: Vec<Route>,
+}
+
+impl SplitChecks {
+    /// Would every read still give its recorded answer, as `checker` finds them?
+    /// `after_event` has the trusted ones asked too.
+    pub fn hold<D: Probe>(&self, checker: &ReadChecks<D>, after_event: bool) -> bool {
+        self.confirmed.iter().all(|check| checker.holds(check))
+            && self.routes.iter().all(|route| checker.trusts(route))
+            && (!after_event || self.trusted.iter().all(|check| checker.holds(check)))
+    }
 }
 
 /// How many watch events had reached a checker ([`ReadChecks::epoch`]).
@@ -284,6 +313,14 @@ impl Check {
         &self.shared.read
     }
 
+    /// The same check, on [`Basis::Content`].
+    fn by_contents(&self) -> Check {
+        Check {
+            shared: Rc::clone(&self.shared),
+            basis: Basis::Content,
+        }
+    }
+
     /// Whether `self` and `other` are one shared check.
     #[cfg(test)]
     pub fn shares(&self, other: &Check) -> bool {
@@ -295,6 +332,38 @@ impl Check {
     pub fn wide(&self) -> Option<bool> {
         self.shared.witness.borrow().as_ref().map(|w| w.wide)
     }
+}
+
+/// The way to an installed version's directory: what lets us trust the reads made
+/// below it without asking them again.
+///
+/// The version's contents never change in place, but its path can come to lead to
+/// another directory: someone replaces a folder on the way to it, or moves one away
+/// and leaves a link. So the reads are trusted only while the path leads to the
+/// directory it led to when they were made ([`ReadChecks::trusts`]).
+#[derive(Debug)]
+pub struct Route {
+    version: PathBuf,
+    /// Is it a NuGet package's, which is finished only once its commit marker is
+    /// written?
+    package: bool,
+    /// Holds the way since the reads below it were made or last asked again. `None` if
+    /// nothing does, and they must be asked. It's wide until a later generation has found
+    /// the whole way as it was when they were asked ([`ReadChecks::trusts`]).
+    witness: RefCell<Option<Witness>>,
+    /// The count of watch events when the reads below were made or last asked again.
+    asked: Cell<Epoch>,
+    /// The checks of the reads made below.
+    below: Vec<Check>,
+}
+
+/// An installed version, and the checks of the reads made in it that we trust.
+#[derive(Debug)]
+pub struct TrustedVersion<'a> {
+    pub path: &'a Path,
+    /// Is it a NuGet package's?
+    pub package: bool,
+    pub below: Vec<Check>,
 }
 
 /// What a witness says about one path, as an entry of
@@ -386,6 +455,15 @@ struct Witness {
     /// The checker's [`ReadChecks::hints`] when it was taken: a path hinted
     /// since ([`Entry::hinted`]) speaks for nothing it witnessed.
     hints: u64,
+}
+
+impl Witness {
+    /// Hold only what decides the answer, now that the rest has shown that the walk is what
+    /// the query saw.
+    fn narrow(&mut self) {
+        self.items.retain(|item| !item.wide);
+        self.wide = false;
+    }
 }
 
 /// One path a witness names, and what the generation that last looked at it
@@ -937,10 +1015,23 @@ impl<D: Probe> ReadChecks<D> {
         let Some(witness) = &mut *witness else {
             return false;
         };
-        if witness.checker != self.id {
-            return false;
+        let holds = self.stands(witness, generation);
+        // The generation that took it finds its entries as the walk found
+        // them, which says nothing of when the query was asked.
+        let narrows = !matches!(check.shared.read.observation, Observation::Canonical(_))
+            || self.files.disk().canonical_spells_as_asked();
+        if holds && witness.wide && generation > witness.born && narrows {
+            witness.narrow();
         }
-        let holds = !self.doubted_since(&witness.items, witness.hints)
+        holds
+    }
+
+    /// Whether this checker took `witness`, no watch event since puts it in doubt, none
+    /// of its stamps was too recent then to show a later change, and every item finds what
+    /// it found.
+    fn stands(&self, witness: &Witness, generation: u64) -> bool {
+        witness.checker == self.id
+            && !self.doubted_since(&witness.items, witness.hints)
             && !self.named_since(&witness.items, witness.hints)
             && !witness
                 .items
@@ -950,16 +1041,101 @@ impl<D: Probe> ReadChecks<D> {
             && witness
                 .items
                 .iter()
-                .all(|item| self.finds(item, generation));
-        // The generation that took it finds its entries as the walk found
-        // them, which says nothing of when the query was asked.
-        let narrows = !matches!(check.shared.read.observation, Observation::Canonical(_))
-            || self.files.disk().canonical_spells_as_asked();
-        if holds && witness.wide && generation > witness.born && narrows {
-            witness.items.retain(|item| !item.wide);
-            witness.wide = false;
+                .all(|item| self.finds(item, generation))
+    }
+
+    /// The way to `version`, for the reads made below it, which began at `began`, when
+    /// `epoch` was this checker's count of watch events.
+    pub fn route(&self, version: TrustedVersion<'_>, epoch: Epoch, began: Option<Nanos>) -> Route {
+        let route = Route {
+            version: version.path.to_path_buf(),
+            package: version.package,
+            witness: RefCell::new(None),
+            asked: Cell::new(epoch),
+            below: version.below,
+        };
+        if let (Some(generation), Some(began)) = (self.files.generation(), began) {
+            let looked = self.look_along(&route, generation);
+            // An event that came while the reads were made may be news of them.
+            let looked = looked.filter(|_| epoch == self.epoch());
+            self.hold(&route, looked, generation, began);
         }
-        holds
+        route
+    }
+
+    /// Trust the reads below `route` as far as `looked`, a look along it made in
+    /// `generation`, lets us. They were all made, and a package's marker was found, between
+    /// `since` and the end of this generation.
+    ///
+    /// We have to know that they were all of one version. So the witness is wide, and dates
+    /// from `since`. It stands in a later generation only if the whole way is then as it was
+    /// in this look, and nothing on it had changed just before `since` or at any time after.
+    fn hold(&self, route: &Route, looked: Option<Vec<Item>>, generation: u64, since: Nanos) {
+        let witness = looked.map(|items| self.witness(items, generation, since));
+        *route.witness.borrow_mut() = witness;
+    }
+
+    /// Was the package version at `version` extracted completely before `instant`? NuGet
+    /// writes `.nupkg.metadata` last. It has to be a regular file, or a link to one, as
+    /// NuGet follows it, and no directory (#2151); and its stamp no later than
+    /// [`crate::vfs::RACY_WINDOW`] before `instant`.
+    pub fn committed_before(&self, version: &Path, instant: Nanos) -> bool {
+        self.regular_stamp(&version.join(".nupkg.metadata"))
+            .is_some_and(|stamp| !stamp.is_racy(instant))
+    }
+
+    /// What holds `route`, as it leads now: each step of the way. `None` if nothing can.
+    ///
+    /// We hold the steps, and not only the directory at the end, because the way says what
+    /// some reads below it answer: a file's real path, and whether a link below the version
+    /// can still be followed, as the kernel limits how many one path may lead through.
+    ///
+    /// What is [wide](Item::wide) shows that nothing on the way changed. What is left costs
+    /// a generation one call for each package: an `lstat` of the directory that names the
+    /// version, whose stamp moves when another takes that name. What is above that, the
+    /// packages share. That sees every move but one: a file system mounted on the version's
+    /// own directory. To see that as well would take a second call.
+    fn look_along(&self, route: &Route, generation: u64) -> Option<Vec<Item>> {
+        self.resolution(&route.version, true, false, generation)
+    }
+
+    /// Would the reads made below `route`'s directory still give their recorded answers?
+    /// They would while the path leads to that directory the way it did. If it leads to
+    /// another, or to the same one another way, or an event has put that in doubt, we ask
+    /// them all again. A file's stamp says whether it's the one we read, but after an event
+    /// only its bytes do.
+    ///
+    /// Asking them isn't enough to trust them from then on: they may have been of two
+    /// versions, or of one still being extracted. So we look for a package's commit marker
+    /// first, and a later generation has to find that nothing on the way changed meanwhile
+    /// (`Self::hold`). Until one does, each asks them again.
+    pub fn trusts(&self, route: &Route) -> bool {
+        let by_contents = self.epoch() > route.asked.get();
+        let ask = || {
+            route.below.iter().all(|check| match by_contents {
+                true => self.holds(&check.by_contents()),
+                false => self.holds(check),
+            })
+        };
+        let (Some(generation), Some(now)) = (self.files.generation(), self.files.now()) else {
+            return ask();
+        };
+        if let Some(witness) = &mut *route.witness.borrow_mut()
+            && self.stands(witness, generation)
+        {
+            if generation > witness.born {
+                witness.narrow();
+            }
+            return true;
+        }
+        let looked = self.look_along(route, generation);
+        let complete = !route.package || self.committed_before(&route.version, now);
+        if !ask() {
+            return false;
+        }
+        route.asked.set(self.epoch());
+        self.hold(route, looked.filter(|_| complete), generation, now);
+        true
     }
 
     /// Whether a watch event, since the checker's [`ReadChecks::hints`] stood
@@ -1150,8 +1326,12 @@ impl<D: Probe> ReadChecks<D> {
                 // directory the walk returns to only with that permission.
                 // (`Path` drops a trailing `.`, so a `.` is held the same
                 // way.)
+                //
+                // If the walk ends here, no name was looked up for the
+                // directory it ends at, so no stamp above says which one it
+                // is: its own has to, as another can have its identity.
                 "." | ".." => {
-                    push(&mut items, looked_up_in(true));
+                    push(&mut items, looked_up_in(name == ".." || !rest.is_empty()));
                     let up = current.join("..");
                     let up_id = self.entry_id(&up);
                     let Ok(
@@ -1171,6 +1351,16 @@ impl<D: Probe> ReadChecks<D> {
                         },
                     );
                     if name == ".." {
+                        if rest.is_empty() {
+                            push(
+                                &mut items,
+                                Item {
+                                    id: up_id,
+                                    seen: Seen::Entry(up),
+                                    wide: false,
+                                },
+                            );
+                        }
                         current.pop();
                         here = self.entry_id(&current);
                     }

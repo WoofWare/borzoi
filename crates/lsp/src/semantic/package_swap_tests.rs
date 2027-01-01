@@ -45,9 +45,8 @@
 //! many names of cells there are of each kind and op, so a change in that is seen;
 //! those too long by length are not counted apart. Which kinds and ops have cells
 //! served wrongly is a table ([`MAY_BE_WRONG`]): a wrong answer of any other kind
-//! and op fails, whatever the manifests say. The defects are #1800 and #1951, and
-//! each has a test of its own that names cells served wrongly, and controls served
-//! rightly.
+//! and op fails, whatever the manifests say. The defect is #1951, which has a test of
+//! its own that names cells served wrongly, and controls served rightly.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1616,17 +1615,9 @@ fn spelt_apart(cold: &AllServed, warm: Option<&AllServed>) -> String {
 /// served wrongly fails, whatever the manifest says. So does a pair here with
 /// cells among those run and none of them served wrongly: a fix takes its pair
 /// out. Within a pair, the manifest's lines are the pin.
-const MAY_BE_WRONG: [(Kind, Op); 10] = [
-    (Kind::Framework, Op::Rename(Level::Version)),
-    (Kind::Framework, Op::Rename(Level::Id)),
-    (Kind::Framework, Op::Rename(Level::Folder)),
-    (Kind::Framework, Op::Relink(Level::Version)),
-    (Kind::Framework, Op::Relink(Level::Id)),
-    (Kind::Framework, Op::Relink(Level::Folder)),
-    (Kind::Listed, Op::Relink(Level::Folder)),
+const MAY_BE_WRONG: [(Kind, Op); 2] = [
     (Kind::Packages, Op::Longer(Above::PackageFolder)),
     (Kind::Framework, Op::Longer(Above::PackageFolder)),
-    (Kind::Packages, Op::Longer(Above::DotnetRoot)),
 ];
 
 /// Assert that `cells`, served so, are wrong only as [`MAY_BE_WRONG`] says.
@@ -1842,19 +1833,17 @@ fn a_framework_package_swapped_through_dotdot_is_seen() {
     ]);
 }
 
-/// #1800: an env outlives a swap of a framework package made between finding its
-/// DLLs and the end of the build, where the side put there has a commit marker. In
-/// the last wrong one the env holds the DLLs a fresh server's does, and is marked
-/// incomplete for one that side lacks: it only withholds answers. Controls: a side
-/// with no marker, and packages the assets file names.
+/// An env doesn't outlive a swap of a framework package made between finding its
+/// DLLs and the end of the build, whether or not the side put there has a commit
+/// marker (#1800), any more than one of the packages the assets file names.
 #[test]
-fn a_framework_package_swapped_for_a_committed_one_is_not_seen() {
+fn a_framework_package_swapped_during_the_build_is_seen() {
     assert_differing(&[
-        ("framework rename-version b-marked resolved", WRONG),
-        ("listed relink-folder b-marked contents-read", WRONG),
+        ("framework rename-version b-marked resolved", RIGHT),
+        ("listed relink-folder b-marked contents-read", RIGHT),
         (
             "listed relink-folder b-marked before-resolution,resolved",
-            WRONG,
+            RIGHT,
         ),
         ("framework rename-version b-bare resolved", RIGHT),
         ("packages rename-version b-marked resolved", RIGHT),
@@ -1862,13 +1851,13 @@ fn a_framework_package_swapped_for_a_committed_one_is_not_seen() {
 }
 
 /// #1951: an env outlives its DLLs' paths, which a longer way to the package folder
-/// or to the dotnet root puts out of the kernel's reach. Controls: the longer way
-/// taken before the build, and not at all.
+/// puts out of the kernel's reach. Controls: a longer way to the dotnet root, one
+/// taken before the build, and none.
 #[test]
 fn a_dll_out_of_reach_of_its_path_is_still_served() {
     assert_differing(&[
         ("packages longer-to-folder b-marked generation-2", WRONG),
-        ("packages longer-to-dotnet b-marked generation-2", WRONG),
+        ("packages longer-to-dotnet b-marked generation-2", RIGHT),
         (
             "packages longer-to-folder b-marked before-resolution",
             RIGHT,
@@ -1877,22 +1866,30 @@ fn a_dll_out_of_reach_of_its_path_is_still_served() {
     ]);
 }
 
-/// What is pinned of a cell is all that is served, as it is.
+/// What is pinned of a cell served wrongly is all that is served, as it is.
 #[test]
 fn a_cell_served_wrongly_is_pinned_by_what_was_served() {
-    let name = "listed relink-folder b-marked before-resolution,resolved";
-    let cells = cells_named(name);
-    let served = served(&cells, Warm::Off);
-    let at = |name: &str| format!("folder/microsoft.netcore.app.ref/1.0.0/ref/{TFM}/{name}.dll");
-    let (r0, r1, r2) = (at("R0"), at("R1"), at("R2"));
-    let generation = |generation: usize| {
-        format!(
-            "generation-{generation} served {r0}=AR0x {r1}=AR1x {r2}=unread incomplete Unread; \
-             fresh {r0}=AR0x {r1}=AR1x"
-        )
+    let contents = |dlls: &[(&str, &str)], unread: &[&str]| Contents {
+        dlls: dlls
+            .iter()
+            .map(|(path, tag)| (PathBuf::from(path), tag.to_string()))
+            .collect(),
+        unread: unread.iter().map(PathBuf::from).collect(),
+        incomplete: !unread.is_empty(),
+        shortfall: (!unread.is_empty()).then_some(ReferenceShortfall::Unread),
+        unrecorded: Vec::new(),
     };
-    let both = format!("{} | {}", generation(2), generation(3));
-    assert_eq!(spelt(&served[name].later), both);
+    let fresh = contents(&[("0.dll", "A0"), ("1.dll", "A1")], &[]);
+    let wrong = contents(&[("0.dll", "A0"), ("1.dll", "A1")], &["2.dll"]);
+    let later = [&fresh, &wrong].map(|served| Later {
+        served: served.clone(),
+        fresh: fresh.clone(),
+    });
+    assert_eq!(
+        spelt(&later),
+        "generation-3 served 0.dll=A0 1.dll=A1 2.dll=unread incomplete Unread; \
+         fresh 0.dll=A0 1.dll=A1"
+    );
 }
 
 /// Two that differ in any one thing served are not equal, and are spelt apart.

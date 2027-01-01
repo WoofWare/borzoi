@@ -561,11 +561,16 @@ fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
             (stands, fixture, version)
         })
         .collect();
+    // Other tests make folders beside this one, and nothing below is trusted until the way
+    // to it has been still for a while. Held still for this thread alone, so on no others.
+    let _still = crate::observed::held_still::hold_ancestors_still(&root);
     swaps::settle();
-    swaps::on_threads(&rows, |_, (stands, fixture, version)| {
+    for (stands, fixture, version) in &rows {
         let mut server = swaps::Server::new(fixture);
         let (_, first, _) = server.generation(fixture, || {}, |_| {}, false);
         assert_eq!(first, swaps::twin(fixture), "precondition; {stands:?}");
+        // Trusted once a second generation has found nothing moved.
+        server.generation(fixture, || {}, |_| {}, false);
         let added = version.join("ref/net10.0/R9.dll");
         swaps::write_dll(&added, &swaps::assembly(&template, "NEWx"));
         let (_, later, _) = server.generation(fixture, || {}, |_| {}, false);
@@ -578,7 +583,7 @@ fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
             !stands.commits(),
             "whether the env sees it; {stands:?}"
         );
-    });
+    }
 }
 
 /// And for an evaluation's: where anything but a file stands there, one sees a
