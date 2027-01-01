@@ -905,7 +905,8 @@ impl<'src> Parser<'src> {
     /// Three shapes, mirroring FCS's productions (`pars.fsy:4820-4837`):
     /// * `lower..upper` — both bounds present;
     /// * `lower..` — open upper (the next token isn't an expression start —
-    ///   `]`, `,`, a block close);
+    ///   `]`, `,`, a block close, or an infix operator, which then takes the
+    ///   open range as its left operand: `1..=3` is `(1..) = 3`);
     /// * `..upper` — open lower (a leading `..`, FCS's `DOT_DOT declExpr`).
     ///
     /// Left-associative (`a..b..c` → `IndexRange(IndexRange(a,b), c)`): the
@@ -958,6 +959,34 @@ impl<'src> Parser<'src> {
                 self.parse_open_lower_range();
             } else if self.peek_starts_range_bound() {
                 self.parse_pratt_expr(0);
+            } else if self.at_minus_expr_operator() && !self.at_swallowed_seq_closer() {
+                // An operator that FCS's grammar takes before an operand starts
+                // the upper bound, since it binds tighter than
+                // `open_range_expr`. The ones that start an expression of ours
+                // went the way above, so this is no valid prefix operator
+                // (`1..++x`), which FCS reports. It has to be taken here: left
+                // behind, an enclosing operator loop would take it as an infix
+                // operator (`yield 1..++x` as `(yield 1..) ++ x`).
+                while self.at_minus_expr_operator() && !self.at_swallowed_seq_closer() {
+                    let span = self.peek().map_or(0..0, |(_, span)| span.clone());
+                    self.errors.push(ParseError {
+                        message: "invalid prefix operator".to_string(),
+                        span,
+                    });
+                    self.bump_into(SyntaxKind::ERROR);
+                }
+                if self.peek_starts_range_bound() {
+                    self.parse_pratt_expr(0);
+                }
+            } else {
+                // FCS's `declExpr DOT_DOT` is a whole `declExpr`, so an infix
+                // operator after it takes the open range as its left operand:
+                // `1..=3` is `(1..) = 3`. A range isn't a `minusExpr`, so no
+                // `<-` can follow it.
+                self.builder.start_node_at(cp, SyntaxKind::INDEX_RANGE_EXPR);
+                self.builder.finish_node();
+                self.continue_pratt_expr(cp, 0, false, true);
+                continue;
             }
             self.builder.start_node_at(cp, SyntaxKind::INDEX_RANGE_EXPR);
             self.builder.finish_node();
@@ -1055,6 +1084,16 @@ impl<'src> Parser<'src> {
         matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::DotDot)), _))
+        )
+    }
+
+    /// Whether the next filtered token is an operator that FCS's `minusExpr`
+    /// takes before an operand, valid there or not
+    /// ([`op_text_starts_minus_expr`]).
+    fn at_minus_expr_operator(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if op_text_starts_minus_expr(text)
         )
     }
 
