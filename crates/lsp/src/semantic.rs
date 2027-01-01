@@ -68,6 +68,7 @@ mod project_id_tests;
 mod stale_build_tests;
 mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
+pub(crate) use symbol_sets::on_a_directive_line;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ReferencedAssemblyProjection {
@@ -188,6 +189,13 @@ impl ReferencedAssemblyProjection {
 #[derive(Debug, Clone)]
 pub struct ProjectParses(Arc<ParsedEntries>);
 
+impl ProjectParses {
+    /// Whether `self` and `other` are the same parses: one allocation.
+    fn same(&self, other: &ProjectParses) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// The entries of a [`ProjectParses`], in Compile order.
 #[derive(Debug)]
 struct ParsedEntries {
@@ -294,11 +302,17 @@ impl ProjectParses {
     /// Find the first occurrence of `path`, normalizing path components and following
     /// the platform's case rules.
     pub fn index_of(&self, path: &Path) -> Option<usize> {
-        let target = lexically_normalize(path);
-        self.paths()
-            .iter()
-            .position(|p| paths_equal(&lexically_normalize(p), &target))
+        first_item_named(self.paths(), path)
     }
+}
+
+/// The first of `items` that names `path`, as [`ProjectParses::index_of`]
+/// finds it.
+fn first_item_named(items: &[PathBuf], path: &Path) -> Option<usize> {
+    let target = lexically_normalize(path);
+    items
+        .iter()
+        .position(|p| paths_equal(&lexically_normalize(p), &target))
 }
 
 /// One Compile item's parse as the fold reads it (see
@@ -716,6 +730,10 @@ pub struct SemanticState {
     /// Resolutions of a project's references for an env in the open
     /// generation ([`Self::resolve_references`]).
     env_resolutions: u64,
+    /// How many of the next reference resolutions a test has made fail
+    /// transiently ([`ReferenceSet::retryable`]), as a timed-out restore does.
+    #[cfg(test)]
+    transient_resolutions: u32,
     /// Compile-order folds computed in the open generation
     /// ([`Self::end_generation`]).
     folds: u64,
@@ -803,6 +821,14 @@ impl SemanticState {
     /// pending request.
     pub fn take_wants_refresh(&mut self) -> bool {
         std::mem::take(&mut self.wants_refresh)
+    }
+
+    /// Drop an env, and every fold against it, once its name tables hold more
+    /// than `cap` entries (as the fold itself does); `0` drops it
+    /// after every fold, as a test of what eviction changes.
+    #[cfg(feature = "test-support")]
+    pub fn set_name_table_cap(&mut self, cap: usize) {
+        self.name_table_cap = NameTableCap(cap);
     }
 
     /// Install the on-disk assembly-projection cache (the server's opt-in, from
@@ -1124,7 +1150,11 @@ impl SemanticState {
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
-        resolve_reference_dlls(
+        #[cfg_attr(
+            not(test),
+            expect(unused_mut, reason = "only a test makes one transient")
+        )]
+        let mut set = resolve_reference_dlls(
             project,
             dotnet_root,
             target_framework,
@@ -1137,7 +1167,37 @@ impl SemanticState {
             &recovered_ref_tfms,
             restore_env,
             observer.observer(),
-        )
+        );
+        #[cfg(test)]
+        if self.transient_resolutions > 0 {
+            self.transient_resolutions -= 1;
+            set.retryable = true;
+        }
+        set
+    }
+
+    /// Make the next `count` reference resolutions fail transiently, as a
+    /// timed-out restore does.
+    #[cfg(test)]
+    pub(crate) fn fail_next_resolutions(&mut self, count: u32) {
+        self.transient_resolutions = count;
+    }
+
+    /// How many parses of a project under a symbol set other than its own
+    /// are held.
+    #[cfg(test)]
+    pub(crate) fn parses_under_sets(&self) -> usize {
+        self.project_parses
+            .keys()
+            .filter(|key| key.symbols != SymbolSet::served())
+            .count()
+    }
+
+    /// How many times a project's references have been resolved in the open
+    /// generation.
+    #[cfg(test)]
+    pub(crate) fn env_resolutions(&self) -> u64 {
+        self.env_resolutions
     }
 
     /// Find the project's reference DLLs and record what we read to select them.
@@ -1980,6 +2040,13 @@ impl SemanticState {
             // they must have been resolved against this exact env (a rebuilt env,
             // whose inputs moved or a transient-sidecar recovery, is a fresh
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
+            //
+            // `base` may be another symbol set's key: a set with no fold of
+            // its own starts from the first set's against the same env. The
+            // two read the same files but those whose parse reads a name the
+            // sets give different values, and the incremental fold
+            // re-resolves every file whose tree, or whose view of the files
+            // before it, differs.
             let reusable_prev = self
                 .prev_resolved
                 .get(base)
@@ -2069,6 +2136,7 @@ impl SemanticState {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
                     shortfall,
+                    retryable,
                     parses: parses.clone(),
                 },
             );
@@ -2107,6 +2175,7 @@ impl SemanticState {
             resolved,
             env,
             shortfall,
+            retryable,
             parses,
         }
     }
@@ -2226,7 +2295,21 @@ impl SemanticState {
         else {
             return Ok(None);
         };
-        let key = FoldKey::new(project, symbols);
+        self.infer_over(&FoldKey::new(project, symbols), prefix, up_to_index, watch)
+            .map(Some)
+    }
+
+    /// Infer the types of the first `up_to_index + 1` items of `prefix`, the
+    /// resolution of `key`, against the env it was folded against, reusing
+    /// `key`'s cached inference against that env. Like [`Self::fold_over`],
+    /// this finds no env: it infers over the resolution it is given.
+    fn infer_over(
+        &mut self,
+        key: &FoldKey,
+        prefix: ResolvedPrefix,
+        up_to_index: usize,
+        watch: &Watch,
+    ) -> Result<InferredPrefix, Superseded> {
         let ResolvedPrefix {
             resolved,
             env,
@@ -2236,14 +2319,14 @@ impl SemanticState {
         let want = up_to_index.saturating_add(1).min(resolved.len());
         let cached = self
             .inferred_projects
-            .get(&key)
+            .get(key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
             && cached.shared_prefix(resolved) >= want
         {
             let inferred = Arc::clone(cached);
-            return Ok(Some(InferredPrefix::new(prefix, inferred)));
+            return Ok(InferredPrefix::new(prefix, inferred));
         }
         // The files the resolved prefix was folded over: inference reads
         // each file's tree beside its resolution.
@@ -2273,7 +2356,7 @@ impl SemanticState {
         );
         // Inference publishes its types into the env's type table, which the
         // cap bounds with the name table.
-        self.drop_env_past_name_cap(&key, env);
+        self.drop_env_past_name_cap(key, env);
         let inferred = InferredPrefix::new(prefix, inferred);
         // A fresh fold infers every item of the resolved prefix.
         assert_eq!(
@@ -2281,7 +2364,7 @@ impl SemanticState {
             inferred.prefix.resolved.len(),
             "a fresh inference of the resolved prefix"
         );
-        Ok(Some(inferred))
+        Ok(inferred)
     }
 
     /// Resolve names for the whole project. If you need to look up an assembly ID in
@@ -2795,22 +2878,42 @@ impl ParseInputs {
     }
 }
 
+/// What the evaluation tells [`undecided_symbols`] of a project: the symbols
+/// it decides, whether it doubts the language version, and its Compile items.
+struct ProjectSymbols<'a> {
+    decided: &'a DecidedSymbols,
+    version_doubted: bool,
+    files: &'a [PathBuf],
+}
+
 /// The refusal of `file`, whose parse is `parse`, where it asked about an `#if`
-/// symbol that `decided` leaves undecided: the build may read another branch.
+/// symbol that the project's evaluation leaves undecided: the build may read
+/// another branch.
 fn undecided_symbols(
     file: &Path,
     parse: Option<&borzoi_cst::parser::Parse>,
-    decided: &DecidedSymbols,
-    project_files: &[PathBuf],
+    project: &ProjectSymbols<'_>,
     docs: &Vfs,
     scanned: &mut symbol_sets::ScannedNames,
     watch: &Watch,
 ) -> Result<Option<FoldRefusal>, Superseded> {
+    let ProjectSymbols {
+        decided,
+        version_doubted,
+        files: project_files,
+    } = *project;
     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
     if decided.decides(queried) {
         return Ok(None);
     }
-    let sets = symbol_sets::symbol_sets(project_files, decided, docs, scanned, watch)?;
+    let sets = symbol_sets::symbol_sets(
+        project_files,
+        decided,
+        version_doubted,
+        docs,
+        scanned,
+        watch,
+    )?;
     Ok(Some(FoldRefusal::UndecidedSymbols {
         file: file.to_path_buf(),
         names: queried
@@ -2870,6 +2973,11 @@ fn build_parses(
     } = inputs;
     let lang = *lang;
     let guessed_from = inputs.guessed_from();
+    let project_symbols = ProjectSymbols {
+        decided,
+        version_doubted: lang_version_untrust.is_some(),
+        files: includes,
+    };
 
     let mut files = Vec::with_capacity(includes.len());
     let mut paths = Vec::with_capacity(includes.len());
@@ -2943,8 +3051,7 @@ fn build_parses(
             if let Some(refusal) = undecided_symbols(
                 &include,
                 source.parse(),
-                decided,
-                includes,
+                &project_symbols,
                 docs,
                 scanned,
                 watch,
@@ -2977,8 +3084,7 @@ fn build_parses(
         if let Some(refusal) = undecided_symbols(
             &include,
             Some(parse),
-            decided,
-            includes,
+            &project_symbols,
             docs,
             scanned,
             watch,
@@ -3177,6 +3283,8 @@ pub struct ResolvedPrefix {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// Whether a transient failure left `env` incomplete, so nothing caches it.
+    retryable: bool,
     parses: ProjectParses,
 }
 
