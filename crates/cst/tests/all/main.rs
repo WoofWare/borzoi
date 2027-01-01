@@ -54,6 +54,7 @@ mod parser_corpus;
 mod parser_corpus_diff;
 mod parser_depth_limit;
 mod parser_diff_access;
+mod parser_diff_accessor_and_grid;
 mod parser_diff_accessor_rules;
 mod parser_diff_active_pattern_expr;
 mod parser_diff_active_patterns;
