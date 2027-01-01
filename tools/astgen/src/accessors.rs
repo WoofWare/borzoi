@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn reports_unsupported_declarations_and_invalid_signatures() {
         assert_error_mentions(
-            "impl ParenExpr { pub fn text(&self) -> String { todo!() } }",
+            "impl ParenExpr { pub fn text(&self) -> &str { todo!() } }",
             "ParenExpr::text",
         );
         assert_error_mentions(

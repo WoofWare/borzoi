@@ -2968,6 +2968,9 @@ impl AutoProperty {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn expr(&self) -> Option<Expr> {
         self.0.expr().and_then(Expr::from_union)
     }
@@ -3003,6 +3006,9 @@ impl Binding {
     }
     pub fn ctor_self_id(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ctor_self_id()
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn expr(&self) -> Option<Expr> {
         self.0.expr().and_then(Expr::from_union)
@@ -3139,6 +3145,9 @@ impl EnumCase {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
     }
@@ -3165,6 +3174,9 @@ impl ExceptionDefnDecl {
     }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn members(&self) -> impl Iterator<Item = MemberDefn> + '_ {
         self.0.members().filter_map(MemberDefn::from_union)
@@ -3207,6 +3219,9 @@ impl ExternDecl {
     }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn name(&self) -> Option<LongIdent> {
         self.0.name().and_then(LongIdent::from_union)
@@ -3313,6 +3328,9 @@ impl GetSetMember {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn getter(&self) -> Option<GetSetAccessor> {
         self.0.getter().and_then(GetSetAccessor::from_union)
     }
@@ -3375,6 +3393,9 @@ impl ImplicitCtor {
     }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn self_id(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.self_id()
@@ -3803,6 +3824,9 @@ impl ModuleOrNamespace {
     pub fn decls(&self) -> impl Iterator<Item = ModuleDecl> + '_ {
         self.0.decls().filter_map(ModuleDecl::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn is_anon(&self) -> bool {
         self.0.is_anon()
     }
@@ -3853,6 +3877,9 @@ impl NestedModuleDecl {
     }
     pub fn decls(&self) -> impl Iterator<Item = ModuleDecl> + '_ {
         self.0.decls().filter_map(ModuleDecl::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn is_rec(&self) -> bool {
         self.0.is_rec()
@@ -4036,6 +4063,9 @@ impl RecordField {
 impl RecordFieldDecl {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
@@ -4309,6 +4339,9 @@ impl TypeDefn {
     pub fn constraints(&self) -> impl Iterator<Item = TyparConstraint> + '_ {
         self.0.constraints().filter_map(TyparConstraint::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn implicit_ctor(&self) -> Option<ImplicitCtor> {
         self.0.implicit_ctor().and_then(ImplicitCtor::from_union)
     }
@@ -4363,6 +4396,9 @@ impl UnionCase {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn fields(&self) -> impl Iterator<Item = UnionCaseField> + '_ {
         self.0.fields().filter_map(UnionCaseField::from_union)
     }
@@ -4378,6 +4414,9 @@ impl UnionCase {
 }
 
 impl UnionCaseField {
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
     }
@@ -4420,6 +4459,9 @@ impl ValField {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
+    }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
     }
@@ -4443,6 +4485,9 @@ impl ValSig {
     }
     pub fn constraints(&self) -> impl Iterator<Item = TyparConstraint> + '_ {
         self.0.constraints().filter_map(TyparConstraint::from_union)
+    }
+    pub fn doc(&self) -> Option<String> {
+        self.0.doc()
     }
     pub fn ident(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.ident()
