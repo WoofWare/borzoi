@@ -513,6 +513,9 @@ pub struct ProjectItems {
     /// Syntactic rather than export-derived for the same reason as
     /// [`Self::project_type_simple_names`], and over-approximate by design.
     pub(super) project_module_simple_names: HashSet<String>,
+    /// Earlier files' modules that sit directly in a module that may open
+    /// itself ([`FileContributions::lent_modules`](super::contributors::FileContributions)).
+    pub(super) lent_modules: super::contributors::LentModules,
     /// Qualified paths of earlier-file **real** nested `module X = …` definitions
     /// — the module-only subset of [`Self::nested_module_paths`], which conflates
     /// every project-introduced name (types, exceptions, module abbreviations,
@@ -1953,6 +1956,7 @@ impl ProjectItems {
         self.extension_statics
             .extend(contributions.extension_statics.iter().cloned());
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
+        self.lent_modules.merge(&contributions.lent_modules);
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions
                 .entry(path.clone())
@@ -5189,6 +5193,49 @@ pub struct ResolvedProject {
 }
 
 impl ResolvedProject {
+    /// What the project's files record a module called `name` as holding,
+    /// where a module whose attributes are spelled `AutoOpen` lends it:
+    /// `Some(None)` for any name (it didn't parse, or holds something with
+    /// an attribute spelled `AutoOpen`), `Some(Some(names))` for those
+    /// names, `None` where none lends it.
+    #[cfg(feature = "test-support")]
+    pub fn lent_module_names(&self, name: &str) -> Option<Option<BTreeSet<String>>> {
+        let auto_open = |spellings: &[String]| {
+            spellings
+                .iter()
+                .any(|s| s == "AutoOpen" || s == "AutoOpenAttribute")
+        };
+        let mut found = false;
+        let mut names = BTreeSet::new();
+        for file in &self.files {
+            for decl in file
+                .surface
+                .contributions
+                .lent_modules
+                .modules
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(|d| auto_open(&d.lender))
+            {
+                found = true;
+                match &decl.holds {
+                    super::contributors::Lent::Any => return Some(None),
+                    super::contributors::Lent::Names {
+                        names: declared,
+                        attributed,
+                    } => {
+                        if attributed.iter().any(|a| auto_open(a)) {
+                            return Some(None);
+                        }
+                        names.extend(declared.iter().cloned());
+                    }
+                }
+            }
+        }
+        found.then_some(Some(names))
+    }
+
     /// The same project with every id it holds of `from`'s name table
     /// translated to `to`'s, by spelling: what a comparison of two results
     /// computed against two tables compares.

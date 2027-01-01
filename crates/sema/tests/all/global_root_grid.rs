@@ -555,7 +555,7 @@ fn cells() -> Vec<Cell> {
 
 /// Every record FCS keeps at `span` (a constructor call records both the
 /// type and its constructor there), rendered and joined in order.
-fn render_all(uses: &FileUses, span: TextRange) -> String {
+pub(crate) fn render_all(uses: &FileUses, span: TextRange) -> String {
     let (start, end) = (usize::from(span.start()), usize::from(span.end()));
     let mut at: Vec<String> = uses
         .uses
@@ -584,7 +584,7 @@ fn render_all(uses: &FileUses, span: TextRange) -> String {
 ///
 /// A disagreeing answer that `excused` accepts is a known wrong, not a
 /// failure. Returns the failures and the ranges of the excused answers.
-fn grade(
+pub(crate) fn grade(
     label: &str,
     env: &AssemblyEnv,
     proj: &ResolvedProject,

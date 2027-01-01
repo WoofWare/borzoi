@@ -54,8 +54,8 @@ use borzoi_oracle_harness::repetition_shapes::{
 };
 use borzoi_oracle_harness::stack_probe;
 use borzoi_sema::{
-    AssemblyEnv, ProjectFile, SourceFile, SyntaxRecovery, WALK_STACK_BYTES, infer_project,
-    qualified_names, resolve_project_files,
+    AssemblyEnv, DeclineCause, ProjectFile, SourceFile, SyntaxRecovery, WALK_STACK_BYTES,
+    infer_project, qualified_names, resolve_project_files,
 };
 
 /// How many times longer the long form is than the short. A walk's fixed cost
@@ -129,6 +129,80 @@ const FLAT_FORMS: &[Shape] = &[
         "  member _.P = 0\n",
     ),
     flat("opens", "", "open System\n", ""),
+    // A file of modules that open themselves, grown one part at a time and
+    // two at a time: the walk's cost in each is linear.
+    //
+    // Lenders, each lending an `A`.
+    flat(
+        "lenders",
+        "",
+        "[<AutoOpen>]\nmodule L{i} =\n  module A =\n    let a = 0\n",
+        "",
+    ),
+    // Modules side by side in one lender.
+    flat(
+        "lent_modules",
+        "[<AutoOpen>]\nmodule L =\n",
+        "  module A{i} =\n    let a = 0\n",
+        "",
+    ),
+    // Modules with attributes in one lent module.
+    flat(
+        "attributed_modules_in_a_lent_one",
+        "[<AutoOpen>]\nmodule L =\n  module A =\n    let a = 0\n",
+        "    [<RequireQualifiedAccess>]\n    module X{i} =\n      let x = 0\n",
+        "",
+    ),
+    // Attributes on one lender.
+    flat(
+        "attributes_on_a_lender",
+        "",
+        "[<AutoOpen>]\n",
+        "module L =\n  module A =\n    let a = 0\n",
+    ),
+    // Names in one lent module.
+    flat(
+        "names_in_a_lent_module",
+        "[<AutoOpen>]\nmodule L =\n  module A =\n",
+        "    let a{i} = 0\n",
+        "",
+    ),
+    // Uses of one lent head.
+    flat(
+        "uses_of_one_lent_head",
+        "[<AutoOpen>]\nmodule L =\n  module A =\n    let a = 0\n",
+        "let b{i} = A.a\n",
+        "",
+    ),
+    // Lenders of one head, and uses of it: a walk that goes through every
+    // declaration of the head for each use is quadratic.
+    flat(
+        "lenders_and_uses_of_one_head",
+        "",
+        "[<AutoOpen>]\nmodule L{i} =\n  module A =\n    let a = 0\nlet b{i} = A.a\n",
+        "",
+    ),
+    // Lenders of different heads, and a use of each, outside its lender.
+    flat(
+        "dotted_names_through_lent_modules",
+        "",
+        "[<AutoOpen>]\nmodule L{i} =\n  module A{i} =\n    let a = 0\nlet b{i} = A{i}.a\n",
+        "",
+    ),
+    // Modules in one lender, and uses of one of them.
+    flat(
+        "lent_modules_and_uses_of_one",
+        "[<AutoOpen>]\nmodule L =\n  module A =\n    let a = 0\n",
+        "  module X{i} =\n    let x = 0\n  let b{i} = A.a\n",
+        "",
+    ),
+    // Modules in one lender, and a use of each.
+    flat(
+        "lent_modules_and_uses_of_each",
+        "[<AutoOpen>]\nmodule L =\n",
+        "  module A{i} =\n    let a = 0\n  let b{i} = A{i}.a\n",
+        "",
+    ),
     flat("records", "", "type R = { X: int }\n", ""),
     // Distinct names: a walk sets duplicate declarations aside, so identical
     // repeats never reach its per-declaration work.
@@ -1033,5 +1107,50 @@ fn a_damaged_declaration_with_no_member_keyword_builds_no_name() {
     assert!(
         damaged_count <= 2 * clean_count + DAMAGE_ALLOCATION_SLACK,
         "the damaged file made {damaged_count} allocations; its clean twin {clean_count}"
+    );
+}
+
+/// Every shape is a program the parser reads without an error, so its
+/// repeats reach the walk they are there to measure.
+#[test]
+fn every_shape_parses_without_errors() {
+    let broken: Vec<String> = SHAPES
+        .iter()
+        .chain(FLAT_FORMS)
+        .filter_map(|shape| {
+            let errors = parse_kind(shape.kind, &source(shape, 3)).errors;
+            (!errors.is_empty()).then(|| format!("{}: {errors:?}", shape.name))
+        })
+        .collect();
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// `dotted_names_through_lent_modules` reaches the check of lent modules:
+/// each of its dotted names declines there.
+#[test]
+fn the_dotted_names_through_lent_modules_reach_the_check() {
+    let shape = FLAT_FORMS
+        .iter()
+        .find(|s| s.name == "dotted_names_through_lent_modules")
+        .expect("the shape");
+    let n = 4;
+    let src = source(shape, n);
+    let parsed = parse_kind(shape.kind, &src);
+    let file =
+        SourceFile::Impl(ImplFile::cast(parsed.root.clone()).expect("an implementation file"));
+    let path = "/probe/Probe.fs";
+    let qnof = qualified_names(std::slice::from_ref(&file), &[PathBuf::from(path)])
+        .pop()
+        .expect("one name per file");
+    let files = vec![ProjectFile::new(file, qnof, SyntaxRecovery::of(&parsed))];
+    let resolved = resolve_project_files(&files, &AssemblyEnv::default());
+    let declined = resolved
+        .file(0)
+        .decline_sites()
+        .filter(|(_, site)| site.cause == DeclineCause::ProjectAutoOpenShadow)
+        .count();
+    assert!(
+        declined >= n,
+        "{declined} of {n} dotted names declined here"
     );
 }

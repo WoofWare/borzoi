@@ -180,6 +180,7 @@ impl Output {
                     custom_operations: prescan.custom_operations,
                     declares_custom_operation_alias: prescan.declares_custom_operation_alias,
                     declares_slot_attribute_alias: prescan.declares_slot_attribute_alias,
+                    lent_modules: prescan.lent_modules,
                 },
                 declares_core_attribute_alias: prescan.declares_core_attribute_alias,
                 // Read off the tree by `resolve_file`, after the walk has
