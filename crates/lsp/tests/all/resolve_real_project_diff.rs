@@ -332,26 +332,6 @@ fn project_resolution_matches_fcs() {
          (the evaluated TargetName; a build that renames its output later isn't claimed)"
     );
 
-    // `parse_fcs_uses_project` matches FCS's reported files to ours by basename;
-    // duplicate basenames (e.g. two `AssemblyInfo.fs` in different dirs) would
-    // cross-match and yield bogus (mis)matches. Refuse such projects.
-    {
-        let mut names: Vec<_> = parses
-            .paths()
-            .iter()
-            .filter_map(|p| p.file_name())
-            .collect();
-        let total = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(
-            names.len(),
-            total,
-            "project {project:?} has Compile files with duplicate basenames; the \
-             basename-based FCS file matching would be ambiguous"
-        );
-    }
-
     // 2. The project's reference set and the `AssemblyEnv` built from it — the
     //    LSP's own composition, out of one cache entry so the two cannot be two
     //    resolutions that disagree: the assets file's package and framework
@@ -723,4 +703,66 @@ fn print_sites(label: &str, sites: &[Site]) {
             s.ours,
         );
     }
+}
+
+/// FCS's declaration files are matched to the project's by full path. A
+/// referenced library's source of the same name (both projects have an
+/// `Assembly.fs`, as `WoofWare.PawPrint.Test` and its library do) is outside
+/// the project, and a project file reached through a link is the same file.
+#[test]
+fn declaration_files_are_matched_by_full_path() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let app = dir.path().join("App");
+    let lib = dir.path().join("Lib");
+    std::fs::create_dir_all(&app).expect("mkdir App");
+    std::fs::create_dir_all(&lib).expect("mkdir Lib");
+    let ours = app.join("Assembly.fs");
+    let theirs = lib.join("Assembly.fs");
+    let text = "module A\nlet x = 1\nlet y = x\n";
+    std::fs::write(&ours, text).expect("write App/Assembly.fs");
+    std::fs::write(&theirs, "module B\n\n\n\n\nlet x = 1\n").expect("write Lib/Assembly.fs");
+    let linked = dir.path().join("Linked");
+    std::os::unix::fs::symlink(&app, &linked).expect("link App");
+    let range = |file: &Path, line: u32, start: u32, end: u32| {
+        serde_json::json!({
+            "File": file.display().to_string(),
+            "Start": { "Line": line, "Col": start },
+            "End": { "Line": line, "Col": end },
+        })
+    };
+    let a_use = |decl: serde_json::Value| {
+        serde_json::json!({
+            "SymbolName": "x",
+            "Range": range(&ours, 3, 8, 9),
+            "IsFromDefinition": false,
+            "DeclRange": decl,
+        })
+    };
+    let json = serde_json::json!({
+        "Files": [{
+            "Path": ours.display().to_string(),
+            "Diagnostics": [],
+            "Uses": [
+                a_use(range(&ours, 2, 4, 5)),
+                a_use(range(&linked.join("Assembly.fs"), 2, 4, 5)),
+                a_use(range(&theirs, 6, 4, 5)),
+            ],
+        }],
+        "Diagnostics": [],
+    })
+    .to_string();
+    let files = parse_fcs_uses_project(&json, &[(ours.clone(), text.to_string())]);
+    let decls: Vec<Option<(PathBuf, usize, usize)>> = files[0]
+        .uses
+        .iter()
+        .map(|u| u.decl.as_ref().map(|d| (d.file.clone(), d.start, d.end)))
+        .collect();
+    assert_eq!(
+        decls,
+        vec![
+            Some((ours.clone(), 13, 14)),
+            Some((ours.clone(), 13, 14)),
+            None,
+        ]
+    );
 }

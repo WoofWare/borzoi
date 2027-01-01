@@ -15,7 +15,6 @@
 
 use borzoi::uri::UriExt as _;
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -800,10 +799,11 @@ struct RawDiagnostic {
 
 /// Parse `uses-project` JSON into per-file, byte-offset-normalised uses with
 /// cross-file declaration sites. `sources` is `(path, text)` for every file fed
-/// to the harness; files are matched to FCS's reported paths by **file name**
-/// (robust against `Path.GetFullPath` not resolving symlinks — e.g. the macOS
-/// `/Users` firmlink or a Nix store path). Callers must give files distinct
-/// names.
+/// to the harness; files are matched to FCS's reported paths by **full path**,
+/// each side canonicalised (so `Path.GetFullPath` not resolving symlinks, the
+/// macOS `/Users` firmlink or a Nix store path, doesn't split one file in
+/// two). A declaration in a file that isn't one of `sources`, such as a
+/// referenced library's source of the same name, is outside the project.
 pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<FileUses> {
     let dump: ProjectUsesDump =
         serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");
@@ -818,17 +818,13 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
         })
         .collect();
 
-    let by_name: HashMap<&OsStr, (&Path, &str)> = sources
+    let key = |path: &Path| host_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let by_path: HashMap<PathBuf, (&Path, &str)> = sources
         .iter()
-        .map(|(p, src)| {
-            (
-                p.file_name().expect("source path has a file name"),
-                (p.as_path(), src.as_str()),
-            )
-        })
+        .map(|(p, src)| (key(p), (p.as_path(), src.as_str())))
         .collect();
     let lookup = |fcs_path: &str| -> Option<(&Path, &str)> {
-        by_name.get(Path::new(fcs_path).file_name()?).copied()
+        by_path.get(&key(Path::new(fcs_path))).copied()
     };
 
     dump.files
