@@ -1,3 +1,84 @@
+# #2473 restart, round 5
+
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
+`6e4c014`, on `origin/main` `71dcd6d`. It answers Codex round 4 of the
+restart: two names we missed (`op_Nil`, ``` ``T`1`` ```).
+
+## What changed
+
+- **The question is closed.** The set is asked only about a plain next
+  name: letters, digits, `_` and `'`, not `op_…`. Any other spelling
+  under a lent head gets no library answer, whatever the set says. This
+  is in `auto_open_may_lend_module`.
+- **The set is right by itself.** An operator-named union case, `([])` or
+  `(::)`, is listed by its compiled name (`op_Nil`, `op_ColonColon`), as
+  `type_case_names` does.
+- **Tests:**
+  - `other_spellings_of_a_lent_name_get_no_library_answer`: a lent `List`
+    with `([])` and `(::)`, and a lent `Generic` with `List<'a>`. The
+    probes are `List.op_Nil`, `List.op_ColonColon (1, List.op_Nil)` and
+    `Generic.``List`1``<int>()` after `open System.Collections`. FCS
+    accepts the program; every answer agrees with FCS and none is a
+    library's.
+  - `no_spelling_of_a_lent_name_gets_a_library_answer`: lent modules
+    under ten heads a library shares (`List`, `Array`, `Seq`, `Option`,
+    `Map`, `Set`, `String`, `Result`, `Operators`, `Generic`). Each holds
+    every library-shared form (`map`, `length`, `ofList`, `([])`/`(::)`,
+    `List<'a>`, `Dictionary<'a,'b>`, `(+)`) and three of the 18 forms. For
+    every spelling of every name FCS defines directly in them, our answer
+    is never a library's. That's 257 spellings: plain, in backticks, with
+    the number of type parameters, and an operator's compiled name.
+- **Undo checks:** each part alone closes every spelling we know of.
+  Without both, the first test gives 2 wrong answers and the property 4
+  (`List.op_Nil`, `List.op_ColonColon`). The ``` ``List`1`` ``` spelling
+  gave no wrong answer even before: the type path declines a spelled arity.
+
+## The fresh reviewer (one more spelling)
+
+It found none. Every name F# finds directly in `A` for `A.b` is either not
+plain, or an identifier written in `A`'s own declarations, spelled by the
+same `id_text` on both sides. It cited FCS's tables (`AllValsByLogicalName`,
+`TypesByAccessNames`, `ExceptionDefinitionsByDemangledName`,
+`ModulesAndNamespacesByDemangledName`). It also raised a lead outside the
+question: a pattern whose library head is only a module, such as
+`Patterns.Call`. **I checked it against FCS:** a lent `Patterns` with
+`(|Call|_|)` after `open Microsoft.FSharp.Quotations`, with `match x with
+Patterns.Call y` and `match e with Patterns.Value (v, _)`. FCS accepts
+it, and we give no answer for either path, so there is no wrong answer.
+Record fields `{ A.b = … }` never commit to a library field, by its
+reading.
+
+## Figures against main
+
+- **Project corpus:** 26,728, main's.
+- **`resolve-corpus`:** 22,894 matches.
+- **`infer-corpus-dump`:** 25,404 / 20,275, main's.
+
+The plain-name rule cost nothing there.
+
+## Checks
+
+On the commit before the last rebase, all passed:
+
+- fmt;
+- workspace clippy;
+- featureless sema clippy;
+- strict rustdoc, both ways;
+- `hostile::`;
+- `cargo test -p borzoi-oracle-harness`;
+- `cargo test -p borzoi-sema` (2,353 tests);
+- the four sweeps;
+- the project corpus.
+
+After rebasing onto `71dcd6d`, these passed:
+
+- workspace clippy;
+- the five affected groups.
+
+No LSP code changed this round.
+
+---
+
 # #2473 restart, round 4
 
 Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
