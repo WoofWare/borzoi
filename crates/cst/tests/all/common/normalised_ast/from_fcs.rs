@@ -1604,7 +1604,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
 
 /// Unwrap an F# `'a option` encoded in the AdjacentTag JSON: `null` / `{Case:
 /// "None"}` → `None`; `{Case: "Some", Fields: [inner]}` → `Some(inner)`.
-fn fcs_opt(v: &Value) -> Option<&Value> {
+pub(super) fn fcs_opt(v: &Value) -> Option<&Value> {
     if v.is_null() {
         return None;
     }
@@ -4300,13 +4300,13 @@ fn fcs_expr_range(v: &Value) -> Option<&Value> {
     f.iter().rev().find(is_range)
 }
 
-fn case_name(v: &Value) -> &str {
+pub(super) fn case_name(v: &Value) -> &str {
     v.get("Case")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("expected AdjacentTag DU case, got {v}"))
 }
 
-fn fields(v: &Value) -> &Vec<Value> {
+pub(super) fn fields(v: &Value) -> &Vec<Value> {
     v.get("Fields")
         .and_then(Value::as_array)
         .unwrap_or_else(|| panic!("expected AdjacentTag DU fields, got {v}"))
