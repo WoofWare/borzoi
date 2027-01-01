@@ -613,10 +613,44 @@ impl<'src> Parser<'src> {
         if allow_typed && count >= 1 && self.at_typed_annotation_colon() {
             self.builder.start_node_at(cp, SyntaxKind::TYPED_EXPR);
             self.bump_into(SyntaxKind::COLON_TOK);
-            self.parse_type();
+            // FCS's type here is a `typeWithTypeConstraints`, so a `when` after
+            // it is its constraints, never a static optimization, which only an
+            // expression with no annotation can have.
+            if then_blocks > 0 {
+                // FCS gives the annotation to the `then` block alone.
+                self.parse_type();
+            } else if self.parse_type_with_constraints() {
+                self.expect_body_end_after_constraints();
+            }
             self.builder.finish_node();
         }
         count
+    }
+
+    /// Report whatever follows the constraints of a body's annotation
+    /// (`x : 'T when 'T : comparison`) but the end of that body: the close of its
+    /// block, or the `)` around it. FCS takes more, but each in its own places.
+    fn expect_body_end_after_constraints(&mut self) {
+        if matches!(
+            self.peek(),
+            Some((
+                Ok(FilteredToken::Virtual(
+                    Virtual::BlockEnd | Virtual::RightBlockEnd
+                )),
+                _
+            ))
+        ) || matches!(self.next_non_trivia_raw_at_pos(), Some(Token::RParen))
+        {
+            return;
+        }
+        let span = self
+            .peek()
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| self.source.len()..self.source.len());
+        self.errors.push(ParseError {
+            message: "expected the end of the expression after its type's constraints".to_string(),
+            span,
+        });
     }
 
     /// `true` when a real `: T` annotation colon is the immediate next token —

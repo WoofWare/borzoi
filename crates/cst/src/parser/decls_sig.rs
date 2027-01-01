@@ -1659,10 +1659,14 @@ impl<'src> Parser<'src> {
         // FCS records the `PropertyGet`/`Set`/`GetSet` kind in `flags`. The
         // `with` is the relabelled `Virtual::With` (`OWITH`); reuse the shared
         // [`Self::parse_member_sig_get_set_clause`] (also used by abstract slots).
+        // It must be the next raw token too: for a member constraint
+        // (`try (x : 'T when 'T : (member M : int)) with …`) the filtered stream
+        // shows whatever `with` follows the `)` that closes the constraint.
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
-        ) {
+        ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
+        {
             // A constructor sig (`NEW COLON topType`) has no accessor tail in
             // FCS's grammar — `new : T with get` is invalid. Flag it (so we, like
             // FCS, report an error) but still consume the clause so it is captured

@@ -967,7 +967,12 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::TYPAR_CONSTRAINTS);
         self.bump_into(SyntaxKind::WHEN_TOK);
         self.parse_typar_constraint();
-        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
+        // The `and` must be the next raw token too: past the clause's own `)`,
+        // which the filtered stream lacks, it belongs to what holds the clause
+        // (`with get () = (x : 'T when 'T : null) and set v = …`).
+        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _)))
+            && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::And))
+        {
             self.bump_into(SyntaxKind::AND_TOK);
             self.parse_typar_constraint();
         }
@@ -986,9 +991,9 @@ impl<'src> Parser<'src> {
     /// check must stay out of the general [`Self::parse_type`] path, where a
     /// `when` belongs to an enclosing construct (a `match` guard, etc.). The
     /// trailing check is raw-stream-gated for exactly that reason — see the
-    /// comment on the `when` branch below.
-    pub(super) fn parse_type_with_constraints(&mut self) {
-        self.parse_type_with_constraints_impl(false);
+    /// comment on the `when` branch below. Returns whether there was a clause.
+    pub(super) fn parse_type_with_constraints(&mut self) -> bool {
+        self.parse_type_with_constraints_impl(false)
     }
 
     /// As [`Self::parse_type_with_constraints`], but in FCS's `topType` context
@@ -1001,7 +1006,7 @@ impl<'src> Parser<'src> {
         self.parse_type_with_constraints_impl(true);
     }
 
-    fn parse_type_with_constraints_impl(&mut self, top: bool) {
+    fn parse_type_with_constraints_impl(&mut self, top: bool) -> bool {
         // Mirror `parse_type`'s raw-stream guard *before* draining: a
         // LexFilter-swallowed `)` sits between `raw_pos` and the next filtered
         // token, so an eager drain would consume it as ERROR and a following
@@ -1021,7 +1026,7 @@ impl<'src> Parser<'src> {
             || (top && (self.peek_is_signature_parameter() || self.peek_at_type_attribute())))
         {
             self.parse_type();
-            return;
+            return false;
         }
         // The raw guard passed, so the next non-trivia raw *is* the type
         // starter (no swallowed delimiter before it). Drain leading raw trivia
@@ -1069,6 +1074,7 @@ impl<'src> Parser<'src> {
             self.parse_typar_constraints();
             self.builder.finish_node(); // CONSTRAINED_TYPE
         }
+        filtered_when && raw_when
     }
 
     /// Parse one `SynTypeConstraint` (`typeConstraint`, `pars.fsy:2652`) into a
