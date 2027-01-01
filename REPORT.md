@@ -1,18 +1,23 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `8c45b473e`, on `origin/main` `822ce0086`, which has #2278 in it.
-- **Status:** pushed, ready for Codex's second round. Both findings of the first are fixed.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `1785ef357`, on `origin/main` `d6fdcd59b`.
+- **Status:** pushed, ready for Codex's third round. All four findings of the second are fixed. None was about when a DLL is left out.
+
+## Codex's second round
+
+1. **Backticks in a path.** Both paths go through `hover::code_span`. That alone wasn't enough: for a path with one backtick it makes a fence of two, and the debug assertion takes two in a row for an F# quote that nothing fences. So `code_span` now uses at least three if there's a backtick inside. This helps every other hover too.
+2. **The reason was looked up after the answer was made.** Now the builds that were left out travel with `shortfall`, from the cached references to the fold and the file's answer. With `set_name_table_cap(0)`, hover and find-references say the same as without it. The old way fails that test. This also closes the gap that I'd reported in the first round.
+3. **The log** has a line of its own for these builds: the project, the property and the DLL. It's written once, and again if another build is found there. A test reads it from a child process's standard error.
+4. **"May build into another folder",** for both properties, whether or not we can work the value out. So there's one text.
+
+**The message now has three sentences:**
+
+> _The analyzer didn't read `/w/Lib/bin/Debug/net10.0/Lib.dll`. It may be an old build, because the `OutputPath` of `/w/Lib/Lib.fsproj` may send the build to another folder. Building again doesn't help._
 
 ## Codex's first round
 
-1. **A runtime pack that isn't there on a Mac.** The real builds use the machine's own runtime identifier everywhere now, by `host_runtime_identifier`. I couldn't run them on a Mac.
-2. **"Not built", where there is a build.** That case has a reason of its own now. Hover and find-references add this:
-
-> _The analyzer didn't read the build of a referenced project that it found, `/w/Lib/bin/Debug/net10.0/Lib.dll`. The project, `/w/Lib/Lib.fsproj`, writes an `OutputPath` of its own. So that DLL may be an old one, and the analyzer doesn't look for the current one in any other folder. This name may come from that project. Building it again doesn't change this._
-
-For the other sign it says: "has a `RuntimeIdentifier`, which gives its build a folder of its own". If we can't work out the `RuntimeIdentifier`, it says that the project *may* have one. The server's log names the project and the reason in the same way. Nobody is told that there's no build, or to build, unless there's none.
-
-**What the user sees comes from the same record as the references themselves** (`EnvInputs`). If the project changes what it says, they're resolved again, so the sentence can't be out of date. One exception: if a reference couldn't be read for a passing reason, nothing is kept, and then only the log has the names.
+1. **A runtime pack that isn't there on a Mac.** The real builds use the machine's own runtime identifier everywhere, by `host_runtime_identifier`. I couldn't run them on a Mac.
+2. **"Not built", where there is a build.** That case has a reason of its own. Nobody is told that there's no build, or to build, unless there's none.
 
 **"Part of", not "Fixes":** the issue is done when we don't read an old build of any project that sends its output elsewhere, and five settings that do so aren't covered. Whether it can be closed all the same is for you or the user to say.
 
@@ -61,8 +66,8 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 - **`outputs_elsewhere`:** 13 settings, each with two real builds of Lib (SDK 10.0.401). The first is ordinary. The second has the setting, and turns `Lib.value` into a string. In 7, the build goes elsewhere. Then hover and find-references must name Lib, the sign and the old DLL, and not say that there's no build. With the DLL deleted, they must say just that. In 6, the second build replaces the first, and we must answer from it.
 - **A unit test** of the rule itself, with a file that we can't read, and writes under conditions and in a target.
-- **Two unit tests of the message:** for each sign, with a DLL and without one, what the log gets and how the reference is graded; and what the explanation says for each sign.
-- **Undo checks:** seven, each caught: three on the rule, and four on the message (graded as not built, told even if there's no build, and no names in hover or in find-references).
+- **Unit tests of the message:** for each sign, with a DLL and without one, how the reference is graded; the whole text, with backticks in the path; and the line in the log.
+- **Undo checks:** three on the rule, four on the message in the first round and four in this one, each caught.
 
 ## Known, and not fixed here
 
@@ -72,7 +77,7 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,294 unit tests of `borzoi` and all 855 of its integration tests. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,295 unit tests of `borzoi` and all 855 of its integration tests. All passed.
 
 **Left to CI:** the sweeps and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
