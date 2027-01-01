@@ -202,7 +202,7 @@ impl ValueFold {
 /// [`EntityKind::Class`] (its signature pickle undecoded) therefore
 /// over-evicts safely (probes A1–A6/Aenum/Ageneric/Amodule of
 /// `docs/head-slot-assembly-eviction-plan.md`).
-fn assembly_slot_class(kind: EntityKind, is_struct: bool) -> SlotClass {
+pub(super) fn assembly_slot_class(kind: EntityKind, is_struct: bool) -> SlotClass {
     if is_struct {
         // Any IL value type: `Struct`, `Enum`, `[<Struct>]` record/union.
         return SlotClass::Evicts;
@@ -4430,6 +4430,16 @@ impl<'a> Resolver<'a> {
                     true,
                     |_| ShadowVeto::None,
                 ) {
+                    TieredResolution::Resolved { payload, tier }
+                        if self
+                            .a_type_with_fewer_parameters_may_own(&payload, segments, &source) =>
+                    {
+                        declined_at = Some(DeclineSite {
+                            cause: DeclineCause::QualifierArityNamesake,
+                            tier,
+                        });
+                        None
+                    }
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
                         declined_at = Some(site);

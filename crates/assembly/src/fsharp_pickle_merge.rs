@@ -20,9 +20,9 @@ use crate::fsharp_pickle::model::{
 use crate::model::{
     AbbreviationTarget, Access, ArgGroup, ArgGroups, AssemblyIdentity, Augmentation, CaseFields,
     CompilerMessage, CurriedArg, CurriedArgs, Entity, EntityKind, EqualityComparison,
-    FSharpConstraints, FsharpSourceRange, Member, MemberMeasures, MethodLike, NamedTypeHead,
-    Obsolete, ReadValFacts, SkippedMember, TypeParameter, TypeRef, UnionCase, UnionCases,
-    ValMeasures,
+    FSharpConstraints, FSharpExtension, FsharpSourceRange, Member, MemberMeasures, MethodLike,
+    NamedTypeHead, Obsolete, ReadValFacts, SkippedMember, TypeParameter, TypeRef, UnionCase,
+    UnionCases, ValMeasures,
 };
 use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
@@ -591,8 +591,13 @@ pub(crate) fn apply_extension_member_index(
     pickled: &PickledCcu,
     join: &PickleJoin,
 ) -> Result<(), ImportError> {
-    // Each module's stamp, with its instance and static extension names (EX-0).
-    let mut targets: Vec<(u32, Vec<String>, Vec<String>)> = Vec::new();
+    struct Target {
+        stamp: u32,
+        instance: Vec<String>,
+        statics: Vec<String>,
+        extensions: Vec<FSharpExtension>,
+    }
+    let mut targets: Vec<Target> = Vec::new();
     let mut path = Vec::new();
     walk_entity_tree(
         pickled,
@@ -613,17 +618,23 @@ pub(crate) fn apply_extension_member_index(
                 let statics =
                     module_extension_member_names(pickled, &entity.module_type.vals, false)?;
                 if !instance.is_empty() || !statics.is_empty() {
-                    targets.push((stamp, instance, statics));
+                    targets.push(Target {
+                        stamp,
+                        instance,
+                        statics,
+                        extensions: module_extensions(pickled, &entity.module_type.vals)?,
+                    });
                 }
             }
             Ok(())
         },
     )?;
     let rows = join.rows(entities);
-    for (stamp, instance, statics) in targets {
-        if let Some(ecma) = rows.entity_mut(entities, stamp) {
-            ecma.extension_member_names = instance;
-            ecma.static_extension_member_names = statics;
+    for target in targets {
+        if let Some(ecma) = rows.entity_mut(entities, target.stamp) {
+            ecma.extension_member_names = target.instance;
+            ecma.static_extension_member_names = target.statics;
+            ecma.extensions = target.extensions;
         }
     }
     Ok(())
@@ -941,6 +952,43 @@ fn module_extension_member_names(
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+/// A module's extension members, each with the type that it extends. They're in
+/// order, without duplicates.
+fn module_extensions(
+    pickled: &PickledCcu,
+    val_indices: &[u32],
+) -> Result<Vec<FSharpExtension>, ImportError> {
+    let mut extensions = Vec::new();
+    for &vi in val_indices {
+        let v = pickled.tables.vals.get(vi)?;
+        if (v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER) != 0 {
+            extensions.push(FSharpExtension {
+                member: v.logical_name.clone(),
+                extended: v.member_info.as_ref().and_then(|info| {
+                    Some(strip_arity(logical_name(pickled, &info.apparent_parent)?).to_string())
+                }),
+            });
+        }
+    }
+    extensions.sort();
+    extensions.dedup();
+    Ok(extensions)
+}
+
+/// The logical name of the entity that `reference` refers to, if it can be read.
+fn logical_name<'a>(pickled: &'a PickledCcu, reference: &PickledTcRef) -> Option<&'a str> {
+    match *reference {
+        PickledTcRef::Local(stamp) => {
+            Some(pickled.tables.tycons.get(stamp).ok()?.logical_name.as_str())
+        }
+        PickledTcRef::NonLocal(index) => {
+            let path = &pickled.header.nlerefs.get(index as usize)?.path;
+            let name = pickled.header.strings.get(*path.last()? as usize)?;
+            Some(name.as_str())
+        }
+    }
 }
 
 /// Count IL parameters for a module binding, including any extension
@@ -3036,6 +3084,8 @@ fn abbreviation_marker(
         // A marker has no members of its own; a consumer reaching one chases
         // its target, which carries its own reading.
         member_measures: MemberMeasures::Unknowable,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
     }
 }
 
@@ -4716,6 +4766,54 @@ pub(crate) fn apply_member_measures(
     Ok(())
 }
 
+/// Set [`Entity::erased_measure_parameters`] on each type that the signature
+/// describes: how many of its pickled type parameters are units.
+///
+/// The others have to be as many as the row's own. If they aren't, the row and
+/// the declaration don't belong together, and the number stays unknown.
+pub(crate) fn apply_erased_measure_parameters(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+    join: &PickleJoin,
+) -> Result<(), ImportError> {
+    let mut counts: Vec<(u32, usize, usize)> = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |stamp, entity, is_root, _namespace, _type_chain| {
+            if is_root {
+                return Ok(());
+            }
+            let mut measures = 0;
+            for &index in &entity.typars {
+                let typar = pickled.tables.typars.get(index as usize).ok_or(
+                    ImportError::OsgnIndexOutOfRange {
+                        kind: "typar (erased measure parameters)",
+                        index,
+                        max: pickled.tables.typars.len(),
+                    },
+                )?;
+                measures += usize::from(is_measure_typar(typar.flags));
+            }
+            counts.push((stamp, measures, entity.typars.len() - measures));
+            Ok(())
+        },
+    )?;
+    let rows = join.rows(entities);
+    for (stamp, measures, others) in counts {
+        if let Some(row) = rows.entity_mut(entities, stamp)
+            && row.generic_parameters.len() == others
+        {
+            row.erased_measure_parameters = Some(measures);
+        }
+    }
+    Ok(())
+}
+
 // Silence the unused-import linter: `PickledEntity` and `PickledType`
 // appear only in doc comments today. We keep the explicit `use` so
 // future merge logic (constraints, abbreviations) doesn't need to
@@ -4979,6 +5077,8 @@ mod tests {
             abbreviation_target: None,
             definition_range: None,
             member_measures: crate::model::MemberMeasures::NotFSharp,
+            erased_measure_parameters: Some(0),
+            extensions: Vec::new(),
         }
     }
 

@@ -866,6 +866,8 @@ mod tests {
             abbreviation_target: None,
             definition_range: None,
             member_measures: crate::model::MemberMeasures::NotFSharp,
+            erased_measure_parameters: Some(0),
+            extensions: Vec::new(),
         }
     }
 

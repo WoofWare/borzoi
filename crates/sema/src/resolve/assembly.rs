@@ -403,6 +403,105 @@ impl<'a> Resolver<'a> {
         candidates
     }
 
+    /// Whether F# may read the path `segments` in another type of its head's
+    /// name than `reading`, the reading that the walk over the contributors
+    /// chose.
+    ///
+    /// For `V.Lf`, F# tries every type `V` in scope: those with the fewest type
+    /// parameters first, units of measure included, and the latest first among
+    /// equals (`CheckForTypeLegitimacyAndMultipleGenericTypeAmbiguities` in
+    /// `NameResolution.fs`). The walk goes by the latest alone, and by the
+    /// members that a type declares itself. So these are ahead: a type with
+    /// fewer that may have the member, one of the project or of another
+    /// contributor; and a later type with as many, if the member may be an
+    /// extension.
+    pub(super) fn a_type_with_fewer_parameters_may_own(
+        &self,
+        reading: &[(TextRange, Resolution)],
+        segments: &[SyntaxToken],
+        source: &Segments,
+    ) -> bool {
+        let [head, member, ..] = segments else {
+            return false;
+        };
+        let Some(handle) = reading.iter().find_map(|&(range, res)| match res {
+            Resolution::Entity(h) if range == head.fcs_range() => Some(h),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if self.assemblies.is_authoritative_module(handle) {
+            return false;
+        }
+        let count = self.assemblies.entity(handle).fsharp_parameter_count();
+        if count != Some(0)
+            && self.namesake_below_arity_outside_contributors_possible(
+                &source.texts[0],
+                // Any type may have fewer than a number that we don't know.
+                count.unwrap_or(usize::MAX),
+            )
+        {
+            return true;
+        }
+        let name = NameKey::new(source.names[0], &source.texts[0]);
+        let member = id_text(member);
+        let own_extension = self.own_static_extension_possible(&member);
+        let mut later = true;
+        for contributor in self.contributors_in_order() {
+            let prefix = contributor.prefix.key();
+            let here = self.assemblies.public_entities_named_at(prefix, name);
+            let mut fewer = false;
+            for &other in here.iter().filter(|&&h| h != handle) {
+                let theirs = self.assemblies.entity(other).fsharp_parameter_count();
+                let (has_fewer, has_as_many) = match (count, theirs) {
+                    (Some(ours), Some(theirs)) => (theirs < ours, theirs == ours),
+                    _ => (true, false),
+                };
+                // A module can't have an extension member.
+                if (has_fewer || (later && has_as_many))
+                    && !self.assemblies.is_authoritative_module(other)
+                    && (own_extension || self.assemblies.may_have_extension(other, &member))
+                {
+                    return true;
+                }
+                fewer |= has_fewer;
+            }
+            let may_own = || match self.assembly_path_records(prefix, segments, source) {
+                AssemblyPath::Resolved { payload, owns_path } => owns_path && payload != reading,
+                AssemblyPath::NoMatch => false,
+                _ => true,
+            };
+            if fewer && may_own() {
+                return true;
+            }
+            // Those further on are earlier than `handle`.
+            later &= !here.contains(&handle);
+        }
+        false
+    }
+
+    /// Whether a type or module called `name` other than `handle` may be in
+    /// scope, with any number of type parameters.
+    fn another_type_in_scope_possible(&self, name: &str, handle: EntityHandle) -> bool {
+        self.namesake_below_arity_outside_contributors_possible(name, usize::MAX)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .public_entities_named(prefix.path, name)
+                    .iter()
+                    .any(|&other| other != handle)
+                    || self
+                        .assemblies
+                        .auto_open_modules_in_namespace_shadow_type_named(prefix.path, name)
+            })
+    }
+
+    /// Whether this project may declare a static extension member called `name`
+    /// so far, on whatever type.
+    fn own_static_extension_possible(&self, name: &str) -> bool {
+        self.preceding.extension_statics.contains(name)
+            || self.prescan.extension_statics.contains(name)
+    }
+
     /// Whether a reading's **terminal segment** landed on an entity that is not
     /// an expression value — the shape that captures no path.
     ///
@@ -790,6 +889,15 @@ impl<'a> Resolver<'a> {
                         recs.push((whole, Resolution::Member { parent, idx }));
                         i += 1;
                         break;
+                    }
+                    // F# may find the name here, or go on to another type, if
+                    // there is one.
+                    _ if self.assemblies.may_have_unlisted_statics(parent)
+                        && (i - base > 1
+                            || via_alias
+                            || self.another_type_in_scope_possible(&names[i - 1], parent)) =>
+                    {
+                        return Self::owned_deferral(segments);
                     }
                     // The name is *occupied*, but we cannot name a target: an
                     // overloaded public static (we do not model overload resolution),

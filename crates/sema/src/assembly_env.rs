@@ -232,6 +232,31 @@ fn container_may_hold_accessor_extensions(entity: &Entity) -> bool {
 pub(crate) struct AugmentationNames {
     pub(crate) names: HashSet<String>,
     pub(crate) unlisted: bool,
+    /// The F# names of the types that the members of each name extend, or
+    /// `None` if some member of the name may be on any type.
+    extended: HashMap<String, Option<HashSet<String>>>,
+}
+
+impl AugmentationNames {
+    /// Add a member called `name` that extends `extended`.
+    fn add_extended(&mut self, name: &str, extended: Option<&str>) {
+        let types = self
+            .extended
+            .entry(name.to_string())
+            .or_insert_with(|| Some(HashSet::default()));
+        match (types.as_mut(), extended) {
+            (Some(types), Some(extended)) => {
+                types.insert(extended.to_string());
+            }
+            _ => *types = None,
+        }
+    }
+}
+
+/// An extension member's name, and the property's or event's if it's an accessor.
+fn with_accessed_name(name: &str) -> impl Iterator<Item = &str> {
+    let accessed = ACCESSOR_PREFIXES.iter().find_map(|p| name.strip_prefix(p));
+    std::iter::once(name).chain(accessed)
 }
 
 /// The written names of the FSharp.Core attributes that decide whether a
@@ -2793,19 +2818,106 @@ impl AssemblyEnv {
                         continue;
                     }
                     let il = m.name.split('.').filter(|seg| *seg != "Static");
-                    for name in std::iter::once(member_name(member)).chain(il) {
-                        out.names.insert(name.to_string());
-                        if let Some(own) = ["get_", "set_", "add_", "remove_"]
-                            .iter()
-                            .find_map(|p| name.strip_prefix(p))
-                        {
-                            out.names.insert(own.to_string());
+                    let names: Vec<&str> = std::iter::once(member_name(member))
+                        .chain(il)
+                        .flat_map(with_accessed_name)
+                        .collect();
+                    out.names.extend(names.iter().map(|&name| name.to_string()));
+                    let listed = entity
+                        .extensions
+                        .iter()
+                        .flat_map(|x| with_accessed_name(&x.member))
+                        .any(|name| names.contains(&name));
+                    if !listed {
+                        for name in names {
+                            out.add_extended(name, None);
                         }
+                    }
+                }
+                for extension in &entity.extensions {
+                    for name in with_accessed_name(&extension.member) {
+                        out.add_extended(name, extension.extended.as_deref());
                     }
                 }
             }
             out
         })
+    }
+
+    /// Whether F# may find an extension member called `member` on the type
+    /// `handle`, if the extension is in scope. It finds one on the type itself,
+    /// and on any type that it inherits from or interface that it implements
+    /// (`ExtensionMethInfosOfTypeInScope` in `NameResolution.fs`).
+    pub(crate) fn may_have_extension(&self, handle: EntityHandle, member: &str) -> bool {
+        let known = self.augmentation_member_names();
+        if known.unlisted || self.dropped_any_type() {
+            return true;
+        }
+        let Some(extended) = known.extended.get(member) else {
+            return false;
+        };
+        let (Some(extended), Some(names)) = (extended, self.hierarchy_names(handle)) else {
+            return true;
+        };
+        !extended.is_disjoint(&names)
+    }
+
+    /// At least the F# names of `handle` and of every type that it inherits from
+    /// or implements, without their namespaces. `None` if some of them can't be
+    /// known.
+    fn hierarchy_names(&self, handle: EntityHandle) -> Option<HashSet<String>> {
+        // F# may not read one of these off the metadata: an interface is an
+        // `obj` too.
+        let mut names: HashSet<String> = ["Object", "ValueType", "Enum", "Delegate"]
+            .into_iter()
+            .chain(["MulticastDelegate"])
+            .map(str::to_string)
+            .collect();
+        let mut pending = vec![handle];
+        let mut seen: HashSet<EntityHandle> = HashSet::from_iter([handle]);
+        while let Some(level) = pending.pop() {
+            let entity = self.entity(level);
+            // An abbreviation stands for a type that it doesn't hold.
+            if !matches!(
+                entity.kind,
+                EntityKind::Class
+                    | EntityKind::Struct
+                    | EntityKind::Interface
+                    | EntityKind::Enum
+                    | EntityKind::Delegate
+                    | EntityKind::Union
+                    | EntityKind::Record
+            ) {
+                return None;
+            }
+            names.insert(entity.name.clone());
+            names.extend(entity.source_name.clone());
+            for parent in entity.base_type.iter().chain(&entity.interfaces) {
+                if is_system_object(parent) {
+                    continue;
+                }
+                let TypeRef::Named {
+                    namespace, name, ..
+                } = parent
+                else {
+                    return None;
+                };
+                // Every type of the name, as we only want names. The lookup goes by
+                // the F# name, and the metadata has the compiled one.
+                let mut found = self.types_named(namespace, name).iter().copied();
+                let mut found_any = false;
+                for h in found.by_ref().filter(|&h| self.entity(h).name == *name) {
+                    found_any = true;
+                    if seen.insert(h) {
+                        pending.push(h);
+                    }
+                }
+                if !found_any {
+                    return None;
+                }
+            }
+        }
+        Some(names)
     }
 
     /// Visit all indexed entities, including nested ones, in the order they
@@ -2883,26 +2995,29 @@ impl AssemblyEnv {
     /// Is there a top-level declaration of `name` in this namespace with fewer
     /// than `arity` type parameters? This includes modules and non-public
     /// declarations. F# prefers fewer parameters when a qualifier has no
-    /// written type arguments.
+    /// written type arguments. A declaration whose number we don't know counts.
     pub fn declares_type_below_arity(
         &self,
         namespace: &[String],
         name: &str,
         arity: usize,
     ) -> bool {
-        self.type_arities_named(namespace, name).any(|a| a < arity)
+        self.type_arities_named(namespace, name)
+            .any(|a| a.is_none_or(|a| a < arity))
     }
 
     /// The number of type parameters on each top-level declaration of `name` in
-    /// this namespace. Includes modules and non-public declarations.
+    /// this namespace, units of measure included, or `None` where it isn't
+    /// known ([`Entity::fsharp_parameter_count`]). Includes modules and
+    /// non-public declarations.
     pub fn type_arities_named(
         &self,
         namespace: &[String],
         name: &str,
-    ) -> impl Iterator<Item = usize> + '_ {
+    ) -> impl Iterator<Item = Option<usize>> + '_ {
         self.types_named(namespace, name)
             .iter()
-            .map(|&handle| self.entity(handle).generic_parameters.len())
+            .map(|&handle| self.entity(handle).fsharp_parameter_count())
     }
 
     /// Does a referenced assembly declare a public top-level type of this name
@@ -6576,6 +6691,15 @@ impl AssemblyEnv {
         })
     }
 
+    /// Whether `handle` may have cases or static properties that the reader
+    /// doesn't list: it's a union or record with a unit of measure among its
+    /// type parameters.
+    pub(crate) fn may_have_unlisted_statics(&self, handle: EntityHandle) -> bool {
+        let entity = self.entity(handle);
+        matches!(entity.kind, EntityKind::Union | EntityKind::Record)
+            && entity.erased_measure_parameters != Some(0)
+    }
+
     /// Whether `handle` is an F# **exception** we may rely on being one: on an
     /// assembly whose F# signature is not authoritative the kind is an IL
     /// heuristic ([`Self::fsharp_signature_unreliable`]).
@@ -8421,6 +8545,8 @@ pub(crate) mod from_views_tests {
             abbreviation_target: None,
             definition_range: None,
             member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+            erased_measure_parameters: Some(0),
+            extensions: Vec::new(),
         }
     }
 

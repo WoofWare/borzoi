@@ -2054,6 +2054,20 @@ impl<'a> Resolver<'a> {
             }
         }
 
+        // The file may declare the name with a unit of measure among its type
+        // parameters. F# leaves the unit out of the number that it goes by here,
+        // so with `type V<[<Measure>] 'u>` in the file, a library's `V<'a>` is
+        // the one for `V<int>`. By itself, the file's own is F#'s answer for any
+        // number.
+        if let [only] = names
+            && self.prescan.own_types_with_units.contains(only)
+            && self.another_type_named_possible(only)
+        {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(
+                DeclineCause::WrongArityOccupant,
+            ));
+        }
+
         // A single-segment in-file `type` shadows any assembly type of that name.
         // This outranks the manifest module-shaped auto-open veto below: file
         // content shadows every implicit open (fsi-verified — a local `type
@@ -2374,6 +2388,24 @@ impl<'a> Resolver<'a> {
             // name at any priority.
             TieredResolution::NoMatch => TypePathResolution::NoMatch,
         }
+    }
+
+    /// Whether a type called `name` may be in scope besides the one that this
+    /// file declares.
+    fn another_type_named_possible(&self, name: &str) -> bool {
+        self.prescan
+            .own_type_decl_counts
+            .get(name)
+            .is_some_and(|&n| n > 1)
+            || self.prescan.own_exception_simple_names.contains(name)
+            || self.scope.opacity.any()
+            || self.preceding.earlier_type_arities.contains_key(name)
+            || self.namesake_below_arity_outside_contributors_possible(name, 0)
+            || self.name_occupies_another_arity(&[name.to_string()])
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .auto_open_modules_in_namespace_shadow_type_named(prefix.path, name)
+            })
     }
 
     /// Whether the single-segment name `names` has a public occupant at a
@@ -3374,6 +3406,9 @@ impl<'a> Resolver<'a> {
                 return true;
             }
             for a in self.assemblies.type_arities_named(container, name) {
+                let Some(a) = a else {
+                    return true;
+                };
                 arities.insert(a);
                 types += 1;
             }
@@ -3694,10 +3729,25 @@ impl<'a> Resolver<'a> {
             })
     }
 
-    /// Whether a type named `name` with fewer than `arity` generic parameters
-    /// may be in scope anywhere FCS's unqualified type-name lookup reads —
-    /// see [`Self::lower_arity_namesake_possible`] for the channels.
+    /// Whether a type named `name` with fewer than `arity` type parameters,
+    /// units of measure included, may be in scope anywhere FCS's unqualified
+    /// type-name lookup reads — see [`Self::lower_arity_namesake_possible`] for
+    /// the channels.
     fn namesake_below_arity_possible(&self, name: &str, arity: usize) -> bool {
+        self.namesake_below_arity_outside_contributors_possible(name, arity)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .declares_type_below_arity(prefix.path, name, arity)
+            })
+    }
+
+    /// [`Self::namesake_below_arity_possible`], but for the types that a
+    /// referenced assembly declares directly in a namespace that is open.
+    pub(super) fn namesake_below_arity_outside_contributors_possible(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> bool {
         let in_file = self
             .prescan
             .own_type_scoped
@@ -3718,11 +3768,7 @@ impl<'a> Resolver<'a> {
             || self
                 .assemblies
                 .contested_auto_open_surface_declares(name, ManifestSurfacePosition::TypeAnyArity)
-            || self.dropped_type_could_root_this_path(&names)
-            || self.every_contributor().any(|prefix| {
-                self.assemblies
-                    .declares_type_below_arity(prefix.path, name, arity)
-            });
+            || self.dropped_type_could_root_this_path(&names);
         in_file || earlier || assemblies
     }
 

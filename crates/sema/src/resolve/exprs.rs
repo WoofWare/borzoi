@@ -7,11 +7,13 @@ use borzoi_cst::syntax::{
     TypeAppExpr,
 };
 
+use crate::EntityHandle;
 use crate::binders::{BinderRole, PatternName, pattern_names};
 use crate::def::{Def, DefId, DefKind};
 use crate::hash::HashSet;
 
-use super::model::{DeclineCause, DeclineSite, DeferredReason, Resolution};
+use super::lookup::assembly_slot_class;
+use super::model::{DeclineCause, DeclineSite, DeferredReason, Resolution, SlotClass};
 use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
 use super::types::{TypePathResolution, can_only_be_a_parameter};
 use super::{Walk, id_text};
@@ -1509,11 +1511,60 @@ impl<'a> Resolver<'a> {
         match self.decide_type_path(std::slice::from_ref(&name.to_string()), 0) {
             TypePathResolution::Assembly {
                 leaf: Some(handle), ..
-            } if self.assemblies.bare_expr_constructible(handle) => {
+            } if self.assemblies.bare_expr_constructible(handle)
+                && !self.another_type_may_be_constructed(name, handle) =>
+            {
                 Some(Resolution::Entity(handle))
             }
             _ => None,
         }
+    }
+
+    /// Whether `name ()` may construct another type than `handle`, the one that
+    /// `name` is in an annotation.
+    ///
+    /// An annotation goes by the number of type parameters that aren't units of
+    /// measure, which is none for `handle`. A constructor call counts the units
+    /// too. It takes a type with fewer parameters first, and the latest of those
+    /// with equally many, such as `V<'a>` after `V<[<Measure>] 'u>`.
+    fn another_type_may_be_constructed(&self, name: &str, handle: EntityHandle) -> bool {
+        let count = self.assemblies.entity(handle).fsharp_parameter_count();
+        if count == Some(0) {
+            return false;
+        }
+        // Any type may have fewer than a number that we don't know.
+        let count = count.unwrap_or(usize::MAX);
+        if self.namesake_below_arity_outside_contributors_possible(name, count) {
+            return true;
+        }
+        let mut later = true;
+        for contributor in self.contributors_in_order() {
+            if self
+                .assemblies
+                .auto_open_modules_in_namespace_shadow_type_named(contributor.prefix.path, name)
+            {
+                return true;
+            }
+            let here = self
+                .assemblies
+                .public_entities_named(contributor.prefix.path, name);
+            let first = here
+                .iter()
+                .filter(|&&h| h != handle)
+                .map(|&h| self.assemblies.entity(h))
+                // A union or a record has no constructor to call.
+                .filter(|e| assembly_slot_class(e.kind, e.is_struct) != SlotClass::Keeps)
+                .any(|e| {
+                    e.fsharp_parameter_count()
+                        .is_none_or(|n| n < count || (later && n == count))
+                });
+            if first {
+                return true;
+            }
+            // Those further on are earlier than `handle`.
+            later &= !here.contains(&handle);
+        }
+        false
     }
 
     /// Whether no value the value frame misses could take the bare name

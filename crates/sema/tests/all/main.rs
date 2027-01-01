@@ -181,6 +181,7 @@ mod tier_order_diff;
 mod tier_order_replay;
 mod type_arity_route_grid;
 mod type_name_env_grid;
+mod type_parameter_count_grid;
 mod type_qualified_prefix_grid;
 mod types_census;
 mod union_rqa_attribute_grid;

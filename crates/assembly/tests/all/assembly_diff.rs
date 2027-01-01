@@ -969,6 +969,8 @@ fn sort_tiebreaks_on_generic_arity() {
         abbreviation_target: None,
         definition_range: None,
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
         members: vec![
             Member::Method(Box::new(non_generic.clone())),
             Member::Method(Box::new(generic.clone())),
@@ -1034,6 +1036,8 @@ fn entity_sort_tiebreaks_on_generic_arity() {
         abbreviation_target: None,
         definition_range: None,
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
         members: vec![],
     };
     let generic = Entity {
@@ -1197,6 +1201,8 @@ fn fixture_system_object() -> Vec<Entity> {
         abbreviation_target: None,
         definition_range: None,
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
         members: vec![
             Member::Method(Box::new(MethodLike {
                 val_facts: borzoi_assembly::ValFacts::NotFSharp,
@@ -1433,6 +1439,8 @@ fn fixture_my_lib() -> Vec<Entity> {
         abbreviation_target: None,
         definition_range: None,
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
         members: vec![
             Member::Field(Field {
                 name: "count".into(),
