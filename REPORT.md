@@ -210,4 +210,4 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **On 70531a8,** after round 4, which only changed tests and a function for them, I ran again: Clippy, formatting, the docs, the tests of the new file and the check that the scaling shapes parse. The tests of `borzoi-oracle-harness` ran there after round 3, and every other group whose manifest moves after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
-**Not finished when this was written:** the last of `lsp`'s five sweeps (the first four pass), the tests of `borzoi`, and all of `sema`'s sweeps on this base. **Not run:** the sweeps of the other crates, and codex.
+**On 8147280, on the exact content of the pull request:** the five sweeps of `lsp`, all tests of `borzoi` and the eight sweeps of `sema` pass too. **Not run:** the sweeps of the other crates, and codex.
