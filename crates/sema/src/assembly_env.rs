@@ -3021,6 +3021,40 @@ impl AssemblyEnv {
             .collect()
     }
 
+    /// Whether module `handle` may hold `name` directly, as the next name of
+    /// a path: a value, case or pattern its fold lists (or may, where the
+    /// list is incomplete), or a type or module in it of that F# name. As
+    /// the path's `last` name in an expression, only a type that is
+    /// constructed counts: F# reads no module or record there.
+    pub(crate) fn module_may_hold(&self, handle: EntityHandle, name: &str, last: bool) -> bool {
+        // As the last name, a type's name held in the value space only in
+        // case it contests a value is judged by its kind, below.
+        let value = if last {
+            let surface = self.open_fold_surface(handle);
+            surface.residue
+                || surface.residue_below_vals
+                || surface.entries.iter().any(|entry| {
+                    entry.name == name
+                        && !matches!(
+                            entry.target,
+                            OpenFoldTarget::Opaque(crate::DeclineCause::OpenedTypeName)
+                        )
+                })
+        } else {
+            self.module_value_surface(handle).could_supply(name)
+        };
+        value
+            || self.children(handle).iter().any(|&child| {
+                let e = self.entity(child);
+                let spelled = e.source_name.as_deref().unwrap_or(&e.name);
+                let bare = spelled.split('`').next().unwrap_or(spelled);
+                (bare == name || bare.strip_suffix("Module") == Some(name))
+                    && (!last
+                        || (e.kind != EntityKind::Module
+                            && type_name_is_value_slot_contestant(e.kind, e.is_struct)))
+            })
+    }
+
     /// Find a public module directly inside `handle` by its F# name. For
     /// example, a module compiled as `TaggedModule` may be written `Tagged`
     /// alongside a type of the same name. [`Self::nested`] prefers the type in

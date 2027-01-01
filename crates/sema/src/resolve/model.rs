@@ -3229,6 +3229,10 @@ pub enum DeclineCause {
     /// An automatically opened project module could supply the path. The
     /// resolver doesn't know all the types it declares.
     ProjectAutoOpenShadow,
+    /// A module of a referenced library named like the path's head, open
+    /// here or in a module opened here that opens itself, which F# reads at
+    /// or ahead of the module we found, may hold the rest of the path.
+    LibraryModuleShadow,
     /// The resolver couldn't read type abbreviations from an assembly that
     /// contributes to this namespace.
     UnknowableAbbreviationShadow,
@@ -3416,6 +3420,7 @@ impl DeclineCause {
         DeclineCause::WrongArityOccupant,
         DeclineCause::AssemblyAutoOpenShadow,
         DeclineCause::ProjectAutoOpenShadow,
+        DeclineCause::LibraryModuleShadow,
         DeclineCause::UnknowableAbbreviationShadow,
         DeclineCause::ProjectPathShadow,
         DeclineCause::ProjectTypePathShadow,
@@ -3490,6 +3495,7 @@ impl DeclineCause {
             DeclineCause::WrongArityOccupant => "wrong_arity_occupant",
             DeclineCause::AssemblyAutoOpenShadow => "assembly_auto_open_shadow",
             DeclineCause::ProjectAutoOpenShadow => "project_auto_open_shadow",
+            DeclineCause::LibraryModuleShadow => "library_module_shadow",
             DeclineCause::UnknowableAbbreviationShadow => "unknowable_abbreviation_shadow",
             DeclineCause::ProjectPathShadow => "project_path_shadow",
             DeclineCause::ProjectTypePathShadow => "project_type_path_shadow",

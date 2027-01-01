@@ -1,0 +1,33 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all library_own_module_grid::every_library_module_cell
+BelowApp/ListLength | fcs FSharp.Core:Microsoft.FSharp.Collections.List.length:member | ours answer
+BelowApp/ListMap | fcs FSharp.Core:Microsoft.FSharp.Collections.List.map:member | ours answer
+BelowApp/OptionGet | fcs FSharp.Core:Microsoft.FSharp.Core.Option.get:member | ours answer
+BelowApp/OptionIsSome | fcs FSharp.Core:Microsoft.FSharp.Core.Option.isSome:member | ours answer
+BelowApp/SeqIsEmpty | fcs FSharp.Core:Microsoft.FSharp.Collections.Seq.isEmpty:member | ours answer
+BelowApp/SeqLength | fcs SemaLibraryOwnModuleFixture:Lib2.Opened.Seq.length:member | ours decline
+Elsewhere/ListLength | fcs FSharp.Core:Microsoft.FSharp.Collections.List.length:member | ours answer
+Elsewhere/ListMap | fcs FSharp.Core:Microsoft.FSharp.Collections.List.map:member | ours answer
+Elsewhere/OptionGet | fcs FSharp.Core:Microsoft.FSharp.Core.Option.get:member | ours answer
+Elsewhere/OptionIsSome | fcs FSharp.Core:Microsoft.FSharp.Core.Option.isSome:member | ours answer
+Elsewhere/SeqIsEmpty | fcs FSharp.Core:Microsoft.FSharp.Collections.Seq.isEmpty:member | ours answer
+Elsewhere/SeqLength | fcs SemaLibraryOwnModuleFixture:Lib2.Opened.Seq.length:member | ours decline
+InApp/ListLength | fcs FSharp.Core:Microsoft.FSharp.Collections.List.length:member | ours answer
+InApp/ListMap | fcs SemaLibraryOwnModuleFixture:App.List.map:member | ours decline
+InApp/OptionGet | fcs FSharp.Core:Microsoft.FSharp.Core.Option.get:member | ours answer
+InApp/OptionIsSome | fcs FSharp.Core:Microsoft.FSharp.Core.Option.isSome:member | ours answer
+InApp/SeqIsEmpty | fcs FSharp.Core:Microsoft.FSharp.Collections.Seq.isEmpty:member | ours answer
+InApp/SeqLength | fcs SemaLibraryOwnModuleFixture:Lib2.Opened.Seq.length:member | ours decline
+OpensApp/ListLength | fcs FSharp.Core:Microsoft.FSharp.Collections.List.length:member | ours answer
+OpensApp/ListMap | fcs SemaLibraryOwnModuleFixture:App.List.map:member | ours answer
+OpensApp/OptionGet | fcs FSharp.Core:Microsoft.FSharp.Core.Option.get:member | ours answer
+OpensApp/OptionIsSome | fcs FSharp.Core:Microsoft.FSharp.Core.Option.isSome:member | ours answer
+OpensApp/SeqIsEmpty | fcs FSharp.Core:Microsoft.FSharp.Collections.Seq.isEmpty:member | ours answer
+OpensApp/SeqLength | fcs SemaLibraryOwnModuleFixture:Lib2.Opened.Seq.length:member | ours decline
+OpensLib3/ListLength | fcs FSharp.Core:Microsoft.FSharp.Collections.List.length:member | ours answer
+OpensLib3/ListMap | fcs FSharp.Core:Microsoft.FSharp.Collections.List.map:member | ours answer
+OpensLib3/OptionGet | fcs SemaLibraryOwnModuleFixture:Lib3.Opened3.Option.get:member | ours decline
+OpensLib3/OptionIsSome | fcs FSharp.Core:Microsoft.FSharp.Core.Option.isSome:member | ours answer
+OpensLib3/SeqIsEmpty | fcs FSharp.Core:Microsoft.FSharp.Collections.Seq.isEmpty:member | ours answer
+OpensLib3/SeqLength | fcs SemaLibraryOwnModuleFixture:Lib2.Opened.Seq.length:member | ours decline

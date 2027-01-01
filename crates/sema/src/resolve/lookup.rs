@@ -1427,6 +1427,104 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether a referenced library's module called `head` may take the
+    /// path `head.next…` ahead of the module `recs` answers `head` with (at
+    /// `head_at`): F# reads every module of the name in scope, newest first,
+    /// and takes the first that holds the rest of the path
+    /// (`ResolveExprLongIdentPrim`). In scope are the modules called `head`
+    /// directly in each path open here and in each `[<AutoOpen>]` module
+    /// there. F#'s order, newest first, is the explicit opens as the scope
+    /// lists them, the block's own namespace, then the implicit opens (whose
+    /// order among themselves we don't know), then the root; a module at or
+    /// ahead of the one we found that may hold `next`, and isn't it, means
+    /// we can't say which F# takes. `next` is asked of a module only if it is
+    /// a plain name; any other spelling may be one. As the path's `last`
+    /// name, only what an expression reads counts.
+    fn library_module_may_take_head(
+        &self,
+        head: &str,
+        next: &str,
+        recs: &[(TextRange, Resolution)],
+        head_at: TextRange,
+        last: bool,
+    ) -> bool {
+        let env = self.assemblies;
+        let Some(answered) = recs.iter().find_map(|(at, res)| match res {
+            Resolution::Entity(e) if *at == head_at && env.is_module(*e) => Some(*e),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let plain = next
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+            && next
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+            && !next.starts_with("op_");
+        let named = |m: crate::assembly_env::EntityHandle| {
+            let e = env.entity(m);
+            let spelled = e.source_name.as_deref().unwrap_or(&e.name);
+            env.is_module(m) && (spelled == head || spelled.strip_suffix("Module") == Some(head))
+        };
+        // The modules called `head` that opening `path` brings in.
+        let modules_at = |path: &[String]| -> Vec<crate::assembly_env::EntityHandle> {
+            let mut out: Vec<crate::assembly_env::EntityHandle> =
+                [head.to_string(), format!("{head}Module")]
+                    .iter()
+                    .flat_map(|name| env.public_entities_named(path, name))
+                    .filter(|&m| named(m))
+                    .collect();
+            let mut auto_open: Vec<crate::assembly_env::EntityHandle> =
+                env.auto_open_modules_in_namespace(path).to_vec();
+            while let Some(ao) = auto_open.pop() {
+                for &child in env.children(ao) {
+                    if !env.is_public(child) {
+                        continue;
+                    }
+                    if named(child) {
+                        out.push(child);
+                    }
+                    if env.entity(child).is_auto_open && env.is_module(child) {
+                        auto_open.push(child);
+                    }
+                }
+            }
+            out
+        };
+        // Each open path's rank in F#'s order, newest first.
+        let mut explicit = 0;
+        let ranked: Vec<((u8, usize), Vec<crate::assembly_env::EntityHandle>)> = self
+            .contributors_in_order()
+            .map(|c| {
+                let rank = match c.kind() {
+                    ContributorKind::ExplicitOpen => {
+                        explicit += 1;
+                        (0, explicit)
+                    }
+                    ContributorKind::EnclosingNamespace => (1, 0),
+                    ContributorKind::ImplicitOpen => (2, 0),
+                    _ => (3, 0),
+                };
+                (rank, modules_at(c.prefix.path))
+            })
+            .collect();
+        let Some(found) = ranked
+            .iter()
+            .filter(|(_, modules)| modules.contains(&answered))
+            .map(|(rank, _)| *rank)
+            .min()
+        else {
+            return false;
+        };
+        ranked
+            .iter()
+            .filter(|(rank, _)| *rank <= found)
+            .flat_map(|(_, modules)| modules)
+            .any(|&m| m != answered && (!plain || env.module_may_hold(m, next, last)))
+    }
+
     /// Bring this block's own enclosing namespace into scope, with no `open`
     /// written.
     ///
@@ -4437,6 +4535,24 @@ impl<'a> Resolver<'a> {
                     }
                     TieredResolution::NoMatch => None,
                 }
+            };
+            // A library's module of the head's name that F# reads ahead of the
+            // one we found may hold the rest of the path.
+            let resolved = match resolved {
+                Some(recs)
+                    if source.texts.len() >= 2
+                        && self.library_module_may_take_head(
+                            &source.texts[0],
+                            &source.texts[1],
+                            &recs,
+                            segments[0].fcs_range(),
+                            source.texts.len() == 2,
+                        ) =>
+                {
+                    declined_at = Some(DeclineSite::pre_walk(DeclineCause::LibraryModuleShadow));
+                    None
+                }
+                resolved => resolved,
             };
             if let Some(site) = declined_at {
                 self.record_path_decline(segments, site);

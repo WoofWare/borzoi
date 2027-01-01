@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced library of tests/all/library_own_module_grid.rs: modules
+       named like FSharp.Core's `List`, `Seq` and `Option`, in a namespace
+       `App` that a probe may sit in, in a module that opens itself in a
+       namespace the assembly opens, and in one in a namespace a probe may
+       open. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaLibraryOwnModuleFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Fixture.fs" />
+  </ItemGroup>
+
+</Project>

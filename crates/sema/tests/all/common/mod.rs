@@ -3338,6 +3338,27 @@ pub fn ensure_ext_assembly_grid_built(source: impl FnOnce() -> Vec<String>) -> &
         .as_path()
 }
 
+/// Build the library whose own modules are named like FSharp.Core's
+/// (`tests/fixtures/library_own_module_env`, `SemaLibraryOwnModuleFixture.dll`)
+/// once per test binary and return its `.dll` path
+/// (`tests/all/library_own_module_grid.rs`).
+pub fn ensure_library_own_module_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/library_own_module_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build library-own-module fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaLibraryOwnModuleFixture.dll")
+        })
+        .as_path()
+}
+
 /// Write `source` into the generated fixture `dir` (`tests/fixtures/<dir>`)
 /// and build it, returning the path of its `<dll>.dll`.
 fn build_generated_fixture(dir: &str, dll: &str, source: Vec<String>) -> PathBuf {

@@ -528,6 +528,7 @@ crates/sema/tests/all/infer_project_type_annotation_diff.rs	pending	3
 crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
 crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
+crates/sema/tests/all/library_own_module_grid.rs	not-applicable	a closed table of the scopes in which a referenced library's `List`, `Seq` and `Option` modules are or are not in scope by their short names, crossed with paths that only those modules, only FSharp.Core's, or both declare, each held to FCS; the names are the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/library_type_and_module_grid.rs	not-applicable	a closed table of where a referenced assembly declares a type and a module of one name, crossed with what each has of the next name, with the shape of the path and with what a second assembly declares at a longer or a shorter part of it, every cell's declarations and probe well-formed F# that FCS checks; the tables are the dimension, and no name, path or source value but which scope holds what is read
 crates/sema/tests/all/library_type_paths.rs	not-applicable	every public entity of FSharp.Core and of the F# fixture libraries, named by its full path in a closed list of the places a type can go, each use held to FCS; the entities and the places are the dimensions and every name is one that the libraries declare, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3

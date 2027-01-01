@@ -67,8 +67,8 @@ HEEa1Fr1/contributor-first	fcs=Ea ours=deferred:library_may_have_path@pre_walk
 HEEa1Fr1/decoy-first	fcs=Ea ours=deferred:library_may_have_path@pre_walk
 HEEa1Im0/contributor-first	fcs=Ea ours=Ea
 HEEa1Im0/decoy-first	fcs=Ea ours=Ea
-HEEa1Im1/contributor-first	fcs=Ea ours=Im wrong=#1778
-HEEa1Im1/decoy-first	fcs=Ea ours=Im wrong=#1778
+HEEa1Im1/contributor-first	fcs=Ea ours=deferred:library_module_shadow@pre_walk
+HEEa1Im1/decoy-first	fcs=Ea ours=deferred:library_module_shadow@pre_walk
 HEEa1Ma0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Ma0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Ma1/contributor-first	fcs=Ma ours=deferred:library_may_have_path@pre_walk
