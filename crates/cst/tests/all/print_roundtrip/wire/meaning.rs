@@ -23,6 +23,7 @@ const WRAPPERS: &[(&str, Option<&str>)] = &[
     ("ExprArg", None),
     ("Float32", None),
     ("Float64", None),
+    ("GetterIndex", None),
     ("LinearPat", None),
     ("ListComp", None),
     ("LocalBindings", None),

@@ -1475,6 +1475,23 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 .or(set.as_ref())
                 .map(|(n, _)| n.clone())
                 .unwrap_or_default();
+            let first = [&f[0], &f[1]]
+                .into_iter()
+                .find_map(fcs_opt)
+                .expect("a GetSetMember has an accessor");
+            let leading_keyword = fcs_leading_keyword(
+                fields(first)[12]
+                    .get("LeadingKeyword")
+                    .expect("SynBindingTrivia must have LeadingKeyword"),
+            );
+            let keyword = |name: &str| {
+                let range = fcs_opt(f[3].get(name).expect("a keyword of a GetSetMember"))?;
+                let part = |part: &str| range["Start"][part].as_u64().expect("a position");
+                Some((part("Line"), part("Col")))
+            };
+            let is_setter_first = keyword("GetKeyword")
+                .zip(keyword("SetKeyword"))
+                .is_some_and(|(get, set)| set < get);
             // `SynBinding.valData` (field 6) is `SynValData(Some flags, …)`.
             let is_static = [&f[0], &f[1]]
                 .into_iter()
@@ -1491,6 +1508,8 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static,
+                is_setter_first,
+                leading_keyword,
                 get: get.map(|(_, a)| Box::new(a)),
                 set: set.map(|(_, a)| Box::new(a)),
             }
@@ -1659,10 +1678,23 @@ fn fcs_get_set_accessor(binding: &Value) -> (Vec<String>, NormalisedAccessor) {
     // property's leading attribute onto both accessor bindings, so each carries
     // it independently.
     let attributes = fcs_attribute_lists(&bf[4]);
+    let own_attributes = bf[4]
+        .as_array()
+        .expect("SynAttributes must be a SynAttributeList array")
+        .iter()
+        .flat_map(|list| list["Attributes"].as_array().expect("attributes"))
+        .filter(|attribute| {
+            attribute["AppliesToGetterAndSetter"]
+                .as_bool()
+                .expect("SynAttribute.AppliesToGetterAndSetter is a bool")
+        })
+        .count();
     (
         name,
         NormalisedAccessor {
             attributes,
+            own_attributes,
+            is_inline: fcs_bool(&bf[2]),
             // The accessor binding's access on its `headPat.LongIdent` (field 4).
             access: fcs_pat_access(head_pat),
             args,

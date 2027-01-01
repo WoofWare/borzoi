@@ -18,11 +18,11 @@
 use crate::doc::DocComment;
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
-    AbstractSlot, Access, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
-    InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn,
-    ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, SlotParam,
-    Stmt, Type, TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName,
+    AbstractSlot, Access, Accessors, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
+    CompClause, CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberBody,
+    MemberDefn, ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId,
+    SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName,
     needs_parentheses,
 };
 use crate::version::{Gate, Version};
@@ -554,16 +554,69 @@ impl Printer {
     /// A member from its name on.
     fn member_defn<V: Version>(&mut self, m: &MemberDefn<V>) {
         self.ident(&m.name);
-        for group in m.params.groups() {
-            self.out.push(' ');
-            self.param_group(group);
+        match &m.body {
+            MemberBody::Expr {
+                params,
+                return_type,
+                expr,
+            } => {
+                for group in params.groups() {
+                    self.out.push(' ');
+                    self.param_group(group);
+                }
+                self.member_result(return_type.as_ref(), expr);
+            }
+            MemberBody::Accessors(accessors) => {
+                self.newline_at(self.home + 2);
+                self.starting_here(|p| p.accessors(accessors));
+            }
         }
-        if let Some(ty) = &m.return_type {
+    }
+
+    /// Print ` : ty = body`.
+    fn member_result<V: Version>(&mut self, return_type: Option<&Type>, body: &Expr<V>) {
+        if let Some(ty) = return_type {
             self.out.push_str(" : ");
             self.ty(ty);
         }
         self.out.push_str(" = ");
-        self.expr(&m.body);
+        self.expr(body);
+    }
+
+    /// Print `with get … = …` and `and set … = …`, each on a line of its own.
+    fn accessors<V: Version>(&mut self, accessors: &Accessors<V>) {
+        let (get, set) = match accessors {
+            Accessors::Get(get) => (Some(get), None),
+            Accessors::Set(set) => (None, Some(set)),
+            Accessors::GetSet { get, set } => (Some(get), Some(set)),
+        };
+        self.out.push_str("with ");
+        // F# compares the lines of a body with the column of `get` or `set`,
+        // which is further in than the `with` or `and` before it.
+        if let Some(get) = get {
+            self.starting_here(|p| {
+                p.out.push_str("get (");
+                p.separated(get.index.pats(), ", ", Self::pat);
+                p.out.push(')');
+                p.member_result(get.return_type.as_ref(), &get.body);
+            });
+            if set.is_some() {
+                self.newline_at(self.home);
+                self.out.push_str("and ");
+            }
+        }
+        if let Some(set) = set {
+            self.starting_here(|p| {
+                p.out.push_str("set (");
+                if !set.params.index().is_empty() {
+                    p.separated(set.params.index(), ", ", Self::pat);
+                    p.out.push_str(") (");
+                }
+                p.pat(set.params.value());
+                p.out.push(')');
+                p.member_result(set.return_type.as_ref(), &set.body);
+            });
+        }
     }
 
     /// Print a parameter group. For example, `((a, b))` takes one tuple
@@ -1790,9 +1843,10 @@ mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
     use crate::tree::{
-        AbstractSlot, Attribute, Const, ConstructorArgs, InBuilder, InCollection, InstanceMember,
-        InterfaceImpl, ListBody, MemberDefn, MemberParams, NamedArgs, NamedType, ParamLabel,
-        RecordField, SelfId, SlotParam, SlotParams, Type, TypeDefn, TypeRepr,
+        AbstractSlot, Accessors, Attribute, Const, ConstructorArgs, Getter, GetterIndex, InBuilder,
+        InCollection, InstanceMember, InterfaceImpl, ListBody, MemberBody, MemberDefn,
+        MemberParams, NamedArgs, NamedType, ParamLabel, RecordField, SelfId, Setter, SetterParams,
+        SlotParam, SlotParams, Type, TypeDefn, TypeRepr,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -3192,22 +3246,33 @@ mod tests {
 
     /// `{ new I with member this.M = (a) }`, on two lines.
     fn one_member() -> Expr {
+        object(
+            1,
+            MemberBody::Expr {
+                params: MemberParams::none(),
+                return_type: None,
+                expr: name("a"),
+            },
+        )
+    }
+
+    /// An object expression of an interface, with `n` members that each have this body.
+    fn object(n: usize, body: MemberBody<DefaultVersion>) -> Expr {
+        let member = InstanceMember {
+            self_id: SelfId::Name(id("this")),
+            member: MemberDefn {
+                doc: None,
+                attributes: Vec::new(),
+                name: id("M"),
+                body,
+            },
+        };
         Expr::Object(Box::new(InterfaceImpl {
             interface: NamedType {
                 name: LongIdent::single(id("I")),
                 args: Vec::new(),
             },
-            members: vec![InstanceMember {
-                self_id: SelfId::Name(id("this")),
-                member: MemberDefn {
-                    doc: None,
-                    attributes: Vec::new(),
-                    name: id("M"),
-                    params: MemberParams::new(Vec::new()).expect("no parameter"),
-                    return_type: None,
-                    body: name("a"),
-                },
-            }],
+            members: vec![member; n],
         }))
     }
 
@@ -3340,15 +3405,28 @@ mod tests {
                 })
             }),
             ("object", |n, e| {
-                let Expr::Object(object) = one_member() else {
-                    unreachable!("an object expression")
+                let body = MemberBody::Expr {
+                    params: MemberParams::none(),
+                    return_type: None,
+                    expr: e.clone(),
                 };
-                let mut member = object.members[0].clone();
-                member.member.body = e.clone();
-                Expr::Object(Box::new(InterfaceImpl {
-                    members: vec![member; n],
-                    ..*object
-                }))
+                object(n, body)
+            }),
+            ("accessors", |n, e| {
+                let get = Getter {
+                    index: GetterIndex::none(),
+                    return_type: None,
+                    body: e.clone(),
+                };
+                let set = Setter {
+                    params: SetterParams::new(Vec::new(), Pat::Wildcard).expect("no name"),
+                    return_type: None,
+                    body: e.clone(),
+                };
+                object(
+                    n,
+                    MemberBody::Accessors(Box::new(Accessors::GetSet { get, set })),
+                )
             }),
         ]
     }

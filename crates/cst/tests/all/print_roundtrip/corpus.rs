@@ -728,7 +728,7 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         ),
         (
             "type member: property with accessors",
-            &["type T =\n    { X : int }\n    member _.A with get () = 1\n"],
+            &["type T =\n    abstract A : int\n    member _.B with get () = 1\n"],
         ),
         (
             "type member: auto-property",

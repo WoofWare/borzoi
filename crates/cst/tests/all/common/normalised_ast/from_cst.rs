@@ -1321,7 +1321,9 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 // source order. Lowered afresh per accessor (its own binding's arg
                 // generator), before the body.
                 let mut attributes = normalise_attribute_lists(gsm.attributes(), &mut counter);
-                attributes.extend(normalise_attribute_lists(a.attributes(), &mut counter));
+                let own = normalise_attribute_lists(a.attributes(), &mut counter);
+                let own_attributes = own.iter().map(Vec::len).sum();
+                attributes.extend(own);
                 let mut args: Vec<NormalisedPat> =
                     a.args().map(|p| normalise_pat(&p, &mut counter)).collect();
                 // An *indexer setter* `set <index> <value>` is bundled by FCS into
@@ -1352,6 +1354,10 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 let body = annotated_body(body, return_type.as_ref());
                 NormalisedAccessor {
                     attributes,
+                    own_attributes,
+                    is_inline: [gsm.syntax(), a.syntax()]
+                        .into_iter()
+                        .any(|node| has_token(node, SyntaxKind::INLINE_TOK)),
                     access: access(a.access()).or(member_access),
                     args,
                     return_type,
@@ -1380,6 +1386,18 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static: gsm.is_static(),
+                is_setter_first: gsm.getter().zip(gsm.setter()).is_some_and(|(get, set)| {
+                    set.syntax().text_range().start() < get.syntax().text_range().start()
+                }),
+                leading_keyword: if gsm.is_static() {
+                    NormalisedLeadingKeyword::StaticMember
+                } else if has_token(gsm.syntax(), SyntaxKind::OVERRIDE_TOK) {
+                    NormalisedLeadingKeyword::Override
+                } else if has_token(gsm.syntax(), SyntaxKind::DEFAULT_TOK) {
+                    NormalisedLeadingKeyword::Default
+                } else {
+                    NormalisedLeadingKeyword::Member
+                },
                 get: gsm.getter().map(|a| Box::new(accessor(a, false))),
                 set: gsm.setter().map(|a| Box::new(accessor(a, true))),
             }

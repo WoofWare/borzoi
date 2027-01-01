@@ -15,8 +15,8 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
     ImplFile, InBuilder, InCollection, InstanceMember, LetBang, LetBindings, ListBody, ListComp,
-    MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat, RecordField,
-    SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
+    MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat,
+    RecordField, SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -336,9 +336,11 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                     doc: None,
                     attributes: Vec::new(),
                     name: ident("M"),
-                    params: MemberParams::none(),
-                    return_type: None,
-                    body: Expr::Const(Const::Int32(1)),
+                    body: MemberBody::Expr {
+                        params: MemberParams::none(),
+                        return_type: None,
+                        expr: Expr::Const(Const::Int32(1)),
+                    },
                 },
             });
             let record = TypeRepr::Record {

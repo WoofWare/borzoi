@@ -155,7 +155,22 @@ Member =
 
 InstanceMember = self_id:SelfId member:MemberDefn
 
-MemberDefn = doc:DocComment? attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
+MemberDefn = doc:DocComment? attributes:[Attribute] name:Ident body:MemberBody
+
+MemberBody =
+  | 0 Expr params:[ParamGroup] return_type:Type? expr:Expr
+  | 1 Accessors accessors:Accessors
+
+Accessors =
+  | 0 Get get:Getter
+  | 1 Set set:Setter
+  | 2 GetSet get:Getter set:Setter
+
+Getter = index:[Pat] return_type:Type? body:Expr
+
+Setter = params:SetterParams return_type:Type? body:Expr
+
+SetterParams = index:[Pat] value:Pat
 
 SelfId =
   | 0 Name name:Ident
@@ -387,11 +402,12 @@ Each other refusal is documented at the constructor that makes it, in
 
 | value | constructor |
 | --- | --- |
-| `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang` | of the same name |
+| `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang`, `SetterParams` | of the same name |
 | the `sections` of a file | `Sections` |
 | the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
 | the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
 | the `params` of a function or a lambda, of a member, and of a slot | `Params`, `MemberParams`, `SlotParams` |
+| the `index` of a `Getter` | `GetterIndex` |
 | the `named` of an `Args` | `NamedArgs` |
 | the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
 | the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
@@ -438,6 +454,11 @@ Where two forms look alike, or a name does not say enough:
   list of arguments: a slot of `params` `[[a b] [c]]` and `ty` `t` is
   `a * b -> c -> t`. No group at all is a property.
 - A `ParamGroup`'s `Unit` is `()`.
+- A `MemberBody`'s `Expr` is what follows the name of `member this.M (a) : t = e`. `Accessors` is
+  the `with get (i) : t = e and set (i) (v) : unit = e` of a property.
+- The `index` of a `Getter` or a `Setter` has a pattern for each argument in the brackets of
+  `x.[i, j]`. With none, the getter is `get ()` and the setter is `set (v)`. A tuple pattern is one
+  argument that is a pair, `get ((i, j))`.
 - An `InstanceMember`'s `self_id` is what the member calls its instance: the `this` of
   `member this.M`, or the `_` of `member _.M`, which is `Underscore`.
 - An `InterfaceImpl` is `interface I with …` as a `TypeMember`, and

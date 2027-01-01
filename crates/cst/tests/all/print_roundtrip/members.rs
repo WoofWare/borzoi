@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, Member, ModuleDecl, ParamGroup, TypeMember};
+use borzoi_print::tree::{ImplFile, Member, MemberBody, ModuleDecl, ParamGroup, TypeMember};
 use borzoi_print::version::{
     DefaultVersion, LanguageFeature, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0,
     V9_0, V10_0, V11_0, Version,
@@ -226,7 +226,7 @@ const PARAMS: &[Param] = {
 
 /// A type's head and representation, on lines of their own as F# asks of a
 /// member after them.
-const RECORD: &str = "type T =\n    { X : int }\n";
+pub(super) const RECORD: &str = "type T =\n    { X : int }\n";
 const UNION: &str = "type T =\n    | A\n    | B of int\n";
 const GENERIC: &str = "type T<'t> =\n    { X : 't }\n";
 /// A definition's head, and that of an extension of it after it, whose members
@@ -281,8 +281,10 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
     let [member] = members.collect::<Vec<_>>()[..] else {
         panic!("not one member: {tree:?}")
     };
-    member
-        .params
+    let MemberBody::Expr { params, .. } = &member.body else {
+        panic!("accessors: {tree:?}")
+    };
+    params
         .groups()
         .iter()
         .map(|group| match group {
@@ -736,7 +738,7 @@ const HEAD: [Part; 7] = {
 };
 
 /// A type for each of `members`, which is its one member.
-fn types_of(members: &[&String]) -> String {
+pub(super) fn types_of(members: &[&String]) -> String {
     members
         .iter()
         .enumerate()
@@ -797,7 +799,7 @@ fn a_member_or_argument_named_by_an_operator_is_declined() {
 /// Whether the tree admits each of `texts` and FCS's checker accepts it, at
 /// `V`. Fails with each the tree admits and FCS refuses, and unless the tree
 /// admits one and FCS refuses one.
-fn admitted_and_accepted<V: Version>(texts: &[String]) -> Vec<(bool, bool)> {
+pub(super) fn admitted_and_accepted<V: Version>(texts: &[String]) -> Vec<(bool, bool)> {
     let lang = V::LANGUAGE;
     let admitted = par_map(texts.len(), |i| {
         lower_file_strict::<V>(&our_reading(&texts[i], lang)).is_ok()
@@ -839,7 +841,7 @@ fn param_lists() -> Vec<String> {
 }
 
 /// Whether `list` spells a name twice, or one F# may make up.
-fn spells_twice(list: &str) -> bool {
+pub(super) fn spells_twice(list: &str) -> bool {
     ["x", "y"].iter().any(|n| {
         list.split(|c: char| !c.is_alphanumeric() && c != '_')
             .filter(|word| word == n)

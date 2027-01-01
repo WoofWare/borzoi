@@ -110,7 +110,7 @@ const OBJECT: [Part; 6] = {
             ),
             (
                 "member this.N with get () = 1\n                        member this.O () = 1",
-                Declined("type member: property with accessors"),
+                Kept,
             ),
         ],
         &[

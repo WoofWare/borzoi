@@ -63,11 +63,11 @@ use std::sync::LazyLock;
 use borzoi_print::names::{EntityName, Ident, InfixOperator, LongIdent, Operator, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause, CompItem, Const,
-    ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
-    InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
-    ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead,
-    TypeRepr,
+    Accessors, AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
+    CompItem, Const, ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile,
+    InBuilder, InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, MemberBody,
+    ModuleBindings, ModuleBody, ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls, Stmt,
+    StmtExpr, Type, TypeAppHead, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -430,10 +430,7 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
         Expr::Object(object) => {
             for InstanceMember { member, .. } in &object.members {
                 attributes_nodes(&member.attributes, f);
-                for group in member.params.groups() {
-                    group.args().iter().for_each(|p| pat_nodes(p, f));
-                }
-                expr_nodes(&member.body, f);
+                member_body_nodes(&member.body, f);
             }
         }
         Expr::Cons { head, tail } => {
@@ -551,6 +548,31 @@ fn stmt_nodes<'a, V: Version, K: Context>(s: &'a Stmt<V, K>, f: Visit<'a, '_, V>
             comp_nodes(body, f);
             expr_nodes(finally, f);
         }
+    }
+}
+
+fn member_body_nodes<'a, V: Version>(body: &'a MemberBody<V>, f: Visit<'a, '_, V>) {
+    let (get, set) = match body {
+        MemberBody::Expr { params, expr, .. } => {
+            for group in params.groups() {
+                group.args().iter().for_each(|p| pat_nodes(p, f));
+            }
+            return expr_nodes(expr, f);
+        }
+        MemberBody::Accessors(accessors) => match &**accessors {
+            Accessors::Get(get) => (Some(get), None),
+            Accessors::Set(set) => (None, Some(set)),
+            Accessors::GetSet { get, set } => (Some(get), Some(set)),
+        },
+    };
+    if let Some(get) = get {
+        get.index.pats().iter().for_each(|p| pat_nodes(p, f));
+        expr_nodes(&get.body, f);
+    }
+    if let Some(set) = set {
+        set.params.index().iter().for_each(|p| pat_nodes(p, f));
+        pat_nodes(set.params.value(), f);
+        expr_nodes(&set.body, f);
     }
 }
 

@@ -143,7 +143,7 @@ fn declarations() -> Vec<Row> {
             of(OptionalInCurried(id("x"))),
         ),
         decls(
-            "(Extension {[\"T\"] [\"a\" \"a\"] [(Static {- [] \"M\" [] - Null})]})",
+            "(Extension {[\"T\"] [\"a\" \"a\"] [(Static {- [] \"M\" (Expr [] - Null)})]})",
             "[0].Extension.extension",
             of(DuplicateTypar(
                 TyparName::new("a").expect("a type variable"),
@@ -304,14 +304,34 @@ fn patterns() -> Vec<Row> {
             ),
             type_defn(
                 "",
-                &format!("(Union [{{- \"A\" []}}] [(Member (Static {{- [] \"M\" [(Args [{pat}])] - Null}}))])"),
-                ".repr.Union.members[0].Member.member.Static.member.params",
+                &member(&format!("(Expr [(Args [{pat}])] - Null)")),
+                &format!("{MEMBER_BODY}.Expr.params"),
+                why.clone(),
+            ),
+            type_defn(
+                "",
+                &member(&format!("(Accessors (Get {{[{pat}] - Null}}))")),
+                &format!("{MEMBER_BODY}.Accessors.accessors.Get.get.index"),
+                why.clone(),
+            ),
+            type_defn(
+                "",
+                &member(&format!("(Accessors (Set {{{{[] {pat}}} - Null}}))")),
+                &format!("{MEMBER_BODY}.Accessors.accessors.Set.set.params"),
                 why,
             ),
         ]);
     }
     rows
 }
+
+/// A union with one static member, whose body is `body`.
+fn member(body: &str) -> String {
+    format!("(Union [{{- \"A\" []}}] [(Member (Static {{- [] \"M\" {body}}}))])")
+}
+
+/// Where the body of [`member`] is.
+const MEMBER_BODY: &str = ".repr.Union.members[0].Member.member.Static.member.body";
 
 /// The doc comments' refusals.
 fn docs() -> Vec<Row> {
@@ -544,7 +564,7 @@ fn gates() -> Vec<Row> {
             language: "V4_6",
             ..type_defn(
                 "",
-                "(Union [{- \"A\" []}] [(Member (Instance {Underscore {- [] \"M\" [] - Null}}))])",
+                "(Union [{- \"A\" []}] [(Member (Instance {Underscore {- [] \"M\" (Expr [] - Null)}}))])",
                 ".repr.Union.members[0].Member.member.Instance.member.self_id",
                 Refusal::Unavailable(LanguageFeature::SingleUnderscorePattern),
             )
