@@ -1,6 +1,6 @@
 # #1945: types that only a library's F# signature has
 
-Branch `claude/inline-il-types-1945`, commit `310277aae`, one commit on `origin/main` `8be0529e9`.
+Branch `claude/inline-il-types-1945`, commit `f5194bb85`, one commit on `origin/main` `870379e66`. This replaces `310277aae`.
 
 ## In short
 
@@ -10,7 +10,7 @@ Branch `claude/inline-il-types-1945`, commit `310277aae`, one commit on `origin/
 
 ## Merging with #2201
 
-The two branches change the same places. Whichever goes second has conflicts in `fsharp_pickle_merge.rs`, `assembly_env.rs`, `lookup.rs`, `open_scope.rs`, `types.rs`, the tests' `common/mod.rs`, `.gitignore` and the FSharp.Core `doc_id_fsharp` manifests. Both treat their entities alike there (hidden unless a type lookup asks), so the two conditions go side by side. The manifests need both sets of `hit` lines.
+The two branches change the same places. Whichever goes second has conflicts in `fsharp_pickle_merge.rs`, `assembly_env.rs`, `lookup.rs`, `open_scope.rs`, `types.rs`, the tests' `common/mod.rs`, `assembly_entities_diff.rs` (one comment), `.gitignore`, `assembly_open_attributes.txt` and the FSharp.Core `doc_id_fsharp` manifests. Both treat their entities alike there (hidden unless a type lookup asks), so the two conditions go side by side. The `doc_id_fsharp` manifests need both sets of `hit` lines, and `assembly_open_attributes.txt` needs both sets of lines gone.
 
 `reader_names_diff.rs` also asserts that exactly 46 units of FSharp.Core are missing for #2201. Whoever merges second has to delete `is_issue_2201` and that assertion.
 
@@ -43,6 +43,7 @@ What `main` lacks:
 - **`name_env_grid`**'s list of names that the reader denies by mistake (`KNOWN_DENIALS`) is now empty. 20 lines of its manifest moved: for `byref`, `ilsigptr`, `nativeptr` and `voidptr`, we said that nothing has the name. Now `voidptr` is right, and the others, written without their argument there, get no answer with a reason.
 - **Real projects:** in the whole-project check, 26 uses of `int`, `int64` and `byref` that had no answer on `main` now have F#'s (8,244 right answers in libraries became 8,270), and nothing diverges. Knowing `int<'m>` is what settles `int`. So 21 lines left `project_corpus.txt`. In the same way, 15 gaps on `byref`, `inref` and `nativeptr` left `resolve_corpus_diff.txt`. No line was added to either.
 - **`library_type_paths`**, which `main` gained with #2126, failed on the array types at first. We were right: F# prints ``[,]`` as `array2d` (`NicePrint.fs`), and the test compares printed names. I taught it that spelling, and each of its places must now answer one of these types.
+- **`assembly_open_attributes.txt`**, which `main` gained with #2542, lists the declarations that F# has and the reader lacks. 51 lines left it: FSharp.Core's 50 types and `Tagged` in our own fixture. None was added.
 - **`doc_id_fsharp` manifests:** in nine FSharp.Core versions, up to 50 `miss` lines each became hits. No other kind of line moved.
 - **Each part undone on its own:**
 
@@ -76,25 +77,24 @@ I ran all of its programs again on the final design and on `main`:
 
 ## Checks
 
-The full round ran on `main` at `6688e481`:
+I rebased this after I'd first handed it over, because `main`'s #2542 conflicted with it. In `fsharp_pickle_merge.rs` both change one struct, and I kept both sides. The manifest of #2542's new test also needed an update (see "How I know").
 
-| Check | Result |
-|---|---|
-| `cargo fmt --check`, clippy on the workspace, featureless clippy (assembly, sema), strict rustdoc | pass |
-| Assembly tests | 596 + 501 pass |
-| Sema tests | 377 + 1,948 pass |
-| LSP tests | 1,274 + 829 pass |
-| `project-corpus-gate.sh` | all 8 steps pass |
+| Check | Where | Result |
+|---|---|---|
+| `cargo fmt --check`, clippy on the workspace, featureless clippy (assembly, sema), strict rustdoc | the final commit | pass |
+| The reader's tests (`assembly_entities_diff`, `reader_names_diff`, `signature_attribute_grid`) | the final commit | pass |
+| `project-corpus-gate.sh` | the final commit | all 8 steps pass |
+| The sweep `resolve-corpus` | the final commit | pass |
+| Assembly tests | before I updated that manifest | 596 + 503 pass |
+| Sema tests | before I updated that manifest | 377 + 1,953 pass, and 1 fails: `assembly_open_attributes.txt` still listed the 51 types |
+| LSP tests | `6688e481` | 1,274 + 829 pass |
+| The other 12 sweeps for sema and the LSP | `780c3559` | pass |
 
-I then rebased twice more, without a conflict, so I didn't run the whole suites and the project check again:
-
-- On `780c3559` (three commits, about the generator, directives and the test harness), these pass: the lints, this change's tests with the five other test groups nearest to it, and all 13 steps of `corpus-sweeps.sh sema lsp`.
-- On the final commit (three more, about compiler flags, directives and generators), the lints and the grids pass.
+The LSP tests and the other sweeps are left to CI on this base. `main` has since gained #2552 and #2556, two parser changes; the branch merges with them cleanly.
 
 Also:
 
 - The test suites ran in the `gate` profile (optimised, with debug assertions), not the default one.
-- `main` gained one more commit as I finished (#2531, in the whole-project comparison). The branch merges with it cleanly, but I haven't run the project check on the two together.
 - The project check, a sweep and `library_type_paths` each failed once on the way here. The reasons are above: two manifests that improved, and the array types' printed names.
 - One earlier sema run was killed for lack of memory while other runs were going.
 - The breakages and the replay of the subagent's programs ran on earlier versions of the same code, and weren't run again.
