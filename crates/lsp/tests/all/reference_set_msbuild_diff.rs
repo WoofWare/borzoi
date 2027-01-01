@@ -290,10 +290,10 @@ fn identities(references: &[&Reference]) -> Vec<String> {
 /// there to stop a run that has *stalled* — blocked on a NuGet lock held by a
 /// concurrent run in a sibling worktree, say — from hanging the suite forever,
 /// not to police a slow one.
-const MSBUILD_TIMEOUT: Duration = Duration::from_secs(1800);
+pub(crate) const MSBUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// A `dotnet` command in `dir` with the stripped, reproducible environment.
-fn dotnet_command(dir: &Path) -> Command {
+pub(crate) fn dotnet_command(dir: &Path) -> Command {
     let mut cmd = Command::new("dotnet");
     cmd.current_dir(dir);
     cmd.env_clear();
@@ -451,7 +451,7 @@ fn our_reference_dlls(fsproj: &Path) -> Vec<PathBuf> {
 
 /// A workspace over the process's MSBuild property environment, as the server
 /// builds it.
-fn server_workspace() -> borzoi::workspace::Workspace {
+pub(crate) fn server_workspace() -> borzoi::workspace::Workspace {
     match std::env::var_os("DOTNET_ROOT").map(PathBuf::from) {
         Some(root) => crate::common::workspace(SdkDiscoveryEnv {
             dotnet_root: Some(root),
@@ -554,7 +554,7 @@ fn assert_reference_sets_match(fsproj: &Path, expected: &[&str]) -> BTreeSet<Ref
 /// A fresh fixture root under `CARGO_TARGET_TMPDIR`. Nonce-suffixed so reruns
 /// (and the sidecar's per-workspace publish dirs) never collide across test
 /// processes.
-fn fixture_root(label: &str) -> PathBuf {
+pub(crate) fn fixture_root(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock running")

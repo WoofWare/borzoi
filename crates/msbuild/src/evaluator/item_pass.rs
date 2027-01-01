@@ -310,6 +310,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // The entry file's `MSBuildThisFile*` bindings are already
                 // live (every property-pass frame restored them on exit).
                 let node = resolve_deferred_node(entry_doc, group);
+                state.item_file = Arc::from(state.entry_project_path.as_path());
                 replay(node, state);
             }
             DeferredFileKey::Imported(index) => {
@@ -320,6 +321,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // item's `$(MSBuildThisFileDirectory)Extra.fs` resolves
                 // against the import's directory, not the entry project's.
                 let frame = state.enter_this_file(&file.path);
+                state.item_file = Arc::from(file.path.as_path());
                 let node = resolve_deferred_node(doc, group);
                 replay(node, state);
                 state.exit_this_file(frame);
@@ -1457,8 +1459,8 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
                 match excluded.excludes(&item.identity, &state.entry_project_dir) {
                     Some(true) => {}
                     Some(false) => {
-                        #[allow(unused_mut)]
                         let mut copy = item.with_metadata_applied(&metadata);
+                        copy.defined_in = Arc::clone(&state.item_file);
                         // A copy takes this type's definitions beneath what it
                         // carries from its source (the source's own definitions
                         // among it): probed, `<K Include="@(H)"/>` holds K's
@@ -1494,6 +1496,7 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
             Some(true) => {}
             Some(false) => captured.push(EvaluatedItem {
                 identity,
+                defined_in: Arc::clone(&state.item_file),
                 #[cfg(any(test, feature = "test-support"))]
                 escaped_identity: Some(fragment.to_owned()),
                 metadata: metadata.values.clone(),
@@ -1785,6 +1788,7 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
             let identity = ordered.identity.as_ref().filter(|id| !id.contains('\\'))?;
             Some(EvaluatedItem {
                 identity: identity.clone(),
+                defined_in: Arc::clone(&state.item_file),
                 // The reference capture keeps its spelling in the row it reads
                 // as an item table, where it has one.
                 #[cfg(any(test, feature = "test-support"))]
@@ -1804,6 +1808,7 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
                 definitions_applied: false,
                 metadata_uncertainties: PACKAGE_METADATA_NAMES
                     .iter()
+                    .chain(&REFERENCE_METADATA_NAMES)
                     .map(|name| HelperMetadataUncertainty::new(name, "@(ProjectReference)"))
                     .collect(),
             })
@@ -3807,7 +3812,7 @@ fn helper_item_has_package_metadata_name(item: &EvaluatedItem, name: &str) -> bo
 
 #[derive(Debug, Clone, Default)]
 struct GenericItemMetadata {
-    /// Package metadata names, trimmed or `None` where that is not MSBuild's
+    /// Names of packages' and references' metadata, trimmed or `None` where that is not MSBuild's
     /// value; see [`EvaluatedItem`]'s `metadata`.
     values: HashMap<String, Option<String>>,
     /// Every name, exact; see [`EvaluatedItem`]'s `exact_metadata`.
@@ -3822,6 +3827,7 @@ impl EvaluatedItem {
     fn bare(identity: &str, escaped: Option<&str>) -> EvaluatedItem {
         EvaluatedItem {
             identity: identity.to_owned(),
+            defined_in: Arc::from(Path::new("")),
             escaped_identity: escaped.map(str::to_owned),
             metadata: HashMap::new(),
             exact_metadata: HashMap::new(),
@@ -4036,7 +4042,7 @@ fn set_generic_metadata_value(
 ) {
     let key = item_key(name);
     let metadata_tainted = condition_tainted || state.raw_uses_sdk_package_taint(raw);
-    let package = is_package_metadata_name(name);
+    let kept = is_package_metadata_name(name) || is_reference_metadata_name(name);
     let forget = |metadata: &mut GenericItemMetadataBuilder, value: &str| {
         metadata.values.remove(&key);
         metadata.exact.remove(&key);
@@ -4070,7 +4076,7 @@ fn set_generic_metadata_value(
     // `values`, trimmed. Where that is not MSBuild's value (padding, a value
     // its path fixup may rewrite, an attribute it parses as XML), it holds
     // `None`, which a copy's capture reads as uncertain (#642).
-    if package {
+    if kept {
         let readable = exact.as_deref() == Some(normalised.as_str());
         metadata
             .values
@@ -4946,6 +4952,17 @@ const PACKAGE_METADATA_NAMES: [&str; 5] = [
 
 fn is_package_metadata_name(name: &str) -> bool {
     PACKAGE_METADATA_NAMES
+        .iter()
+        .any(|metadata_name| name.eq_ignore_ascii_case(metadata_name))
+}
+
+/// What [`super::assembly_references`] reads of a `<Reference>`: where its DLL is, and
+/// then two for which a build may pass that over.
+pub(super) const REFERENCE_METADATA_NAMES: [&str; 3] =
+    ["HintPath", "RequiredTargetFramework", "SpecificVersion"];
+
+fn is_reference_metadata_name(name: &str) -> bool {
+    REFERENCE_METADATA_NAMES
         .iter()
         .any(|metadata_name| name.eq_ignore_ascii_case(metadata_name))
 }
