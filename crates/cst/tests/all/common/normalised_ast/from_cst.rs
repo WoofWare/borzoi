@@ -657,7 +657,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternArg::ty disagrees with c_type_base"
             );
-            let ty = extern_ctype(base, a.c_type_suffixes());
+            let ty = extern_ctype(base, a.syntax(), a.c_type_suffixes());
             let inner = match a.name() {
                 Some(tok) => NormalisedPat::Named(strip_backticks(tok.text()).to_string()),
                 None => NormalisedPat::Wildcard,
@@ -698,7 +698,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternRet::ty disagrees with c_type_base"
             );
-            extern_ctype(base, r.c_type_suffixes())
+            extern_ctype(base, r.syntax(), r.c_type_suffixes())
         })
         .unwrap_or_else(|| app_type(Vec::new()));
 
@@ -748,10 +748,13 @@ fn long_ident_segments(li: LongIdent) -> Vec<String> {
 /// An extern C type (`cType`) → FCS's `SynType.App` representation. Even a plain
 /// path is *App-wrapped* with no type args; the C-only suffix forms become the
 /// synthetic type applications FCS reports (`T&` → postfix `&<T>`, `T*` →
-/// postfix `*<T>`, `T[]` → postfix `[]<T>`, `void*` → postfix `void*`). FCS's
-/// suffix grammar is recursive, so fold suffixes in source order.
+/// postfix `*<T>`, `T[]` → postfix `[]<T>`, `void*` → postfix `void*`), and
+/// `T | null` is a `SynType.WithNull`. FCS's suffix grammar is recursive, so fold
+/// the suffixes in source order, read off the tokens of the `node` that holds the
+/// type. But for the `null`s, they must be what the accessor gives in `suffixes`.
 fn extern_ctype(
     base: Option<ExternCTypeBase>,
+    node: &SyntaxNode,
     suffixes: impl IntoIterator<Item = ExternCTypeSuffix>,
 ) -> NormalisedType {
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -759,16 +762,36 @@ fn extern_ctype(
         Byref,
         Pointer,
         Array,
+        Null,
     }
 
-    let suffixes: Vec<_> = suffixes
-        .into_iter()
-        .map(|suffix| match suffix {
-            ExternCTypeSuffix::Byref(_) => Suffix::Byref,
-            ExternCTypeSuffix::Pointer(_) => Suffix::Pointer,
-            ExternCTypeSuffix::Array(_) => Suffix::Array,
+    let placed: Vec<(SyntaxToken, Suffix)> = node
+        .children_with_tokens()
+        .filter_map(|el| el.into_token())
+        .filter_map(|t| {
+            let suffix = match t.kind() {
+                SyntaxKind::AMP_TOK => Suffix::Byref,
+                SyntaxKind::STAR_TOK => Suffix::Pointer,
+                SyntaxKind::LBRACK_TOK => Suffix::Array,
+                SyntaxKind::NULL_TOK => Suffix::Null,
+                _ => return None,
+            };
+            Some((t, suffix))
         })
         .collect();
+    assert!(
+        suffixes
+            .into_iter()
+            .map(|suffix| match suffix {
+                ExternCTypeSuffix::Byref(t) => (t, Suffix::Byref),
+                ExternCTypeSuffix::Pointer(t) => (t, Suffix::Pointer),
+                ExternCTypeSuffix::Array(t) => (t, Suffix::Array),
+            })
+            .eq(placed.iter().filter(|(_, s)| *s != Suffix::Null).cloned()),
+        "c_type_suffixes disagrees with the tokens of {:?}",
+        node.text().to_string()
+    );
+    let suffixes: Vec<_> = placed.into_iter().map(|(_, suffix)| suffix).collect();
 
     let (mut ty, suffix_start) = if matches!(&base, Some(ExternCTypeBase::Void(_)))
         && suffixes.first() == Some(&Suffix::Pointer)
@@ -798,6 +821,12 @@ fn extern_ctype(
             Suffix::Byref => "&",
             Suffix::Pointer => "*",
             Suffix::Array => "[]",
+            Suffix::Null => {
+                ty = NormalisedType::WithNull {
+                    inner: Box::new(ty),
+                };
+                continue;
+            }
         };
         ty = NormalisedType::App {
             type_name: Box::new(NormalisedType::LongIdent(vec![name.to_string()])),
