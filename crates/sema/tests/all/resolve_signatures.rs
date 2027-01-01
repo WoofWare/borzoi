@@ -36,7 +36,10 @@ use borzoi_sema::{
     resolve_project_files_prefix,
 };
 
-use crate::common::{fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project};
+use crate::common::{
+    assert_fcs_declares, fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+};
+use crate::project_and_library_module_grid::answers;
 
 /// Parse one Compile item under the grammar its path selects, with the
 /// recovery its parse reports ([`SyntaxRecovery::of`]): what the LSP hands
@@ -118,6 +121,26 @@ pub(crate) fn res_at(
     );
     proj.file(file_idx)
         .resolution_at(span(start, start + needle.len()))
+}
+
+/// We have no answer anywhere inside the first `path` of the file `index`, for
+/// the whole of it or for one of its names, and did look at it.
+pub(crate) fn assert_declined(
+    proj: &ResolvedProject,
+    files: &[(&str, &str)],
+    index: usize,
+    path: &str,
+    what: &str,
+) {
+    let start = files[index].1.find(path).expect("the path is used");
+    let range = span(start, start + path.len());
+    let ours = answers(proj, index, range);
+    assert!(ours.is_empty(), "{what}: {ours:?}");
+    let whole = proj.file(index).resolution_at(range);
+    assert!(
+        matches!(whole, Some(Resolution::Deferred(_))),
+        "{what}: {whole:?}"
+    );
 }
 
 /// Assert the use is *not* committed to any project binder — `None` or
@@ -474,7 +497,7 @@ fn reflib_project_files() -> [(&'static str, &'static str); 3] {
 ///
 /// | use | FCS | sema |
 /// |---|---|---|
-/// | `Shared.shown` (sig-exposed, in assembly) | the `.fsi` | the `.fsi` `Item` (the exposed surface shadows the merged assembly member) |
+/// | `Shared.shown` (sig-exposed, in assembly) | the `.fsi` | nothing (#2476), and the `.fsi` `Item` without the assembly |
 /// | `Shared.bar` (hidden, in assembly) | the assembly | the assembly (`Member`) |
 /// | `Shared.asmOnly` (assembly only) | the assembly | the assembly (`Member`) |
 #[test]
@@ -483,11 +506,26 @@ fn hidden_member_falls_through_to_assembly_and_exposed_member_is_screened() {
     let env = reflib_env();
     let proj = resolve_project_files(&project(&files), &env);
 
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_item_in(
-        &proj,
-        res_at(&proj, &files, 2, "ProbeNs.Shared.shown"),
+        &alone,
+        res_at(&alone, &files, 2, "ProbeNs.Shared.shown"),
         0,
+        "sig-exposed shown without the assembly",
+    );
+    assert_declined(
+        &proj,
+        &files,
+        2,
+        "ProbeNs.Shared.shown",
         "sig-exposed shown with an assembly collision (FCS binds the .fsi)",
+    );
+    assert_fcs_declares(
+        "signature_beside_reflib",
+        &files,
+        &[ensure_reflib_built()],
+        (2, "ProbeNs.Shared.shown"),
+        (0, "shown"),
     );
     assert!(
         matches!(
@@ -580,8 +618,8 @@ fn namespace_direct_case_screens_assembly_paths() {
 /// Codex review round 3: a **headerless** signature restricts the implicit
 /// filename module (FCS's `ComputeAnonModuleName` — the canonicalised stem,
 /// dots splitting into segments), so its surface roots there: a sig-exposed
-/// name colliding with an assembly member commits the `.fsi` identity, while
-/// an assembly-only name still falls through.
+/// name commits the `.fsi` identity, or nothing where it collides with an
+/// assembly member (#2476), while an assembly-only name still falls through.
 #[test]
 fn headerless_signature_screens_the_implicit_module() {
     let files = [
@@ -592,12 +630,27 @@ fn headerless_signature_screens_the_implicit_module() {
             "module Use\n\nlet a = ProbeNs.Shared.shown\nlet c = ProbeNs.Shared.asmOnly\n",
         ),
     ];
-    let proj = resolve_project_files(&project(&files), &reflib_env());
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_item_in(
-        &proj,
-        res_at(&proj, &files, 2, "ProbeNs.Shared.shown"),
+        &alone,
+        res_at(&alone, &files, 2, "ProbeNs.Shared.shown"),
         0,
         "sig-exposed shown under a headerless signature's implicit module",
+    );
+    let proj = resolve_project_files(&project(&files), &reflib_env());
+    assert_declined(
+        &proj,
+        &files,
+        2,
+        "ProbeNs.Shared.shown",
+        "the same beside the assembly's module of that name",
+    );
+    assert_fcs_declares(
+        "headerless_signature_beside_reflib",
+        &files,
+        &[ensure_reflib_built()],
+        (2, "ProbeNs.Shared.shown"),
+        (0, "shown"),
     );
     assert!(
         matches!(
@@ -1137,6 +1190,8 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
     let empty_environment = AssemblyEnv::default();
 
     let mut item_agreements = 0usize;
+    let mut items_alone = 0usize;
+    let mut items_declined = 0usize;
     let mut assembly_agreements = 0usize;
     let mut deferrals = 0usize;
 
@@ -1282,7 +1337,10 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                             Some(u) if u.decl.is_some() => {
                                 let decl = u.decl.as_ref().expect("checked");
                                 match ours {
-                                    None | Some(Resolution::Deferred(_)) => deferrals += 1,
+                                    None | Some(Resolution::Deferred(_)) => {
+                                        deferrals += 1;
+                                        items_declined += usize::from(collision);
+                                    }
                                     Some(
                                         res @ (Resolution::Item(_)
                                         | Resolution::Local(_)
@@ -1313,6 +1371,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                                             "{what}: wrong def range"
                                         );
                                         item_agreements += 1;
+                                        items_alone += usize::from(!collision);
                                     }
                                     other => panic!(
                                         "{what}: FCS declares in-project at {:?}, we committed {other:?}",
@@ -1348,14 +1407,28 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
         }
     }
 
+    println!(
+        "signature matrix: {item_agreements} items ({items_alone} without a collision), \
+         {assembly_agreements} assembly, {deferrals} deferrals ({items_declined} of the \
+         project's under a collision)"
+    );
     // Non-vacuity floors: the sweep must exercise all three verdict families,
-    // and the item floor also ratchets the Stage-2 signature-identity commits
+    // and the item floors also ratchet the Stage-2 signature-identity commits
     // (unsigned cells and every sig-exposed `shown` commit project Items —
-    // observed 52; a broken screen exemption collapses that to the unsigned
-    // cells alone). `hidden`/`asmOnly` under a collision fall through to the
-    // assembly (observed 7); hidden names and open-staled assembly entries
-    // defer (observed 31).
-    assert!(item_agreements >= 45, "item agreements: {item_agreements}");
+    // observed 39, of which 26 without a collision; a broken screen exemption
+    // collapses that to the unsigned cells alone). Under a collision a written
+    // path to the project's item declines (#2476), and `hidden`/`asmOnly` fall
+    // through to the assembly (observed 13); hidden names and open-staled
+    // assembly entries defer (observed 38).
+    assert!(
+        items_alone >= 24,
+        "items without a collision: {items_alone}"
+    );
+    assert!(item_agreements >= 36, "item agreements: {item_agreements}");
+    assert!(
+        items_declined >= 15,
+        "the project's for FCS, declined under a collision: {items_declined}"
+    );
     assert!(
         assembly_agreements >= 5,
         "assembly agreements: {assembly_agreements}"
@@ -1365,12 +1438,12 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
 
 /// Codex round 3's headerless-signature × assembly-collision cell as a live
 /// differential: FCS binds the sig-exposed `shown` of the implicit module to
-/// the `.fsi`, and so do we (the signature-identity commit); an assembly
-/// commit on our side trips the exactness loop.
+/// the `.fsi`, and we decline beside the assembly's module (#2476); an
+/// assembly commit on our side trips the exactness loop.
 #[test]
 fn headerless_signature_collision_agrees_with_fcs() {
     let reflib = ensure_reflib_built();
-    assert_sig_matches_fcs(&SigProject {
+    let project = SigProject {
         label: "sigdiff_anon",
         files: vec![
             ("ProbeNs.Shared.fsi", "val shown: int\n"),
@@ -1381,9 +1454,17 @@ fn headerless_signature_collision_agrees_with_fcs() {
             ),
         ],
         refs: vec![reflib],
-        expected_cross_file: 1,
+        expected_cross_file: 0,
         fcs_must_not_declare: vec!["ProbeNs.Shared.asmOnly"],
-    });
+    };
+    assert_sig_matches_fcs(&project);
+    assert_fcs_declares(
+        "sigdiff_anon_shown",
+        &project.files,
+        &project.refs,
+        (2, "ProbeNs.Shared.shown"),
+        (0, "shown"),
+    );
 }
 
 /// Codex review P1, the namespace-direct-case × assembly-collision cell as a
@@ -1408,8 +1489,9 @@ fn namespace_direct_case_collision_agrees_with_fcs() {
 
 /// The assembly-collision matrix as a live differential (the probe that
 /// grounded the Stage-1 screen): FCS binds sig-exposed `shown` to the `.fsi`
-/// and hidden `bar` / `asmOnly` to RefLib; our side commits `shown` to the
-/// `.fsi` identity (never the assembly) and `bar`/`asmOnly` to the assembly.
+/// and hidden `bar` / `asmOnly` to RefLib; our side declines `shown` (#2476;
+/// it never commits the assembly's) and commits `bar`/`asmOnly` to the
+/// assembly.
 #[test]
 fn assembly_fall_through_agrees_with_fcs() {
     let reflib = ensure_reflib_built();
@@ -1428,7 +1510,7 @@ fn assembly_fall_through_agrees_with_fcs() {
         label: "sigdiff_reflib",
         files,
         refs: vec![reflib],
-        expected_cross_file: 1,
+        expected_cross_file: 0,
         fcs_must_not_declare: vec!["ProbeNs.Shared.bar", "ProbeNs.Shared.asmOnly"],
     };
     assert_sig_matches_fcs(&p);

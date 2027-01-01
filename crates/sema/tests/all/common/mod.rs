@@ -2072,6 +2072,41 @@ pub fn unmodelled_binder_failures(
         .collect()
 }
 
+/// FCS has the declaration of `ident` in the file `declared_in` for the path
+/// `path`, whose first use is in the file `used_in`. For a test that expects no
+/// answer of ours, so that it still says what the right one is. Each file is a
+/// name and its source, and may be written as one of `/p`.
+pub fn assert_fcs_declares(
+    label: &str,
+    files: &[(&str, &str)],
+    refs: &[&Path],
+    (used_in, path): (usize, &str),
+    (declared_in, ident): (usize, &str),
+) {
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, source)| (name.trim_start_matches("/p/"), *source))
+        .collect();
+    let (_, written) = fixture_tree(label, &files);
+    let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, refs);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    let start = files[used_in].1.find(path).expect("the path is used");
+    let end = start + path.len();
+    let declared = fcs[used_in]
+        .uses
+        .iter()
+        .find(|u| u.start == start && u.end == end)
+        .and_then(|u| u.decl.as_ref())
+        .unwrap_or_else(|| panic!("{label}: FCS has no declaration of the project for {path}"));
+    assert_eq!(declared.file, written[declared_in].0, "{label}: {path}");
+    assert_eq!(
+        &files[declared_in].1[declared.start..declared.end],
+        ident,
+        "{label}: {path}"
+    );
+}
+
 /// [`unmodelled_binder_failures`] over every file of a project cell, whose
 /// `i`th file `proj` resolved from `written[i]`.
 pub fn unmodelled_project_binder_failures(
@@ -3636,6 +3671,28 @@ pub fn ensure_type_and_module_fixtures_built(
         )
     });
     (library, other)
+}
+
+/// Build the library of `project_and_library_module_grid`
+/// (`tests/fixtures/library_module_env`) from `source` once per test binary and
+/// return its `.dll` path.
+pub fn ensure_library_module_fixture_built(source: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library_module_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), source)
+                .expect("write library-module Generated.fs");
+            builds.dotnet_build(&project, "dotnet build library-module fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaLibraryModuleFixture.dll")
+        })
+        .as_path()
 }
 
 /// Build `tools/fcs-dump` once (thread-safe) and return the path to the
