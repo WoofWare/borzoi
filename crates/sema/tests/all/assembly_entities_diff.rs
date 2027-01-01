@@ -3,7 +3,8 @@
 //!
 //! - Its `TypeDef` layer against `System.Reflection.Metadata`'s walk of the
 //!   same table: every row, at every visibility, with its `AutoOpen` and
-//!   `Extension` markers and whether some attribute's owner is unreadable.
+//!   `Extension` markers and whether some attribute's owner is unreadable. The
+//!   same walk checks whether the assembly may have types that aren't listed.
 //! - Its pickle layer against FCS's view of the assembly
 //!   (`FSharpAssembly.Contents`), which reads the same pickle: every
 //!   non-namespace entity, at every accessibility, by kind, with the names of
@@ -45,7 +46,7 @@ use crate::common::{
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
     ensure_module_value_fixture_built, ensure_rqa_union_fixture_built,
     ensure_static_link_fixture_built, ensure_system_runtime_dll,
-    ensure_union_case_autoopen_fixture_built, fixture_file,
+    ensure_type_provider_fixture_built, ensure_union_case_autoopen_fixture_built, fixture_file,
 };
 
 /// One comparable line per `TypeDef` row of `index`.
@@ -501,6 +502,10 @@ fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf])
                 "{file}: expected an F# fixture"
             );
         }
+        let ours = index.may_have_unlisted_types;
+        if ours != entities.il.may_have_unlisted_types {
+            failures.push(format!("{file}: may have unlisted types: {ours} by ours"));
+        }
         let (ours, theirs) = (il_ours(&index), il_theirs(entities));
         il_rows += theirs.len();
         let moved = excess(&ours, &theirs, 20);
@@ -595,7 +600,7 @@ fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf])
 /// every kind of entity at every accessibility, and the reference pack every
 /// shape of `TypeDef` the compilers write. `MemberRefAttr.dll` adds an
 /// attribute constructor no compiler here writes, a `MemberRef` on a local
-/// `TypeDef`.
+/// `TypeDef`, and `TwoFiles.dll` a type that is in another file.
 #[test]
 fn the_existence_index_is_what_both_readers_report() {
     let ref_dir = ensure_system_runtime_dll()
@@ -608,7 +613,9 @@ fn the_existence_index_is_what_both_readers_report() {
         .filter(|p| p.extension().is_some_and(|x| x == "dll"))
         .collect();
     dlls.sort();
-    dlls.push(ensure_memberref_attr_dll_built().to_path_buf());
+    let written_by_hand = ensure_memberref_attr_dll_built();
+    dlls.push(written_by_hand.to_path_buf());
+    dlls.push(written_by_hand.with_file_name("TwoFiles.dll"));
     let mut fsharp = vec![ensure_fsharp_core_dll()];
     for fixture in [
         ensure_existence_fixture_built(),
@@ -622,6 +629,7 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
         crate::signature_attribute_grid::fixture(),
+        ensure_type_provider_fixture_built(),
     ] {
         fsharp.push(fixture.to_path_buf());
     }
@@ -881,6 +889,7 @@ fn a_marked_assembly_cannot_skip_its_pickle_comparison() {
         il: vec![],
         pickle: PickleLayer::NotFSharp,
         extensions: vec![],
+        may_have_unlisted_types: false,
     };
     assert_eq!(pickle_ours(&index, false), Ok(None));
     assert!(pickle_ours(&index, true).is_err());

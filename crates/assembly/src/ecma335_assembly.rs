@@ -837,7 +837,24 @@ impl Ecma335Assembly {
             il,
             pickle,
             extensions,
+            may_have_unlisted_types: self.may_have_unlisted_types(),
         })
+    }
+
+    /// [`crate::ExistenceIndex::may_have_unlisted_types`].
+    fn may_have_unlisted_types(&self) -> bool {
+        let mut attributes = self.image.assembly_attributes.iter();
+        let may_say_so = attributes.any(|raw| match self.image.attribute_owning_type(raw) {
+            // F# goes by the whole name, and compilers end its namespace at the last dot. If
+            // the name itself has a dot, this could be any attribute.
+            Ok(owner) => {
+                owner.name.contains('.')
+                    || owner.namespace == "Microsoft.FSharp.Core.CompilerServices"
+                        && owner.name == "TypeProviderAssemblyAttribute"
+            }
+            Err(_) => true,
+        });
+        may_say_so || self.image.has_types_in_other_files
     }
 
     /// Read the three version numbers in `FSharpInterfaceDataVersionAttribute`.

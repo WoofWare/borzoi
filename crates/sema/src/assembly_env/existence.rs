@@ -746,6 +746,7 @@ mod tests {
                 strings: Default::default(),
             },
             extensions: Vec::new(),
+            may_have_unlisted_types: false,
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);
@@ -846,6 +847,7 @@ mod tests {
                 strings: strings.iter().map(|s| (*s).to_string()).collect(),
             },
             extensions: Vec::new(),
+            may_have_unlisted_types: false,
         };
         let other = ExistenceIndex {
             il: vec![
@@ -855,6 +857,7 @@ mod tests {
             ],
             pickle: PickleLayer::NotFSharp,
             extensions: Vec::new(),
+            may_have_unlisted_types: false,
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(fsharp), &[]);
