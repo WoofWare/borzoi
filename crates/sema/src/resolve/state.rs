@@ -9,7 +9,7 @@ use super::Walk;
 use crate::hash::HashMap;
 use crate::recovery::SyntaxRecovery;
 
-use borzoi_cst::syntax::TextRange;
+use borzoi_cst::syntax::{TextRange, TextSize};
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle};
 use crate::def::DefId;
@@ -41,16 +41,17 @@ pub(super) struct DottedOpacity {
     /// fragment in the file being walked, no referenced-assembly half under
     /// the same path. What such a module puts in scope is exactly what the
     /// earlier files' indices list for it and its `[<AutoOpen>]`
-    /// descendants, so a channel that checks a head against those lists
-    /// ([`Resolver::opened_project_modules_leave_head`]) may resolve through
-    /// them; every other channel treats them as opaque.
+    /// descendants. So a lookup that asks whether the project declares the name it
+    /// looks up ([`Resolver::expression_scope`],
+    /// [`Resolver::open_may_supply_type_path`]), or checks the head against
+    /// those lists ([`Resolver::opened_project_modules_leave_head`]), may
+    /// read past them.
     project_modules: Vec<Vec<String>>,
 }
 
 impl DottedOpacity {
     /// Whether any open in scope could supply a dotted head the walk does not
-    /// model — the conservative reading every channel but the type-qualified
-    /// case takes.
+    /// model, asked of no head in particular.
     pub(super) fn any(&self) -> bool {
         self.other || !self.project_modules.is_empty()
     }
@@ -1101,6 +1102,9 @@ pub(super) struct Resolver<'a> {
     /// caller's parse reports it, published as
     /// [`ResolvedFile::recovery`](super::model::ResolvedFile).
     pub(super) recovery: &'a SyntaxRecovery,
+    /// [`SyntaxRecovery::declarations_read_to`] of it, which every
+    /// declaration asks about.
+    pub(super) declarations_read_to: TextSize,
     /// What was decided before the walk started ([`Prescan`]), borrowed so
     /// the walk cannot write it.
     pub(super) prescan: &'a Prescan,

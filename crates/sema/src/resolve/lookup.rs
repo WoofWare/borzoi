@@ -22,7 +22,8 @@ use super::model::{
     DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
     Resolution, SlotClass, TypeSlot,
 };
-use super::open_scope::{OpacityLevels, PrefixRef};
+use super::open_scope::{InternedPrefix, OpacityLevels, PrefixRef};
+use super::opened_modules::ExpressionScope;
 use super::rooting::{Rooting, split_root};
 use super::state::{
     AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
@@ -4127,10 +4128,25 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
-        if (!head_is_definite_value || matches!(head_slot, HeadSlot::Evicted))
-            && !self.scope.opacity.bare_or_dotted_heads_unknowable()
-            && !head_staled
-        {
+        let head_may_qualify = !head_is_definite_value || matches!(head_slot, HeadSlot::Evicted);
+        // Asked by name only of a head the block below would read.
+        let sole_scope = match head_may_qualify {
+            true => self.expression_scope(read),
+            false if self.scope.opacity.bare_or_dotted_heads_unknowable() => {
+                ExpressionScope::Unknown
+            }
+            false => ExpressionScope::Any,
+        };
+        let open_may_supply = matches!(sole_scope, ExpressionScope::Unknown);
+        let sole_scope = match sole_scope {
+            ExpressionScope::Sole { scope, holders } => {
+                let names = self.assemblies.names();
+                let prefix = InternedPrefix::new(names, scope.prefix.path.to_vec());
+                Some((scope.kind(), prefix, holders))
+            }
+            _ => None,
+        };
+        if head_may_qualify && !open_may_supply && !head_staled {
             // A **same-file module-qualified** type-qualified case (`Pal.Color.Red`
             // where `Pal.Color` is a same-file type — Gap A). Tried **first**, before
             // the cross-file qualified-value / exact-export branches: the head
@@ -4425,11 +4441,20 @@ impl<'a> Resolver<'a> {
                 // vetoes the opens tier too. Both defers (a project shadow, a
                 // clean no-match) fall through identically here — the tail of
                 // this function records the deferral.
-                match self.resolve_assembly_path_tiered(
-                    |prefix| self.assembly_path_records(prefix, segments, &source),
-                    true,
-                    |_| ShadowVeto::None,
-                ) {
+                let records =
+                    |prefix: PathKey<'_>| self.assembly_path_records(prefix, segments, &source);
+                let tiered = match &sole_scope {
+                    // Past an opened project module only the one thing that may
+                    // supply the path is read ([`super::opened_modules`]).
+                    Some((kind, scope, holders)) => {
+                        let scope = std::iter::once((*kind, scope.as_ref()));
+                        let no_veto = |_: PrefixRef<'_>| ShadowVeto::None;
+                        let read = self.resolve_assembly_path_over(scope, records, true, no_veto);
+                        Self::held_to(holders, read)
+                    }
+                    None => self.resolve_assembly_path_tiered(records, true, |_| ShadowVeto::None),
+                };
+                match tiered {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
                         declined_at = Some(site);
@@ -4477,7 +4502,7 @@ impl<'a> Resolver<'a> {
             // kept the assembly walk from running at all; the other three are
             // reached with the walk already declined, and `record_decline`
             // keeps whichever cause spoke first.
-            let cause = if self.scope.opacity.bare_or_dotted_heads_unknowable() || head_staled {
+            let cause = if open_may_supply || head_staled {
                 DeclineCause::OpaqueValueHead
             } else if head_is_case {
                 DeclineCause::CaseQualifierHead
@@ -4498,7 +4523,7 @@ impl<'a> Resolver<'a> {
             // might have made is lost, so the census names the guard rather
             // than reading it as a clean miss.
             if !rest.is_empty()
-                && (self.scope.opacity.bare_or_dotted_heads_unknowable() || head_staled)
+                && (open_may_supply || head_staled)
                 && matches!(
                     self.out.resolutions.get(&first.fcs_range()),
                     Some(Resolution::Deferred(_)) | None

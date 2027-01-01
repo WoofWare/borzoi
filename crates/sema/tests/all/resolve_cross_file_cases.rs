@@ -22,10 +22,11 @@
 //! *hidden* module (one also bringing an unenumerable active pattern / alias) is not
 //! trusted (the hidden constructor could shadow it — FCS picks the active pattern).
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, Resolution};
 
 fn impl_file(src: &str) -> ImplFile {
     let p = parse(src);

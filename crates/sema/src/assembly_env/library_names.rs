@@ -65,9 +65,16 @@ pub enum What {
 pub struct CanonicalPath(Vec<String>);
 
 impl CanonicalPath {
+    /// What the tests compare with [`LibraryNames::path_of`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn of<S: AsRef<str>>(path: &[S]) -> Self {
         let names = path.iter().map(|name| name_key(name.as_ref()).to_string());
         CanonicalPath(names.collect())
+    }
+
+    /// Its names, outermost first.
+    pub(crate) fn into_names(self) -> Vec<String> {
+        self.0
     }
 }
 
@@ -77,9 +84,9 @@ pub struct Reach<'a> {
     /// The path that each `open` in scope writes, without any `global.`. An `open
     /// type` isn't covered, and neither is an `open` that begins with the name of a
     /// module abbreviation.
-    pub opens: &'a [CanonicalPath],
+    pub opens: &'a [Vec<String>],
     /// The namespace that the file declares its contents in.
-    pub namespace: CanonicalPath,
+    pub namespace: &'a [String],
 }
 
 /// Something that a name can mean.
@@ -92,6 +99,10 @@ pub struct Found {
     /// The assembly that declares it, by its position in the order that they were
     /// added. `None` for a namespace, which is one thing however many declare it.
     pub assembly: Option<usize>,
+    /// Whether F# is certain to have it in scope, if the project can see it. Otherwise
+    /// that depends on what the `open`s mean. What isn't directly in a namespace is never
+    /// certain here.
+    pub is_certain: bool,
 }
 
 /// An assembly, by its position in the order that they were added.
@@ -117,8 +128,8 @@ struct Holder {
     is_auto_open: bool,
     /// The assemblies whose assembly-level attributes open it in every file, and
     /// which declare it. F# then opens what that assembly declares in it, and not
-    /// what others do.
-    opened_by: Vec<Assembly>,
+    /// what others do. With each, whether the attribute spells the path as this does.
+    opened_by: Vec<(Assembly, bool)>,
     /// Whether such an attribute names it in an assembly that doesn't declare it.
     /// That assembly may forward it to another one, and F# then opens it there.
     is_opened_elsewhere: bool,
@@ -134,6 +145,8 @@ struct Thing {
     assembly: Assembly,
     /// How often its name ends in `Module` ([`suffixes`]).
     suffixes: usize,
+    /// Whether it is directly in a namespace whose path is spelled as the holder's.
+    is_in_that_namespace: bool,
 }
 
 /// Everything that the referenced assemblies declare in their namespaces and
@@ -184,7 +197,7 @@ impl LibraryNames {
             let holder = self.holder_at(&path);
             let holder = &mut self.holders[holder.0];
             if has_path(&declared, &path) {
-                holder.opened_by.push(assembly);
+                holder.opened_by.push((assembly, is_canonical(&path)));
             } else {
                 holder.is_opened_elsewhere = true;
             }
@@ -206,7 +219,8 @@ impl LibraryNames {
                         [] => namespace,
                         around => self.holder_at(&[&row.namespace[..], around].concat()),
                     };
-                    self.add_type(&row.name, holder, assembly);
+                    let in_namespace = row.enclosing.is_empty() && is_canonical(&row.namespace);
+                    self.add_type(&row.name, holder, assembly, in_namespace);
                 }
             }
         }
@@ -221,17 +235,18 @@ impl LibraryNames {
         let name = &row.logical_name;
         let within = [&row.namespace[..], &row.enclosing].concat();
         let own_path = [&within[..], std::slice::from_ref(name)].concat();
+        let in_namespace = row.enclosing.is_empty() && is_canonical(&row.namespace);
         match row.kind {
             PickledEntityKind::Namespace => {
                 self.namespace(&own_path, assembly);
             }
             PickledEntityKind::Module => {
                 let holder = self.holder_at(&within);
-                self.add_thing(name, What::Module, holder, assembly);
+                self.add_thing(name, What::Module, holder, assembly, in_namespace);
                 let module = self.holder_at(&own_path);
                 self.holders[module.0].is_auto_open |= row.auto_open;
                 for value in &row.values {
-                    self.add_thing(value, What::Value, module, assembly);
+                    self.add_thing(value, What::Value, module, assembly, false);
                 }
             }
             PickledEntityKind::Abbreviation
@@ -239,9 +254,9 @@ impl LibraryNames {
             | PickledEntityKind::Measure
             | PickledEntityKind::Type => {
                 let holder = self.holder_at(&within);
-                self.add_type(name, holder, assembly);
+                self.add_type(name, holder, assembly, in_namespace);
                 for case in &row.union_cases {
-                    self.add_thing(case, What::UnionCase, holder, assembly);
+                    self.add_thing(case, What::UnionCase, holder, assembly, in_namespace);
                 }
                 if row.auto_open {
                     self.auto_open_types.insert((holder, assembly));
@@ -252,18 +267,26 @@ impl LibraryNames {
 
     /// Add the type `name`, whose name spells its number of type parameters, as
     /// in `` List`1 ``.
-    fn add_type(&mut self, name: &str, holder: HolderId, assembly: Assembly) {
+    fn add_type(&mut self, name: &str, holder: HolderId, assembly: Assembly, in_namespace: bool) {
         let arity = name.rsplit_once('`').map(|(_, arity)| arity.parse());
         let arity = arity.and_then(Result::ok).unwrap_or(0);
-        self.add_thing(name, What::Type { arity }, holder, assembly);
+        self.add_thing(name, What::Type { arity }, holder, assembly, in_namespace);
     }
 
-    fn add_thing(&mut self, name: &str, what: What, holder: HolderId, assembly: Assembly) {
+    fn add_thing(
+        &mut self,
+        name: &str,
+        what: What,
+        holder: HolderId,
+        assembly: Assembly,
+        in_namespace: bool,
+    ) {
         let thing = Thing {
             what,
             holder,
             assembly,
             suffixes: suffixes(name),
+            is_in_that_namespace: in_namespace,
         };
         let key = name_key(name).to_string();
         self.named.entry(key).or_default().push(thing);
@@ -281,7 +304,7 @@ impl LibraryNames {
             }
             holder.latest_declared_by = Some(assembly);
             let around = holder.around.expect("a namespace with a name is in one");
-            self.add_thing(name, What::Namespace, around, assembly);
+            self.add_thing(name, What::Namespace, around, assembly, false);
             inner = around;
         }
         id
@@ -348,10 +371,27 @@ impl LibraryNames {
                     what: thing.what,
                     within: thing.holder,
                     assembly: (!is_a_namespace).then_some(thing.assembly.0),
+                    is_certain: self.is_open(thing, reach),
                 });
             }
         }
         Some(found)
+    }
+
+    /// The namespace, module or type `name` that is directly in `holder`.
+    pub(crate) fn holder_in(&self, holder: HolderId, name: &str) -> Option<HolderId> {
+        self.holders[holder.0].within.get(name_key(name)).copied()
+    }
+
+    /// What is directly in any of `holders` by `name`, whatever a file opens; and in which.
+    pub(crate) fn held_in(
+        &self,
+        holders: &HashSet<HolderId>,
+        name: &str,
+    ) -> impl Iterator<Item = (HolderId, What)> {
+        let held = self.called(name);
+        let held = held.filter(|thing| holders.contains(&thing.holder));
+        held.map(|thing| (thing.holder, thing.what))
     }
 
     /// Everything that F# may call `name`.
@@ -373,10 +413,10 @@ impl LibraryNames {
             let Some(around) = holder.around else {
                 return true;
             };
-            if self.ends_in(id, &reach.namespace.0)
-                || reach.opens.iter().any(|open| self.ends_in(id, &open.0))
+            if self.ends_in(id, reach.namespace)
+                || reach.opens.iter().any(|open| self.ends_in(id, open))
                 || self.ends_in(id, &CHECKED_OPERATORS)
-                || holder.opened_by.contains(&assembly)
+                || holder.opened_by.iter().any(|&(by, _)| by == assembly)
                 || holder.is_opened_elsewhere
             {
                 return true;
@@ -388,7 +428,25 @@ impl LibraryNames {
         }
     }
 
-    /// Whether the path of `holder` ends in `end`, which has a name in it.
+    /// Whether F# is certain to have open the namespace that `thing` is directly in, in a file
+    /// that opens `reach`. This goes by the exact spelling.
+    ///
+    /// An `open` can write a part of a module's path, if something that is open already has
+    /// the rest. But F# reports one that does that with a namespace (FS0893), other than with
+    /// one of FSharp.Core's. So this counts only an `open` that writes the whole path, the
+    /// file's own namespace, and an attribute of the assembly that declares `thing`.
+    fn is_open(&self, thing: &Thing, reach: &Reach<'_>) -> bool {
+        let opened_by = &self.holders[thing.holder.0].opened_by;
+        let path = || self.path_of(thing.holder).0;
+        let is_written = |path: Vec<String>| {
+            path.is_empty() || path == reach.namespace || reach.opens.contains(&path)
+        };
+        thing.is_in_that_namespace
+            && (opened_by.contains(&(thing.assembly, true)) || is_written(path()))
+    }
+
+    /// Whether the path of `holder` ends in `end`, which has a name in it. This goes by the
+    /// spelling of a [`CanonicalPath`], and takes some paths for one that aren't.
     fn ends_in<S: AsRef<str>>(&self, holder: HolderId, end: &[S]) -> bool {
         let mut at = &self.holders[holder.0];
         !end.is_empty()
@@ -396,11 +454,19 @@ impl LibraryNames {
                 let Some(around) = at.around else {
                     return false;
                 };
-                let is_it = at.name == name.as_ref();
+                let name = name.as_ref();
+                // A key is how the name begins, which settles most of these without it.
+                let is_it = name.starts_with(&at.name) && name_key(name) == at.name;
                 at = &self.holders[around.0];
                 is_it
             })
     }
+}
+
+/// Whether a [`CanonicalPath`] spells `path` as it is.
+fn is_canonical<S: AsRef<str>>(path: &[S]) -> bool {
+    let mut names = path.iter().map(AsRef::as_ref);
+    names.all(|name| name_key(name) == name)
 }
 
 /// How often `name` ends in `Module`. [`name_key`] takes all of those off.
@@ -488,13 +554,10 @@ mod tests {
 
     /// What `name` can mean past the `opens`, in the namespace `Own`.
     fn found(library: &LibraryNames, name: &str, opens: &[&str]) -> Option<Vec<What>> {
-        let opens: Vec<CanonicalPath> = opens
-            .iter()
-            .map(|open| CanonicalPath::of(&split(open)))
-            .collect();
+        let opens: Vec<Vec<String>> = opens.iter().map(|open| split(open)).collect();
         let reach = Reach {
             opens: &opens,
-            namespace: CanonicalPath::of(&["Own"]),
+            namespace: &["Own".to_string()],
         };
         let found = library.in_reach(name, &reach)?;
         Some(found.iter().map(|found| found.what).collect())
@@ -594,6 +657,66 @@ mod tests {
         ] {
             let found = found(&all, name, opens).expect("every declaration is known");
             assert_eq!(found, what, "{name} past {opens:?}");
+        }
+    }
+
+    /// A thing is certain to be in scope if it is directly in a namespace that the file must have
+    /// open, going by the exact spelling of its path. What else is in reach may be in scope.
+    #[test]
+    fn what_a_file_must_have_open_is_certain() {
+        let a_type = |within, name| row(within, name, PickledEntityKind::Type);
+        let in_a_module = PickledEntityRow {
+            enclosing: split("M"),
+            ..a_type("N", "InAModule")
+        };
+        let mut library = LibraryNames::default();
+        for (rows, auto_opens) in [
+            (
+                vec![
+                    a_type("", "InRoot"),
+                    a_type("Own", "InOwn"),
+                    a_type("Own.Inner", "InInner"),
+                    a_type("N", "InN"),
+                    a_type("N.Short", "InShort"),
+                    a_type("N.ShortModule", "InLong"),
+                    row("N", "M", PickledEntityKind::Module),
+                    in_a_module,
+                    a_type("Lent", "Opened"),
+                    a_type("Lent.Short", "BesideOpened"),
+                    a_type("Lent.ShortModule", "OpenedByLongName"),
+                ],
+                vec!["Lent".to_string(), "Lent.ShortModule".to_string()],
+            ),
+            (vec![a_type("Lent", "Closed")], Vec::new()),
+        ] {
+            let index = ExistenceInput::Read(fsharp(rows));
+            library.add("Library", &index, &auto_opens);
+        }
+        for (name, opens, is_certain) in [
+            ("InRoot", &[][..], true),
+            ("InOwn", &[], true),
+            ("InInner", &["Inner"], false),
+            ("InInner", &["Own.Inner"], true),
+            ("InN", &["N"], true),
+            ("InN", &["N", "Other"], true),
+            ("InShort", &["N.Short"], true),
+            ("InShort", &["N.ShortModule"], false),
+            ("InLong", &["N.Short"], false),
+            ("InAModule", &["N.M"], false),
+            ("Opened", &[], true),
+            ("BesideOpened", &[], false),
+            ("Closed", &["Lent"], true),
+            ("Closed", &["Elsewhere.Lent", "Lent.Short"], false),
+        ] {
+            let opens: Vec<Vec<String>> = opens.iter().map(|open| split(open)).collect();
+            let reach = Reach {
+                opens: &opens,
+                namespace: &["Own".to_string()],
+            };
+            let found = library.in_reach(name, &reach).expect("everything is known");
+            // Not in reach, and so not in scope for certain.
+            let found = found.first().is_some_and(|found| found.is_certain);
+            assert_eq!(found, is_certain, "{name} past {opens:?}");
         }
     }
 
@@ -745,8 +868,7 @@ mod tests {
             let attributes: Vec<String> = attributes.iter().map(|path| path.join(".")).collect();
             library.add("L", &ExistenceInput::Read(fsharp(rows)), &attributes);
 
-            let opens: Vec<CanonicalPath> = written.iter().map(|p| CanonicalPath::of(p)).collect();
-            let reach = Reach { opens: &opens, namespace: CanonicalPath::of(&namespace) };
+            let reach = Reach { opens: &written, namespace: &namespace };
             let found = library.in_reach("T", &reach).expect("every declaration is known");
             let found: Vec<CanonicalPath> =
                 found.iter().map(|found| library.path_of(found.within)).collect();

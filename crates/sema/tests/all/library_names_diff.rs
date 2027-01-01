@@ -7,6 +7,11 @@
 //! Two unions in one place can have cases of one name, and F# only says which it
 //! takes. So each thing must also be listed as often as its assembly declares it.
 //!
+//! The list has more than F# does, and says which of it is certain
+//! ([`Found::is_certain`](borzoi_sema::test_support::Found::is_certain)). F# must have
+//! that in scope, if it is public and a type or a module of a namespace. That is asked of
+//! everything public, whatever a module opens ([`PARTS_OF_ALL`]).
+//!
 //! The `open`s come from the references themselves. For the path of every
 //! namespace and module that one of them declares, public or not, there is
 //!
@@ -24,11 +29,13 @@
 //! others, unless they open something that hides it. So that must be in reach in
 //! all of them. Each one checks a part of it ([`PARTS`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use borzoi_assembly::{Ecma335Assembly, EcmaView, ExistenceIndex, PickleLayer, PickledEntityKind};
+use borzoi_assembly::{
+    Ecma335Assembly, EcmaView, ExistenceIndex, IlVisibility, PickleLayer, PickledEntityKind,
+};
 use borzoi_sema::ExistenceInput;
 use borzoi_sema::test_support::{CanonicalPath, LibraryNames, Reach, What};
 use proptest::prelude::*;
@@ -53,6 +60,11 @@ const MIXED: usize = 400;
 /// How many modules in a row it takes to check everything that the first one has
 /// in scope.
 const PARTS: usize = 16;
+
+/// How many modules in a row it takes to ask of everything public whether it is certain
+/// to be in scope. Each also asks that of all that its own `open`s may mean, and the
+/// first one of everything.
+const PARTS_OF_ALL: usize = 64;
 
 /// A module that OpenedType.dll forwards to the other assembly. F# takes it, and all that is
 /// in it, for the first assembly's own.
@@ -167,7 +179,7 @@ fn openers(holders: &BTreeMap<Names, bool>) -> Vec<Opener> {
 }
 
 /// A name as [`LibraryNames`] compares it.
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Name {
     /// Of a namespace or a module, in the spelling of a [`CanonicalPath`].
     InAPath(CanonicalPath),
@@ -176,7 +188,7 @@ enum Name {
 }
 
 /// Something that an assembly declares.
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Thing {
     what: What,
     /// The namespace or module that holds it. For a union's case, the one that holds
@@ -261,6 +273,34 @@ fn declared(index: &ExistenceIndex) -> HashMap<Thing, usize> {
     counted
 }
 
+/// The public types and modules that `index` declares directly in namespaces: the namespace
+/// of each, its name and what it is.
+fn public_in_namespaces(index: &ExistenceIndex) -> Vec<(Names, String, Thing)> {
+    let mut found = Vec::new();
+    match &index.pickle {
+        PickleLayer::Read { rows, .. } => {
+            for row in rows.iter().filter(|r| r.public && r.enclosing.is_empty()) {
+                let (within, name) = (&row.namespace, &row.logical_name);
+                let thing = match row.kind {
+                    PickledEntityKind::Namespace => continue,
+                    PickledEntityKind::Module => Thing::new(What::Module, within, name),
+                    _ => Thing::a_type(within, name),
+                };
+                found.push((within.clone(), name.clone(), thing));
+            }
+        }
+        PickleLayer::NotFSharp => {
+            let rows = index.il.iter().filter(|row| row.enclosing.is_empty());
+            for row in rows.filter(|row| row.visibility == IlVisibility::Public) {
+                let thing = Thing::a_type(&row.namespace, &row.name);
+                found.push((row.namespace.clone(), row.name.clone(), thing));
+            }
+        }
+        PickleLayer::Unreadable(why) => panic!("a signature can't be read: {why}"),
+    }
+    found
+}
+
 #[test]
 fn whatever_fsharp_has_in_scope_is_in_reach() {
     let libraries = [
@@ -288,6 +328,7 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
     let mut library = LibraryNames::default();
     let mut holders = BTreeMap::new();
     let (mut positions, mut things) = (HashMap::new(), Vec::new());
+    let mut public: BTreeMap<Names, Vec<(usize, String, Thing)>> = BTreeMap::new();
     for (position, file) in imports.iter().enumerate() {
         let read = |file: &Path| -> Result<_, borzoi_assembly::ImportError> {
             let assembly = Ecma335Assembly::parse(&std::fs::read(file).expect("read"))?;
@@ -302,10 +343,22 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
             read(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         add_holders(&index, &mut holders);
         things.push(declared(&index));
+        for (namespace, name, thing) in public_in_namespaces(&index) {
+            let held = public.entry(namespace).or_default();
+            held.push((position, name, thing));
+        }
         library.add(&name, &ExistenceInput::Read(index), &auto_opens);
         let another = positions.insert(name, position);
         assert_eq!(another, None, "two references have one name");
     }
+
+    // Each namespace by every end of its path. In this spelling, some are one.
+    let ends = |path: &Names| -> Vec<CanonicalPath> {
+        let ends = (0..path.len()).map(|from| CanonicalPath::of(&path[from..]));
+        ends.collect()
+    };
+    let public = public.into_iter().map(|(path, held)| (ends(&path), held));
+    let public: Vec<(Vec<CanonicalPath>, Vec<_>)> = public.collect();
 
     let openers = openers(&holders);
     let (text, lines) = source(&openers);
@@ -329,13 +382,49 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
         held.is_superset(&BTreeSet::from(["moved", "MovedType", "Deeper"])),
         "what an attribute opens through a forwarder is in scope everywhere: {held:?}"
     );
-    for (i, (opener, probe)) in openers.iter().zip(&report.probes).enumerate() {
-        let opens: Vec<CanonicalPath> = opener.opens.iter().map(|p| CanonicalPath::of(p)).collect();
-        let reach = Reach {
-            opens: &opens,
-            namespace: CanonicalPath::of(&opener.namespace),
+    let position_of = |name: &ImportedName| {
+        let by = if is_forwarded(name) {
+            target
+        } else {
+            &name.assembly
         };
-        let opens_something = !opens.is_empty();
+        positions.get(by).copied()
+    };
+    let keyed = |names: &[ImportedName]| -> HashSet<(usize, Thing)> {
+        let keyed = names
+            .iter()
+            .filter_map(|name| Some((position_of(name)?, Thing::of(name)?)));
+        keyed.collect()
+    };
+    let (always, mut certain) = (keyed(in_the_first), BTreeMap::new());
+    for (i, (opener, probe)) in openers.iter().zip(&report.probes).enumerate() {
+        let reach = Reach {
+            opens: &opener.opens,
+            namespace: &opener.namespace,
+        };
+        let here = keyed(&probe.names);
+        let written = opener.opens.iter().chain([&opener.namespace]);
+        let written: Vec<CanonicalPath> = written.map(|path| CanonicalPath::of(path)).collect();
+        let asked = public.iter().enumerate().filter(|(k, (ends, _))| {
+            let is_in_the_part = k % PARTS_OF_ALL == i % PARTS_OF_ALL;
+            i == 0 || is_in_the_part || ends.iter().any(|end| written.contains(end))
+        });
+        for (position, name, thing) in asked.flat_map(|(_, (_, held))| held) {
+            let found = library.in_reach(name, &reach).into_iter().flatten();
+            let mut found = found.filter(|found| {
+                (found.what, found.assembly) == (thing.what, Some(*position))
+                    && library.path_of(found.within) == thing.within
+            });
+            if !found.any(|found| found.is_certain) {
+                continue;
+            }
+            *certain.entry(thing.what == What::Module).or_insert(0) += 1;
+            let key = (*position, thing.clone());
+            if !always.contains(&key) && !here.contains(&key) && failures.len() < 40 {
+                failures.push(format!("{opener:?}\n  doesn't have {thing:?}"));
+            }
+        }
+        let opens_something = !opener.opens.is_empty();
         let its_own = probe.names.iter().map(|name| (name, opens_something));
         let a_part = in_the_first.iter().skip(i % PARTS).step_by(PARTS);
         for (name, may_come_from_an_open) in its_own.chain(a_part.map(|name| (name, false))) {
@@ -348,13 +437,9 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
                     // However many assemblies declare it, it is one thing.
                     What::Namespace => (None, 1),
                     _ => {
-                        let by = if is_forwarded(name) {
-                            target
-                        } else {
-                            &name.assembly
-                        };
-                        let times = things[positions[by]].get(&thing).copied();
-                        (Some(positions[by]), times.unwrap_or(0))
+                        let position = position_of(name).expect("one of the references");
+                        let times = things[position].get(&thing).copied();
+                        (Some(position), times.unwrap_or(0))
                     }
                 };
                 let found = found.iter().filter(|found| {
@@ -375,7 +460,7 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
     }
     eprintln!(
         "{} assemblies, {} modules: F# has {listed:?} in scope, which are in reach, and {unanswered:?} \
-         where nothing is answered",
+         where nothing is answered; {certain:?} are certain (true: modules)",
         imports.len(),
         openers.len()
     );
@@ -391,6 +476,7 @@ fn whatever_fsharp_has_in_scope_is_in_reach() {
         listed_past_an_open.into_iter().eq(every_kind),
         "some kind of thing is never listed past an `open`"
     );
+    assert_eq!(certain.len(), 2, "types and modules are certain somewhere");
     // A member of an open type isn't listed, so some module has one in scope.
     assert!(unanswered.contains_key(&ImportedKind::Member));
 }
