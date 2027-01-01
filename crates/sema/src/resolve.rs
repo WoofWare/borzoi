@@ -168,7 +168,7 @@ fn walk_file(
     let _phase = tracing::info_span!("resolver_new").entered();
     let prescan = fold_phase!(
         PRESCAN_SPAN,
-        prescan::Prescan::of(file, preceding, assemblies)
+        prescan::Prescan::of(file, preceding, assemblies, recovery)
     );
     let mut r = Resolver::new(preceding, assemblies, &prescan, recovery, walk);
     #[cfg(feature = "otel")]
@@ -1944,6 +1944,16 @@ fn signature_slot(
         surface.exports,
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
+    // A signature's `[<AutoOpen>]` is what F# reads, and its modules are
+    // what later files see.
+    // The walk resolves no attribute of a signature, so any attribute may
+    // open its module.
+    rf.surface.contributions.lent_modules = contributors::LentModules::of(
+        sig.syntax(),
+        &pf.recovery,
+        assemblies,
+        &|spellings: &[String]| !spellings.is_empty(),
+    );
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the
