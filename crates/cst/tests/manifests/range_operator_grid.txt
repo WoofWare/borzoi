@@ -1,0 +1,251 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_range_operator_grid::
+"let f () =\n    let x = [1..% @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"let f () =\n    let x = [1..%/ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..&= @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..*? @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..+= ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [31..32] in F#, and at [30..32] here
+"let f () =\n    let x = [1..-? ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [31..32] in F#, and at [30..32] here
+"let f () =\n    let x = [1../! @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..<% @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..=* @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..>- @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..?/ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..|^ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [1..~? ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [31..32] in F#, and at [30..32] here
+"let f () =\n    let x = [yield 1..%? @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1..&^ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1..*~ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1..+^ ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [37..38] in F#, and at [36..38] here
+"let f () =\n    let x = [yield 1..- @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"let f () =\n    let x = [yield 1..-~ ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [37..38] in F#, and at [36..38] here
+"let f () =\n    let x = [yield 1...% @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1../* @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1..=/ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [yield 1..>= @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..%* @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..&- @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..*/ @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..+- ?t|]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"let f () =\n    let x = [|1..-/ ?t|]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"let f () =\n    let x = [|1../~ @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..=! @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..>% @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..?! ?t|]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"let f () =\n    let x = [|1..?* @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..|= @t|]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = [|1..~/ ?t|]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"let f () =\n    let x = a.[1..%~ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..*! @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..-! ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [33..34] in F#, and at [32..34] here
+"let f () =\n    let x = a.[1..<= @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..= @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..=? @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..>^ @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..|% @t]\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = a.[1..~! ?t]\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [33..34] in F#, and at [32..34] here
+"let f () =\n    let x = seq { 1..%! @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..&% @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..** @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..+% ?t }\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"let f () =\n    let x = seq { 1..-* ?t }\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"let f () =\n    let x = seq { 1...- ?t }\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"let f () =\n    let x = seq { 1...= @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1../? @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..:= @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected expression after `:=`
+"let f () =\n    let x = seq { 1..<^ @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..=~ @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..?~ ?t }\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"let f () =\n    let x = seq { 1..^ @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"let f () =\n    let x = seq { 1..|- @t }\n    let y = 1\n    y\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let f () =\n    let x = seq { 1..~* ?t }\n    let y = 1\n    y\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"let x = [1..$@ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [1..&! @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..*% @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..+! ?t]\nlet after = 1\n"	FS1208 is at [16..17] in F#, and at [15..17] here
+"let x = [1..+$ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [1..++(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..++[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..+-(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..+-[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..-% ?t]\nlet after = 1\n"	FS1208 is at [16..17] in F#, and at [15..17] here
+"let x = [1..-& ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [1...+ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [1.../ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1../= @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..<? @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..=^ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..>~ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..?+?(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = [1..?+?[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = [1..@(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (22, "Let"), (32, "Let")}, we keep {(0, "Let"), (0, "Module"), (32, "Let")}
+"let x = [1..@: ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [1..@[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (22, "Let"), (32, "Let")}, we keep {(0, "Let"), (0, "Module"), (32, "Let")}
+"let x = [1..^^(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..^^[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [1..|* @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [1..~% ?t]\nlet after = 1\n"	FS1208 is at [16..17] in F#, and at [15..17] here
+"let x = [1..~& ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (21, "Let"), (31, "Let")}, we keep {(0, "Let"), (0, "Module"), (31, "Let")}
+"let x = [yield 1..%% @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"let x = [yield 1..&* @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..*- @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..+* ?t]\nlet after = 1\n"	FS1208 is at [22..23] in F#, and at [21..23] here
+"let x = [yield 1..++ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = [yield 1..++(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..++[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..+-(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..+-[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..-- ?t]\nlet after = 1\n"	FS1208 is at [22..23] in F#, and at [21..23] here
+"let x = [yield 1../^ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..<~ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..>! @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..?% @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..?+?(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (30, "Let"), (40, "Let")}, we keep {(0, "Let"), (0, "Module"), (40, "Let")}
+"let x = [yield 1..?+?[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (30, "Let"), (40, "Let")}, we keep {(0, "Let"), (0, "Module"), (40, "Let")}
+"let x = [yield 1..@ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (26, "Let"), (36, "Let")}, we keep {(0, "Let"), (0, "Module"), (36, "Let")}
+"let x = [yield 1..@$ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = [yield 1..@(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (28, "Let"), (38, "Let")}, we keep {(0, "Let"), (0, "Module"), (38, "Let")}
+"let x = [yield 1..@[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (28, "Let"), (38, "Let")}, we keep {(0, "Let"), (0, "Module"), (38, "Let")}
+"let x = [yield 1..^& ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = [yield 1..^^(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..^^[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = [yield 1..|/ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [yield 1..~- ?t]\nlet after = 1\n"	FS1208 is at [22..23] in F#, and at [21..23] here
+"let x = [yield 1..~. ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = [|1..!= @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..%^ @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..&~ @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..++(f !)|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..++[1, ]|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..+-(f !)|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..+-[1, ]|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..+: ~t|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [|1..+~ ?t|]\nlet after = 1\n"	FS1208 is at [17..18] in F#, and at [16..18] here
+"let x = [|1..-. @t|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [|1...! ?t|]\nlet after = 1\n"	FS1208 is at [17..18] in F#, and at [16..18] here
+"let x = [|1...* @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1../ @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1../- @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..:=@t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected expression after `:=`
+"let x = [|1..</ @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..<@ @t|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [|1..== @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..>? @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = [|1..?+?(f !)|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (26, "Let"), (36, "Let")}, we keep {(0, "Let"), (0, "Module"), (36, "Let")}
+"let x = [|1..?+?[1, ]|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (26, "Let"), (36, "Let")}, we keep {(0, "Let"), (0, "Module"), (36, "Let")}
+"let x = [|1..@(f !)|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = [|1..@@ ~t|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [|1..@[1, ]|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = [|1..^^(f !)|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..^^[1, ]|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = [|1..^| ~t|]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = [|1..|! @t|]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..%- @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..&/ @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..*= @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..+ @t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (22, "Let"), (32, "Let")}, we keep {(0, "Let"), (0, "Module"), (32, "Let")}
+"let x = a.[1..++(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..++[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..+-(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..+-[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..+/ ?t]\nlet after = 1\n"	FS1208 is at [18..19] in F#, and at [17..19] here
+"let x = a.[1..+< ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = a.[1..-= ?t]\nlet after = 1\n"	FS1208 is at [18..19] in F#, and at [17..19] here
+"let x = a.[1...@ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = a.[1..<! @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..=% @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..>* @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..?+?(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (26, "Let"), (36, "Let")}, we keep {(0, "Let"), (0, "Module"), (36, "Let")}
+"let x = a.[1..?+?[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (26, "Let"), (36, "Let")}, we keep {(0, "Let"), (0, "Module"), (36, "Let")}
+"let x = a.[1..?- @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"let x = a.[1..@(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = a.[1..@+ ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = a.[1..@[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (24, "Let"), (34, "Let")}, we keep {(0, "Let"), (0, "Module"), (34, "Let")}
+"let x = a.[1..^. ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = a.[1..^^(f !)]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..^^[1, ]]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (25, "Let"), (35, "Let")}, we keep {(0, "Let"), (0, "Module"), (35, "Let")}
+"let x = a.[1..|? @t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = a.[1..~= ?t]\nlet after = 1\n"	FS1208 is at [18..19] in F#, and at [17..19] here
+"let x = a.[1..~> ~t]\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (23, "Let"), (33, "Let")}, we keep {(0, "Let"), (0, "Module"), (33, "Let")}
+"let x = a.[s..::@t]\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after `::`
+"let x = seq { 1..$+ ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { 1..%= @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..&! |t }\nlet after = 1\n"	both reject: divergent 2/3/3 at:module[0]/Let@0,module[0]/Let@4
+"let x = seq { 1..&+ |t }\n  let y = 1\nlet after = 1\n"	both reject: divergent 0/1/4 at:module[0]/Let@4
+"let x = seq { 1..&? @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..*^ @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..++(f !) }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..++[1, ] }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..+-(f !) }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..+-[1, ] }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..+? ?t }\nlet after = 1\n"	FS1208 is at [21..22] in F#, and at [20..22] here
+"let x = seq { 1..+@ ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { 1..-^ ?t }\nlet after = 1\n"	FS1208 is at [21..22] in F#, and at [20..22] here
+"let x = seq { 1..-| ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { 1...~ ?t }\nlet after = 1\n"	FS1208 is at [21..22] in F#, and at [20..22] here
+"let x = seq { 1../% @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..::@t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after `::`
+"let x = seq { 1..<* @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..=- @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..>/ @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..?& |t }\n  let y = 1\nlet after = 1\n"	both reject: divergent 0/1/4 at:module[0]/Let@4
+"let x = seq { 1..?+?(f !) }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (30, "Let"), (40, "Let")}, we keep {(0, "Let"), (0, "Module"), (40, "Let")}
+"let x = seq { 1..?+?[1, ] }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (30, "Let"), (40, "Let")}, we keep {(0, "Let"), (0, "Module"), (40, "Let")}
+"let x = seq { 1..?= @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..@(f !) }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (28, "Let"), (38, "Let")}, we keep {(0, "Let"), (0, "Module"), (38, "Let")}
+"let x = seq { 1..@< ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { 1..@[1, ] }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (28, "Let"), (38, "Let")}, we keep {(0, "Let"), (0, "Module"), (38, "Let")}
+"let x = seq { 1..^> ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { 1..^^(f !) }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..^^[1, ] }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (29, "Let"), (39, "Let")}, we keep {(0, "Let"), (0, "Module"), (39, "Let")}
+"let x = seq { 1..|~ @t }\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"let x = seq { 1..~^ ?t }\nlet after = 1\n"	FS1208 is at [21..22] in F#, and at [20..22] here
+"let x = seq { 1..~| ~t }\n  let y = 1\nlet after = 1\n"	F# keeps {(0, "Let"), (0, "Module"), (27, "Let"), (37, "Let")}, we keep {(0, "Let"), (0, "Module"), (37, "Let")}
+"let x = seq { s..:=@t }\nlet after = 1\n"	F# reports only FS1208, we report: expected expression after `:=`
+"type T() =\n    let x = [1..%@ @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1..&| @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1..+| ?t]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [31..32] in F#, and at [30..32] here
+"type T() =\n    let x = [1...& @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1../+ @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1..<. @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1..=< @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [1..>> @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1.... @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after `..`
+"type T() =\n    let x = [yield 1../< @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1..<> @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1..=@ @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1..> @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1..>| @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [yield 1..|& @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..%< @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..& @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"type T() =\n    let x = [|1..&> @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..*@ @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..+> ?t|]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"type T() =\n    let x = [|1..-@ ?t|]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"type T() =\n    let x = [|1..<& @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..=+ @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..>. @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..?< @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..|| @t|]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = [|1..~@ ?t|]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [32..33] in F#, and at [31..33] here
+"type T() =\n    let x = a.[1..&& @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"type T() =\n    let x = a.[1..*+ @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = a.[1..+& ?t]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [33..34] in F#, and at [32..34] here
+"type T() =\n    let x = a.[1..+. @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"type T() =\n    let x = a.[1..-+ ?t]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [33..34] in F#, and at [32..34] here
+"type T() =\n    let x = a.[1...> @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = a.[1../@ @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = a.[1..<| @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = a.[1..|. @t]\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = a.[1..~+ ?t]\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [33..34] in F#, and at [32..34] here
+"type T() =\n    let x = seq { 1..%+ @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..&. @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..*< @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..-< ?t }\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here
+"type T() =\n    let x = seq { 1...| @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..>& @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..?+ @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected operand after prefix operator
+"type T() =\n    let x = seq { 1..|> @t }\n    member _.M = 1\nlet after = 1\n"	F# reports only FS1208, we report: expected an expression after the infix operator
+"type T() =\n    let x = seq { 1..~< ?t }\n    member _.M = 1\nlet after = 1\n"	FS1208 is at [36..37] in F#, and at [35..37] here

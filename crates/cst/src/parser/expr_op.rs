@@ -468,6 +468,64 @@ impl<'src> Parser<'src> {
         self.builder.finish_node();
     }
 
+    /// An operator that FCS's `minusExpr` takes before an operand, but that
+    /// `IsValidPrefixOperatorUse` refuses (`++x`, `@x`), and its operand, which
+    /// may start with such an operator too (`++ @ x`). The caller has verified
+    /// that the cursor is at one ([`Parser::at_minus_expr_operator`]) that
+    /// starts no expression of ours.
+    ///
+    /// The node is the one that a valid operator of the same class gives: FCS's
+    /// action builds it whether or not it reports FS1208. FCS runs that action
+    /// only once it has read the operand, and reads on from there, so the error
+    /// is recovered in place, and there is none if the operand has an error.
+    pub(super) fn parse_invalid_prefix_operator(&mut self) {
+        self.with_depth(|p| {
+            let from_end = matches!(
+                p.peek(),
+                Some((Ok(FilteredToken::Raw(Token::Op(text))), _))
+                    if classify_op_text(text) == Some((40, 40))
+            );
+            let operator = p.peek().map(|(_, span)| span.clone());
+            let cp = p.builder.checkpoint();
+            if from_end {
+                p.bump_into(SyntaxKind::ERROR);
+            } else {
+                p.emit_prefix_op_as_long_ident();
+            }
+            let operand = p.builder.checkpoint();
+            let before = p.error_mark();
+            p.maybe_warn_keyword_after_prefix();
+            if p.peek_starts_range_bound() {
+                p.parse_minus_expr();
+            } else if p.at_minus_expr_operator() && !p.at_swallowed_seq_closer() {
+                p.parse_invalid_prefix_operator();
+            } else {
+                p.push_missing_operand_error();
+            }
+            let operand = p.builder.range_since(operand);
+            p.builder.start_node_at(
+                cp,
+                if from_end {
+                    SyntaxKind::INDEX_FROM_END_EXPR
+                } else {
+                    SyntaxKind::APP_EXPR
+                },
+            );
+            p.builder.finish_node();
+            // FCS reports it at the operator of an `INFIX_AT_HAT_OP`, and at
+            // the operand of the rest.
+            let span = if from_end { operator } else { operand };
+            if !p.errors_added_since(before)
+                && let Some(span) = span
+            {
+                p.push_in_place_recovery_error(ParseError {
+                    message: "Invalid prefix operator".to_string(),
+                    span,
+                });
+            }
+        });
+    }
+
     /// `pars.fsy:5182 UPCAST minusExpr` / `pars.fsy:5185 DOWNCAST minusExpr`
     /// — the inferred (typeless) coercion prefixes, FCS's
     /// `SynExpr.InferredUpcast(expr, range)` / `InferredDowncast(expr, range)`.

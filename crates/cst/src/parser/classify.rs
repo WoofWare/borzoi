@@ -1096,6 +1096,19 @@ pub(super) fn classify_op_text(s: &str) -> Option<(u16, u16)> {
     None
 }
 
+/// Whether an infix operator's text is one that FCS's `minusExpr` also takes
+/// before an operand: a `PLUS_MINUS_OP` or `MINUS`, an `INFIX_AT_HAT_OP`, or a
+/// `PERCENT_OP` (`%` or `%%`). FCS's parser takes every spelling of those
+/// classes there, and only then reports FS1208 for one that isn't a valid
+/// prefix operator (`++x`, `@x`).
+///
+/// `minusExpr` also takes `&` and `&&`, which have token kinds of their own, and
+/// `ADJACENT_PREFIX_OP`, which is one of these spellings right before its
+/// operand.
+pub(super) fn op_text_starts_minus_expr(text: &str) -> bool {
+    matches!(text, "%" | "%%") || matches!(classify_op_text(text), Some((60, 61) | (40, 40)))
+}
+
 /// Map a raw lexer trivia variant to its [`SyntaxKind`]. Returns `None` for
 /// non-trivia tokens.
 pub(super) fn trivia_kind(tok: &Token<'_>) -> Option<SyntaxKind> {
