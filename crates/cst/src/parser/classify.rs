@@ -1130,13 +1130,3 @@ pub(super) fn raw_significant(tt: TriviaToken<'_>) -> Option<Token<'_>> {
         _ => None,
     }
 }
-
-/// The trivia [`SyntaxKind`] to emit for a raw entry that is trivia — active
-/// whitespace / comment, or a directive / inactive-code marker — or `None`
-/// for a significant token.
-pub(super) fn raw_trivia_kind(tt: &TriviaToken<'_>) -> Option<SyntaxKind> {
-    match tt {
-        TriviaToken::Lexed(t) => trivia_kind(t),
-        marker => marker.trivia_syntax_kind(),
-    }
-}

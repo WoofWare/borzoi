@@ -292,8 +292,11 @@ impl<'src> Parser<'src> {
     /// fixed-length lookahead. Starts from `raw_pos`, so taking the first few
     /// tokens is O(small) rather than O(file).
     pub(super) fn significant_raw_from_cursor(&self) -> impl Iterator<Item = Token<'src>> {
-        self.significant_raw_indices()
-            .filter_map(|i| self.raw_tokens.token(i))
+        let consumed = self.raw_consumed_end;
+        let raw = &self.raw_tokens;
+        (self.raw_pos..raw.len())
+            .filter(move |&i| raw.span(i).start >= consumed && !self.raw_kind_is_skipped(i))
+            .filter_map(|i| raw.token(i))
     }
 
     /// Parse an object-model repr (`member …` block, phase 9.7) into a
@@ -598,13 +601,10 @@ impl<'src> Parser<'src> {
                     )
                 )
             {
-                // A lexer error ends the lookahead as the end of the file does, and
-                // the file must not be drained past it.
                 let span = self
                     .next_non_trivia_raw_at_pos_with_span()
                     .map(|(_, s)| s)
-                    .or_else(|| self.next_lexer_error_span())
-                    .unwrap_or(self.source.len()..self.source.len());
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
                     span: span.clone(),
@@ -936,7 +936,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
+        self.bump_into(SyntaxKind::VAL_TOK);
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Mutable)), _))
@@ -1047,10 +1047,10 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
+                self.bump_into(SyntaxKind::MEMBER_TOK);
             }
         }
-        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
+        self.bump_into(SyntaxKind::VAL_TOK);
         // Optional accessibility modifier — FCS's `autoPropsDefnDecl` `opt_access`
         // sits after `val` (`member val private X`). Elided by the normaliser.
         if matches!(
@@ -1246,7 +1246,7 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
+                self.bump_into(SyntaxKind::MEMBER_TOK);
             }
         }
         let after_kw = self.builder.checkpoint();
@@ -1416,9 +1416,15 @@ impl<'src> Parser<'src> {
     /// `and` without committing to consume the prefixes.
     fn peek_is_get_set_accessor(&self) -> bool {
         // `significant_raw_from_cursor`, keeping each token's start.
+        let consumed = self.raw_consumed_end;
         let mut sig = self
-            .significant_raw_indices()
-            .filter_map(|i| Some((self.raw_tokens.token(i)?, self.raw_tokens.span(i).start)));
+            .raw_tokens
+            .items_past_errors(self.raw_pos..)
+            .filter(move |(_, span)| span.start >= consumed)
+            .filter_map(|(res, span)| {
+                let token = raw_significant(res.ok()?)?;
+                Some((token, span.start))
+            });
         let mut next = sig.next();
         loop {
             match next {
@@ -1935,7 +1941,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_approved_keyword(SyntaxKind::ABSTRACT_TOK, "abstract");
+        self.bump_into(SyntaxKind::ABSTRACT_TOK);
         // The optional `member` keyword (`abstract member M`, leading keyword
         // `AbstractMember` vs bare `abstract`'s `Abstract`).
         if matches!(

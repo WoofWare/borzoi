@@ -154,8 +154,8 @@ use classify::{
     raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
     raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
     raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,
-    raw_starts_postfix_app_head, raw_trivia_kind, token_is_folded_signed_literal,
-    token_is_int32_exponent, trivia_kind,
+    raw_starts_postfix_app_head, token_is_folded_signed_literal, token_is_int32_exponent,
+    trivia_kind,
 };
 use escapes::{
     ByteCharVerdict, MAX_BMP_CODE_UNIT, MAX_UNICODE_SCALAR, byte_string_wide_unit_count,
@@ -272,6 +272,20 @@ pub(crate) struct ParseError {
 }
 
 impl ParseError {
+    /// Whether this is a production's syntax error: that a token isn't what it can
+    /// go on with. FCS's parser reports those as FS0010. Every other message is
+    /// about what was read, as the errors are that FCS's grammar actions report.
+    fn is_syntax_error(&self) -> bool {
+        [
+            "expected ",
+            "unexpected ",
+            "unsupported token ",
+            "attributes on this ",
+        ]
+        .iter()
+        .any(|start| self.message.starts_with(start))
+    }
+
     /// This problem as a [`DiagnosticClass::Recovery`] diagnostic.
     fn recovery(self) -> ParseDiagnostic {
         ParseDiagnostic {
@@ -615,9 +629,8 @@ fn parse_tree(
     // orphan `#else`/`#elif`/`#endif`, bad chains, and `#if` unclosed at EOF —
     // are dropped from the raw stream but re-attached to `Parse::errors` below.
     // Dropping them from the raw stream is load-bearing: their bytes are already
-    // covered by another token, such as the directive's trivia token (so keeping
-    // them would double-count in the lossless drain), and a raw `Err` acts as a phantom stopper in the
-    // productions' raw lookahead (which treats any `Err` as a hard stop).
+    // covered by another token, such as the directive's trivia token, so keeping
+    // them would double-count in the lossless drain.
     // Surfacing them in the error list mirrors FCS, which treats a malformed
     // directive as a compile error. The LSP's parser-diagnostics producer dedups
     // these against its lexer producer by `PreprocError::reporting_span`, so the
@@ -797,10 +810,20 @@ fn parse_tree(
     // order), then re-sort by span start so the final list reads in source
     // order regardless of which producer found each problem. The gates class
     // their diagnostics; every other producer finds recovery diagnostics.
+    //
+    // A production reads on past a lexer error as if it weren't there, so a
+    // syntax error that comes of it stands at the next token, which may be the
+    // next declaration's. FCS's parser fails at the lexer error itself, and
+    // reports no other syntax error until it has read three more tokens. Errors
+    // about what was read it reports all the same.
+    let after_lexer_errors = parser.raw_tokens.starts_after_errors();
     let mut errors: Vec<ParseDiagnostic> = parser
         .errors
         .into_vec()
         .into_iter()
+        .filter(|e| {
+            !e.is_syntax_error() || after_lexer_errors.binary_search(&e.span.start).is_err()
+        })
         .chain(directive_errors)
         .map(ParseError::recovery)
         .collect();
@@ -1372,12 +1395,6 @@ struct Parser<'src> {
     /// tree.
     raw_tokens: RawTokens<'src>,
     raw_pos: usize,
-    /// For each raw entry, the index of the first one at or after it that is a
-    /// significant token, or the stream's length. Empty if the file has no lexer
-    /// error. A lookahead that passes over lexer errors
-    /// ([`Self::significant_raw_indices`]) starts again at each of them, and would
-    /// take quadratic time over a long run.
-    significant_raw_after: Vec<u32>,
     /// Trivia-free token stream as seen by the productions, with the cursor
     /// that walks it. The cursor is monotonic — we only index, never pop.
     filtered: FilteredCursor<'src>,

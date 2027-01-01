@@ -81,10 +81,9 @@ impl LineEnd {
             .find('\n')
             .map_or(source.len(), |nl| offset + nl);
         let first = raw
-            .items(raw.count_starting_before(start)..)
+            .items_past_errors(raw.count_starting_before(start)..)
             .find_map(|(tok, s)| match tok {
                 Ok(TriviaToken::Lexed(t)) if trivia_kind(&t).is_none() => Some((s.start, t)),
-                Err(_) => Some((s.start, Token::Newline)),
                 _ => None,
             })
             .filter(|&(at, _)| at <= offset);
@@ -508,7 +507,9 @@ impl<'src> Parser<'src> {
             // unless the prefix is hash-directive-only; the caller distinguishes
             // those via the returned `(seen_decl, seen_non_hash_decl,
             // header_parsed)`.
-            if scope == BodyScope::File && matches!(&res, Ok(FilteredToken::Raw(Token::Namespace)))
+            if scope == BodyScope::File
+                && matches!(&res, Ok(FilteredToken::Raw(Token::Namespace)))
+                && !(seen_decl && self.cursor_follows_lexer_error_on_its_line())
             {
                 return (seen_decl, seen_non_hash_decl, header_parsed);
             }
@@ -742,15 +743,13 @@ impl<'src> Parser<'src> {
                 self.bump_layout_virtual();
                 continue;
             }
-            // Anything else is a specification Phase 10.11 doesn't parse yet (or a
-            // surfaced lex error). Flag and bump so the loop terminates; body
-            // content has begun, so a later `module` head is no longer the file
-            // header.
-            let message = match &res {
-                Err(e) => format!("lex error: {e:?}"),
-                _ => "unexpected token".to_string(),
-            };
-            self.errors.push(ParseError { message, span });
+            // Anything else is a specification Phase 10.11 doesn't parse yet.
+            // Flag and bump so the loop terminates; body content has begun, so a
+            // later `module` head is no longer the file header.
+            self.errors.push(ParseError {
+                message: "unexpected token".to_string(),
+                span,
+            });
             self.bump_into(SyntaxKind::ERROR);
             seen_decl = true;
             seen_non_hash_decl = true;
@@ -897,8 +896,12 @@ impl<'src> Parser<'src> {
             // surfaces here directly; the body's trailing `OBLOCKEND`/`ODECLEND`/
             // `OBLOCKSEP` virtuals were already consumed as strays above, so the
             // current segment owns them. (Only at file scope: a `namespace`
-            // cannot nest inside a module body.)
-            if scope == BodyScope::File && matches!(&res, Ok(FilteredToken::Raw(Token::Namespace)))
+            // cannot nest inside a module body.) After declarations, and with a
+            // bad character before it on its line, FCS reads no header here, and
+            // keeps the declarations.
+            if scope == BodyScope::File
+                && matches!(&res, Ok(FilteredToken::Raw(Token::Namespace)))
+                && !(seen_decl && self.cursor_follows_lexer_error_on_its_line())
             {
                 return (seen_decl, seen_non_hash_decl, header_parsed);
             }
@@ -1008,7 +1011,13 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_nested_module_decl();
-                needs_sep = true;
+                // With a bad character before the name (``module `M =``) the lex
+                // filter opens no block after the `=`, and no separator stands
+                // between that and the next declaration.
+                let ends_at_equals = self.raw_pos.checked_sub(1).is_some_and(|last| {
+                    self.raw_tokens.kind(last) == RawKind::Lexed(TokenKind::Equals)
+                });
+                needs_sep = !ends_at_equals;
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1199,10 +1208,9 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Exception))
+                } else if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Exception))
+                    && self
+                        .follows_block_seps(|t| matches!(t, FilteredToken::Raw(Token::Exception)))
                 {
                     // Exception-header carrier (phase 10.7m): `[<A>]⏎exception E`.
                     // The attribute lists attach to `SynExceptionDefnRepr.attributes`
@@ -1214,12 +1222,12 @@ impl<'src> Parser<'src> {
                     // *not* `bump_layout_virtual` (there is no swallowed keyword
                     // riding the virtual's span to preserve). `parse_exception_defn_at`
                     // then bumps the real keyword and wraps the attribute lists into
-                    // the `EXCEPTION_DEFN` via the checkpoint. The filtered-peek-is-
-                    // not-end-of-scope guard mirrors the nested-module carrier: the
-                    // raw lookahead would otherwise cross a body-closing `OBLOCKEND`
-                    // and wrongly claim an *outer* scope's `exception` (a trailing
-                    // `[<…>]` at a nested body's end is a standalone `Attributes`
-                    // decl, handled by the gate below).
+                    // the `EXCEPTION_DEFN` via the checkpoint. The raw lookahead
+                    // alone would cross any other layout virtual: a body-closing
+                    // `OBLOCKEND`, to claim an *outer* scope's `exception` (a
+                    // trailing `[<…>]` at a nested body's end is a standalone
+                    // `Attributes` decl, handled by the gate below), or the
+                    // `OBLOCKBEGIN` of a broken header (`module exception`).
                     while matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -1230,10 +1238,8 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Extern))
+                } else if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Extern))
+                    && self.follows_block_seps(|t| matches!(t, FilteredToken::Raw(Token::Extern)))
                 {
                     // Extern-prototype carrier: `[<DllImport(…)>]⏎extern int puts(…)`.
                     // The attribute lists attach to the lowered `SynBinding.attributes`
@@ -1244,8 +1250,8 @@ impl<'src> Parser<'src> {
                     // plain `bump_into(ERROR)` (no swallowed keyword riding the
                     // virtual's span). `parse_extern_decl_at` then bumps the real
                     // keyword and wraps the attribute lists into the `EXTERN_DECL` via
-                    // the checkpoint. The filtered-peek-is-not-end-of-scope guard
-                    // mirrors the exception carrier.
+                    // the checkpoint. `follows_block_seps` guards it as it does
+                    // the exception carrier.
                     while matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -1546,13 +1552,7 @@ impl<'src> Parser<'src> {
                 continue;
             }
 
-            // Anything else: either a real-token construct Phase 1 doesn't
-            // parse, or a raw `Err(LexError)` that LexFilter surfaced. Push
-            // a ParseError, distinguishing lex failures so consumers see the
-            // specific cause (e.g. `unterminated string`) rather than the
-            // generic "unexpected token". `bump_into` advances `raw_pos`
-            // past the underlying raw, so the `drain_raw_up_to` `Err` arm
-            // never sees this case — we have to record the lex error here.
+            // Anything else: a real-token construct Phase 1 doesn't parse.
             // A layout virtual the debris absorbed clears `needs_sep` just as
             // the virtual arm above would have: what follows may begin a
             // declaration (`let f class = 5`, whose `=` opens a block, then
@@ -1589,13 +1589,6 @@ impl<'src> Parser<'src> {
     fn consume_stray_debris(&mut self, line_ends: &mut LineEnd) -> bool {
         let Some((res, span)) = self.peek().cloned() else {
             return false;
-        };
-        // `bump_into` advances `raw_pos` past the underlying raw, so the
-        // `drain_raw_up_to` `Err` arm never sees a lex error bumped here;
-        // record it, distinguishing it from a well-lexed stray token.
-        let message = match &res {
-            Err(e) => format!("lex error: {e:?}"),
-            _ => "unexpected token".to_string(),
         };
         let mut line_end = line_ends.after(self.source, span.end);
         // A declaration keyword ends the debris only straight after a stray
@@ -1643,7 +1636,10 @@ impl<'src> Parser<'src> {
         // part of the construct, so it is debris too. The column is that of
         // the line's first token, which a stray later on the line shares.
         let stray_column = utf16_column(self.source, head.start, head.first);
-        self.errors.push(ParseError { message, span });
+        self.errors.push(ParseError {
+            message: "unexpected token".to_string(),
+            span,
+        });
         self.bump_into(SyntaxKind::ERROR);
         // The debris brackets still open, innermost last. A closer pops back to
         // the innermost bracket of its own kinds, and closes nothing if none
@@ -1712,7 +1708,7 @@ impl<'src> Parser<'src> {
                 && !keyword
                 && self
                     .raw_tokens
-                    .items(self.raw_tokens.count_starting_before(line_end)..)
+                    .items_past_errors(self.raw_tokens.count_starting_before(line_end)..)
                     .find(|(raw, s)| {
                         s.start >= line_end
                             && matches!(raw, Ok(TriviaToken::Lexed(t)) if trivia_kind(t).is_none())
@@ -1762,10 +1758,6 @@ impl<'src> Parser<'src> {
                     }
                     blocks -= 1;
                 }
-                Err(e) => self.errors.push(ParseError {
-                    message: format!("lex error: {e:?}"),
-                    span: span.clone(),
-                }),
                 _ => {}
             }
             if let Ok(FilteredToken::Virtual(v)) = &res {
@@ -1936,7 +1928,7 @@ impl<'src> Parser<'src> {
     fn raw_leading_whole_file_module_head(&self) -> bool {
         let mut it = self
             .raw_tokens
-            .items(..)
+            .items_past_errors(..)
             .map_while(|(res, _)| res.ok())
             .filter_map(|tt| match tt {
                 TriviaToken::Lexed(t) => Some(t),
@@ -1992,8 +1984,7 @@ impl<'src> Parser<'src> {
     /// abbreviation (`module Foo = …`, phases 8.4/8.5), `Some(false)` for a
     /// whole-file `NamedModule` header (`module Foo`, phase 8.2), and `None`
     /// when there is no claimable module head (no leading `module`, or a
-    /// `global`-headed module). Read-only; a lex error stops the scan and is
-    /// treated as "no trailing `=`".
+    /// `global`-headed module). Read-only.
     ///
     /// A leading `global` is deliberately NOT accepted (returns `None`):
     /// unlike a *namespace* (where `global` is the global-namespace marker), a
@@ -2013,11 +2004,10 @@ impl<'src> Parser<'src> {
     /// `module_global_head_is_not_a_named_module`). Accepting `global` as a
     /// head would synthesise a bogus `NamedModule [global]` — a divergence.
     fn raw_module_head_eq(&self) -> Option<bool> {
-        // Non-trivia raw tokens from `raw_pos`, stopping at the first lex
-        // error (a `module` header can't usefully span one).
+        // Non-trivia raw tokens from `raw_pos`.
         let mut it = self
             .raw_tokens
-            .items(self.raw_pos..)
+            .items_past_errors(self.raw_pos..)
             .map_while(|(res, _)| res.ok())
             .filter_map(|tt| match tt {
                 TriviaToken::Lexed(t) => Some(t),
@@ -2088,6 +2078,33 @@ impl<'src> Parser<'src> {
         matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Type))
     }
 
+    /// Whether the filtered cursor reaches a `let`/`use` keyword (LexFilter's
+    /// `Virtual::Let` relabel, or a raw one) once any `OBLOCKSEP`s are skipped.
+    /// The attributed-`let` dispatch decides on the raw stream, which does not
+    /// see a dedent's `OBLOCKEND` between the attributes and the `let`; there
+    /// the `let` belongs to an enclosing scope, not to these attributes.
+    fn let_keyword_follows_block_seps(&self) -> bool {
+        self.follows_block_seps(|token| {
+            matches!(
+                token,
+                FilteredToken::Virtual(Virtual::Let) | FilteredToken::Raw(Token::Let | Token::Use)
+            )
+        })
+    }
+
+    /// Whether the first filtered token past any `OBLOCKSEP`s at the cursor
+    /// satisfies `accepts`. A production that finds its keyword on the raw
+    /// stream, skips `OBLOCKSEP`s and then bumps the keyword needs this too:
+    /// the raw stream doesn't show the other layout virtuals, and the bump
+    /// would take one of those for the keyword.
+    fn follows_block_seps(&self, accepts: impl Fn(&FilteredToken<'_>) -> bool) -> bool {
+        self.filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .find(|(res, _)| !matches!(res, Ok(FilteredToken::Virtual(Virtual::BlockSep))))
+            .is_some_and(|(res, _)| res.is_ok_and(|token| accepts(&token)))
+    }
+
     /// Consume one layout virtual (`OBLOCKBEGIN` / `OBLOCKSEP` / a non-
     /// terminating `OBLOCKEND` / `ODECLEND`) at the cursor, emitting it as a
     /// zero-width `ERROR` placeholder in the tree.
@@ -2107,25 +2124,6 @@ impl<'src> Parser<'src> {
     /// [`Self::raw_module_head_eq`]`.is_some()` (either `Some(true)` nested-with-`=`
     /// or `Some(false)` whole-file head): both swallow `module`, so both must be
     /// preserved.
-    /// Whether the filtered cursor reaches a `let`/`use` keyword (LexFilter's
-    /// `Virtual::Let` relabel, or a raw one) once any `OBLOCKSEP`s are skipped.
-    /// The attributed-`let` dispatch decides on the raw stream, which does not
-    /// see a dedent's `OBLOCKEND` between the attributes and the `let`; there
-    /// the `let` belongs to an enclosing scope, not to these attributes.
-    fn let_keyword_follows_block_seps(&self) -> bool {
-        self.filtered
-            .tokens()
-            .items_from(self.filtered.pos())
-            .find(|(res, _)| !matches!(res, Ok(FilteredToken::Virtual(Virtual::BlockSep))))
-            .is_some_and(|(res, _)| {
-                matches!(
-                    res,
-                    Ok(FilteredToken::Virtual(Virtual::Let)
-                        | FilteredToken::Raw(Token::Let | Token::Use))
-                )
-            })
-    }
-
     pub(super) fn bump_layout_virtual(&mut self) {
         if self.raw_module_head_eq().is_some() || self.raw_leading_type_defn() {
             self.builder.token(SyntaxKind::ERROR, "");

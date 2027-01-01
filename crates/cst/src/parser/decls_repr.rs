@@ -273,7 +273,7 @@ impl<'src> Parser<'src> {
         // token between), so a direct raw walk suffices.
         let mut sig = self
             .raw_tokens
-            .items(self.raw_pos..)
+            .items_past_errors(self.raw_pos..)
             .map_while(|(res, _)| res.ok())
             .filter_map(|tt| match tt {
                 TriviaToken::Lexed(t) => Some(t),
@@ -725,7 +725,7 @@ impl<'src> Parser<'src> {
     /// `exconSpfn` both begin `exconCore`, identically.
     fn parse_exception_repr_core(&mut self) {
         // The `exception` keyword.
-        self.bump_approved_keyword(SyntaxKind::EXCEPTION_TOK, "exception");
+        self.bump_into(SyntaxKind::EXCEPTION_TOK);
         // After-keyword attributes (`exception [<B>] E`, FCS's `EXCEPTION
         // opt_attributes opt_access exconIntro`). They sit between `EXCEPTION_TOK`
         // and the case — before the `UNION_CASE` checkpoint below — so they are

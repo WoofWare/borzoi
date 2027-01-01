@@ -530,7 +530,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node(SyntaxKind::EXTERN_DECL);
             }
         }
-        self.bump_approved_keyword(SyntaxKind::EXTERN_TOK, "extern");
+        self.bump_into(SyntaxKind::EXTERN_TOK);
 
         // Return type (`cRetType = opt_attributes (cType | VOID)`). The optional
         // attributes and the C type are elided by the normaliser (the return type

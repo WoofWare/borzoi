@@ -61,7 +61,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbrev
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/E_IncorrectRightSide_Hash.fsx	both-reject outside-damage 1/1/2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/E_IncorrectRightSide_Keyword.fsx	both-reject outside-damage 2/2/3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/E_IncorrectRightSide_Quotation.fsx	both-reject outside-damage 1/1/2 beyond-fcs:1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/E_UnexpectedCharInTypeName01.fs	both-reject outside-damage 0/0/2
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/E_UnexpectedCharInTypeName01.fs	both-reject exact 1/1/2
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/BasicApplication/E_PostfixType01.fs	both-reject outside-damage 2/2/3
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/BasicApplication/E_PostfixType03.fs	both-reject outside-damage 1/1/1 beyond-fcs:1
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_WhitespaceErrors02.fs	both-reject outside-damage 2/2/3
@@ -774,7 +774,7 @@ tests/service/data/SyntaxTree/Type/Type 05.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Type/Type 06.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Type/Type 07.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Type/Type 09.fs	both-reject exact 1/1/3
-tests/service/data/SyntaxTree/Type/Type 10.fs	both-reject outside-damage 1/1/3
+tests/service/data/SyntaxTree/Type/Type 10.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Type/Type 11.fs	both-reject outside-damage 1/1/3
 tests/service/data/SyntaxTree/Type/Type 12.fs	both-reject outside-damage 1/1/2 beyond-fcs:1
 tests/service/data/SyntaxTree/Type/Type Inside Type 01.fs	both-reject exact 1/1/3

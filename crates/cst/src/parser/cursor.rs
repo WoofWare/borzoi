@@ -15,6 +15,12 @@ impl<'src> Parser<'src> {
         adjacent_prefix_ops: Vec<u32>,
         tree_height_stop: usize,
     ) -> Self {
+        // No production sees a lexer error, in this stream or in a lookahead
+        // over the raw one ([`Self::raw_kind_is_skipped`]). They'd have to
+        // agree on each: one that approved a token past an error in the raw
+        // stream would then take the error in its place from this one. The
+        // text and the diagnostic come from [`Self::drain_raw_up_to`].
+        let filtered_tokens = filtered_tokens.without_errors(&raw_tokens);
         let mut block_depth_prefix = Vec::with_capacity(filtered_tokens.len() + 1);
         let mut depth = 0i32;
         block_depth_prefix.push(depth);
@@ -32,7 +38,6 @@ impl<'src> Parser<'src> {
         let builder = TreeBuilder::with_capacity(source.len(), 2 * raw_tokens.len() + 1);
         Self {
             source,
-            significant_raw_after: Self::index_significant_raw(&raw_tokens),
             raw_tokens,
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
@@ -246,9 +251,49 @@ impl<'src> Parser<'src> {
             && !self.raw_tokens.kind(self.raw_pos).is_trivia()
     }
 
+    /// Whether the parser's lookaheads pass over raw entry `i`: trivia, and a
+    /// lexer error, which the filtered stream doesn't hold either
+    /// ([`Self::new`]).
+    pub(super) fn raw_kind_is_skipped(&self, i: usize) -> bool {
+        let kind = self.raw_tokens.kind(i);
+        kind.is_trivia() || kind.is_error()
+    }
+
+    /// Whether a lexer error lies between the raw cursor and the filtered token
+    /// at `idx`.
+    pub(super) fn lexer_error_comes_before(&self, idx: usize) -> bool {
+        let end = self
+            .filtered
+            .tokens()
+            .span_at(idx)
+            .map_or(self.source.len(), |span| span.start);
+        (self.raw_pos..self.raw_tokens.count_starting_before(end))
+            .any(|i| self.raw_tokens.kind(i).is_error())
+    }
+
+    /// Where the lexer error ends that is the last thing, but for trivia, before
+    /// the token at the cursor, if there is one.
+    pub(super) fn lexer_error_before_cursor(&self) -> Option<usize> {
+        let (_, span) = self.peek()?;
+        (0..self.raw_tokens.count_starting_before(span.start))
+            .rev()
+            .find(|&i| !self.raw_tokens.kind(i).is_trivia())
+            .filter(|&i| self.raw_tokens.kind(i).is_error())
+            .map(|i| self.raw_tokens.span(i).end)
+    }
+
+    /// [`Self::lexer_error_before_cursor`], on the same line.
+    pub(super) fn cursor_follows_lexer_error_on_its_line(&self) -> bool {
+        let Some((_, span)) = self.peek() else {
+            return false;
+        };
+        self.lexer_error_before_cursor()
+            .is_some_and(|end| !self.source[end..span.start].contains('\n'))
+    }
+
     /// The first significant raw token at or after index `from` whose span
-    /// starts at or after byte `skip_before`, with its span. Trivia is skipped;
-    /// a lexer error ends the scan with `None`, as does the end of the stream.
+    /// starts at or after byte `skip_before`, with its span, or `None` at the
+    /// end of the stream. Trivia and lexer errors are skipped.
     fn significant_raw_from(
         &self,
         from: usize,
@@ -256,47 +301,12 @@ impl<'src> Parser<'src> {
     ) -> Option<(Token<'src>, Range<usize>)> {
         for i in from..self.raw_tokens.len() {
             let span = self.raw_tokens.span(i);
-            if span.start < skip_before || self.raw_tokens.kind(i).is_trivia() {
+            if span.start < skip_before || self.raw_kind_is_skipped(i) {
                 continue;
             }
             return self.raw_tokens.token(i).map(|t| (t, span));
         }
         None
-    }
-
-    /// The [`Parser::significant_raw_after`] of `raw`.
-    fn index_significant_raw(raw: &RawTokens<'_>) -> Vec<u32> {
-        let is_error =
-            |i: usize| !raw.kind(i).is_trivia() && !matches!(raw.kind(i), RawKind::Lexed(_));
-        if !(0..raw.len()).any(is_error) {
-            return Vec::new();
-        }
-        let index = |i: usize| u32::try_from(i).expect("a source is shorter than 4 GiB");
-        let mut next = index(raw.len());
-        let mut after = vec![next; raw.len()];
-        for i in (0..raw.len()).rev() {
-            if !raw.kind(i).is_trivia() && !is_error(i) {
-                next = index(i);
-            }
-            after[i] = next;
-        }
-        after
-    }
-
-    /// The indices of the significant raw tokens at or after the cursor, without
-    /// a prefix that is already consumed. Passes over trivia and lexer errors.
-    pub(super) fn significant_raw_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        let raw = &self.raw_tokens;
-        let first_from = move |i: usize| {
-            if self.significant_raw_after.is_empty() {
-                (i..raw.len()).find(|&i| !raw.kind(i).is_trivia())
-            } else {
-                let next = *self.significant_raw_after.get(i)? as usize;
-                (next < raw.len()).then_some(next)
-            }
-        };
-        std::iter::successors(first_from(self.raw_pos), move |&i| first_from(i + 1))
-            .filter(move |&i| raw.span(i).start >= self.raw_consumed_end)
     }
 
     /// Emit a token whose text is the source slice `span`, clamped
@@ -414,24 +424,6 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// [`Self::bump_into`] for a `keyword` that a lookahead in the raw stream
-    /// approved. That lookahead passes over lexer errors and doesn't show layout,
-    /// so the filtered cursor can be at a layout virtual instead: in `member` and
-    /// then `` ` `` and `val` on the next line, at the end of the block. There the
-    /// keyword is missing, and that is the error.
-    #[track_caller]
-    pub(super) fn bump_approved_keyword(&mut self, kind: SyntaxKind, keyword: &str) {
-        let Some((Ok(FilteredToken::Virtual(_)), span)) = self.peek().cloned() else {
-            self.bump_into(kind);
-            return;
-        };
-        self.errors.push(ParseError {
-            message: format!("expected `{keyword}`"),
-            span,
-        });
-        self.bump_into(SyntaxKind::ERROR);
-    }
-
     /// Emit a `ParseError` + zero-width ERROR placeholder for a missing
     /// prefix-operator operand. Shared recovery for `parse_minus_expr`,
     /// `parse_address_of`, `parse_prefix_op_app`,
@@ -494,7 +486,7 @@ impl<'src> Parser<'src> {
     /// intervening layout virtual — e.g. the element separator between
     /// offside-laid-out list-pattern elements (`[ x⏎ y ]`) — blocks
     /// promotion, while the raw lookahead still rejects a
-    /// LexFilter-swallowed `)`. Lex errors count as stoppers (`None`).
+    /// LexFilter-swallowed `)`.
     pub(super) fn next_non_trivia_filtered_after_pos(&self) -> Option<FilteredToken<'src>> {
         self.next_non_trivia_filtered_after_index(self.filtered.pos())
     }
@@ -516,9 +508,8 @@ impl<'src> Parser<'src> {
             .ok()
     }
 
-    /// The *index* of the first non-trivia filtered token strictly after `idx`
-    /// (a lex error stops the scan, like the token-returning variants). Used by
-    /// the access-modifier gate to test an operator-name head after the modifier
+    /// The *index* of the first non-trivia filtered token strictly after `idx`.
+    /// Used by the access-modifier gate to test an operator-name head after the modifier
     /// (`let private (+) … `), where the head spans an `( op )` pair so the
     /// `at_paren_op_value_pat` probe needs the head's *position*, not just the
     /// token kind.
@@ -533,11 +524,9 @@ impl<'src> Parser<'src> {
     /// First non-trivia raw token whose span starts at-or-after `byte`.
     /// Used by `peek_is_expr_start` to look across the LexFilter-swallowed
     /// `RParen` (which never reaches the filtered stream) when deciding
-    /// whether `( … )` is a unit literal. Lex errors count as non-trivia
-    /// stoppers and produce `None` (not the next ok-token past them):
-    /// otherwise `( <bad> )` would commit to unit and then
-    /// `bump_swallowed_rparen` would hit its `unreachable!` on the
-    /// `Err` token it didn't expect.
+    /// whether `( … )` is a unit literal. A lexer error is passed over, so
+    /// `( <bad> )` is one, and [`Self::bump_swallowed_closer`] reports the
+    /// error on its way to the `)`.
     pub(super) fn next_non_trivia_raw_after(&self, byte: usize) -> Option<Token<'src>> {
         // Raw spans are sorted and contiguous (the full-trivia stream covers
         // every byte in order), so binary-search to the first token starting
@@ -661,8 +650,7 @@ impl<'src> Parser<'src> {
     /// has covered it), so the partial-split branch doesn't fire and
     /// the raw flows through the scan as before.
     ///
-    /// Mirrors the loop in [`Parser::at_tuple_continuation`]; lex
-    /// errors count as stoppers (return `None`).
+    /// Mirrors the loop in [`Parser::at_tuple_continuation`].
     pub(super) fn next_non_trivia_raw_at_pos(&self) -> Option<Token<'src>> {
         let consumed = self.raw_consumed_end;
         if self.raw_pos_is_a_split_token()
@@ -678,8 +666,8 @@ impl<'src> Parser<'src> {
     /// cursor. A lightweight multi-token lookahead for head classification —
     /// e.g. the `intersectionType` `'T &` (bare typar, intersection head) vs
     /// `'T<int>` (prefix-app, *not* a head) disambiguation in
-    /// [`Parser::at_intersection_head`]. A lex error stops the scan, so an `n`
-    /// past it (or past end-of-stream) returns `None`.
+    /// [`Parser::at_intersection_head`]. An `n` past the end of the stream
+    /// returns `None`.
     ///
     /// Carries the same **partial-split fallback** as
     /// [`Parser::next_non_trivia_raw_at_pos`]: when `raw_pos` points at a fused
@@ -703,13 +691,7 @@ impl<'src> Parser<'src> {
         }
         let raw = &self.raw_tokens;
         (self.raw_pos..raw.len())
-            .filter(|&i| raw.span(i).start >= consumed)
-            .map_while(|i| match raw.kind(i) {
-                RawKind::Lexed(_) => Some(i),
-                kind if kind.is_trivia() => Some(i),
-                _ => None,
-            })
-            .filter(|&i| !raw.kind(i).is_trivia())
+            .filter(|&i| raw.span(i).start >= consumed && !self.raw_kind_is_skipped(i))
             .nth(n - shift)
             .and_then(|i| raw.token(i))
     }
@@ -738,16 +720,6 @@ impl<'src> Parser<'src> {
             return Some((t.clone(), span.clone()));
         }
         self.significant_raw_from(self.raw_pos, consumed)
-    }
-
-    /// The next raw entry's span, if it's a lexer error, which ends a raw
-    /// lookahead before the end of the file
-    /// ([`Self::next_non_trivia_raw_at_pos_with_span`]).
-    pub(super) fn next_lexer_error_span(&self) -> Option<Range<usize>> {
-        (self.raw_pos..self.raw_tokens.len())
-            .find(|&i| !self.raw_tokens.kind(i).is_trivia())
-            .filter(|&i| self.raw_tokens.token(i).is_none())
-            .map(|i| self.raw_tokens.span(i))
     }
 
     /// Consume exactly one FCS `seps` / `seps_block` group, returning whether
@@ -862,14 +834,11 @@ impl<'src> Parser<'src> {
         closer: &str,
         construct: &str,
     ) {
-        while let Some((res, span)) = self.raw_tokens.get(self.raw_pos) {
-            if let Ok(tt) = &res
-                && let Some(tk) = raw_trivia_kind(tt)
-            {
-                self.emit_text(tk, span);
-                self.raw_pos += 1;
-                continue;
-            }
+        let closer_at = (self.raw_pos..self.raw_tokens.len())
+            .find(|&i| !self.raw_kind_is_skipped(i))
+            .map_or(self.source.len(), |i| self.raw_tokens.span(i).start);
+        self.drain_raw_up_to(closer_at);
+        if let Some((res, span)) = self.raw_tokens.get(self.raw_pos) {
             if let Ok(TriviaToken::Lexed(t)) = &res
                 && is_closer(t)
             {

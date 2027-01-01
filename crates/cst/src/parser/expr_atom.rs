@@ -1125,6 +1125,10 @@ impl<'src> Parser<'src> {
                     Some((Ok(FilteredToken::Raw(_)), _))
                 )
                 && self.expr_start_at(term_idx + 1)
+                // F# meets a character that starts no token before the body, and
+                // keeps the `let` as a declaration. Taking what follows as a
+                // body would take every declaration after it too.
+                && !self.lexer_error_comes_before(term_idx + 1)
         });
         if layout_body_idx.is_some() {
             self.close_binder_binding();
@@ -3928,7 +3932,7 @@ impl<'src> Parser<'src> {
             return false;
         };
         self.raw_tokens
-            .items(self.raw_pos..)
+            .items_past_errors(self.raw_pos..)
             .filter(|(_, s)| s.start >= dot.end)
             .find_map(|(res, s)| match res {
                 Ok(tt) => raw_significant(tt).map(|_| s.start),
@@ -5033,15 +5037,28 @@ impl<'src> Parser<'src> {
     /// SRTP shapes are diverted to recovery; everything else stays a from-end expr.
     fn at_paren_head_typar(&self) -> bool {
         let mut sig = self.significant_raw_from_cursor();
-        Self::consume_trait_call_support(&mut sig)
+        self.support_typar_is_unbroken()
+            && Self::consume_trait_call_support(&mut sig)
             && matches!(sig.next(), Some(Token::RParen | Token::Colon))
+    }
+
+    /// Whether the cursor meets the typar that a trait call's support starts
+    /// with (`^a`, or `(^a` or `('a`) with no layout virtual in front of any of
+    /// it. The raw scan of the support doesn't show one, and the support's
+    /// parser would take it for the typar's sigil.
+    fn support_typar_is_unbroken(&self) -> bool {
+        let parenthesised = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::LParen)), _))
+        );
+        self.next_tokens_unbroken(if parenthesised { 3 } else { 2 })
     }
 
     fn at_trait_call_body(&self) -> bool {
         let mut sig = self.significant_raw_from_cursor();
         // The `typars` support — a single head typar `^a`, or the parenthesised
         // typar-alternatives `( ^a or ^b … )` (FCS's `typars`, `pars.fsy:5535`).
-        if !Self::consume_trait_call_support(&mut sig) {
+        if !self.support_typar_is_unbroken() || !Self::consume_trait_call_support(&mut sig) {
             return false;
         }
         // Then `COLON LPAREN` and a member-sig body the parser handles.

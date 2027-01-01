@@ -2236,13 +2236,13 @@ fn filtered_streams_at(
     let rust_tokens: Vec<NormalisedToken> = run
         .tokens
         .into_items()
-        .map(|(tok, span)| {
-            let tok = tok.unwrap_or_else(|e| panic!("rust lex error {e:?} in {source:?}"));
-            NormalisedToken {
-                kind: filtered_kind_name(&tok),
-                start: span.start,
-                end: span.end,
-            }
+        .map(|(tok, span)| NormalisedToken {
+            kind: tok.map_or_else(
+                |_| "LEX_FAILURE".to_string(),
+                |tok| filtered_kind_name(&tok),
+            ),
+            start: span.start,
+            end: span.end,
         })
         .collect();
     let rust_tokens = swallowed::with_swallowed(rust_tokens, &raw, &swallowed);
