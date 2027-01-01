@@ -1,9 +1,10 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
-Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (f7b46303),
+Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (d1e6a6b5),
 on the extraction `claude/fold-over-a-given-environment-1254` (8acf630e, report
-`1254-fold-over`), which is on `origin/main` 81472803. Round 1's findings are
-fixed; ready for round 2.
+`1254-fold-over`, pull request 2575), which is on `origin/main` 81472803.
+Round 2's findings are fixed; ready for round 3. I'll move it onto main once
+#2575 has merged.
 
 **This is a restart** of `claude/definition-alone-over-symbol-sets-1254`
 (334bf16a), which took 9 rounds. That branch was itself the restart of
@@ -73,7 +74,8 @@ agreed to.
 >   under them (`symbol_sets_fcs`); none is given on a directive's line.
 > - **Eviction** (`symbol_sets_evicting`): with the name-table cap at 0, so
 >   that every fold drops its env, every position answers as with envs kept,
->   members of a referenced package (FSharp.Core) included.
+>   into a small referenced library at every position and into FSharp.Core at
+>   one chosen position for each kind of target.
 > - **State:** a server that was edited, interrupted at a generated checkpoint,
 >   or asked twice answers as a fresh one does.
 > - **Fixed shapes** at every character, against every assignment: a split
@@ -84,6 +86,36 @@ agreed to.
 > This restarts `claude/definition-alone-over-symbol-sets-1254` (9 rounds),
 > itself a restart of the parked definition-and-hover branch (5 rounds), as the
 > structure an independent review proposed.
+
+## Codex round 2
+
+No wrong answer. Two findings, fixed in d1e6a6b5, which is still stacked on
+the extraction: #2575 hadn't merged when I pushed.
+
+1. **Look before every set's fold.** `file_resolution_over`, which every set
+   after the first goes through, now takes the `Watch` and checks it before
+   calling `fold_over`, unless the set's cached fold serves. The first set
+   already looks in `resolved_prefix_in` before its fold. So every call of
+   `fold_over` has a look on its caller's side.
+   - A new scenario in the dispatch-latency sweep
+     (`dispatch_coalescing::a_request_stops_for_a_notification_wherever_it_arrives`):
+     a cold definition over a project of two files, the first reading
+     `NET8_0`, so two sets.
+   - Before the fix it failed: a notification as the second set's last file
+     parsed (span 15) let `resolve_project` begin before the request stopped.
+     With the fix it passes.
+2. **The eviction test made cheap, from about 250 s to 12.5 s**, including
+   building the small library. It's now two tests:
+   - **Chosen positions with the real FSharp.Core:** one per kind of target,
+     a member (`List.map`), an entity (the module `List`) and a union case
+     (`Some`). Each must answer into FSharp.Core with envs kept, and the same
+     with the cap at 0.
+   - **The sweep over every position** of 12 generated projects, against an
+     env holding only `MiniLibPdb`: `borzoi-assembly`'s tiny F# fixture with
+     an embedded PDB and sources, built once by `ensure_minilib_pdb_dll`, with
+     no framework reference. 325 answers, 211 into the library.
+
+   Undo check: with every set through the ordinary entry, both tests fail.
 
 ## Codex round 1
 
@@ -175,8 +207,8 @@ Results:
 
 ## Checks
 
-- Passed on f7b46303: `cargo fmt --check`; workspace Clippy; featureless
-  Clippy for `borzoi`; strict rustdoc, with and without features; the 9
+- Passed on d1e6a6b5: `cargo fmt --check`; workspace Clippy; featureless
+  Clippy for `borzoi`; strict rustdoc, with and without features; the 10
   `symbol_sets_*` integration tests; the `symbol_sets`, `handlers::definition`,
   `file_folds`, `project_deferral` and `parses` unit tests (99); the FCS test;
   and the oracle-harness tests.
