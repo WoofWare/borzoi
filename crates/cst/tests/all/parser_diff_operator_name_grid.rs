@@ -22,8 +22,8 @@ use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_pa
 
 /// Operator names, by the token FCS's `operatorName` takes, then names it
 /// doesn't take. Left out, because they are known to differ and have tests of
-/// their own: `or` (`docs/fcs-divergences.md`), the quotation names (#1057)
-/// and the prefix shapes that F# lexes but refuses to define (#1639).
+/// their own: `or` (`docs/fcs-divergences.md`) and the prefix shapes that F#
+/// lexes but refuses to define (#1639).
 const NAMES: &[&str] = &[
     "!", "~~~", "~-", "!!", // PREFIX_OP
     "**", "**+", // INFIX_STAR_STAR_OP
@@ -37,6 +37,7 @@ const NAMES: &[&str] = &[
     ".[]", ".()", ".()<-", ".[,]", // FUNKY_OPERATOR_NAME
     "%", "%%", // PERCENT_OP
     "..", ".. ..", // DOT_DOT
+    "<@ @>", "<@@ @@>", // LQUOTE RQUOTE
     "|A|_|", "|A|", "|A|B|", // active-pattern names
     // Words that were operators in OCaml and are identifiers in F#.
     "land", "lsl", "asr", // Keywords and symbols that name nothing.

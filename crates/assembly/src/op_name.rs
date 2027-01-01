@@ -162,8 +162,8 @@ fn classify(spelling: &str) -> OpSpelling {
     }
     if let Some(&(_, compiled)) = OP_NAME_TABLE.iter().find(|&&(k, _)| k == spelling) {
         OpSpelling::Table(compiled)
-    } else if is_spaced_range_step(spelling) {
-        OpSpelling::Table("op_RangeStep")
+    } else if let Some(compiled) = spaced_two_token_name(spelling) {
+        OpSpelling::Table(compiled)
     } else if spelling.contains(' ') {
         OpSpelling::NotOperator
     } else {
@@ -171,13 +171,26 @@ fn classify(spelling: &str) -> OpSpelling {
     }
 }
 
-/// Recognises the range-step operator with one or more spaces between its two
-/// `..` tokens. A parser may preserve the original spacing.
-fn is_spaced_range_step(spelling: &str) -> bool {
-    spelling
-        .strip_prefix("..")
-        .and_then(|s| s.strip_suffix(".."))
-        .is_some_and(|gap| !gap.is_empty() && gap.bytes().all(|b| b == b' '))
+/// The compiled name of `spelling` when it is a two-token operator name
+/// spelt with one or more spaces between its tokens: the range-step `.. ..`
+/// and the quotations `<@ @>` and `<@@ @@>` (the table holds each with one
+/// space). F# reads each name from two tokens whatever separates them, and a
+/// parser that keeps the name as one token spanning both spells it with the
+/// spaces the source has.
+fn spaced_two_token_name(spelling: &str) -> Option<&'static str> {
+    [
+        ("..", "..", "op_RangeStep"),
+        ("<@", "@>", "op_Quotation"),
+        ("<@@", "@@>", "op_QuotationUntyped"),
+    ]
+    .into_iter()
+    .find_map(|(left, right, compiled)| {
+        spelling
+            .strip_prefix(left)
+            .and_then(|s| s.strip_suffix(right))
+            .is_some_and(|gap| !gap.is_empty() && gap.bytes().all(|b| b == b' '))
+            .then_some(compiled)
+    })
 }
 
 /// Returns whether F# treats this spelling as an operator name. Both `+` and a
@@ -280,6 +293,16 @@ mod tests {
         assert_eq!(compile_op_name(".."), "op_Range");
         assert_eq!(compile_op_name("...."), "op_DotDotDotDot");
         assert!(!is_operator_spelling(". ."));
+    }
+
+    #[test]
+    fn the_quotation_operators_are_named_whatever_their_spacing() {
+        assert_eq!(compile_op_name("<@ @>"), "op_Quotation");
+        assert_eq!(compile_op_name("<@   @>"), "op_Quotation");
+        assert_eq!(compile_op_name("<@@ @@>"), "op_QuotationUntyped");
+        assert_eq!(compile_op_name("<@@    @@>"), "op_QuotationUntyped");
+        assert!(!is_operator_spelling("<@ @@>"));
+        assert!(!is_operator_spelling("<@@ @>"));
     }
 
     #[test]
@@ -388,22 +411,26 @@ mod tests {
         }
     }
 
-    /// The reference for the range-step operator spelt with any run of
-    /// spaces: two `..` words and nothing else.
-    fn reference_is_range_step(spelling: &str) -> bool {
-        !spelling.starts_with(' ')
-            && !spelling.ends_with(' ')
-            && spelling
-                .split(' ')
-                .filter(|w| !w.is_empty())
-                .eq(["..", ".."])
+    /// The reference for a two-token operator name spelt with any run of
+    /// spaces: its two words and nothing else, with its compiled name.
+    fn reference_spaced_two_token_name(spelling: &str) -> Option<&'static str> {
+        if spelling.starts_with(' ') || spelling.ends_with(' ') {
+            return None;
+        }
+        let words: Vec<&str> = spelling.split(' ').filter(|w| !w.is_empty()).collect();
+        match words.as_slice() {
+            ["..", ".."] => Some("op_RangeStep"),
+            ["<@", "@>"] => Some("op_Quotation"),
+            ["<@@", "@@>"] => Some("op_QuotationUntyped"),
+            _ => None,
+        }
     }
 
     /// The reference for [`is_operator_spelling`]: `IsOperatorDisplayName`
     /// read off the two tables by linear scan, character by character.
     fn reference_is_operator_spelling(spelling: &str) -> bool {
         OP_NAME_TABLE.iter().any(|&(k, _)| k == spelling)
-            || reference_is_range_step(spelling)
+            || reference_spaced_two_token_name(spelling).is_some()
             || (!spelling.is_empty()
                 && spelling
                     .chars()
@@ -415,8 +442,8 @@ mod tests {
         if let Some(&(_, compiled)) = OP_NAME_TABLE.iter().find(|&&(k, _)| k == spelling) {
             return Cow::Borrowed(compiled);
         }
-        if reference_is_range_step(spelling) {
-            return Cow::Borrowed("op_RangeStep");
+        if let Some(compiled) = reference_spaced_two_token_name(spelling) {
+            return Cow::Borrowed(compiled);
         }
         if !reference_is_operator_spelling(spelling) {
             return Cow::Borrowed(spelling);
@@ -435,7 +462,8 @@ mod tests {
     /// Spellings built from pieces weighted towards what the fast paths
     /// branch on: whole table entries (so spliced into other text when
     /// several are drawn), operator characters, the space that only table
-    /// entries (and the range-step `..  ..` with more spaces) may hold,
+    /// entries (and the two-token names, `..  ..`, `<@  @>`, `<@@  @@>`, with
+    /// more spaces) may hold,
     /// identifier characters, backticks, and non-ASCII characters (whose
     /// UTF-8 bytes must not read as operator characters).
     fn spelling() -> impl proptest::strategy::Strategy<Value = String> {
@@ -444,8 +472,8 @@ mod tests {
             proptest::sample::select(OP_NAME_TABLE.iter().map(|&(k, _)| k).collect::<Vec<_>>())
                 .prop_map(String::from);
         // The entries with a space are few, and only such an entry, exactly,
-        // or the range-step with a longer run of spaces
-        // ([`spaced_range_steps_agree`]), makes a spelling with a space an
+        // or a two-token name with a longer run of spaces
+        // ([`spaced_two_token_names_agree`]), makes a spelling with a space an
         // operator.
         let spaced_entry = proptest::sample::select(
             OP_NAME_TABLE
@@ -556,10 +584,10 @@ mod tests {
         }
     }
 
-    /// The range-step operator spelt with more than one space, which the
-    /// generator reaches only rarely, and its near misses.
+    /// The two-token operator names spelt with more than one space, which
+    /// the generator reaches only rarely, and their near misses.
     #[test]
-    fn spaced_range_steps_agree() {
+    fn spaced_two_token_names_agree() {
         for s in [
             "..  ..",
             "..     ..",
@@ -569,6 +597,13 @@ mod tests {
             ".  ..",
             ".. .. ..",
             "..\t..",
+            "<@  @>",
+            "<@@     @@>",
+            "<@  @@>",
+            " <@ @>",
+            "<@ @> ",
+            "<@\t@>",
+            "<@ @> @>",
         ] {
             assert_eq!(
                 is_operator_spelling(s),

@@ -1,0 +1,79 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_quotation_op_name_grid::
+"module M\nlet (<@ (* c *) @>) a = a\nlet b = 2\n" | differs from FCS
+"module M\nlet (<@\n @>) a = a\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@ (* c *) @>) a = a\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@ (* c *) @>) a = a\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@ (* c *) @>) a = a\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@\n @>) a = a\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@\n @>) a = a\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet (<@\n @>) a = a\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet inline g (x: ^a) = (^a : (static member (<@ (* c *) @>) : ^a -> ^a) x)\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet inline g (x: ^a) = (^a : (static member (<@ (* c *) @>) : ^a -> ^a) x)\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet inline g (x: ^a) = (^a : (static member (<@ (* c *) @>) : ^a -> ^a) x)\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@ (* c *) @>)\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@ (* c *) @>)\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@ (* c *) @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@\n @>)\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@\n @>)\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet x = (<@\n @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>) 1\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>) 1\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>) 1\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>)\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>)\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@ (* c *) @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@\n @>) 1\n;\nlet b = 2\n" | loses module[0]/Expr@19
+"module M\nlet a = 1\nlet y = M.(<@\n @>) 1\ndo ()\n" | loses module[0]/Expr@19
+"module M\nlet a = 1\nlet y = M.(<@\n @>) 1\nlet b = 2\n" | loses module[0]/Expr@19
+"module M\nlet a = 1\nlet y = M.(<@\n @>)\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@\n @>)\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\nlet y = M.(<@\n @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\n;\nlet b = 2\n" | loses module[0]/Let@62
+"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\ndo ()\n" | loses module[0]/Expr@60
+"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\nlet b = 2\n" | loses module[0]/Let@60
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\n;\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\ndo ()\n" | differs from FCS
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\nlet b = 2\n" | differs from FCS
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\n;\nlet b = 2\n" | loses module[0]/Let@66
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\ndo ()\n" | loses module[0]/Expr@64
+"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\nlet b = 2\n" | loses module[0]/Let@64
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\n;\nlet b = 2\n" | loses module[0]/Let@58
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\ndo ()\n" | loses module[0]/Expr@56
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\nlet b = 2\n" | loses module[0]/Let@56
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\n;\nlet b = 2\n" | loses module[0]/Let@59
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\ndo ()\n" | loses module[0]/Expr@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\nlet b = 2\n" | loses module[0]/Let@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\n;\nlet b = 2\n" | loses module[0]/Let@59
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\ndo ()\n" | loses module[0]/Expr@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\nlet b = 2\n" | loses module[0]/Let@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\n;\nlet b = 2\n" | loses module[0]/Let@60
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\ndo ()\n" | loses module[0]/Expr@58
+"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\nlet b = 2\n" | loses module[0]/Let@58
+"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\n;\nlet b = 2\n" | loses module[0]/Let@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\ndo ()\n" | loses module[0]/Expr@55
+"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\nlet b = 2\n" | loses module[0]/Let@55
+"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\n;\nlet b = 2\n" | loses module[0]/Let@59
+"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\ndo ()\n" | loses module[0]/Expr@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\nlet b = 2\n" | loses module[0]/Let@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\n;\nlet b = 2\n" | loses module[0]/Let@59
+"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\ndo ()\n" | loses module[0]/Expr@57
+"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\nlet b = 2\n" | loses module[0]/Let@57
+"module M\nlet inline g (x: ^a) = (^a : (static member (<@ (* c *) @>) : ^a -> ^a) x)\nlet b = 2\n" | differs from FCS
+"module M\nlet x = (<@ (* c *) @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet x = (<@\n @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet y = M.(<@ (* c *) @>) 1\nlet b = 2\n" | differs from FCS
+"module M\nlet y = M.(<@ (* c *) @>)\nlet b = 2\n" | differs from FCS
+"module M\nlet y = M.(<@\n @>) 1\nlet b = 2\n" | loses module[0]/Expr@9
+"module M\nlet y = M.(<@\n @>)\nlet b = 2\n" | differs from FCS
+"module M\ntype T() =\n    static member ( <@   @> )\nlet b = 2\n" | loses module[0]/Let@50
+"module M\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\nlet b = 2\n" | differs from FCS
+"module M\ntype T() =\n    static member (<@ (* c *) @>)\nlet b = 2\n" | loses module[0]/Let@54
+"module M\ntype T() =\n    static member (<@ @>)\nlet b = 2\n" | loses module[0]/Let@46
+"module M\ntype T() =\n    static member (<@ @@>)\nlet b = 2\n" | loses module[0]/Let@47
+"module M\ntype T() =\n    static member (<@@ @>)\nlet b = 2\n" | loses module[0]/Let@47
+"module M\ntype T() =\n    static member (<@@ @@>)\nlet b = 2\n" | loses module[0]/Let@48
+"module M\ntype T() =\n    static member (<@@>)\nlet b = 2\n" | loses module[0]/Let@45
+"module M\ntype T() =\n    static member (<@@@@>)\nlet b = 2\n" | loses module[0]/Let@47
+"module M\ntype T() =\n    static member (<@\n @>)\nlet b = 2\n" | loses module[0]/Let@47
