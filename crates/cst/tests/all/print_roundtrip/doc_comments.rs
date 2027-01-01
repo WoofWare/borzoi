@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
+use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::doc::{DocComment, DocError, DocText, DocXml};
 use borzoi_print::names::ValueName;
 use borzoi_print::tree::{
@@ -32,6 +33,7 @@ use super::lower::Fate;
 use super::{check_printed_at, generate, lower, typed};
 use crate::common::fcs_record::{on_deep_stack, read_fcs_record};
 use crate::common::fcs_xml_docs;
+use crate::common::normalised_ast::docs::our_docs;
 use crate::common::normalised_ast::normalise_fcs_dump;
 
 /// Lines that F# would read differently outside a comment, or that are easy to change by accident.
@@ -287,7 +289,8 @@ fn member_defn<V: Version>(mut m: MemberDefn<V>, docs: &mut Give<'_>) -> MemberD
 }
 
 /// F# parses the documented file as `file`, with each comment on its own declaration. This doesn't
-/// depend on how the printer breaks lines.
+/// depend on how the printer breaks lines. Our own tree of it answers with the text that each
+/// comment was made from, so a generator that copies a comment gets the same one.
 fn parses_as<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Result<(), String> {
     let mut docs = Docs::new(choices);
     let documented = documented(file, &mut |names| docs.next(names));
@@ -298,6 +301,19 @@ fn parses_as<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Result<(), Stri
     ] {
         for lang in [V::LANGUAGE, LanguageVersion::MAX] {
             let failed = |why| format!("{why}\n--- printed ---\n{printed}--- end ---");
+            let ours = parse_with_options(
+                &printed,
+                ParseOptions {
+                    file_kind: FileKind::Impl,
+                    symbols: &Default::default(),
+                    lang,
+                },
+            );
+            let texts = our_docs(&ours).into_iter().map(|doc| doc.text);
+            let given = docs.declarations.iter().filter_map(|d| d.comment.clone());
+            if !texts.eq(given) {
+                return Err(failed(format!("at {lang}, `doc` answers with other texts")));
+            }
             check_printed_at(&printed, &documented, lang).map_err(|why| failed(why.to_string()))?;
             // F# reads the same declarations as `file` has, so they are in the same order.
             let record = read_fcs_record(&super::fcs_record_at(&printed, lang));

@@ -1966,11 +1966,11 @@ mod lock_tests {
     #[test]
     fn an_unsupported_return_type_reports_the_accessor_name() {
         let source = format!(
-            "{}\nimpl ParenExpr {{ pub fn label(&self) -> String {{ todo!() }} }}\n",
+            "{}\nimpl ParenExpr {{ pub fn label(&self) -> &str {{ todo!() }} }}\n",
             accessors::UNION_SOURCE
         );
         let panic = std::panic::catch_unwind(|| lock_from(&source))
-            .expect_err("an accessor returning String should prevent generation");
+            .expect_err("an accessor returning `&str` should prevent generation");
         let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
         assert!(message.contains("ParenExpr::label"), "{message}");
     }

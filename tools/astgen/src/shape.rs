@@ -80,6 +80,8 @@ pub enum Elem {
     TextRange,
     /// `&'static str`.
     StaticStr,
+    /// `String`: text that an accessor makes, where a token would not do.
+    String,
     /// A tuple of two or more elements.
     Tuple(Vec<Elem>),
 }
@@ -119,6 +121,7 @@ impl Elem {
             Elem::I32 => out.push_str("i32"),
             Elem::TextRange => out.push_str("text-range"),
             Elem::StaticStr => out.push_str("static-str"),
+            Elem::String => out.push_str("string"),
             Elem::Tuple(items) => {
                 out.push('(');
                 for (i, item) in items.iter().enumerate() {
@@ -211,6 +214,7 @@ fn classify_elem(ty: &syn::Type, names: &Names) -> Result<Elem, String> {
                 "usize" => Some(Elem::Usize),
                 "i32" => Some(Elem::I32),
                 "TextRange" => Some(Elem::TextRange),
+                "String" => Some(Elem::String),
                 _ => names.elem_for(&name),
             };
             elem.ok_or_else(|| {
@@ -423,6 +427,7 @@ fn parse_elem(cur: &mut Cursor<'_>) -> Result<Elem, String> {
         Tok::Word("i32") => Ok(Elem::I32),
         Tok::Word("text-range") => Ok(Elem::TextRange),
         Tok::Word("static-str") => Ok(Elem::StaticStr),
+        Tok::Word("string") => Ok(Elem::String),
         Tok::Punct('(') => {
             let mut items = vec![parse_elem(cur)?];
             while cur.peek() == Some(Tok::Punct(',')) {
@@ -496,6 +501,7 @@ mod tests {
             ("Option<Expr>", "option enum Expr"),
             ("Option<LongIdent>", "option node LongIdent"),
             ("Option<SyntaxToken>", "option token"),
+            ("Option<String>", "option string"),
             ("Option<crate::syntax::TextRange>", "option text-range"),
             (
                 "Option<(&'static str, crate::syntax::TextRange)>",
@@ -515,7 +521,6 @@ mod tests {
     #[test]
     fn rejects_unsupported_rust_types() {
         for ty in [
-            "String",
             "&str",
             "Option<Option<Expr>>",
             "Vec<Vec<Type>>",
@@ -544,7 +549,7 @@ mod tests {
             "(token)",
             "(token, bool",
             "token token",
-            "string",
+            "str",
         ] {
             assert!(parse_shape(text).is_err(), "{text:?} parsed");
         }
