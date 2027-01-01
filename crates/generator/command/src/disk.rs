@@ -1,7 +1,7 @@
 //! Doggerel uses this module to read the manifest and its inputs, check existing
 //! outputs and write generated files.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -60,6 +60,58 @@ impl<'a> Disk<'a> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    /// Follows symlinks and returns whether there is anything at `path`, which is absolute.
+    ///
+    /// The answer stays the same when a run creates the output directory `outputs` and writes files
+    /// in it. If that could make something appear at `path`, this returns an error. It also returns
+    /// an error if `path` leads to a broken symlink, or through a file, since then it isn't clear
+    /// that there's nothing there.
+    pub fn exists(&self, path: &Path, outputs: &Path) -> io::Result<bool> {
+        if self.device_and_inode(path)?.is_some() {
+            return Ok(true);
+        }
+        // Either nothing is at `path`, or there is a broken symlink. Start from the root, to see
+        // which of them comes first.
+        let mut parent = PathBuf::new();
+        for name in path {
+            let next = parent.join(name);
+            match self.kind(&next)? {
+                None if self.may_create(&parent, name, outputs)? => {
+                    return Err(io::Error::other(
+                        "generating the files could create it, because the output directory is on \
+                         its path",
+                    ));
+                }
+                None => return Ok(false),
+                Some(Kind::Other) if self.device_and_inode(&next)?.is_none() => {
+                    return Err(io::Error::other("a symlink on its path is broken"));
+                }
+                Some(_) => parent = next,
+            }
+        }
+        // Another program created it after the first look.
+        Err(io::Error::other(
+            "it was created while Doggerel was running",
+        ))
+    }
+
+    /// Whether a run could create an entry called `name` in the directory `parent`. A run creates
+    /// the output directory `outputs`, and files directly in it.
+    fn may_create(&self, parent: &Path, name: &OsStr, outputs: &Path) -> io::Result<bool> {
+        let parent = self.device_and_inode(parent)?;
+        if parent == self.device_and_inode(outputs)? {
+            return Ok(true);
+        }
+        // `name` may be a different spelling of the output directory's name, which is ASCII. On
+        // macOS, some other letters are equal to ASCII ones. Nobody needs such a path, so we don't
+        // try to tell which those are.
+        let is_same_name = outputs
+            .file_name()
+            .is_some_and(|outputs| !name.is_ascii() || name.eq_ignore_ascii_case(outputs));
+        let beside = outputs.parent().unwrap_or(Path::new("/"));
+        Ok(is_same_name && parent == self.device_and_inode(beside)?)
     }
 
     /// Returns a sorted list of names in the directory at `path`. Each name

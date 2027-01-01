@@ -452,6 +452,50 @@ fn a_generator_can_come_from_another_package() {
     }
 }
 
+/// A project builds if its generator's package is only in a fallback folder. If the package is later
+/// installed in the main folder too, then the two generators have to be the same.
+#[test]
+fn a_generator_can_come_from_a_fallback_folder() {
+    let consumer = Consumer::new(ONE);
+    use_packaged_generator(&consumer);
+    add_reference(&consumer, "Some.Plugin", "");
+    // This installs the package in the folder that is about to be the fallback folder.
+    succeeds("restore", &consumer.project(), &[]);
+    let fallback = consumer.packed.root.join("restored");
+    let main = consumer.path("main");
+    let folder = |path: &Path| {
+        format!(
+            "<RestorePackagesPath>{}</RestorePackagesPath>",
+            path.display()
+        )
+    };
+    let folders = format!(
+        "{}<RestoreFallbackFolders>{}</RestoreFallbackFolders>",
+        folder(&main),
+        fallback.display()
+    );
+    replace(&consumer, "P.fsproj", &folder(&fallback), &folders);
+    succeeds("build", &consumer.project(), &[]);
+    assert!(consumer.is_generated());
+    assert!(!main.join("some.plugin").exists());
+    assert_eq!(check(&consumer), borzoi_generate::Done::default());
+
+    let installed = format!("some.plugin/{TEST_VERSION}");
+    fs::create_dir_all(main.join(&installed).join("doggerel")).unwrap();
+    for file in [".nupkg.metadata", "doggerel/generator.wasm"] {
+        let file = format!("{installed}/{file}");
+        fs::copy(fallback.join(&file), main.join(&file)).unwrap();
+    }
+    assert_eq!(check(&consumer), borzoi_generate::Done::default());
+    fs::write(
+        main.join(&installed).join("doggerel/generator.wasm"),
+        "another generator",
+    )
+    .unwrap();
+    let errors = check(&consumer).errors;
+    assert!(errors.contains("different generators"), "{errors}");
+}
+
 /// The outputs can be in `obj`, next to the file that says which packages the project uses. A clean
 /// checkout still builds, even though it has no `obj` directory until the build creates it.
 #[test]

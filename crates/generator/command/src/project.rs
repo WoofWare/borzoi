@@ -187,31 +187,42 @@ impl Plan {
         // If a source path leads back into the output directory, reading
         // it from disk could silently pick up an older version.
         let contents = Contents::read(&manifest, |source| {
-            let path = match source {
-                Source::Path(source) => root.join(source.as_str()),
-                Source::Package(name) => {
-                    let packages = match &packages {
-                        Some(packages) => packages,
-                        None => match Packages::of(disk, path, &directory) {
-                            Ok(found) => packages.insert(Some(found)),
-                            Err(error) => {
-                                packages = Some(None);
-                                return Err(Some(Error::Package(error)));
-                            }
-                        },
-                    };
-                    // If the lookup failed, we reported that for the first package. Don't repeat
-                    // the error for each of the others.
-                    let packages = packages.as_ref().ok_or(None)?;
-                    let generator = packages.generator(disk, name);
-                    generator.map_err(|error| Some(Error::Package(error)))?
+            let read = |path: &Path| {
+                let read_error = |error| Some(Error::Read(path.to_owned(), error));
+                if let Some(real) = disk.inside(path, &directory).map_err(read_error)? {
+                    return Err(Some(Error::Inside(source.clone(), real)));
                 }
+                disk.read(path).map_err(read_error)
             };
-            let read_error = |error| Some(Error::Read(path.clone(), error));
-            if let Some(real) = disk.inside(&path, &directory).map_err(read_error)? {
-                return Err(Some(Error::Inside(source.clone(), real)));
+            let name = match source {
+                Source::Path(source) => return read(&root.join(source.as_str())),
+                Source::Package(name) => name,
+            };
+            let packages = match &packages {
+                Some(packages) => packages,
+                None => match Packages::of(disk, path, &directory) {
+                    Ok(found) => packages.insert(Some(found)),
+                    Err(error) => {
+                        packages = Some(None);
+                        return Err(Some(Error::Package(error)));
+                    }
+                },
+            };
+            // If the lookup failed, we reported that for the first package. Don't repeat
+            // the error for each of the others.
+            let packages = packages.as_ref().ok_or(None)?;
+            let generators = packages.generators(disk, name, &directory);
+            let generators = generators.map_err(|error| Some(Error::Package(error)))?;
+            let (first, others) = generators.split_first().expect("there is at least one");
+            let contents = read(first)?;
+            for other in others {
+                if read(other)? != contents {
+                    let (first, other) = (first.clone(), other.clone());
+                    let error = PackageError::Different(name.clone(), first, other);
+                    return Err(Some(Error::Package(error)));
+                }
             }
-            disk.read(&path).map_err(read_error)
+            Ok(contents)
         });
         let contents = contents.map_err(|errors| {
             let errors = errors.into_iter().filter_map(|(_, error)| error);
