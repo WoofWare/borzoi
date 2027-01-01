@@ -20,9 +20,14 @@
 //!   grow with the tree, which is measured of F# 11's ([`bounds`]);
 //! - a schema has a place for each line of its facade's lock, and `Unsupported`,
 //!   which no facade has, in the places that the document lists ([`locks`]);
-//! - no parse is written with an `Unsupported` ([`written`]).
+//! - no parse is written with an `Unsupported` ([`written`]);
+//! - two texts with one wire have one tree in F#'s parser, but for what no wire says
+//!   ([`collisions`] lists it). This is searched for and not proven. So is
+//!   the reason to expect it: wherever our parse is compared with F#'s tree, what is
+//!   compared is read through the accessors alone (`normalise_parse`).
 
 mod bounds;
+mod collisions;
 mod drawn;
 mod locks;
 pub mod schema;
