@@ -9,7 +9,6 @@
 //! Each report contains that document's own diagnostics. See [`crate::pull`] for how
 //! `#line` affects the result.
 
-use crate::observed::Unobserved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +20,7 @@ use lsp_types::{
 use crate::handlers::diagnostic::{FileOutcome, diagnose_file};
 use crate::handlers::preferred_uri;
 use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
+use crate::project_maps::{FoundProjects, find_in};
 use crate::pull::{workspace_entry, workspace_unchanged};
 use crate::server::State;
 use crate::workspace::{ProjectsGeneration, ShownBuffers};
@@ -49,7 +49,7 @@ enum Phase {
         /// Directories still to read.
         pending: Vec<PathBuf>,
         visited: HashSet<PathBuf>,
-        found: Vec<PathBuf>,
+        found: FoundProjects,
     },
     /// Evaluating each project (sorted, de-duplicated) for its `<Compile>`
     /// list. See [`enumerate_project`] for `files` and `linking`.
@@ -103,7 +103,7 @@ impl Sweep {
             phase: Phase::Discover {
                 pending: state.workspace_roots().to_vec(),
                 visited: HashSet::new(),
-                found: Vec::new(),
+                found: FoundProjects::default(),
             },
         }
     }
@@ -128,7 +128,7 @@ impl Sweep {
             } => match pending.pop() {
                 Some(dir) => {
                     if visited.insert(dir.clone()) {
-                        discover_in(&dir, &mut pending, &mut found);
+                        find_in(&dir, &mut pending, &mut found);
                     }
                     Phase::Discover {
                         pending,
@@ -137,6 +137,7 @@ impl Sweep {
                     }
                 }
                 None => {
+                    let mut found = found.fsharp;
                     found.sort();
                     found.dedup();
                     Phase::Enumerate {
@@ -289,48 +290,6 @@ fn enumerate_project(
     }
 }
 
-/// Read one directory of the walk for `*.fsproj` files: project files go to
-/// `found`, subdirectories worth walking to `pending`. Build-output and VCS
-/// directories are skipped, and symlinks are never followed (so the walk
-/// cannot cycle).
-fn discover_in(dir: &Path, pending: &mut Vec<PathBuf>, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = Unobserved::WorkspaceSweep.read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        // `file_type` reports a symlink *as* a symlink (not its target), so
-        // both `is_dir()` and `is_file()` are false for links — we never follow
-        // them, which also means the walk cannot loop.
-        if file_type.is_dir() {
-            let skip = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(is_skipped_dir);
-            if !skip {
-                pending.push(path);
-            }
-        } else if file_type.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("fsproj"))
-        {
-            found.push(path);
-        }
-    }
-}
-
-/// Directory names not worth walking for `.fsproj` files: build outputs and
-/// VCS / tooling metadata. Keeps the scan cheap and avoids surfacing generated
-/// project files under `obj/`.
-fn is_skipped_dir(name: &str) -> bool {
-    matches!(name, "bin" | "obj" | ".git" | ".direnv" | "node_modules")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,17 +316,9 @@ mod tests {
 
     /// The discover pass alone, run to completion.
     fn discover_fsprojs(roots: &[PathBuf]) -> Vec<PathBuf> {
-        let mut pending = roots.to_vec();
-        let mut visited = HashSet::new();
-        let mut found = Vec::new();
-        while let Some(dir) = pending.pop() {
-            if visited.insert(dir.clone()) {
-                discover_in(&dir, &mut pending, &mut found);
-            }
-        }
-        found.sort();
-        found.dedup();
-        found
+        crate::project_maps::find_projects(roots, &crate::inbox::Watch::unwatched())
+            .expect("an unwatched search isn't stopped")
+            .fsharp
     }
 
     fn params() -> WorkspaceDiagnosticParams {

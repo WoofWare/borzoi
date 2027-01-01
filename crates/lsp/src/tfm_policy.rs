@@ -166,6 +166,36 @@ fn plural_untrusted(parsed: &ParsedProject) -> bool {
     read_untrusted(parsed.property("TargetFrameworks"))
 }
 
+/// The builds that building a project consists of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Builds {
+    /// One, which is the first pass.
+    Itself,
+    /// One for each of these frameworks. The first pass is none of them.
+    PerFramework(Vec<String>),
+    /// We can't tell.
+    Unknown,
+}
+
+/// The builds of `pass1`'s project. The SDK decides this as it's read, and what
+/// is written after that doesn't change it. So a `TargetFramework` at the end of
+/// the evaluation may be one that no build is for, and we read the property in
+/// which the SDK keeps its decision.
+pub(crate) fn builds(pass1: &ParsedProject) -> Builds {
+    match pass1.is_outer_build() {
+        Some(true) if !read_untrusted(pass1.property("TargetFrameworks")) => {
+            Builds::PerFramework(pass1.target_frameworks.clone())
+        }
+        // Without an SDK, a project can have a list that nothing has acted on.
+        Some(false)
+            if pass1.target_frameworks.is_empty() || body_target_framework(pass1).is_some() =>
+        {
+            Builds::Itself
+        }
+        _ => Builds::Unknown,
+    }
+}
+
 /// Whether a document can be served as an inner build at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReseedOutcome {
