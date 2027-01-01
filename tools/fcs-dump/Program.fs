@@ -772,6 +772,36 @@ let private langVersionField (fields: Map<string, JsonElement>) : string option 
             failwithf "the field langversion is %A, which this FCS does not recognise" s
         | other -> other
 
+/// The `-o:` switch that makes FCS name the checked assembly `name`, as fsc
+/// names it after its output file (`TcConfigBuilder.DecideNames`): empty for
+/// no name, when FCS names it after the last source file. The path is never
+/// written, as a check writes no output. A referenced library's
+/// `InternalsVisibleTo` is matched against this name (`AddNonLocalCcu` in
+/// CheckDeclarations.fs), so a check of a real project needs its real name.
+/// A name that does not come back from the file name it gives is refused.
+let private assemblyNameArgs (dir: string) (name: string option) : string[] =
+    match name with
+    | None -> [||]
+    | Some name ->
+        let out = Path.Combine(dir, name + ".dll")
+        if name = ""
+           || name |> Seq.exists (fun c -> Char.IsControl c || c = '/' || c = '\\')
+           || Path.GetFileNameWithoutExtension out <> name then
+            failwithf "the assembly name %A has no output file that FCS names it by" name
+        [| "-o:" + out |]
+
+/// Whether `switch` names the output file (`-o:`, `--out:`, or the `/`
+/// spellings), as script resolution never should: a check's assembly name
+/// comes from [`assemblyNameArgs`] alone.
+let private isOutputSwitch (switch: string) =
+    [ "-o:"; "/o:"; "--out:"; "/out:" ] |> List.exists switch.StartsWith
+
+/// The `assemblyName` field: the name the project's build gives its assembly
+/// (MSBuild's `$(TargetName)`), or absent for FCS's default. Checked when its
+/// switch is made ([`assemblyNameArgs`]).
+let private assemblyNameField (fields: Map<string, JsonElement>) : string option =
+    stringField fields "assemblyName"
+
 /// `path`, which a request field `name` names, if it means one file whatever
 /// the oracle's working directory.
 let private absoluteField (name: string) (path: string) : string =
@@ -803,24 +833,29 @@ let private definesField (fields: Map<string, JsonElement>) : string[] =
 
 /// A request of a project-check op (`uses-project-batch`, `xmldoc-batch`):
 /// `{ "paths": [<abs>…], "refs": [<abs dll>…]?, "defines": [<sym>…]?,
-/// "langversion": <text|null>?, "exclusiveRefs": <bool>?,
-/// "inputsMayChange": <bool>? }`.
+/// "langversion": <text|null>?, "assemblyName": <name>?,
+/// "exclusiveRefs": <bool>?, "inputsMayChange": <bool>? }`.
 type private ProjectRequest =
     { Paths: string[]
       Refs: string list
       Defines: string[]
       LangVersion: string option
+      /// The project's assembly name ([`assemblyNameField`]).
+      AssemblyName: string option
       /// `refs` is the whole reference set (`--noframework`).
       ExclusiveRefs: bool
       /// The inputs may change during a run (see the module doc).
       InputsMayChange: bool }
 
 let private projectRequest (line: string) : ProjectRequest =
-    readRequest [ "paths"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange" ] line (fun fields ->
+    let known =
+        [ "paths"; "refs"; "defines"; "langversion"; "assemblyName"; "exclusiveRefs"; "inputsMayChange" ]
+    readRequest known line (fun fields ->
         { Paths = pathsField fields
           Refs = refsField fields
           Defines = definesField fields
           LangVersion = langVersionField fields
+          AssemblyName = assemblyNameField fields
           ExclusiveRefs = boolField fields "exclusiveRefs"
           InputsMayChange = boolField fields "inputsMayChange" })
 
@@ -7646,6 +7681,7 @@ let private usesProjectFiles
     (exclusiveRefs: bool)
     (defineArgs: string[])
     (langVersionArgs: string[])
+    (assemblyName: string option)
     (inputsMayChange: bool)
     =
     // Script resolution supplies the SDK's references and nothing else, so it
@@ -7666,11 +7702,12 @@ let private usesProjectFiles
             |> String.concat "; "
         failwithf "fcs-dump uses-project: reference resolution failed: %s" summary
 
+    let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
     let otherOptions =
         scriptOpts.OtherOptions
         |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
         |> Array.filter (fun o ->
-            not (o.StartsWith("--langversion:") || o.StartsWith("/langversion:")))
+            not (o.StartsWith("--langversion:") || o.StartsWith("/langversion:") || isOutputSwitch o))
         |> Array.filter (fun o ->
             not exclusiveRefs
             || not (
@@ -7686,13 +7723,17 @@ let private usesProjectFiles
                     [| "--noframework" |]
                 else
                     [||]
-            Array.concat [ switches; framework; refArgs; defineArgs; langVersionArgs ]
+            Array.concat
+                [ switches
+                  framework
+                  refArgs
+                  defineArgs
+                  langVersionArgs
+                  assemblyNameArgs dir assemblyName ]
 
     let projOpts =
         { scriptOpts with
-            ProjectFileName =
-                let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
-                Path.Combine(dir, "fcs-dump-uses-project.fsproj")
+            ProjectFileName = Path.Combine(dir, "fcs-dump-uses-project.fsproj")
             SourceFiles = paths
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
@@ -7735,9 +7776,15 @@ let private dumpUsesProject () =
         | Some _
         | None -> false
 
+    // `BORZOI_FCS_ASSEMBLY_NAME`: the project's assembly name, as the resident
+    // sibling's `assemblyName` field.
+    let assemblyName =
+        Option.ofObj (Environment.GetEnvironmentVariable "BORZOI_FCS_ASSEMBLY_NAME")
+
     let checker = projectChecker ()
     // One request in a fresh process: a request whose inputs may change.
-    let payload = usesProjectFiles checker paths (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs true
+    let payload =
+        usesProjectFiles checker paths (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs assemblyName true
     let json = JsonSerializer.Serialize(payload, buildOptions ())
     Console.Out.Write(json)
     Console.Out.WriteLine()
@@ -7749,7 +7796,8 @@ let private dumpUsesProject () =
 /// `dotnet fcs-dump uses-project` per project and pay the .NET + FCS cold-start
 /// every time. One JSON request per stdin line —
 /// `{ "paths": [<abs .fs>…], "refs": [<dll>…], "defines": [<sym>…],
-/// "langversion": <token|null>, "exclusiveRefs": <bool> }`, Compile order
+/// "langversion": <token|null>, "assemblyName": <name>?, "exclusiveRefs": <bool> }`,
+/// Compile order
 /// preserved — and one compact
 /// `{ "Files": [ { Path, Diagnostics, Uses } … ], "Diagnostics": […] }`
 /// response line ([`projectCheckRecords`]): the SAME
@@ -7773,6 +7821,7 @@ let private usesProjectBatchCore () =
                     request.ExclusiveRefs
                     defineArgs
                     (pinnedLangVersionArgs request.LangVersion)
+                    request.AssemblyName
                     request.InputsMayChange
             JsonSerializer.Serialize(payload, compact)
         with ex ->
@@ -11070,21 +11119,21 @@ let private xmlDocProjectFiles
     (exclusiveRefs: bool)
     (defineArgs: string[])
     (langVersionArgs: string[])
+    (assemblyName: string option)
     (inputsMayChange: bool)
     =
     // The SDK's references alone, as in `usesProjectFiles`: no source's text.
     admitProjectCheck inputsMayChange
     let baseOpts, _ = projectScriptOptions checker paths.[0] "" [||]
+    let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
     let switches =
         baseOpts.OtherOptions
         |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
         |> Array.filter (fun o ->
-            not (o.StartsWith("--langversion:") || o.StartsWith("/langversion:")))
+            not (o.StartsWith("--langversion:") || o.StartsWith("/langversion:") || isOutputSwitch o))
     let projOpts =
         { baseOpts with
-            ProjectFileName =
-                let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
-                Path.Combine(dir, "fcs-dump-xmldoc.fsproj")
+            ProjectFileName = Path.Combine(dir, "fcs-dump-xmldoc.fsproj")
             SourceFiles = paths
             OtherOptions =
                 // `exclusiveRefs`: the caller's refs are the whole set (a real
@@ -11101,7 +11150,7 @@ let private xmlDocProjectFiles
                         else Array.append kept [| "--noframework" |]
                     else
                         switches
-                Array.concat [ switches; refArgs; defineArgs; langVersionArgs ]
+                Array.concat [ switches; refArgs; defineArgs; langVersionArgs; assemblyNameArgs dir assemblyName ]
             UseScriptResolutionRules = false }
     checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse paths inputsMayChange
 
@@ -11132,6 +11181,7 @@ let private xmlDocBatchCore () =
                     request.ExclusiveRefs
                     defineArgs
                     (pinnedLangVersionArgs request.LangVersion)
+                    request.AssemblyName
                     request.InputsMayChange
             JsonSerializer.Serialize(payload, compact)
         with ex ->
@@ -11182,7 +11232,7 @@ let private usage () =
     eprintfn "  binder-types <source-path>  dump per-binder inferred types (Phase-3 binder-type oracle)"
     eprintfn "  overloads <source-path>  dump the chosen overload at each call node (overload-resolution oracle)"
     eprintfn "  file-batch               resident single-file oracle: one JSON request/line {kind,path,refs,langversion?}, one compact JSON response/line"
-    eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,inputsMayChange}, one compact {Files,Diagnostics} response/line, from the whole-project check"
+    eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,assemblyName,inputsMayChange}, one compact {Files,Diagnostics} response/line, from the whole-project check"
     eprintfn "  uses-project-graph-batch resident project-graph oracle: one JSON request/line, {op:check,projects,check} (project refs as FSharpReference), {op:compile,project,outDir} or {op:referenced,projects,check,target}"
     eprintfn "  script-options-batch     test oracle: per path on stdin, the shared and the own-directory script resolution {ResolvedAs,Shared,Direct}"
     eprintfn "  xmldoc-batch             resident source-XML-doc oracle: one JSON request/line {paths,defines,langversion,inputsMayChange}, one compact {Files,Diagnostics} response/line, from the whole-project check"

@@ -109,6 +109,10 @@ fn sdk_defines() -> Vec<(Difference, &'static str)> {
         .collect()
 }
 
+const RENAMED_OUTPUT: &str = "fsc names the assembly after its output file, which the build may \
+                              rename after evaluation (here `TargetExt`); the evaluated `TargetName` \
+                              is what FCS is told, and a build that renames its output isn't claimed";
+
 const GENERATED_SOURCE: &str = "the build generates assembly and target framework attributes under \
                                 obj/. The LSP uses the project's own Compile items";
 
@@ -159,6 +163,55 @@ fn fixtures() -> Vec<Fixture> {
             ),
             entry: "P.fsproj",
             expected: plain_expected.clone(),
+        },
+        Fixture {
+            name: "an AssemblyName",
+            files: with(
+                sources(),
+                vec![(
+                    "P.fsproj",
+                    project("<AssemblyName>Acme.App</AssemblyName>", ""),
+                )],
+            ),
+            entry: "P.fsproj",
+            expected: plain_expected.clone(),
+        },
+        Fixture {
+            name: "a TargetName that isn't the AssemblyName",
+            files: with(
+                sources(),
+                vec![(
+                    "P.fsproj",
+                    project(
+                        "<AssemblyName>Acme</AssemblyName><TargetName>Acme.File</TargetName>",
+                        "",
+                    ),
+                )],
+            ),
+            entry: "P.fsproj",
+            expected: plain_expected.clone(),
+        },
+        Fixture {
+            name: "a TargetExt that renames the assembly",
+            files: with(
+                sources(),
+                vec![(
+                    "P.fsproj",
+                    project("<TargetExt>.Plugin.dll</TargetExt>", ""),
+                )],
+            ),
+            entry: "P.fsproj",
+            expected: {
+                let mut expected = plain_expected.clone();
+                expected.push((
+                    Difference::AssemblyName {
+                        served: Some("P".to_string()),
+                        built: Some("P.Plugin".to_string()),
+                    },
+                    RENAMED_OUTPUT,
+                ));
+                expected
+            },
         },
         Fixture {
             name: "an F# project reference",
@@ -324,6 +377,20 @@ fn a_fault_in_the_served_compilation_is_unclassified() {
         vec![Difference::ReferenceOnlyBuilt(
             identity_of(&core).expect("FSharp.Core's identity")
         )]
+    );
+
+    let mut renamed = built.loaded.clone();
+    renamed.assembly_name = "Q".to_string();
+    let classified = classify(
+        &differences(&served(&renamed), &built.built),
+        &fixture.expected,
+    );
+    assert_eq!(
+        classified.unclassified,
+        vec![Difference::AssemblyName {
+            served: Some("Q".to_string()),
+            built: Some("P".to_string()),
+        }]
     );
 
     // With no references the differential lets FCS resolve its own SDK's

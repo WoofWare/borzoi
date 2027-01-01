@@ -2378,6 +2378,26 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
+    /// The name the project's evaluation gives its assembly: `$(TargetName)`,
+    /// which defaults to `$(AssemblyName)`, or the project file's stem where
+    /// neither is set. fsc names an assembly after its output file
+    /// (`DecideNames`, CompilerConfig.fs), and a referenced library's
+    /// `InternalsVisibleTo` names a project by that name.
+    ///
+    /// This is the evaluation's name, not a proof of the build's: a build that
+    /// renames its output later (a `TargetExt`, an `--out` in `OtherFlags`, a
+    /// target that replaces `@(IntermediateAssembly)`, a response file) isn't
+    /// claimed. `None` if the project failed to evaluate, the evaluation can't
+    /// be sure of `$(TargetName)`, or the served evaluation isn't the inner
+    /// build the real build compiles.
+    pub fn assembly_name_for_project(&mut self, project_path: &Path) -> Option<String> {
+        let evaluated = self.evaluated(project_path)?;
+        if evaluated.inner_build_discarded {
+            return None;
+        }
+        evaluated_output_name(project_path, evaluated)
+    }
+
     /// Which SDK supplies the project's F# compiler? Return `None` if the project
     /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
