@@ -1,3 +1,23 @@
+# Update: Codex round 1 (P1) fixed, now 158ec69ac on main 71dcd6d9b
+
+The two places that still went by file name now use the full path that
+`parse_fcs_uses_project` gives each project file: a file's uses and errors
+are FCS's entry for that path (`fcs_file`), and a binder is FCS's
+declaration only in the same file by full path (`is_the_declaration`). The
+report lines print full paths too. A search of the file for `file_name()`,
+`file_stem()` and other bare-name comparisons of paths leaves none (the one
+`ends_with` left compares entity name paths).
+
+New test `files_of_one_name_are_told_apart`: `A/Shared.fs` and
+`B/Shared.fs`, an error in B only. With the name-only comparisons put back
+it fails ("B's error is B's").
+
+Checks: fmt, `cargo clippy -p borzoi --all-targets --all-features -D
+warnings`, `cargo test -p borzoi` (all pass), and WoofWare.PawPrint.Test:
+still exactly the 2 `UnaryConstIlOp` divergences of #2502.
+
+---
+
 # Update: rebased onto main f40bd010c as c0f8dc324
 
 The branch conflicted with #2533 (which told FCS the assembly name, beside the
