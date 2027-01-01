@@ -439,27 +439,35 @@ pub fn tallest_clean_count(case: &Case, mut parses_cleanly: impl FnMut(&str) -> 
         "{}: the short form must parse cleanly",
         case.name()
     );
-    let long = case.long();
+    tallest_clean_height(case.long(), |n| parses_cleanly(&case.source(n))).unwrap_or(case.long())
+}
+
+/// The most repeats, up to `long`, for which `parses_cleanly` holds, or `None` if
+/// it still does at `long`. It must hold at [`SHORT`].
+pub fn tallest_clean_height(
+    long: usize,
+    mut parses_cleanly: impl FnMut(usize) -> bool,
+) -> Option<usize> {
     let mut clean = SHORT;
     // Double the length up to the first failure, then bisect. Starting
     // halfway to the limit can waste megabytes on nested source.
     let mut stopped = loop {
         let next = (clean * 2).min(long);
-        if !parses_cleanly(&case.source(next)) {
+        if !parses_cleanly(next) {
             break next;
         }
         if next == long {
-            return long;
+            return None;
         }
         clean = next;
     };
     while stopped - clean > 1 {
         let mid = clean + (stopped - clean) / 2;
-        if parses_cleanly(&case.source(mid)) {
+        if parses_cleanly(mid) {
             clean = mid;
         } else {
             stopped = mid;
         }
     }
-    clean
+    Some(clean)
 }

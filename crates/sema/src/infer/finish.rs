@@ -17,6 +17,8 @@ pub(super) struct Walked {
     pub(super) type_budget_exceeded: Option<TypeBudgetExceeded>,
     pub(super) type_walks: TypeWalks,
     pub(super) refused_equalities: usize,
+    /// See [`Gen::differs`].
+    pub(super) differs: bool,
 }
 
 impl Walked {
@@ -37,6 +39,72 @@ impl Walked {
             type_budget_exceeded: None,
             type_walks: TypeWalks::default(),
             refused_equalities: 0,
+            differs: false,
+        }
+    }
+}
+
+impl Walked {
+    /// The answers that this cautious inference and the `trusting` one
+    /// ([`Assumption`]) both give. Both inferred the same file, with types from
+    /// the same table.
+    ///
+    /// Each field is named here, so a new one can't be left out by accident.
+    pub(super) fn agreed_with(self, trusting: Walked) -> Walked {
+        /// The entries of `a` that `b` has too.
+        fn both<K, V>(a: HashMap<K, V>, b: &HashMap<K, V>) -> HashMap<K, V>
+        where
+            K: Eq + std::hash::Hash,
+            V: PartialEq,
+        {
+            a.into_iter()
+                .filter(|(key, value)| b.get(key) == Some(value))
+                .collect()
+        }
+        let Walked {
+            types,
+            def_types,
+            member_resolutions,
+            incompleteness,
+            receiver_types,
+            annotated_params,
+            module_values,
+            deepest_expr_depth,
+            type_budget_exceeded,
+            type_walks,
+            refused_equalities,
+            differs: _,
+        } = trusting;
+        // If either ran out of its budget it gives no answers.
+        let module_values = module_values
+            .into_iter()
+            .map(|(def, value)| match value {
+                ModuleValue::Typed(ty) if self.module_values.get(&def) != Some(&value) => {
+                    (def, ModuleValue::Disputed(ty))
+                }
+                value => (def, value),
+            })
+            .collect();
+        // The reasons and the measurements are the cautious inference's, or
+        // cover both.
+        let _: Vec<Vec<Incomplete>> = incompleteness;
+        Walked {
+            types: both(self.types, &types),
+            def_types: both(self.def_types, &def_types),
+            member_resolutions: both(self.member_resolutions, &member_resolutions),
+            incompleteness: self.incompleteness,
+            receiver_types: both(self.receiver_types, &receiver_types),
+            annotated_params: self
+                .annotated_params
+                .intersection(&annotated_params)
+                .copied()
+                .collect(),
+            module_values,
+            deepest_expr_depth: self.deepest_expr_depth.max(deepest_expr_depth),
+            type_budget_exceeded: self.type_budget_exceeded.or(type_budget_exceeded),
+            type_walks: self.type_walks.max(type_walks),
+            refused_equalities: self.refused_equalities.max(refused_equalities),
+            differs: self.differs,
         }
     }
 }
@@ -114,17 +182,24 @@ impl<'a> Gen<'a> {
         let facts = *facts;
         let tys = solver.tys;
         let mut types = HashMap::default();
-        for (range, var) in emitted.exprs {
+        for Node { range, var, kept } in emitted.exprs {
             let ty = solver.table.resolve(tys.var(var));
-            if tys.is_ground(ty) {
+            if !tys.is_ground(ty) {
+                continue;
+            }
+            // The last type at a range is the one that stands, or none if it
+            // is not kept.
+            if kept {
                 types.insert(range, ty);
+            } else {
+                types.remove(&range);
             }
         }
         let mut def_types = HashMap::default();
         for (def, var) in binders.vars() {
             // A **parameter** is published below, from its annotation or
             // where its function's type is.
-            if binders.is_param(def) || binders.is_withheld(def) {
+            if binders.is_param(def) || binders.is_withheld(def) || binders.is_dropped(def) {
                 continue;
             }
             // A local binder is published only if no emission barrier discarded
@@ -207,8 +282,8 @@ impl<'a> Gen<'a> {
             }
         }
         let mut receiver_types = HashMap::default();
-        for receiver in emitted.receivers {
-            record_receiver(solver, &mut receiver_types, receiver);
+        for receiver in emitted.receivers.into_iter().filter(|r| r.kept) {
+            record_receiver(solver, &mut receiver_types, receiver.what);
         }
         // What each module-level binder publishes to later files. A rejected
         // use or an `inline` binding declines whatever its type; otherwise the
@@ -284,6 +359,7 @@ impl<'a> Gen<'a> {
             type_budget_exceeded: None,
             type_walks: solver.table.walks(),
             refused_equalities: solver.refused_equalities,
+            differs: self.differs,
         }
     }
 
@@ -302,7 +378,8 @@ impl<'a> Gen<'a> {
         if self.solver.table.over_budget().is_some() {
             return;
         }
-        for receiver in emitted.receivers {
+        for receiver in emitted.receivers.into_iter().filter(|r| r.kept) {
+            let receiver = receiver.what;
             if receiver.dot.start() <= damaged.dot.start() {
                 record_receiver(&mut self.solver, receiver_types, receiver);
             }
@@ -347,6 +424,8 @@ impl<'a> Gen<'a> {
             type_budget_exceeded: Some(why),
             type_walks: solver.table.walks(),
             refused_equalities: solver.refused_equalities,
+            // The caller asks of a spent budget first.
+            differs: false,
         }
     }
 }

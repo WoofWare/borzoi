@@ -50,8 +50,8 @@ use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::instructions::process_instructions;
 use borzoi_oracle_harness::repetition_shapes::{
-    Case, Form, Kind, MODULE_NEST, SHAPES, SHORT, Shape, nestable_shapes, nested_in_modules_at,
-    tallest_clean_count,
+    Case, Form, Kind, LONG, MODULE_NEST, SHAPES, SHORT, Shape, nestable_shapes,
+    nested_in_modules_at, tallest_clean_count, tallest_clean_height,
 };
 use borzoi_oracle_harness::stack_probe;
 use borzoi_sema::{
@@ -245,6 +245,151 @@ fn library_of_long_names(src: &str, core: &std::path::Path, also: Option<&str>) 
     AssemblyEnv::from_entities(entities.collect())
 }
 
+/// A construct that nests between an opening and a closing half, such as a pair
+/// of parentheses. [`SHAPES`] has the repeats that need no closing half.
+struct Delimited {
+    /// The text before the closing halves: its `unit` is the opening half.
+    opening: Shape,
+    closing: &'static str,
+    tail: &'static str,
+}
+
+const fn delimited(
+    name: &'static str,
+    head: &'static str,
+    open: &'static str,
+    middle: &'static str,
+    closing: &'static str,
+    tail: &'static str,
+) -> Delimited {
+    Delimited {
+        opening: flat(name, head, open, middle),
+        closing,
+        tail,
+    }
+}
+
+impl Delimited {
+    /// The construct nested `n` deep.
+    fn source(&self, n: usize) -> String {
+        self.opening.source(n) + &self.closing.repeat(n) + self.tail
+    }
+}
+
+/// Patterns in parentheses, wherever a pattern can stand, and expressions whose
+/// value is that of an expression inside them. A walk asks what is under each of
+/// these from outside, and so may look through all of it again at each level.
+///
+/// None of these has a type that grows with its height. Giving each level such a
+/// type costs the type's size each time, whatever the walk does.
+const DELIMITED_FORMS: &[Delimited] = &[
+    delimited(
+        "lambda_param_parens",
+        "let f = fun ",
+        "(",
+        "x",
+        ")",
+        " -> 1\n",
+    ),
+    delimited(
+        "lambda_unit_parens",
+        "let f = fun ",
+        "(",
+        "()",
+        ")",
+        " -> 1\n",
+    ),
+    delimited("function_param_parens", "let f ", "(", "x", ")", " = 1\n"),
+    delimited("let_parens", "let ", "(", "x", ")", " = 1\n"),
+    delimited("annotated_let_parens", "let ", "(", "x: int", ")", " = 1\n"),
+    delimited(
+        "local_let_parens",
+        "let f () = (let ",
+        "(",
+        "x",
+        ")",
+        " = 1 in x)\n",
+    ),
+    delimited("annotated_parens", "let f (", "(", "x", ")", ": int) = 1\n"),
+    delimited(
+        "case_parens",
+        "let f = fun (Some ",
+        "(",
+        "x",
+        ")",
+        ") -> 1\n",
+    ),
+    delimited(
+        "tuple_patterns",
+        "let f = fun ",
+        "(",
+        "x",
+        ", _)",
+        " -> 1\n",
+    ),
+    delimited(
+        "case_patterns",
+        "let f = fun ",
+        "(Some ",
+        "x",
+        ")",
+        " -> 1\n",
+    ),
+    delimited("let_tuple_patterns", "let ", "(", "_", ", _)", " = 1\n"),
+    delimited("value_parens", "let f = ", "(", "1", ")", "\n"),
+    delimited(
+        "value_let_bodies",
+        "let f = ",
+        "(let a = 1 in ",
+        "1",
+        ")",
+        "\n",
+    ),
+    delimited(
+        "value_let_values",
+        "let f = ",
+        "(let a = ",
+        "1",
+        " in a)",
+        "\n",
+    ),
+    delimited("value_lambdas", "let f = ", "(fun a -> ", "1", ")", "\n"),
+    delimited(
+        "value_let_lambdas",
+        "let f = ",
+        "(let a = (fun b -> ",
+        "1",
+        ") 1 in a)",
+        "\n",
+    ),
+    delimited(
+        "value_ifs",
+        "let f = ",
+        "(if true then ",
+        "1",
+        " else 2)",
+        "\n",
+    ),
+    delimited(
+        "value_let_tuples",
+        "let f = ",
+        "(let (_, a) = (1, ",
+        "1",
+        ") in a)",
+        "\n",
+    ),
+    delimited("receivers", "let f = ", "(", "\"s\"", ").Trim()", "\n"),
+    delimited(
+        "let_receivers",
+        "let f = ",
+        "(let a = 1 in ",
+        "\"s\"",
+        ").Trim()",
+        "\n",
+    ),
+    delimited("callees", "let f = ", "(", "id", " id)", "\n"),
+];
+
 /// A walk of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Walk {
@@ -383,6 +528,7 @@ impl Measured {
         let shape = SHAPES
             .iter()
             .chain(FLAT_FORMS)
+            .chain(DELIMITED_FORMS.iter().map(|form| &form.opening))
             .find(|shape| shape.name == self.shape)
             .unwrap_or_else(|| panic!("the child measured an unknown shape {}", self.shape));
         [Walk::Resolution, Walk::Inference]
@@ -721,7 +867,8 @@ struct HeightPair {
     long: String,
 }
 
-/// Every shape the parser stops at the height bound, at an eighth of its
+/// Every shape the parser stops at the height bound, and every one of
+/// [`DELIMITED_FORMS`], at an eighth of its
 /// tallest clean count and at that count; then every nestable shape at up to
 /// [`NESTED_BODY`] repeats under [`MODULE_NEST`]` / `[`FACTOR`] and under
 /// [`MODULE_NEST`] modules. Each source parses cleanly, so no walk declines
@@ -745,6 +892,17 @@ fn height_pairs() -> Vec<HeightPair> {
             shape,
             short: case.source(tallest / FACTOR),
             long: case.source(tallest),
+        });
+    }
+    for form in DELIMITED_FORMS {
+        let shape = &form.opening;
+        let tallest = tallest_clean_height(LONG, |n| clean(shape.kind, &form.source(n)))
+            .unwrap_or_else(|| panic!("{}: nesting must reach the bound", shape.name));
+        pairs.push(HeightPair {
+            name: shape.name.to_string(),
+            shape,
+            short: form.source(tallest / FACTOR),
+            long: form.source(tallest),
         });
     }
     for shape in nestable_shapes() {
