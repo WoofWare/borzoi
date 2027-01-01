@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `d587bf4` on `claude/library-module-opened-later-2476`, on top of `main` at 6688e48.
+**The commit:** `b2917d6` on `claude/library-module-opened-later-2476`, on top of `main` at e142fe1.
 
 **The 8 wrong answers in FsCheck's tests go, and 45 right ones go with them** in 25 of the 26 projects: about 6 to 1. Your cheaper rule for abbreviations brought back all 51 in Unquote.
 
@@ -74,6 +74,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 | check | result |
 |---|---|
 | formatting | passes |
+| strict docs of `borzoi-sema`, with and without features, and of the workspace | pass |
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
 | all tests of `borzoi-sema` | 2,331 pass, none fails |
 | the 5 sema sweeps that have a manifest | all pass. One line of `infer_corpus_dump` moves, explained below |
@@ -83,6 +84,8 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before. I compared all 15 MB of its output, and that reason is the only difference.
 
 One undo check found no failing test at first, so I added a shape for it: two abbreviations of one name, where the earlier one counts.
+
+**The last change is to one comment:** it linked to `a_library_may_have`, which is called `a_read_library_may_have` (Codex's round 5). On e142fe1 I ran only the docs and formatting. The rest of the table is from 6688e48.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
 
