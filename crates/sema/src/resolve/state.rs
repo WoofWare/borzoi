@@ -643,6 +643,7 @@ impl<T> AssemblyPath<T> {
 /// entry back to its source token's range and applies it; the attribute
 /// resolution (EX-3 §2(d)) reads `leaf` — the type the whole path names — to
 /// key its verdict.
+#[derive(PartialEq)]
 pub(super) struct TypePathReading {
     /// `(segment index, resolution)` — records keyed by index into the source
     /// segment names (a namespace-qualifier or unresolvable-tail segment is
@@ -653,6 +654,25 @@ pub(super) struct TypePathReading {
     /// reading [`owns_path`](AssemblyPath::Resolved); `None` for a partial
     /// reading whose tail deferred (nothing whole-path to inspect).
     pub(super) leaf: Option<EntityHandle>,
+}
+
+/// An answer of the assembly walk, as a withheld `open FSharp.X` compares
+/// it: which referenced declarations it names.
+pub(super) trait WalkAnswer: PartialEq {
+    /// Every resolution the answer records.
+    fn resolutions(&self) -> Vec<&Resolution>;
+}
+
+impl WalkAnswer for TypePathReading {
+    fn resolutions(&self) -> Vec<&Resolution> {
+        self.idx_recs.iter().map(|(_, r)| r).collect()
+    }
+}
+
+impl WalkAnswer for Vec<(TextRange, Resolution)> {
+    fn resolutions(&self) -> Vec<&Resolution> {
+        self.iter().map(|(_, r)| r).collect()
+    }
 }
 
 /// The precedence tier a *project* cross-file `Type.Case` reading won at

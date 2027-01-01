@@ -22,10 +22,11 @@ use super::model::{
     DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
     Resolution, SlotClass, TypeSlot,
 };
-use super::open_scope::{OpacityLevels, PrefixRef};
+use super::name_order::Entered;
+use super::open_scope::{InternedPrefix, OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
-    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
+    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenGroup, OpenInterpretation, OpenedApShape,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
     TieredResolution,
 };
@@ -739,6 +740,124 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// `open FSharp.X` also opens FSharp.Core's `Microsoft.FSharp.X`, as
+    /// does a short `open` under one withheld earlier (`open Printf` after
+    /// `open FSharp.Core`). Read nothing from it, but decline what it would
+    /// change: a bare name it brings whose answer now is another
+    /// declaration gets a declined entry, and a withheld reading of the path
+    /// makes the walks of dotted paths and types keep their answer only where
+    /// the reading gives the same one. A path one of the `open`'s own
+    /// interpretations already reads is left alone.
+    pub(super) fn withhold_fsharp_core_open(
+        &mut self,
+        path: &[String],
+        rooted: bool,
+        interps: &[OpenInterpretation],
+        pos: u32,
+    ) {
+        if path.is_empty() || !self.assemblies.withholds_fsharp_opens() {
+            return;
+        }
+        let mut bases: Vec<Vec<String>> = Vec::new();
+        if path[0] == "FSharp" {
+            bases.push(vec!["Microsoft".to_string()]);
+        }
+        if !rooted {
+            for g in &self.scope.imports {
+                for r in g.readings.iter().filter(|r| r.withheld) {
+                    if !bases.contains(&r.path) {
+                        bases.push(r.path.clone());
+                    }
+                }
+            }
+        }
+        for mut full in bases {
+            full.extend_from_slice(path);
+
+            let named = interps.iter().any(|i| match i {
+                OpenInterpretation::Module(p)
+                | OpenInterpretation::AssemblyModule(p)
+                | OpenInterpretation::Reading(p) => *p == full,
+            });
+            let modules = self.opened_assembly_modules(&full);
+            let is_namespace = self.assemblies.has_namespace(&full);
+            if named || (modules.is_empty() && !is_namespace) {
+                continue;
+            }
+            let mut surfaces: Vec<OpenFoldSurface> = modules
+                .iter()
+                .filter(|&&h| self.assemblies.is_from_fsharp_core(h))
+                .map(|&h| self.assemblies.open_fold_surface(h))
+                .collect();
+            if is_namespace {
+                surfaces.extend(
+                    self.assemblies
+                        .open_namespace_fold_surfaces(&full)
+                        .iter()
+                        .cloned(),
+                );
+            }
+            let mut declined = Vec::new();
+            // Only FSharp.Core's part: another reference's declaration under
+            // the path isn't what F# reads.
+            let from_fsharp_core = |target: &OpenFoldTarget| match *target {
+                OpenFoldTarget::Member { parent: h, .. }
+                | OpenFoldTarget::Entity(h)
+                | OpenFoldTarget::UnionCase { union: h, .. } => {
+                    self.assemblies.is_from_fsharp_core(h)
+                }
+                OpenFoldTarget::Opaque(_) => true,
+            };
+            for e in surfaces
+                .iter()
+                .flat_map(|s| &s.entries)
+                .filter(|e| from_fsharp_core(&e.target))
+            {
+                let Some(now) = self.lookup_entry(&e.name) else {
+                    continue;
+                };
+                let same = match e.target {
+                    OpenFoldTarget::Member { parent, idx } => {
+                        now.resolution == Resolution::Member { parent, idx }
+                    }
+                    OpenFoldTarget::Entity(h) => now.resolution == Resolution::Entity(h),
+                    OpenFoldTarget::UnionCase { union, case } => {
+                        now.resolution == Resolution::UnionCase { union, case }
+                    }
+                    OpenFoldTarget::Opaque(_) => false,
+                };
+                if !same {
+                    let mut entry = ScopeEntry::opened_declined(
+                        self.assemblies.names(),
+                        &e.name,
+                        DeclineCause::OpenFoldResidue,
+                        self.scope.open_generation,
+                        pos,
+                    );
+                    entry.pattern_only = e.space == OpenFoldSpace::Pattern;
+                    declined.push(entry);
+                }
+            }
+            self.lexical.module_frame().extend(declined);
+            // A withheld reading never answers, so its order doesn't matter:
+            // each path is held once.
+            let held = self
+                .scope
+                .imports
+                .iter()
+                .flat_map(|g| &g.readings)
+                .any(|r| r.withheld && r.path == full);
+            if !held {
+                let mut reading = InternedPrefix::new(self.assemblies.names(), full);
+                reading.withheld = true;
+                self.scope.imports.push(OpenGroup {
+                    entered: Entered::Open { pos },
+                    readings: vec![reading],
+                });
+            }
+        }
+    }
+
     /// Apply one [`AssemblyFoldGroup`]: the Stage-1 signature screen, then the
     /// fold itself at `open_pos`.
     ///
@@ -1424,6 +1543,7 @@ impl<'a> Resolver<'a> {
         PrefixRef {
             id: self.lexical.container_path.prefix_id(depth),
             path: &self.lexical.container_path[..depth],
+            withheld: false,
         }
     }
 
@@ -6450,6 +6570,7 @@ impl<'a> Resolver<'a> {
                         .map(|k| PrefixRef {
                             id: self.lexical.container_path.prefix_id(k),
                             path: &self.lexical.container_path[..k],
+                            withheld: false,
                         })
                         .any(may_name_it)
             };

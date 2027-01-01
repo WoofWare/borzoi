@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced library of tests/all/fsharp_root_open_grid.rs: a root
+       `FSharp.Control` that `open FSharp.Control` reads beside FSharp.Core's
+       `Microsoft.FSharp.Control`, a namespace under `Microsoft` like the
+       ones .NET declares, and a `QueryBuilder` that `open FSharp.Linq`
+       hides. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaFSharpRootFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Fixture.fs" />
+  </ItemGroup>
+
+</Project>

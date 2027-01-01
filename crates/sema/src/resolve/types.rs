@@ -3036,6 +3036,16 @@ impl<'a> Resolver<'a> {
         let Some(head) = names.first() else {
             return ShadowVeto::None;
         };
+        // A withheld `open FSharp.X` that names a module of FSharp.Core's
+        // brings the types nested in it, which the walk's records don't read.
+        if prefix.withheld
+            && self
+                .opened_assembly_modules(prefix.path)
+                .into_iter()
+                .any(|m| self.assemblies.auto_open_module_shadows_type_named(m, head))
+        {
+            return ShadowVeto::Vetoed(DeclineCause::UnmodelledOpenRoot);
+        }
         if self
             .assemblies
             .auto_open_modules_in_namespace_shadow_type_named_at(prefix.key(), head)

@@ -160,6 +160,7 @@ impl Resolver<'_> {
             PrefixRef {
                 id: self.assemblies.names().root(),
                 path: &[],
+                withheld: false,
             },
         )
     }
@@ -247,7 +248,7 @@ mod tests {
                 });
             }
             let enclosing_prefix = InternedPrefix::new(&names, enclosing.clone());
-            let root = PrefixRef { id: names.root(), path: &[] };
+            let root = PrefixRef { id: names.root(), path: &[], withheld: false };
             let got: Vec<(ContributorKind, Vec<String>)> =
                 in_order(&imports, enclosing_prefix.as_ref(), root)
                     .map(|c| (c.kind(), c.prefix.path.to_vec()))
@@ -284,6 +285,7 @@ mod tests {
         let root = PrefixRef {
             id: names.root(),
             path: &[],
+            withheld: false,
         };
         let got: Vec<String> = in_order(&imports, enclosing.as_ref(), root)
             .map(|c| c.prefix.path.join("."))

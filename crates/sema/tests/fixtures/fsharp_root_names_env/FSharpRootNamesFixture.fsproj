@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A referenced library of tests/all/fsharp_root_open_grid.rs whose
+       namespace `Rival`, opened before an `open FSharp.X`, supplies names
+       FSharp.Core's `Microsoft.FSharp.X` also has: a type, a module, a
+       value, a union case, an active pattern, and a type that FSharp.Core
+       nests in its `Printf` module. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaFSharpRootNamesFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Fixture.fs" />
+  </ItemGroup>
+
+</Project>
