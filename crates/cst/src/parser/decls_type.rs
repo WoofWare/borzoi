@@ -5,6 +5,7 @@
 //! exception) live in [`super::decls_repr`] and object-model member bodies in
 //! [`super::decls_member`].
 
+use super::types::TypeGrammar;
 use super::*;
 
 /// Which type production one `or`-separated SRTP support alternative is, per
@@ -957,7 +958,12 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::TYPAR_CONSTRAINTS);
         self.bump_into(SyntaxKind::WHEN_TOK);
         self.parse_typar_constraint();
-        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
+        // The `and` must be the next raw token too: past the clause's own `)`,
+        // which the filtered stream lacks, it belongs to what holds the clause
+        // (`with get () = (x : 'T when 'T : null) and set v = …`).
+        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _)))
+            && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::And))
+        {
             self.bump_into(SyntaxKind::AND_TOK);
             self.parse_typar_constraint();
         }
@@ -978,7 +984,7 @@ impl<'src> Parser<'src> {
     /// trailing check is raw-stream-gated for exactly that reason — see the
     /// comment on the `when` branch below.
     pub(super) fn parse_type_with_constraints(&mut self) {
-        self.parse_type_with_constraints_impl(false);
+        self.parse_type_with_constraints_impl(TypeGrammar::Typ);
     }
 
     /// As [`Self::parse_type_with_constraints`], but in FCS's `topType` context
@@ -988,10 +994,17 @@ impl<'src> Parser<'src> {
     /// parsed via [`Self::parse_top_type`]; the optional trailing `when` clause is
     /// handled identically to the non-top form.
     pub(super) fn parse_type_with_constraints_top(&mut self) {
-        self.parse_type_with_constraints_impl(true);
+        self.parse_type_with_constraints_impl(TypeGrammar::TopType);
     }
 
-    fn parse_type_with_constraints_impl(&mut self, top: bool) {
+    /// The type after `yield e :` or `return e :`
+    /// ([`TypeGrammar::TypOrTopType`]), with the `when` clause that it may have
+    /// when it is a `topType`.
+    pub(super) fn parse_yielded_type(&mut self) {
+        self.parse_type_with_constraints_impl(TypeGrammar::TypOrTopType);
+    }
+
+    fn parse_type_with_constraints_impl(&mut self, grammar: TypeGrammar) {
         // Mirror `parse_type`'s raw-stream guard *before* draining: a
         // LexFilter-swallowed `)` sits between `raw_pos` and the next filtered
         // token, so an eager drain would consume it as ERROR and a following
@@ -1003,12 +1016,13 @@ impl<'src> Parser<'src> {
         // forms currently park a layout virtual at the swallowed `)`, so this is
         // defensive today, but the same helper will serve Stage-3 sites — typed
         // patterns / expressions — where no such virtual intervenes.)
-        // In `top` context an optional parameter (`?x: int`) leads with `?`, and an
+        // In a `topType` an optional parameter (`?x: int`) leads with `?`, and an
         // *attributed* parameter (`[<A>] x: int`) with `[<`; neither is a general
         // type-starter, so admit both via the sig-param lookahead so the
         // labelled-arg head reaches the `topType` path below.
         if !(self.peek_starts_type()
-            || (top && (self.peek_is_signature_parameter() || self.peek_at_type_attribute())))
+            || (grammar != TypeGrammar::Typ
+                && (self.peek_is_signature_parameter() || self.peek_at_type_attribute())))
         {
             self.parse_type();
             return;
@@ -1024,11 +1038,9 @@ impl<'src> Parser<'src> {
             self.drain_raw_up_to(start);
         }
         let cp = self.builder.checkpoint();
-        if top {
-            self.parse_top_type();
-        } else {
-            self.parse_type();
-        }
+        let settled = self.parse_type_impl(grammar);
+        // Where `yield`'s type was read as a `typ`, a `when` is not part of it.
+        let takes_when = grammar != TypeGrammar::TypOrTopType || settled == TypeGrammar::TopType;
         // Attach a trailing `when` clause only when *both* cursors sit on the
         // `when` — they can disagree in two opposite ways, and each check rules
         // out one hazard:
@@ -1054,7 +1066,7 @@ impl<'src> Parser<'src> {
         // composes with them and with the trailing `when` wrap below.)
         let filtered_when = matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::When)), _)));
         let raw_when = matches!(self.next_non_trivia_raw_at_pos(), Some(Token::When));
-        if filtered_when && raw_when {
+        if takes_when && filtered_when && raw_when {
             self.builder.start_node_at(cp, SyntaxKind::CONSTRAINED_TYPE);
             self.parse_typar_constraints();
             self.builder.finish_node(); // CONSTRAINED_TYPE

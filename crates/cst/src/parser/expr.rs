@@ -13,15 +13,8 @@ impl<'src> Parser<'src> {
     /// binding LHS. Each missing piece records a `ParseError` and stops the
     /// binding cleanly so the outer impl-file loop can resume.
     ///
-    /// `allow_static_optimization` admits FSharp.Core's trailing
-    /// `when <conds> = <branch>` static-optimization clauses — FCS's
-    /// `typedExprWithStaticOptimizationsBlock`, used *only* by `localBinding`
-    /// (`let`/`use`, `pars.fsy:3327`). It is `false` for the shared callers that
-    /// are *not* local bindings — member methods/constructors/`val`/auto-property
-    /// (`memberCore`/`NEW`/`VAL`) and computation-expression binders (`let!`/
-    /// `use!`, `ceBindingCore`), all of which take a plain
-    /// `typedSequentialExprBlock` — so a trailing `when` there stays the parse
-    /// error FCS reports, rather than a divergent `STATIC_OPTIMIZATION_EXPR`.
+    /// `grammar` is what FCS's grammar has after the `=`, which differs between
+    /// a local binding, every other definition, and a signature's literal.
     ///
     /// Returns whether the `=` opened an offside RHS block (an `OBLOCKBEGIN` was
     /// consumed). LexFilter opens one for almost every binding RHS, but *not*,
@@ -30,7 +23,7 @@ impl<'src> Parser<'src> {
     /// `OBLOCKEND`" (see [`Self::consume_object_model_item_terminator`]) must use
     /// this rather than assume a block. Callers that always open a block (regular
     /// members, `let` bindings) ignore it.
-    pub(super) fn parse_let_equals_rhs(&mut self, allow_static_optimization: bool) -> bool {
+    pub(super) fn parse_let_equals_rhs(&mut self, grammar: RhsGrammar) -> bool {
         // Expect `=`.
         match self.peek().cloned() {
             Some((Ok(FilteredToken::Raw(Token::Equals)), _)) => {
@@ -74,7 +67,15 @@ impl<'src> Parser<'src> {
         // wrap the main expression and its `when` clauses in one node.
         let rhs_cp = self.builder.checkpoint();
         let rhs_start = self.filtered.pos();
-        self.parse_seq_block_body("expected expression after `=`");
+        let missing = "expected expression after `=`";
+        match grammar {
+            RhsGrammar::LocalBinding | RhsGrammar::Typed => {
+                self.parse_seq_block_body(missing);
+            }
+            RhsGrammar::DeclExpr => {
+                self.parse_first_expr(missing);
+            }
+        }
 
         // FSharp.Core static-optimization clauses — `mainExpr when 'T : ty =
         // branch …` (`typedExprWithStaticOptimizations`, `pars.fsy:3391`). The
@@ -85,7 +86,7 @@ impl<'src> Parser<'src> {
         // `STATIC_OPTIMIZATION_EXPR` (the binding's RHS becomes that node). Only
         // a `localBinding` admits this; for every other caller a `when` here is
         // left for the recovery drain below (FCS's parse error).
-        if allow_static_optimization
+        if grammar == RhsGrammar::LocalBinding
             && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::When)), _)))
         {
             self.parse_static_optimization_clauses(rhs_cp);
@@ -406,21 +407,26 @@ impl<'src> Parser<'src> {
         body: SeqBody,
     ) -> u32 {
         let cp = self.builder.checkpoint();
-        let mut count: u32 = 0;
+        let count = self.parse_first_expr(missing_first);
+        self.finish_seq_block(cp, count, allow_typed, body)
+    }
+
+    /// Parse one expression, with nothing after it: FCS's `declExpr`. Returns
+    /// how many were there, and reports `missing` when that is none.
+    fn parse_first_expr(&mut self, missing: &str) -> u32 {
         if self.peek_is_expr_start() {
             self.parse_expr();
-            count = 1;
-        } else {
-            let span = self
-                .peek()
-                .map(|(_, s)| s.clone())
-                .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
-                message: missing_first.to_string(),
-                span,
-            });
+            return 1;
         }
-        self.finish_seq_block(cp, count, allow_typed, body)
+        let span = self
+            .peek()
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| self.source.len()..self.source.len());
+        self.errors.push(ParseError {
+            message: missing.to_string(),
+            span,
+        });
+        0
     }
 
     /// Continue a statement sequence whose first element (if any) has already
@@ -588,9 +594,9 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::SEQUENTIAL_EXPR);
             self.builder.finish_node();
         }
-        // `typedSequentialExpr: sequentialExpr COLON typ` (FCS `pars.fsy:4088`):
-        // an optional trailing `: T` binds the *whole* sequence, yielding
-        // `SynExpr.Typed`. Every `parse_seq_block_body` caller is a
+        // `typedSequentialExpr: sequentialExpr COLON typeWithTypeConstraints`
+        // (FCS `pars.fsy:4088`): an optional trailing `: T` binds the *whole*
+        // sequence, yielding `SynExpr.Typed`. Every `parse_seq_block_body` caller is a
         // `typedSequentialExpr` position (a lambda / `if` / `try` / paren body,
         // a `match`-clause result), so the annotation belongs here — wrapping the
         // gatherer's single expr or `SEQUENTIAL_EXPR` (`(a; b : int)` is
@@ -607,7 +613,11 @@ impl<'src> Parser<'src> {
         if allow_typed && count >= 1 && self.at_typed_annotation_colon() {
             self.builder.start_node_at(cp, SyntaxKind::TYPED_EXPR);
             self.bump_into(SyntaxKind::COLON_TOK);
-            self.parse_type();
+            // FCS's `typeWithTypeConstraints`: a `when` after the type is the
+            // type's (`x : 'T when 'T : comparison`), never the start of a
+            // static optimization, which can follow only an expression with no
+            // annotation of its own.
+            self.parse_type_with_constraints();
             self.builder.finish_node();
         }
         count
@@ -1700,6 +1710,23 @@ impl SepRun {
             _ => None,
         }
     }
+}
+
+/// What FCS's grammar has after the `=` of a definition.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RhsGrammar {
+    /// `typedExprWithStaticOptimizationsBlock`, which only a `localBinding`
+    /// (`let`/`use`) has: statements, then an annotation, or FSharp.Core's
+    /// `when <conds> = <branch>` static optimizations.
+    LocalBinding,
+    /// `typedSequentialExprBlock`: statements, then an annotation. A member's, a
+    /// constructor's or a property's body, and a computation expression's
+    /// binder's (`let!`, `use!`), where a `when` with no annotation before it is
+    /// an error.
+    Typed,
+    /// `declExpr`: one expression, which takes no annotation outside
+    /// parentheses. The literal of a signature (`optLiteralValueSpfn`).
+    DeclExpr,
 }
 
 /// How the body [`Parser::finish_seq_block`] gathers is delimited, which

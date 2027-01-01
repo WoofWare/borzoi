@@ -608,8 +608,10 @@ impl<'src> Parser<'src> {
         if self.peek_is_expr_start() {
             let expr_cp = self.builder.checkpoint();
             self.parse_expr();
-            // `YIELD declExpr COLON typ` (FCS `pars.fsy:4488`, and the `yield!`
-            // variant): an optional `: T` binds the yielded `declExpr` *inside*
+            // `YIELD declExpr opt_topReturnTypeWithTypeConstraints` (FCS
+            // `pars.fsy:4488`, and the `yield!` variant): an optional `: T`, which
+            // may name its parameters (`yield f : x:int -> int`) and end in a
+            // `when` clause of constraints, binds the yielded `declExpr` *inside*
             // the yield — `yield e : T` is `YieldOrReturn(Typed(e, T))`, not
             // `Typed(YieldOrReturn(e), T)`. This is the only typed-annotation
             // surface in a list/array element (`[1 : int]` is rejected — bracket
@@ -620,7 +622,7 @@ impl<'src> Parser<'src> {
             if self.at_typed_annotation_colon() {
                 self.builder.start_node_at(expr_cp, SyntaxKind::TYPED_EXPR);
                 self.bump_into(SyntaxKind::COLON_TOK);
-                self.parse_type();
+                self.parse_yielded_type();
                 self.builder.finish_node();
             }
         } else if let Some((_, span)) = self.peek() {

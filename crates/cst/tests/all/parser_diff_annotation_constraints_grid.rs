@@ -1,0 +1,418 @@
+//! Differential test (`parser::parse` vs FCS): a `when` after an expression's
+//! type annotation (`List.max xs : 'T when 'T : comparison`), wherever F# takes
+//! an annotated expression.
+//!
+//! In a binding's body the same keyword also starts one of FSharp.Core's
+//! static optimizations (`f x when 'T : int = g x`). FCS tells the two apart by
+//! what stands before the `when`: after a type it belongs to the type
+//! (`typedSequentialExpr: sequentialExpr COLON typeWithTypeConstraints`, where
+//! `WHEN` binds tighter than the end of the type), and only after an expression
+//! with no annotation is it an optimization
+//! (`typedExprWithStaticOptimizations`).
+//!
+//! FCS decides whether each cell parses, and what its tree is
+//! ([`assert_verdicts_match_on`]).
+
+use crate::common::{assert_asts_match, assert_verdicts_match_on, fcs_ast_batch, par_map};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+
+/// Where an annotated expression may stand (`EXPR`), one for each production
+/// that takes a `typedSequentialExpr`, then `yield` and `return`, which take an
+/// annotation of their own, then places that take none.
+const PLACES: &[&str] = &[
+    "let f x = (EXPR)\n",
+    "let f x = h (EXPR) 1\n",
+    "let f x = begin EXPR end\n",
+    "let f = fun x -> EXPR\n",
+    "let f x = if (EXPR) then EXPR else EXPR\n",
+    "let f x = match EXPR with A -> 1\n",
+    "let f x = match x with A -> EXPR | B -> 1\n",
+    "let f = function A when b -> EXPR | B -> 1\n",
+    "let f = function A when (EXPR) -> 1\n",
+    "let f x = try EXPR with _ -> 1\n",
+    "let f x = try EXPR finally ()\n",
+    "let f x = for y in x do EXPR\n",
+    "let f x = while b do EXPR\n",
+    "let f x = [ for y in x -> EXPR ]\n",
+    "let f x = <@ EXPR @>\n",
+    "let f x = x.[EXPR]\n",
+    "let f x = x?(EXPR)\n",
+    "let f x = y <- EXPR\n",
+    "let f x = lazy (EXPR)\n",
+    "let f x = async { let! y = EXPR in return y }\n",
+    "let f x = async { do! EXPR }\n",
+    "let f x =\n    let y = EXPR\n    y\n",
+    "let f x =\n    a\n    EXPR\n",
+    "type T() =\n    member _.M x = EXPR\n    member _.P = 1\n",
+    "type T() =\n    member val P = EXPR with get, set\n",
+    "type T() =\n    let f x = EXPR\n",
+    "do EXPR\n",
+    "[<A(EXPR)>]\nlet f x = 1\n",
+    // `yield` and `return`.
+    "let f x = [ yield EXPR ]\n",
+    "let f x = seq { yield! EXPR }\n",
+    "let f x = async { return EXPR }\n",
+    // Places whose expression can't be annotated.
+    "let f x = [ EXPR ]\n",
+    "let f x = { A = EXPR }\n",
+    "let f x = while EXPR do ()\n",
+    "let f x = $\"{EXPR}\"\n",
+    "EXPR\n",
+    "let f x = [| EXPR |]\n",
+    "let f x = { EXPR }\n",
+    "let f x = {| A = EXPR |}\n",
+    "let f x = { EXPR with A = 1 }\n",
+    "let f x = if EXPR then 1 else 2\n",
+    "let f x = if a then 1 elif EXPR then 2 else 3\n",
+    "let f x = match x with A when EXPR -> 1\n",
+    "let f x = for y in EXPR do ()\n",
+    "let f x = for y = EXPR to 3 do ()\n",
+    "let f x = for y = 1 to EXPR do ()\n",
+    "let f x = struct (EXPR, 1)\n",
+    "let f x = h (1, EXPR)\n",
+    "let f x = assert EXPR\n",
+    "let f x = x.[EXPR] <- 1\n",
+    "let f x = x.[1 .. EXPR]\n",
+    "let f x = { new A() with member _.M = EXPR }\n",
+    "let inline f x = ((^U : (static member M : int -> int) EXPR))\n",
+    "type T() =\n    inherit B(EXPR)\n",
+    "type T() =\n    member _.P with get () = EXPR and set v = 1\n",
+    "type T = | A = EXPR\n",
+    "[<A(P = EXPR)>]\nlet f x = 1\n",
+];
+
+/// Where a signature file has a literal, a `declExpr` that takes no annotation
+/// of its own, and places inside one that do. `EXPR` as in [`PLACES`].
+const SIGNATURE_PLACES: &[&str] = &[
+    "val X : int = EXPR\n",
+    "[<Literal>]\nval X : int =\n    EXPR\n",
+    "val X : int -> int = EXPR\n",
+    "type T =\n    member X : int = EXPR\n",
+    "type T =\n    static member X : int =\n        EXPR\n",
+    "type T =\n    abstract X : int = EXPR\n",
+    "module N =\n    val X : int = EXPR\n",
+    "val X : int = (EXPR)\n",
+    "val X : int = h (EXPR) 1\n",
+    "val X : int = fun x -> EXPR\n",
+    "type T = | A = EXPR\n",
+    "[<A(EXPR)>]\nval X : int\n",
+];
+
+/// A binding's body, where an unannotated expression may have static
+/// optimizations after it. `EXPR` as in [`PLACES`].
+const BODIES: &[&str] = &[
+    "let f x = EXPR\n",
+    "let inline f (x: 'T) : int = EXPR\n",
+    "let f x =\n    EXPR\n",
+    "let f x =\n    a\n    EXPR\n",
+    "let f x =\n    let inline g y = EXPR\n    g\n",
+    "type T() =\n    let f x = EXPR\n",
+];
+
+/// The expression before the `when`: annotated with types of several shapes (a
+/// labelled one is a type only after `yield` and `return`, where a tuple with
+/// no label on its first element can't have a `when`, and a `/` or `*` with no
+/// type before it is an error or a measure's, depending on what came first),
+/// annotated only inside its parentheses, or ending in a type that isn't an
+/// annotation.
+const EXPRS: &[&str] = &[
+    "g x : 'T",
+    "g x : 'T list",
+    "g x : int -> 'T",
+    "g x : a:int -> 'T",
+    "g x : int * 'T",
+    "g x : int / 'T",
+    "g x : int * a:int -> 'T",
+    "g x : a:int * 'T",
+    "g x : a:int / 2",
+    "g x : int -> int / 'T",
+    "g x : int -> int * 'T",
+    "g x : / 'T",
+    "g x : * 'T",
+    "g x : / 2",
+    "g x : int -> / 'T",
+    "g x : int -> * 'T",
+    "g x : a:int -> / 'T",
+    "g x : a:int -> * 'T",
+    "g x : a:int -> / 2",
+    "g x : a:int * / 'T",
+    "g x : a: / 'T",
+    "(g x : 'T)",
+    "g x :> 'T",
+    "g x :? 'T",
+    "g x",
+];
+
+/// What follows the expression: nothing, every `typeConstraint` of FCS's
+/// grammar, joined ones, broken ones, and the two conditions of a static
+/// optimization (`'T : int` and `'T struct`).
+const WHENS: &[&str] = &[
+    "",
+    "when 'T : comparison",
+    "when 'T : equality",
+    "when 'T : unmanaged",
+    "when 'T : struct",
+    "when 'T : not struct",
+    "when 'T : null",
+    "when 'T : not null",
+    "when 'T : enum<int>",
+    "when 'T : delegate<int, unit>",
+    "when 'T :> System.IDisposable",
+    "when ^T : (static member M : int)",
+    "when 'T : (member M : int -> int)",
+    "when (^T or ^U) : (static member M : ^T -> ^U)",
+    "when IDisposable<'T>",
+    "when default 'T : int",
+    "when 'T : comparison and 'T : equality",
+    "when 'T : comparison and 'T :> A and 'U : null",
+    "when 'T : comparison and",
+    "when 'T : wrong",
+    "when",
+    "when 'T : int",
+    "when 'T struct",
+];
+
+/// What stands between the expression and its `when`.
+const GAPS: &[&str] = &[" ", "\n                    "];
+
+/// What follows the `when` clause in a body: nothing, a branch, which makes
+/// the clause a static optimization, or a branch and another clause.
+const TAILS: &[&str] = &["", " = 1", " = 1\n                    when 'U : int = 2"];
+
+/// A source, and whether it is a signature file.
+type Cell = (bool, String);
+
+fn cells() -> Vec<Cell> {
+    let mut out = Vec::new();
+    let mut push = |signature, place: &str, expr: &str, gap: &str, when: &str, tail: &str| {
+        let expr = if when.is_empty() {
+            format!("{expr}{tail}")
+        } else {
+            format!("{expr}{gap}{when}{tail}")
+        };
+        let after = if signature {
+            "val after : int"
+        } else {
+            "let after = 1"
+        };
+        let place = place.replace("EXPR", &expr);
+        out.push((signature, format!("module M\n{place}{after}\n")));
+    };
+    for when in WHENS {
+        for expr in EXPRS {
+            for place in PLACES {
+                push(false, place, expr, " ", when, "");
+            }
+            for place in SIGNATURE_PLACES {
+                push(true, place, expr, " ", when, "");
+            }
+            for place in BODIES {
+                for gap in GAPS {
+                    for tail in TAILS {
+                        push(false, place, expr, gap, when, tail);
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Where a `topType` stands (`TYPE`): in a signature file, and in an
+/// implementation file.
+const TOP_TYPE_PLACES: &[(bool, &str)] = &[
+    (true, "val f : TYPE\n"),
+    (true, "val f : TYPE = 1\n"),
+    (true, "type T =\n    abstract M : TYPE\n"),
+    (true, "type T =\n    member M : TYPE\n"),
+    (true, "type T =\n    new : TYPE\n"),
+    (true, "type T = delegate of TYPE\n"),
+    (false, "let f x : TYPE = 1\n"),
+    (false, "let f = fun x : TYPE -> 1\n"),
+    (false, "type T =\n    abstract M : TYPE\n"),
+    (false, "type T = delegate of TYPE\n"),
+    (false, "let f (x : TYPE) = 1\n"),
+    (false, "let f x = [ yield x : TYPE ]\n"),
+    (false, "let f x = async { return x : TYPE }\n"),
+];
+
+/// A `/` or `*` at the start of a type, after a type, and after an arrow.
+const TOP_TYPES: &[&str] = &[
+    "HEAD",
+    "int -> HEAD",
+    "a:int -> HEAD",
+    "HEAD -> int",
+    "int * HEAD",
+    "a:int * HEAD",
+    "int * int -> HEAD",
+    "(HEAD)",
+    "float<HEAD>",
+    "(a:int -> HEAD)",
+];
+
+/// What stands for `HEAD` in [`TOP_TYPES`].
+const TYPE_HEADS: &[&str] = &[
+    "/ 's",
+    "/s",
+    "/ 2",
+    "* 's",
+    "int / 's",
+    "int * 's",
+    "a:int / 's",
+    "a:int * 's",
+    "/ a:int",
+    "'s",
+    "/",
+    "*",
+    "int /",
+    "int *",
+    "",
+];
+
+/// Grade each cell, and fail on any whose verdict, or whose tree where FCS
+/// accepts it, differs from FCS's.
+fn assert_cells_match(cells: &[Cell]) {
+    let graded = par_map(cells.len(), |i| {
+        let (signature, source) = &cells[i];
+        let suffix = if *signature { ".fsi" } else { ".fs" };
+        let mut tmp = tempfile::NamedTempFile::with_suffix(suffix).expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let parse = if *signature {
+            borzoi_cst::parser::parse_sig(source)
+        } else {
+            borzoi_cst::parser::parse(source)
+        };
+        catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).map_err(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            message.lines().next().unwrap_or_default().to_owned()
+        })
+    });
+    let failures: Vec<&str> = graded
+        .iter()
+        .filter_map(|g| g.as_ref().err())
+        .map(String::as_str)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells differ from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing
+    // about the other verdict.
+    for file in [false, true] {
+        let accepted = |want| {
+            cells
+                .iter()
+                .zip(&graded)
+                .any(|(c, g)| c.0 == file && matches!(g, Ok(ok) if *ok == want))
+        };
+        assert!(
+            accepted(true) && accepted(false),
+            "FCS gives every cell with signature = {file} one verdict",
+        );
+    }
+}
+
+#[test]
+fn a_when_after_an_annotation_constrains_its_type() {
+    assert_cells_match(&cells());
+}
+
+#[test]
+fn a_separator_at_the_start_of_a_type() {
+    let mut cells = Vec::new();
+    for &(signature, place) in TOP_TYPE_PLACES {
+        for ty in TOP_TYPES {
+            for head in TYPE_HEADS {
+                let source = place.replace("TYPE", &ty.replace("HEAD", head));
+                cells.push((signature, format!("module M\n{source}")));
+            }
+        }
+    }
+    assert_cells_match(&cells);
+}
+
+/// A signature's literal is one `declExpr`: none of the other things that the
+/// right-hand side of a binding may hold, which are statements, an annotation
+/// and a static optimization.
+#[test]
+fn a_signatures_literal_is_one_expression() {
+    let mut cells = Vec::new();
+    for place in SIGNATURE_PLACES {
+        for expr in [
+            "1",
+            "1;",
+            "1; 2",
+            "1;; 2",
+            "1\n    2",
+            "1\n        2",
+            "(1; 2)",
+            "1 + 2",
+            "",
+            ";",
+            "begin 1; 2 end",
+            "[1; 2]",
+            "1, 2",
+            "x <- 1",
+            "1 :> obj",
+            "1 : int",
+            "(1 : int)",
+            "1 when 'T : int = 2",
+            "1\n        when 'T : int = 2",
+            "fun x -> x; 1",
+            "-1",
+            "let y = 1 in y",
+            "let y = 1\n        y",
+            "use y = 1 in y",
+            "if a then b else c",
+            "if a then b; c",
+            "match a with B -> 1",
+            "try a with _ -> b",
+            "function A -> 1",
+            "do ()",
+            "yield 1",
+            "while a do b",
+            "for x in a do b",
+            "lazy 1",
+            "{ A = 1 }",
+            "a.B",
+            "M.(+)",
+            "<@ 1 @>",
+            "$\"{1}\"",
+            "@\"s\"",
+            "1..2",
+            "...a",
+            "_",
+            "null",
+        ] {
+            let place = place.replace("EXPR", expr);
+            cells.push((true, format!("module M\n{place}val after : int\n")));
+        }
+    }
+    // Both verdicts, for implementation files.
+    cells.push((false, "module M\nlet x = 1; 2\n".to_owned()));
+    cells.push((false, "module M\nlet x = ; 2\n".to_owned()));
+    assert_cells_match(&cells);
+}
+
+/// An `and` after the `)` that closes a constraint clause belongs to what holds
+/// the parentheses: a property's `and set`, an outer clause's next constraint,
+/// or a `let rec`'s next binding.
+#[test]
+fn an_and_after_a_closed_clause_is_not_the_clauses() {
+    for source in [
+        "type T() =\n    member _.P with get () = (x : 'T when 'T : null) and set v = 1\n",
+        "type T() =\n    member _.P with get () = (x : 'T when 'T : null)\n                and set v = 1\n",
+        "let f x = x : 'T when 'T : (member P : 'U when 'U : null) and 'T : null\n",
+        "let f x = x : 'T when 'T : (member P : 'U when 'U : null and 'U : struct) and 'T : null\n",
+        "let f<'T when 'T : (member P : 'U when 'U : null) and 'T : null> x = 1\n",
+        "let rec f x = (x : 'T when 'T : null)\nand g = 1\n",
+    ] {
+        assert_asts_match(source);
+    }
+}
