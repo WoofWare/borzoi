@@ -1,6 +1,9 @@
 # #2197, question: should a type with a renamed member count as one that we couldn't read?
 
-**Yes, for types, with three changes to the rule as you put it.** `main` has no mark to reuse, so it
+**Short answers.** To the first question: yes, for types. To the second, whether the whole library can count as
+unread: with a mark of its own, yes, and that is now my choice. With today's "unread", no.
+
+**On the first, three changes to the rule as you put it.** `main` has no mark to reuse, so it
 needs a small one. Modules should stay out of it. And finding the type must be done by both of its names.
 
 All of this is from reading, and from counting in dumps that I already had. I ran and changed
@@ -9,6 +12,42 @@ version is the commit before this one on this branch.
 
 I have no objection to any of the three findings. The first is a fault that I made while fixing
 what the subagent found: one name can be of a static and an instance property, and I noted one.
+
+## Second question: what if the whole library counts as unread?
+
+**Not in today's sense of "unread", which silences every library and not just that one.** None of
+today's smaller marks fits either. But a mark of its own for the library would be small, and with it your
+"coarser still" is the version that I'd now choose. It needs no search for a type.
+
+| mark on `main` | what it does | right here? |
+|---|---|---|
+| **Unread library** (`mark_referenced_assemblies_incomplete`) | No name from *any* library is answered in the project, FSharp.Core and .NET included. Nor is a name of the file's own that a later `open` could hide. Types from libraries aren't inferred. Hover says that "a referenced DLL or project couldn't be read" and points to the log | **No.** It is safe, but one property would cost the project nearly everything, and hover's reason would be untrue |
+| **Signature that can't be read** (`signature_non_authoritative`, per library) | Distrusts what F# alone knows: modules, union cases, extensions. The members of a class are still answered, by their .NET names | **No.** That is this issue's wrong answer |
+| **Type left out** (`mark_namespace_dropped_type`, for all of the library's namespaces) | Doubts each of these namespaces for *every* library that shares it. A single one anywhere also makes every `open type` doubtful, and stops all `cref`s | **No.** It is too wide, and the types themselves would go. #2511 also says that no test holds it to F# past an `open` |
+
+**What I'd add instead:** a flag for each library, "its types' members are unread", kept and passed on as
+`signature_non_authoritative` is.
+
+- **In that library:** types, modules, functions and union cases are answered as now. No member of a
+  type is, nor the type in front of one. Hover then gives its usual reasons for a name that can't be told.
+- **Libraries beside it:** nothing changes, except for types that inherit from it. `base_chain` stops at a
+  flagged library, so their members decline.
+- **The type in front, for such an heir:** the chain can't follow a generic or nested parent, and says so, but
+  `T` keeps its answer. The parent's reference names its *library*, though, which is enough: flag each
+  library that has a type inheriting from a flagged one, and repeat. It marks too much, and needs no search.
+  A parent that has been forwarded to another library needs the forwarder followed.
+- **The five places** in the table below still each need their line.
+
+**How to tell that a library renames one:** ask each member in the signature, as a flat list, whether it is a
+property with a compiled name. The .NET accessors alone aren't enough, as a reference assembly can
+leave out the one that shows it. If the signature can't be read, only the accessors are left, and a
+reference assembly could still hide it. So there I'd flag the library as well. I haven't counted how many
+libraries that is, and it should be counted first.
+
+**What I haven't checked:** a type of the user's *own* project that inherits from a flagged library.
+
+What follows is the answer to the first question. Where it says to spread the mark by the parent's bare name,
+the above replaces it.
 
 ## 1. Does `main` have such a mark, and who respects it?
 
@@ -96,7 +135,7 @@ Whoever wrote the rule should confirm the second point.
 
 ## What I'd suggest to the user
 
-The coarser rule, as a new change from `main`, for types alone:
+If it isn't the whole library, then the rule for each type, as a new change from `main`:
 
 - **Claim:** if a type may have a property or event that `[<CompiledName>]` renames, or may inherit from one
   that has, no name on it is answered, nor the type in front of such a name. A renamed literal has no
@@ -109,9 +148,9 @@ The coarser rule, as a new change from `main`, for types alone:
 
 **Two alternatives,** if the user wants to choose:
 
-- **Coarser still:** mark every type of a library that renames any property. It needs no search for the type,
-  so points 1 to 3 go, and costs as little in these packages. But one renamed property would silence
-  all of the types in somebody's library.
+- **Coarser still, which I'd now choose:** flag every type of a library that renames any property (see the
+  second question). It needs no search for the type, so points 1 to 3 go, and costs as little in these
+  packages. But one renamed property would silence the members of all types in somebody's library.
 - **Leave #2197 open,** as with #108. No package here has the case. The reason not to is that the 1981 fix
   needs a guarantee and not a likelihood, and that the issue's program does get a wrong name today.
 
