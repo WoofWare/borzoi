@@ -2,7 +2,9 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Rebuilt, and ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `e6992d794`. It sits on `claude/directives-after-code-1335` (`e75a4a5ee`), which sits on #2453. You asked for #2453 as the base, but the mid-line branch changes the same lines.
+**Ready for review.** Branch `claude/lone-cr-directive-2106`, one commit, `146f67b0e`, on `claude/directives-in-a-line-1335` (`f02a85999`), which sits on `main`.
+
+**What's new since `e6992d794`:** it rests on the new versions of both. #2453 no longer has an error kind for a lone carriage return, so that now comes with this change. These three directives need their own, as the other one names a conditional keyword. Nothing else changes in what it does.
 
 ## What it does
 
@@ -50,14 +52,17 @@ It had the code and the issue, and compared about 650,000 files, of which F# acc
 
 ## Checks
 
+On `3fa786cbd`, which the last rebase didn't change. On the pushed commit I ran the first row without rustdoc, and the directive tests again.
+
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,377 pass |
-| `borzoi-cst`: all other tests | 4,351 pass, 3 failed |
-| the directive tests and those three again | 86 pass |
+| `borzoi-cst`: unit tests | 1,383 pass |
+| the directive, `#if` and hash tests | 78 pass |
+| the random test, once with 100,000 draws | nothing differs from F# |
+| each part undone, as above | the tests named there fail |
 
-The first, second and last row are on the pushed commit. The full run was on the version before the fix for `a#:`. Its three failures were my doing: they're memory and stack tests that start a copy of their own program, and I was rebuilding that program at the time ("No such file or directory").
+The rest of `borzoi-cst`'s tests ran on the branch below this one, and on this change's old version.
 
 `directive_run_grid`'s manifest doesn't move, and neither does any other.
 
