@@ -65,6 +65,41 @@ fn accessors_written(member: &SyntaxNode) -> AutoPropertyKind {
     }
 }
 
+/// The modifier that the `with` clause of `member` gives its accessor `GET_TOK` or
+/// `SET_TOK` alone. The clause's tokens are `member`'s own.
+fn accessor_access(member: &SyntaxNode, accessor: SyntaxKind) -> Option<SyntaxToken> {
+    let mut access = None;
+    let clause = member
+        .children_with_tokens()
+        .skip_while(|child| child.kind() != SyntaxKind::WITH_TOK)
+        .filter_map(|child| child.into_token());
+    for token in clause {
+        match token.kind() {
+            kind if kind == accessor => return access,
+            SyntaxKind::ACCESS_TOK => access = Some(token),
+            SyntaxKind::GET_TOK | SyntaxKind::SET_TOK | SyntaxKind::COMMA_TOK => access = None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The keywords that introduce `member`, if its own tokens have any.
+/// [`MemberLeading::New`] is never the answer: a constructor's keyword is in its
+/// pattern.
+fn member_leading(member: &SyntaxNode) -> Option<MemberLeading> {
+    member
+        .children_with_tokens()
+        .filter_map(|el| el.into_token())
+        .find_map(|t| match t.kind() {
+            SyntaxKind::STATIC_TOK => Some(MemberLeading::StaticMember),
+            SyntaxKind::OVERRIDE_TOK => Some(MemberLeading::Override),
+            SyntaxKind::DEFAULT_TOK => Some(MemberLeading::Default),
+            SyntaxKind::MEMBER_TOK => Some(MemberLeading::Member),
+            _ => None,
+        })
+}
+
 /// Whether this nested conditional begins with `elif`. If a `then`
 /// branch is missing, as in `if a then elif b then c`, the `elif`
 /// still belongs to the alternative branch.
@@ -768,18 +803,7 @@ impl MemberMethod {
     /// [`MemberLeading::Member`].
     pub fn leading_keyword(&self) -> MemberLeading {
         accessor!("MemberMethod::leading_keyword");
-        let direct = self
-            .0
-            .children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .find_map(|t| match t.kind() {
-                SyntaxKind::STATIC_TOK => Some(MemberLeading::StaticMember),
-                SyntaxKind::OVERRIDE_TOK => Some(MemberLeading::Override),
-                SyntaxKind::DEFAULT_TOK => Some(MemberLeading::Default),
-                SyntaxKind::MEMBER_TOK => Some(MemberLeading::Member),
-                _ => None,
-            });
-        if let Some(k) = direct {
+        if let Some(k) = member_leading(&self.0) {
             return k;
         }
         if self.is_explicit_constructor() {
@@ -926,6 +950,20 @@ impl MemberSig {
         accessor!("MemberSig::prop_kind");
         accessors_written(&self.0)
     }
+
+    /// The modifier on the getter alone, such as `private` in
+    /// `member P : int with private get, set`.
+    pub fn getter_access(&self) -> Option<SyntaxToken> {
+        accessor!("MemberSig::getter_access");
+        accessor_access(&self.0, SyntaxKind::GET_TOK)
+    }
+
+    /// The modifier on the setter alone, such as `private` in
+    /// `member P : int with get, private set`.
+    pub fn setter_access(&self) -> Option<SyntaxToken> {
+        accessor!("MemberSig::setter_access");
+        accessor_access(&self.0, SyntaxKind::SET_TOK)
+    }
 }
 
 impl ValSig {
@@ -934,6 +972,20 @@ impl ValSig {
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("ValSig::access");
         access_before(&self.0, &[SyntaxKind::IDENT_TOK])
+    }
+
+    /// Whether the declaration includes `inline`, as in
+    /// `val inline f : int -> int` or `member inline M : int -> int`.
+    pub fn is_inline(&self) -> bool {
+        accessor!("ValSig::is_inline");
+        token(&self.0, SyntaxKind::INLINE_TOK).is_some()
+    }
+
+    /// Whether the declaration includes `mutable`, as in `val mutable x : int`.
+    /// Only a `val` can.
+    pub fn is_mutable(&self) -> bool {
+        accessor!("ValSig::is_mutable");
+        token(&self.0, SyntaxKind::MUTABLE_TOK).is_some()
     }
 
     /// The declared name, such as `M` in `abstract M : int`. Use
@@ -1174,6 +1226,13 @@ impl GetSetMember {
             .any(|t| t.kind() == SyntaxKind::STATIC_TOK)
     }
 
+    /// How this property is introduced: `member`, `static member`, `override`
+    /// or `default`. Never [`MemberLeading::New`].
+    pub fn leading_keyword(&self) -> MemberLeading {
+        accessor!("GetSetMember::leading_keyword");
+        member_leading(&self.0).unwrap_or(MemberLeading::Member)
+    }
+
     /// The getter, if the property has one.
     pub fn getter(&self) -> Option<GetSetAccessor> {
         accessor!("GetSetMember::getter");
@@ -1258,6 +1317,13 @@ impl AutoProperty {
             .any(|t| t.kind() == SyntaxKind::STATIC_TOK)
     }
 
+    /// What is before `val`: `member`, `static member`, `override` or `default`.
+    /// Never [`MemberLeading::New`].
+    pub fn leading_keyword(&self) -> MemberLeading {
+        accessor!("AutoProperty::leading_keyword");
+        member_leading(&self.0).unwrap_or(MemberLeading::Member)
+    }
+
     /// The optional annotation `T` in `member val X : T = …`.
     pub fn ty(&self) -> Option<Type> {
         accessor!("AutoProperty::ty");
@@ -1275,6 +1341,20 @@ impl AutoProperty {
     pub fn prop_kind(&self) -> AutoPropertyKind {
         accessor!("AutoProperty::prop_kind");
         accessors_written(&self.0)
+    }
+
+    /// The modifier on the getter alone, such as `private` in
+    /// `member val X = 0 with private get, set`.
+    pub fn getter_access(&self) -> Option<SyntaxToken> {
+        accessor!("AutoProperty::getter_access");
+        accessor_access(&self.0, SyntaxKind::GET_TOK)
+    }
+
+    /// The modifier on the setter alone, such as `private` in
+    /// `member val X = 0 with get, private set`.
+    pub fn setter_access(&self) -> Option<SyntaxToken> {
+        accessor!("AutoProperty::setter_access");
+        accessor_access(&self.0, SyntaxKind::SET_TOK)
     }
 }
 

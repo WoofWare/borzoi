@@ -13,7 +13,7 @@ use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0xa4c24a5c01b4a494,
+    schema: 0xfb7adf0e24a9c7d5,
     nodes: NODES,
     root: PARSED_INPUT,
 };
@@ -264,17 +264,26 @@ impl<'t> AutoProperty<'t> {
     pub fn expr(self) -> Option<Expr<'t>> {
         self.0.get(2)
     }
-    pub fn ident(self) -> Option<&'t str> {
+    pub fn getter_access(self) -> Option<&'t str> {
         self.0.get(3)
     }
-    pub fn is_static(self) -> bool {
+    pub fn ident(self) -> Option<&'t str> {
         self.0.get(4)
     }
-    pub fn prop_kind(self) -> AutoPropertyKind {
+    pub fn is_static(self) -> bool {
         self.0.get(5)
     }
-    pub fn ty(self) -> Option<Type<'t>> {
+    pub fn leading_keyword(self) -> MemberLeading {
         self.0.get(6)
+    }
+    pub fn prop_kind(self) -> AutoPropertyKind {
+        self.0.get(7)
+    }
+    pub fn setter_access(self) -> Option<&'t str> {
+        self.0.get(8)
+    }
+    pub fn ty(self) -> Option<Type<'t>> {
+        self.0.get(9)
     }
 }
 
@@ -666,11 +675,14 @@ impl<'t> GetSetMember<'t> {
     pub fn is_static(self) -> bool {
         self.0.get(4)
     }
-    pub fn name(self) -> Option<LongIdent<'t>> {
+    pub fn leading_keyword(self) -> MemberLeading {
         self.0.get(5)
     }
-    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+    pub fn name(self) -> Option<LongIdent<'t>> {
         self.0.get(6)
+    }
+    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+        self.0.get(7)
     }
 }
 
@@ -1192,14 +1204,20 @@ impl<'t> MemberSig<'t> {
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
         self.0.iter(1)
     }
-    pub fn leading_keyword(self) -> MemberSigLeading {
+    pub fn getter_access(self) -> Option<&'t str> {
         self.0.get(2)
     }
-    pub fn prop_kind(self) -> AutoPropertyKind {
+    pub fn leading_keyword(self) -> MemberSigLeading {
         self.0.get(3)
     }
-    pub fn val_sig(self) -> Option<ValSig<'t>> {
+    pub fn prop_kind(self) -> AutoPropertyKind {
         self.0.get(4)
+    }
+    pub fn setter_access(self) -> Option<&'t str> {
+        self.0.get(5)
+    }
+    pub fn val_sig(self) -> Option<ValSig<'t>> {
+        self.0.get(6)
     }
 }
 
@@ -1978,14 +1996,20 @@ impl<'t> ValSig<'t> {
     pub fn ident(self) -> Option<&'t str> {
         self.0.get(3)
     }
-    pub fn literal_value(self) -> Option<Expr<'t>> {
+    pub fn is_inline(self) -> bool {
         self.0.get(4)
     }
-    pub fn ty(self) -> Option<Type<'t>> {
+    pub fn is_mutable(self) -> bool {
         self.0.get(5)
     }
-    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+    pub fn literal_value(self) -> Option<Expr<'t>> {
         self.0.get(6)
+    }
+    pub fn ty(self) -> Option<Type<'t>> {
+        self.0.get(7)
+    }
+    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+        self.0.get(8)
     }
 }
 
@@ -2321,9 +2345,9 @@ impl<'t> Answer<'t> for InterpStringPart<'t> {
     }
 }
 
-/// The keywords that introduce a method or constructor.
+/// The keywords that introduce a method, a property or a constructor.
 /// For example, `static member M() = 1` starts with [`Self::StaticMember`].
-/// An explicit constructor starts with [`Self::New`].
+/// Only an explicit constructor starts with [`Self::New`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MemberLeading {
     Default,
@@ -2962,6 +2986,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::Option(Elem::Node(EXPR)),
             },
             Field {
+                name: "getter_access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "ident",
                 shape: Shape::Option(Elem::Text),
             },
@@ -2970,8 +2998,16 @@ static NODES: &[NodeType] = &[
                 shape: Shape::One(Elem::Bool),
             },
             Field {
+                name: "leading_keyword",
+                shape: Shape::One(Elem::Value(MEMBER_LEADING)),
+            },
+            Field {
                 name: "prop_kind",
                 shape: Shape::One(Elem::Value(AUTO_PROPERTY_KIND)),
+            },
+            Field {
+                name: "setter_access",
+                shape: Shape::Option(Elem::Text),
             },
             Field {
                 name: "ty",
@@ -3422,6 +3458,10 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "is_static",
                 shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "leading_keyword",
+                shape: Shape::One(Elem::Value(MEMBER_LEADING)),
             },
             Field {
                 name: "name",
@@ -4031,12 +4071,20 @@ static NODES: &[NodeType] = &[
                 shape: Shape::List(Elem::Node(&[18])),
             },
             Field {
+                name: "getter_access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "leading_keyword",
                 shape: Shape::One(Elem::Value(MEMBER_SIG_LEADING)),
             },
             Field {
                 name: "prop_kind",
                 shape: Shape::One(Elem::Value(AUTO_PROPERTY_KIND)),
+            },
+            Field {
+                name: "setter_access",
+                shape: Shape::Option(Elem::Text),
             },
             Field {
                 name: "val_sig",
@@ -4935,6 +4983,14 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "ident",
                 shape: Shape::Option(Elem::Text),
+            },
+            Field {
+                name: "is_inline",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "is_mutable",
+                shape: Shape::One(Elem::Bool),
             },
             Field {
                 name: "literal_value",

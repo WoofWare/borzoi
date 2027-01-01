@@ -541,8 +541,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(v4_6, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                v4_6,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(v4_6, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(v4_6, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v4_6,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 v4_6,
                 AutoProperty,
@@ -550,6 +566,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v4_6,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v4_6, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(v4_6, Binding, access, access, one, "option token"),
@@ -827,6 +851,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(v4_6, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v4_6,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(v4_6, GetSetMember, name, name, one, "option node LongIdent"),
             accessor_case!(
                 v4_6,
@@ -1250,6 +1282,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v4_6,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                v4_6,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -1262,6 +1302,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v4_6,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v4_6, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -1979,6 +2027,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(v4_6, ValSig, ident, ident, one, "option token"),
+            accessor_case!(v4_6, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(v4_6, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 v4_6,
                 ValSig,
@@ -2365,8 +2415,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(v5, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                v5,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(v5, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(v5, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v5,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 v5,
                 AutoProperty,
@@ -2374,6 +2440,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v5,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v5, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(v5, Binding, access, access, one, "option token"),
@@ -2637,6 +2711,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(v5, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v5,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(v5, GetSetMember, name, name, one, "option node LongIdent"),
             accessor_case!(
                 v5,
@@ -3047,6 +3129,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v5,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                v5,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -3059,6 +3149,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v5,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v5, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -3699,6 +3797,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(v5, ValSig, ident, ident, one, "option token"),
+            accessor_case!(v5, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(v5, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 v5,
                 ValSig,
@@ -4077,8 +4177,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(v8, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                v8,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(v8, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(v8, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v8,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 v8,
                 AutoProperty,
@@ -4086,6 +4202,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v8,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v8, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(v8, Binding, access, access, one, "option token"),
@@ -4350,6 +4474,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(v8, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v8,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(v8, GetSetMember, name, name, one, "option node LongIdent"),
             accessor_case!(
                 v8,
@@ -4769,6 +4901,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v8,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                v8,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -4781,6 +4921,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v8,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v8, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -5421,6 +5569,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(v8, ValSig, ident, ident, one, "option token"),
+            accessor_case!(v8, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(v8, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 v8,
                 ValSig,
@@ -5802,8 +5952,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(v9, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                v9,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(v9, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(v9, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v9,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 v9,
                 AutoProperty,
@@ -5811,6 +5977,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v9,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v9, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(v9, Binding, access, access, one, "option token"),
@@ -6075,6 +6249,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(v9, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v9,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(v9, GetSetMember, name, name, one, "option node LongIdent"),
             accessor_case!(
                 v9,
@@ -6494,6 +6676,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v9,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                v9,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -6506,6 +6696,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v9,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v9, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -7146,6 +7344,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(v9, ValSig, ident, ident, one, "option token"),
+            accessor_case!(v9, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(v9, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 v9,
                 ValSig,
@@ -7541,8 +7741,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(v11, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                v11,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(v11, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(v11, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v11,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 v11,
                 AutoProperty,
@@ -7550,6 +7766,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v11,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v11, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(v11, Binding, access, access, one, "option token"),
@@ -7828,6 +8052,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(v11, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                v11,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(v11, GetSetMember, name, name, one, "option node LongIdent"),
             accessor_case!(
                 v11,
@@ -8261,6 +8493,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 v11,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                v11,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -8273,6 +8513,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                v11,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(v11, MemberSig, val_sig, val_sig, one, "option node ValSig"),
             accessor_case!(
@@ -8973,6 +9221,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(v11, ValSig, ident, ident, one, "option token"),
+            accessor_case!(v11, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(v11, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 v11,
                 ValSig,
@@ -9405,8 +9655,24 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node AttributeList"
             ),
             accessor_case!(preview, AutoProperty, expr, expr, one, "option enum Expr"),
+            accessor_case!(
+                preview,
+                AutoProperty,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
             accessor_case!(preview, AutoProperty, ident, ident, one, "option token"),
             accessor_case!(preview, AutoProperty, is_static, is_static, one, "bool"),
+            accessor_case!(
+                preview,
+                AutoProperty,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 preview,
                 AutoProperty,
@@ -9414,6 +9680,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                preview,
+                AutoProperty,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(preview, AutoProperty, ty, ty, one, "option enum Type"),
             accessor_case!(preview, Binding, access, access, one, "option token"),
@@ -9734,6 +10008,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option node LongIdentPat"
             ),
             accessor_case!(preview, GetSetMember, is_static, is_static, one, "bool"),
+            accessor_case!(
+                preview,
+                GetSetMember,
+                leading_keyword,
+                leading_keyword,
+                one,
+                "value MemberLeading"
+            ),
             accessor_case!(
                 preview,
                 GetSetMember,
@@ -10301,6 +10583,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 preview,
                 MemberSig,
+                getter_access,
+                getter_access,
+                one,
+                "option token"
+            ),
+            accessor_case!(
+                preview,
+                MemberSig,
                 leading_keyword,
                 leading_keyword,
                 one,
@@ -10313,6 +10603,14 @@ pub const FACADES: &[FacadeCase] = &[
                 prop_kind,
                 one,
                 "value AutoPropertyKind"
+            ),
+            accessor_case!(
+                preview,
+                MemberSig,
+                setter_access,
+                setter_access,
+                one,
+                "option token"
             ),
             accessor_case!(
                 preview,
@@ -11170,6 +11468,8 @@ pub const FACADES: &[FacadeCase] = &[
                 "iter node TyparConstraint"
             ),
             accessor_case!(preview, ValSig, ident, ident, one, "option token"),
+            accessor_case!(preview, ValSig, is_inline, is_inline, one, "bool"),
+            accessor_case!(preview, ValSig, is_mutable, is_mutable, one, "bool"),
             accessor_case!(
                 preview,
                 ValSig,

@@ -1475,15 +1475,6 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 .or(set.as_ref())
                 .map(|(n, _)| n.clone())
                 .unwrap_or_default();
-            let first = [&f[0], &f[1]]
-                .into_iter()
-                .find_map(fcs_opt)
-                .expect("a GetSetMember has an accessor");
-            let leading_keyword = fcs_leading_keyword(
-                fields(first)[12]
-                    .get("LeadingKeyword")
-                    .expect("SynBindingTrivia must have LeadingKeyword"),
-            );
             let keyword = |name: &str| {
                 let range = fcs_opt(f[3].get(name).expect("a keyword of a GetSetMember"))?;
                 let part = |part: &str| range["Start"][part].as_u64().expect("a position");
@@ -1505,6 +1496,22 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                         .expect("SynMemberFlags.IsInstance is a bool")
                 })
                 .expect("a GetSetMember has an accessor");
+            // Each accessor's binding has the property's keyword, in its trivia.
+            let leading_keyword = [&f[0], &f[1]]
+                .into_iter()
+                .filter_map(fcs_opt)
+                .map(|binding| {
+                    fcs_leading_keyword(
+                        fields(binding)[12]
+                            .get("LeadingKeyword")
+                            .expect("SynBinding trivia (field 12) must have LeadingKeyword"),
+                    )
+                })
+                .reduce(|getter, setter| {
+                    assert_eq!(getter, setter, "two accessors of one property");
+                    getter
+                })
+                .expect("a GetSetMember has an accessor");
             NormalisedMember::GetSetMember {
                 name,
                 is_static,
@@ -1519,8 +1526,8 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             // memberFlags, memberFlagsForSet, xmlDoc, accessibility, synExpr,
             // range, trivia)` (phase 9.9c). Fields: 0 `attributes` (phase 10.7h),
             // 1 `isStatic`, 2 `ident`, 3 `typeOpt: SynType option`, 4 `propKind:
-            // SynMemberKind`, 8 the `accessibility`, 9 the `synExpr` initialiser.
-            // Flags/xmlDoc elided.
+            // SynMemberKind`, 8 the `accessibility`, 9 the `synExpr` initialiser,
+            // 11 the trivia, with the leading keyword. Flags/xmlDoc elided.
             let f = fields(v);
             let is_static = f[1]
                 .as_bool()
@@ -1552,6 +1559,11 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             NormalisedMember::AutoProperty {
                 name,
                 is_static,
+                leading_keyword: fcs_auto_property_keyword(
+                    f[11]
+                        .get("LeadingKeyword")
+                        .expect("AutoProperty trivia (field 11) must have LeadingKeyword"),
+                ),
                 ty,
                 prop_kind,
                 accessors: fcs_with_accessors(&f[8], &f[11]),
@@ -2073,6 +2085,18 @@ fn fcs_leading_keyword(v: &Value) -> NormalisedLeadingKeyword {
         // lowered to a `SynModuleDecl.Let` binding with this leading keyword.
         "Extern" => NormalisedLeadingKeyword::Extern,
         other => panic!("unsupported SynLeadingKeyword case {other:?} (phase 9 member keyword?)"),
+    }
+}
+
+/// The `SynLeadingKeyword` of an auto-property, which has the `val` in it: what is
+/// before that.
+fn fcs_auto_property_keyword(v: &Value) -> NormalisedLeadingKeyword {
+    match case_name(v) {
+        "MemberVal" => NormalisedLeadingKeyword::Member,
+        "StaticMemberVal" => NormalisedLeadingKeyword::StaticMember,
+        "OverrideVal" => NormalisedLeadingKeyword::Override,
+        "DefaultVal" => NormalisedLeadingKeyword::Default,
+        other => panic!("unexpected SynLeadingKeyword case {other:?} of an AutoProperty"),
     }
 }
 

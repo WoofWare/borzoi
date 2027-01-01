@@ -49,9 +49,12 @@ AttributesDecl::attributes
 AutoProperty::access
 AutoProperty::attributes
 AutoProperty::expr
+AutoProperty::getter_access
 AutoProperty::ident
 AutoProperty::is_static
+AutoProperty::leading_keyword
 AutoProperty::prop_kind
+AutoProperty::setter_access
 AutoProperty::ty
 Binding::access
 Binding::attributes
@@ -129,6 +132,7 @@ GetSetMember::attributes
 GetSetMember::getter
 GetSetMember::head_pat
 GetSetMember::is_static
+GetSetMember::leading_keyword
 GetSetMember::name
 GetSetMember::setter
 HashConstraintType::inner
@@ -225,8 +229,10 @@ MemberMethod::is_static
 MemberMethod::leading_keyword
 MemberSig::access
 MemberSig::attributes
+MemberSig::getter_access
 MemberSig::leading_keyword
 MemberSig::prop_kind
+MemberSig::setter_access
 MemberSig::val_sig
 ModuleAbbrevDecl::ident
 ModuleAbbrevDecl::long_id
@@ -387,6 +393,8 @@ ValSig::access
 ValSig::active_pat_name
 ValSig::constraints
 ValSig::ident
+ValSig::is_inline
+ValSig::is_mutable
 ValSig::literal_value
 ValSig::ty
 ValSig::typar_decls

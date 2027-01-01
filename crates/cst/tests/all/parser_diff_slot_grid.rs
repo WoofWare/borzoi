@@ -7,14 +7,22 @@
 //! from a plain one, under each keyword that opens one ([`OPENERS`]): FCS's
 //! `abstractMemberFlags` in either kind of file, and its `memberFlags` and
 //! `val` in a signature. Our parser accepts a cell exactly where FCS does, and
-//! with its tree; and the trees of two cells of one keyword are equal exactly
-//! where [`Spelling::means`] says the two are one slot, so no part of it is one
-//! the comparison leaves out.
+//! with its tree; and the trees of two cells are equal exactly where
+//! [`Spelling::means`] says the two are one slot, so no part of it is one the
+//! comparison leaves out.
+//!
+//! What a source generator is given of a file, its syntax wire, says as much:
+//! two cells that are not one slot have two wires, but for what
+//! [`without_what_no_wire_says`] takes away.
+//!
+//! The properties of a class are held to the same: `member val P = 0 with get,
+//! set`, and `member x.P with get () = 0`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
-use borzoi_cst::parser::{parse, parse_sig};
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::{FileKind, ParseOptions, parse, parse_sig, parse_with_options};
 use tempfile::NamedTempFile;
 
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
@@ -248,7 +256,12 @@ impl Cell {
     }
 
     fn means(&self) -> Vec<&'static str> {
-        self.spellings.iter().map(|s| s.means).collect()
+        let (home, keyword) = self.opener;
+        let spellings = self.spellings.iter().map(|s| s.means);
+        [home.before, keyword]
+            .into_iter()
+            .chain(spellings)
+            .collect()
     }
 }
 
@@ -297,29 +310,120 @@ fn grade(source: &str, is_signature: bool) -> (Option<NormalisedRoot>, Option<St
     (theirs, failure)
 }
 
-/// The texts of `read`, each beside what it means and FCS's tree of it, whose
-/// tree is one of another meaning's, or not its own meaning's.
-fn misread(read: &[(String, Vec<&str>, &NormalisedRoot)]) -> Vec<String> {
+/// The syntax wire of `source`, which has no error.
+fn wire(source: &str, is_signature: bool) -> Vec<u8> {
+    let parse = parse_with_options(
+        source,
+        ParseOptions {
+            file_kind: if is_signature {
+                FileKind::Sig
+            } else {
+                FileKind::Impl
+            },
+            symbols: &HashSet::new(),
+            lang: LanguageVersion::V11_0,
+        },
+    );
+    borzoi_syntax_wire::write(&parse)
+        .unwrap_or_else(|_| panic!("no wire, for {:?}:\n{source}", parse.errors))
+}
+
+/// A source, and what it means: two sources mean one thing if F# reads them as one.
+struct Source {
+    text: String,
+    is_signature: bool,
+    means: Vec<&'static str>,
+}
+
+/// A source that FCS accepts, and its tree of it.
+struct Read<'a> {
+    source: &'a Source,
+    tree: &'a NormalisedRoot,
+    wire: Vec<u8>,
+}
+
+/// `means`, but for the two things in the grid that are on no wire: the `..` that
+/// ends a list of type parameters, and whether a property's `set` is before its `get`.
+fn without_what_no_wire_says(means: &[&str]) -> Vec<String> {
+    means
+        .iter()
+        .map(|part| {
+            part.replace(", .. >", ">")
+                .replace("<..>", "< >")
+                .replace("set v = () and get () = 1", "get () = 1 and set v = ()")
+        })
+        .collect()
+}
+
+/// The sources whose tree is one of another meaning's, or not its own meaning's,
+/// and those whose wire is one of another meaning's.
+fn misread(read: &[Read]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut of_tree: BTreeMap<String, usize> = BTreeMap::new();
     let mut of_meaning: BTreeMap<&[&str], usize> = BTreeMap::new();
-    for (i, (source, means, tree)) in read.iter().enumerate() {
-        let (first, first_means, _) = &read[*of_tree.entry(format!("{tree:?}")).or_insert(i)];
-        if first_means != means {
-            failures.push(format!("{source}reads as\n{first}"));
+    let mut of_wire: BTreeMap<&[u8], usize> = BTreeMap::new();
+    for (i, Read { source, tree, wire }) in read.iter().enumerate() {
+        let Source { text, means, .. } = source;
+        let first = &read[*of_tree.entry(format!("{tree:?}")).or_insert(i)];
+        if first.source.means != *means {
+            failures.push(format!("{text}reads as\n{}", first.source.text));
         }
-        let (first, _, first_tree) = &read[*of_meaning.entry(means).or_insert(i)];
-        if first_tree != tree {
-            failures.push(format!("{source}reads unlike\n{first}"));
+        let first = &read[*of_meaning.entry(means).or_insert(i)];
+        if first.tree != *tree {
+            failures.push(format!("{text}reads unlike\n{}", first.source.text));
+        }
+        let first = &read[*of_wire.entry(wire).or_insert(i)];
+        if without_what_no_wire_says(&first.source.means) != without_what_no_wire_says(means) {
+            failures.push(format!("{text}has the wire of\n{}", first.source.text));
         }
     }
     failures
 }
 
+/// Holds our parser to FCS on each of `sources`, and both trees and the wire to
+/// what the sources mean.
+fn hold(sources: &[Source]) {
+    let graded = par_map(sources.len(), |i| {
+        let source = &sources[i];
+        let (tree, failure) = grade(&source.text, source.is_signature);
+        let tree = match failure {
+            None => tree.map(|tree| (tree, wire(&source.text, source.is_signature))),
+            Some(_) => None,
+        };
+        (tree, failure)
+    });
+    let mut failures: Vec<String> = sources
+        .iter()
+        .zip(&graded)
+        .filter_map(|(source, (_, failure))| Some(format!("{}{}", source.text, failure.as_ref()?)))
+        .collect();
+    let read: Vec<Read> = sources
+        .iter()
+        .zip(&graded)
+        .filter_map(|(source, (tree, _))| {
+            let (tree, wire) = tree.as_ref()?;
+            Some(Read {
+                source,
+                tree,
+                wire: wire.clone(),
+            })
+        })
+        .collect();
+    failures.extend(misread(&read));
+    assert!(
+        failures.is_empty(),
+        "{} failures in {} sources:\n\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n\n")
+    );
+    assert!(!read.is_empty() && read.len() < sources.len());
+}
+
 #[test]
 fn diff_every_part_of_a_slot() {
     let slots = slots();
-    let cells: Vec<Cell> = OPENERS
+    let sources: Vec<Source> = OPENERS
         .iter()
         .flat_map(|opener| {
             slots.iter().map(move |spellings| Cell {
@@ -327,70 +431,75 @@ fn diff_every_part_of_a_slot() {
                 spellings: spellings.clone(),
             })
         })
+        .map(|cell| Source {
+            text: cell.source(),
+            is_signature: cell.opener.0.is_signature,
+            means: cell.means(),
+        })
         .collect();
-    let graded = par_map(cells.len(), |i| {
-        grade(&cells[i].source(), cells[i].opener.0.is_signature)
-    });
-
-    let mut failures: Vec<String> = cells
-        .iter()
-        .zip(&graded)
-        .filter_map(|(cell, (_, failure))| Some(format!("{}{}", cell.source(), failure.as_ref()?)))
-        .collect();
-    let mut accepted = 0;
-    for opener in OPENERS {
-        let read: Vec<(String, Vec<&str>, &NormalisedRoot)> = cells
-            .iter()
-            .zip(&graded)
-            .filter(|(cell, _)| std::ptr::eq(cell.opener, opener))
-            .filter_map(|(cell, (tree, _))| Some((cell.source(), cell.means(), tree.as_ref()?)))
-            .collect();
-        accepted += read.len();
-        failures.extend(misread(&read));
-    }
-    assert!(
-        failures.is_empty(),
-        "{} failures in {} cells:\n\n{}",
-        failures.len(),
-        cells.len(),
-        failures.join("\n\n")
-    );
-    assert!(accepted > 0 && accepted < cells.len());
+    hold(&sources);
 }
 
 /// An auto-property's accessors are written as a slot's are, and are held to
 /// the same.
 #[test]
 fn diff_every_auto_propertys_accessors() {
-    let mut failures = Vec::new();
-    for head in [
-        "member val P = 0",
-        "member val P : int = 0",
-        "member val private P = 0",
-        "static member val P = 0",
+    let mut sources = Vec::new();
+    for keyword in [
+        "member val",
+        "static member val",
+        "override val",
+        "default val",
     ] {
-        let graded: Vec<_> = ACCESSORS
-            .iter()
-            .map(|accessors| {
+        for name in ["P", "P : int", "private P"] {
+            for accessors in ACCESSORS {
                 let text = accessors.text;
-                let source = format!("type C() =\n    {head}{text}\n    member _.Z = 1\n");
-                let (tree, failure) = grade(&source, false);
-                (source, vec![accessors.means], tree, failure)
-            })
-            .collect();
-        failures.extend(
-            graded
-                .iter()
-                .filter_map(|(source, _, _, why)| Some(format!("{source}{}", why.as_ref()?))),
-        );
-        let read: Vec<(String, Vec<&str>, &NormalisedRoot)> = graded
-            .iter()
-            .filter_map(|(source, means, tree, _)| {
-                Some((source.clone(), means.clone(), tree.as_ref()?))
-            })
-            .collect();
-        assert!(!read.is_empty());
-        failures.extend(misread(&read));
+                sources.push(Source {
+                    text: format!(
+                        "type C() =\n    {keyword} {name} = 0{text}\n    member _.Z = 1\n"
+                    ),
+                    is_signature: false,
+                    means: vec![keyword, name, accessors.means],
+                });
+            }
+        }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    hold(&sources);
+}
+
+/// The accessors of a property that gives each a body.
+const EXPLICIT_ACCESSORS: &[Spelling] = &[
+    as_it_is("get () = 1"),
+    as_it_is("set v = ()"),
+    as_it_is("private get () = 1"),
+    as_it_is("private set v = ()"),
+    as_it_is("[<A>] get () = 1"),
+    as_it_is("get () = 1 and set v = ()"),
+    as_it_is("set v = () and get () = 1"),
+    as_it_is("get () = 1 and private set v = ()"),
+    as_it_is("private get () = 1 and set v = ()"),
+    as_it_is("private get () = 1 and internal set v = ()"),
+    as_it_is("get () = 1 and get () = 1"),
+    as_it_is("foo () = 1"),
+];
+
+#[test]
+fn diff_every_propertys_keyword_and_accessors() {
+    let mut sources = Vec::new();
+    for (keyword, name) in [
+        ("member", "x.P"),
+        ("static member", "P"),
+        ("override", "x.P"),
+        ("default", "x.P"),
+    ] {
+        for accessors in EXPLICIT_ACCESSORS {
+            let text = accessors.text;
+            sources.push(Source {
+                text: format!("type C() =\n    {keyword} {name} with {text}\n    member _.Z = 1\n"),
+                is_signature: false,
+                means: vec![keyword, accessors.means],
+            });
+        }
+    }
+    hold(&sources);
 }

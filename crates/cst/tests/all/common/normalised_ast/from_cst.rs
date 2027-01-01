@@ -216,8 +216,8 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
                 attributes,
                 name,
                 access: access(vs.access()),
-                is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
-                is_mutable: has_token(vs.syntax(), SyntaxKind::MUTABLE_TOK),
+                is_inline: vs.is_inline(),
+                is_mutable: vs.is_mutable(),
                 typars: val_sig_typars(&vs),
                 ty,
                 literal,
@@ -1152,13 +1152,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             // The leading keyword carries the member's flavour (the `IsInstance`/
             // `IsOverrideOrExplicitImpl`/`MemberKind` `SynMemberFlags` are elided):
             // `member` (9.7), `static member` (9.9a), `override`/`default` (9.10a).
-            let leading = match mm.leading_keyword() {
-                MemberLeading::Member => NormalisedLeadingKeyword::Member,
-                MemberLeading::StaticMember => NormalisedLeadingKeyword::StaticMember,
-                MemberLeading::Override => NormalisedLeadingKeyword::Override,
-                MemberLeading::Default => NormalisedLeadingKeyword::Default,
-                MemberLeading::New => NormalisedLeadingKeyword::New,
-            };
+            let leading = member_leading(mm.leading_keyword());
             // Sema reads `is_static`; it must agree with the compared keyword.
             assert_eq!(
                 mm.is_static(),
@@ -1389,15 +1383,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 is_setter_first: gsm.getter().zip(gsm.setter()).is_some_and(|(get, set)| {
                     set.syntax().text_range().start() < get.syntax().text_range().start()
                 }),
-                leading_keyword: if gsm.is_static() {
-                    NormalisedLeadingKeyword::StaticMember
-                } else if has_token(gsm.syntax(), SyntaxKind::OVERRIDE_TOK) {
-                    NormalisedLeadingKeyword::Override
-                } else if has_token(gsm.syntax(), SyntaxKind::DEFAULT_TOK) {
-                    NormalisedLeadingKeyword::Default
-                } else {
-                    NormalisedLeadingKeyword::Member
-                },
+                leading_keyword: member_leading(gsm.leading_keyword()),
                 get: gsm.getter().map(|a| Box::new(accessor(a, false))),
                 set: gsm.setter().map(|a| Box::new(accessor(a, true))),
             }
@@ -1407,6 +1393,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             // `with get[, set]` clause; `ty` is the optional `: T` annotation;
             // `expr` is the `= <expr>` initialiser (a fresh `_argN` counter, no
             // shared sibling lambda).
+            let accessors = with_accessors(ap.prop_kind(), ap.getter_access(), ap.setter_access());
             let prop_kind = prop_kind(ap.prop_kind());
             let mut counter = 0u32;
             // The auto-property's attribute lists (phase 10.7h) — leading
@@ -1428,9 +1415,10 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 )
                 .to_string(),
                 is_static: ap.is_static(),
+                leading_keyword: member_leading(ap.leading_keyword()),
                 ty: ap.ty().map(|t| normalise_type(&t)),
                 prop_kind,
-                accessors: cst_with_accessors(ap.syntax()),
+                accessors,
                 expr,
                 attributes,
                 // The *overall* access (`member val private X`), before the
@@ -1473,16 +1461,10 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             NormalisedMember::AbstractSlot {
                 name,
                 typars: val_sig_typars(&vs),
-                is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
+                is_inline: vs.is_inline(),
                 // FCS refuses a modifier on an accessor here and drops it, as it
                 // does the slot's own (`access` below).
-                accessors: cst_with_accessors(a.syntax())
-                    .into_iter()
-                    .map(|accessor| NormalisedWithAccessor {
-                        access: None,
-                        ..accessor
-                    })
-                    .collect(),
+                accessors: with_accessors(a.prop_kind(), None, None),
                 prop_kind: prop_kind(a.prop_kind()),
                 member_kind: slot_kind(a.prop_kind(), &vs),
                 ty,
@@ -1562,8 +1544,8 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
     NormalisedMember::AbstractSlot {
         name,
         typars: val_sig_typars(&vs),
-        is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
-        accessors: cst_with_accessors(ms.syntax()),
+        is_inline: vs.is_inline(),
+        accessors: with_accessors(ms.prop_kind(), ms.getter_access(), ms.setter_access()),
         prop_kind: prop_kind(ms.prop_kind()),
         member_kind: match leading {
             MemberSigLeading::New => NormalisedMemberKind::Constructor,
@@ -1635,35 +1617,38 @@ fn has_token(node: &borzoi_cst::syntax::SyntaxNode, kind: SyntaxKind) -> bool {
         .any(|child| child.kind() == kind)
 }
 
-/// The accessors that the `with` clause of `member`, a slot or an
-/// auto-property, names, the getter first. The clause's tokens are the
-/// member's own, after everything else in it.
-fn cst_with_accessors(member: &borzoi_cst::syntax::SyntaxNode) -> Vec<NormalisedWithAccessor> {
-    let mut accessors = Vec::new();
-    let mut access = None;
-    let clause = member
-        .children_with_tokens()
-        .skip_while(|child| child.kind() != SyntaxKind::WITH_TOK);
-    for child in clause {
-        let borzoi_cst::syntax::NodeOrToken::Token(token) = child else {
-            continue;
-        };
-        let is_setter = match token.kind() {
-            SyntaxKind::ACCESS_TOK => {
-                access = Some(cst_access_from_token(&token));
-                continue;
-            }
-            SyntaxKind::GET_TOK => false,
-            SyntaxKind::SET_TOK => true,
-            _ => continue,
-        };
-        accessors.push(NormalisedWithAccessor {
-            is_setter,
-            access: access.take(),
-        });
+/// The accessors that a `with` clause names, the getter first: `written` says
+/// which, and the others are each one's own modifier.
+fn with_accessors(
+    written: AutoPropertyKind,
+    getter: Option<SyntaxToken>,
+    setter: Option<SyntaxToken>,
+) -> Vec<NormalisedWithAccessor> {
+    let get = NormalisedWithAccessor {
+        is_setter: false,
+        access: access(getter),
+    };
+    let set = NormalisedWithAccessor {
+        is_setter: true,
+        access: access(setter),
+    };
+    match written {
+        AutoPropertyKind::Member => vec![],
+        AutoPropertyKind::PropertyGet => vec![get],
+        AutoPropertyKind::PropertySet => vec![set],
+        AutoPropertyKind::PropertyGetSet => vec![get, set],
     }
-    accessors.sort_by_key(|accessor| accessor.is_setter);
-    accessors
+}
+
+/// What a `leading_keyword` accessor of a member answers.
+fn member_leading(leading: MemberLeading) -> NormalisedLeadingKeyword {
+    match leading {
+        MemberLeading::Member => NormalisedLeadingKeyword::Member,
+        MemberLeading::StaticMember => NormalisedLeadingKeyword::StaticMember,
+        MemberLeading::Override => NormalisedLeadingKeyword::Override,
+        MemberLeading::Default => NormalisedLeadingKeyword::Default,
+        MemberLeading::New => NormalisedLeadingKeyword::New,
+    }
 }
 
 /// Flatten an indexer setter's index pattern for the FCS-faithful arg tuple

@@ -181,6 +181,16 @@ const FIXTURES: &[(&str, FileKind, &[&str])] = &[
         FileKind::Impl,
         &["MemberSigLeading::Static"],
     ),
+    (
+        "namespace N\ntype T =\n  member P : int with private get, set\n",
+        FileKind::Sig,
+        &["MemberSig.getter_access? true"],
+    ),
+    (
+        "namespace N\ntype T =\n  member P : int with get, private set\n",
+        FileKind::Sig,
+        &["MemberSig.setter_access? true"],
+    ),
 ];
 
 /// What the fixtures fill, at every published version.
