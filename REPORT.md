@@ -1,12 +1,12 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `8be0529`: `b54f03e690f1b78cdd22657cb803e28aeefeb1f1`.
+Branch `claude/shared-compiled-names-2171`, one commit on `870379e`: `ba91219e91a7430947cc988067cdada629fd07f0`.
 
 ## What it claims
 
 - Functions of a library's module that share a `[<CompiledName>]` each have their
-  own F# name, type, documentation and source position. Active patterns too. Both
-  programs in the issue now go to the library.
+  own F# name, type, documentation and source position. Both programs in the issue now
+  go to the library. **Active patterns are left out** (round 3).
 - **Nothing that `main` answers changes.** I dumped every member that `main`'s reader
   and this one give for 191 DLLs of real packages. 39 methods differ, in 17 groups that
   share a compiled name. `main` had no F# name for any of them, and none lost a fact.
@@ -35,26 +35,38 @@ left alone. An unrenamed method could carry a forged one, so a group with an unr
 function is left alone as well. F# in fact rejects a function whose compiled name is
 another function's own (FS0037), so only an extension member can be unrenamed there.
 
+## The findings of round 3
+
+1. **Active patterns are left out:** a group with one stays as on `main`. It costs none of the 39
+   methods. One thing differs from the finding: I couldn't see `main` get `Foo limit -> limit`
+   right. In `match 1 with IsUnder limit -> limit | _ -> ""`, where `IsUnder` returns a function
+   and the file has an older `limit`, `main`'s reader binds a new `limit` as well. So that use is
+   as wrong as before, and #108's.
+2. **The package sweep** groups by the number of parameters too. A test runs it over the generated
+   library, which has a group that is told apart beside one of the same compiled name that isn't.
+3. **The type writer** has no dot in front of a type without a namespace, and the library has one.
+
+**The second look** is a test now, `a_use_means_what_it_means_to_fsharp`. It uses 31 functions in
+14 ways each, and 22 more programs, over each fact that a method has to say once it has its name:
+argument groups, functions that return functions, units of measure, constraints and inline ones,
+references, explicit type arguments, warnings and errors, operators, and capitals. It compares the
+type of every expression and new name, and where each name goes, with F#'s.
+
+**It found one more such fact.** F# finds nothing at a use of a *generic* function that has an
+error-level `[<CompilerMessage>]` or `[<Obsolete>]`, and with its name we'd answer. Groups with a
+function that has one are left out too. `main` answers for such a function if its compiled name
+is its own, which is worth an issue.
+
 ## The findings of round 2
 
-1. **Cubic time.** The recorded functions now take their methods before any other function looks
-   for one, so nothing checks a list of them, and the lists that the matching goes through are
-   indexed once for the module. A test counts the steps with 20, 40 and 80 recorded functions beside
-   as many missing ones, against the same module without the recorded names: about the same. With
-   the old check back, 20 of each take 9,260 steps instead of about 1,050. A missing function still
-   goes through the pool twice, as on `main`.
-2. **The package test** keeps `byref`, `inref` and `outref`, and a module of the generated library
-   has functions that only those tell apart. It fails without the flag. An `outref<'T>` and an
-   `[<Out>] x: byref<'T>` have one compiled signature, so the test writes them alike.
-3. **The lost documentation key.** Recorded functions are left out of the pairing. The library has
-   two public and two internal functions in one group, and the unit test compares every fact that a
-   method has without the recorded names. Both fail without the fix.
+1. **Cubic time.** The recorded functions take their methods before any other function looks for
+   one, and the lists that the matching goes through are indexed once for the module. A test counts
+   the steps with 20, 40 and 80 recorded functions beside as many missing ones: about as many as
+   without the recorded names, and nine times that with the old check back.
+2. **The package test** keeps `byref`, `inref` and `outref`.
+3. **The lost documentation key.** Recorded functions are left out of the pairing.
 
-**Fact by fact with `main`'s reader:** in the generated library 37 methods gain facts and none
-loses one, and over the 191 DLLs 39 gain and none loses, as before.
-
-The findings of round 1 (the hand-written attribute, the hidden helper, the second overload, the
-unread probes and the row in `boundaries.tsv`) stay fixed, each with its program in the fixture.
+**Fact by fact with `main`'s reader:** over the 191 DLLs 39 methods gain facts, and none loses one.
 
 ## What the subagent found
 
@@ -86,7 +98,7 @@ on an extension member, so I'd not file them unless you want them on record:
   `String.Foo` beside `member s.Foo` has no F# name, and nothing marks it as missing, so
   a bare `foo` can go to an older one. That is #1406. The test pins its two cases. Marking
   the names as unread would close it, but every name under an `open` of such a module
-  would then lose its answer. None of the 99 packages has such a group.
+  would then lose its answer. None of the packages that F# could read has such a group.
 - A method of a *type* with a hand-written `[<CompilationSourceName>]` beside its
   `[<CompiledName>]` still has the wrong name: `main` reads the first attribute, and the
   compiler's is the last. My first version fixed that. It isn't about shared names, so
@@ -96,11 +108,15 @@ on an extension member, so I'd not file them unless you want them on record:
 ## How I know
 
 - `shared_compiled_names_diff` builds a library with the real compiler, and compares every
-  public name's type with F#'s, the documentation and the position, and 92 uses.
-- 99 F# libraries: 23 shared compiled names, 55 F# names with F#'s type, none wrong, none
-  left untold, and 2 that can't be compared, since their types have a unit of measure.
-- A unit test goes through every group of two functions of five kinds (renamed, an extension
-  member, not renamed, private, and private with its method missing), with every name that a
+  public name's type with F#'s, the documentation and the position, where each use goes, and what
+  it means (above).
+- **All 39 methods have F#'s type.** The sweep over 100 libraries has 29 of them. It couldn't check
+  the 10 of Logary, whose dependency `Hopac.Core` was missing, and **my earlier reports didn't say
+  so**. With that one added, they are right as well. 13 other libraries can't be read for a missing
+  dependency, and the reader tells nothing apart in them.
+- A unit test goes through every group of two functions of seven kinds (renamed, an
+  extension member, not renamed, private, private with its method missing, an active pattern, and
+  obsolete as an error), with every name that a
   method could record, a hidden method or none, and the methods in different orders. Each
   public function that gets a name has its own method, no other method gets one, and any
   other group is as it is without the recorded names.
@@ -117,16 +133,18 @@ The test's tools have your fixes from round 4 of #2197: struct and long tuples,
 
 ## Checks
 
-On this change on `780c355`. The rebase since had no conflict:
+On this commit:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
-- `borzoi-assembly`: all pass (597 library, 501 others, 7 doctests).
-- `borzoi-sema`: all pass (377 library, 1,946 others, 4 doctests).
-- The sweep over packages, and the dump of 191 DLLs: as above.
-- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
+- `borzoi-assembly`'s 597 library tests, the new tests and the sweep over packages: pass.
 
-On the pushed commit itself: formatting, the new tests, and the reader's 85 tests of the merge.
+On the same change before the last rebase, which had no conflict, and before one line of
+`fcs-dump` that only this sweep uses:
+
+- `borzoi-assembly`: all pass (597 library, 503 others, 7 doctests).
+- `borzoi-sema`: all pass (377 library, 1,951 others, 4 doctests).
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 
 **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
 `sema` and `lsp` sweeps, and the gate's other steps.
