@@ -370,6 +370,10 @@ pub enum SyntaxKind {
     /// A `#nowarn` or `#warnon` directive.
     WARN_DIRECTIVE,
 
+    /// A `#light`, `#light "on"` or `#indent "on"` that has its line to itself. F#'s
+    /// lexer skips it.
+    HASH_LIGHT,
+
     /// The line that starts a `#if` block.
     HASH_IF,
 
@@ -1074,6 +1078,7 @@ impl SyntaxKind {
                 | SyntaxKind::BLOCK_COMMENT
                 | SyntaxKind::HASH_LINE
                 | SyntaxKind::WARN_DIRECTIVE
+                | SyntaxKind::HASH_LIGHT
                 | SyntaxKind::HASH_IF
                 | SyntaxKind::HASH_ELSE
                 | SyntaxKind::HASH_ELIF
@@ -1152,6 +1157,7 @@ mod tests {
     fn directive_trivia_kinds_are_trivia() {
         assert!(SyntaxKind::HASH_LINE.is_trivia());
         assert!(SyntaxKind::WARN_DIRECTIVE.is_trivia());
+        assert!(SyntaxKind::HASH_LIGHT.is_trivia());
         assert!(SyntaxKind::HASH_IF.is_trivia());
         assert!(SyntaxKind::HASH_ELSE.is_trivia());
         assert!(SyntaxKind::HASH_ELIF.is_trivia());

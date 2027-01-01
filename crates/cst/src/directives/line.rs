@@ -1,7 +1,8 @@
 //! Recognise one line of conditional compilation (`#if`, `#elif`, `#else`
 //! or `#endif`), warning settings (`#nowarn` or `#warnon`) or source
-//! coordinates (`#line` or `# 1 "file.fs"`). [`recognise_directive`] leaves
-//! other directives, such as `#load` and `#r`, to the ordinary lexer.
+//! coordinates (`#line` or `# 1 "file.fs"`), or a `#light` that has its line to
+//! itself. [`recognise_directive`] leaves other directives, such as `#load` and
+//! `#r`, to the ordinary lexer.
 //!
 //! A directive may have spaces or tabs before the `#`. After `#if` or
 //! `#elif`, leave a space or tab before the condition. After `#else` or
@@ -64,6 +65,10 @@ pub enum Directive {
         number: u32,
         file: Option<String>,
     },
+    /// `#light`, `#light "on"` or `#indent "on"`, which have no effect. This is
+    /// only one that has its line to itself: nothing but spaces before it, and
+    /// nothing but blanks or a `//` comment after it.
+    Light,
 }
 
 /// The conditional keyword alone. This lets a caller act on a directive
@@ -78,24 +83,24 @@ pub enum DirectiveKind {
 }
 
 impl Directive {
-    /// The conditional keyword, or `None` for `#nowarn`, `#warnon` or
-    /// `#line`.
+    /// The conditional keyword, or `None` for `#nowarn`, `#warnon`, `#line` or
+    /// `#light`.
     pub fn kind(&self) -> Option<DirectiveKind> {
         match self {
             Self::If(_) => Some(DirectiveKind::If),
             Self::Elif(_) => Some(DirectiveKind::Elif),
             Self::Else => Some(DirectiveKind::Else),
             Self::EndIf => Some(DirectiveKind::EndIf),
-            Self::NoWarn { .. } | Self::WarnOn { .. } | Self::Line { .. } => None,
+            Self::NoWarn { .. } | Self::WarnOn { .. } | Self::Line { .. } | Self::Light => None,
         }
     }
 
-    /// Whether this is `#nowarn`, `#warnon` or `#line`. These directives
-    /// leave the choice of active code unchanged.
+    /// Whether this is `#nowarn`, `#warnon`, `#line` or `#light`. These
+    /// directives leave the choice of active code unchanged.
     pub fn is_trivia(&self) -> bool {
         matches!(
             self,
-            Self::NoWarn { .. } | Self::WarnOn { .. } | Self::Line { .. }
+            Self::NoWarn { .. } | Self::WarnOn { .. } | Self::Line { .. } | Self::Light
         )
     }
 
@@ -441,12 +446,64 @@ pub(super) fn recognise_up_to_extra_text(
                 range,
             }))
         }
-        // Not a directive we handle: `#load`, `#r`, `#light`, `#ifdef`
+        "light" | "indent" => {
+            let end = light_with_its_own_line(source, start, pos, line_end)?;
+            Some(Ok(Recognised {
+                directive: Directive::Light,
+                range: start..end,
+            }))
+        }
+        // Not a directive we handle: `#load`, `#r`, `#ifdef`
         // partially consumed (keyword would be `"ifdef"` and the word-boundary
         // check passed because the next char is whitespace — but `"ifdef"`
         // falls through here), …
         _ => None,
     }
+}
+
+/// Where a `#light`, `#light "on"` or `#indent "on"` ends, if it has its line to itself.
+/// The word ends at `word_end`, and the line at `line_end`. `start` is where the spaces
+/// before the `#` start.
+///
+/// FCS skips `#light` with any blanks after it, if a line break follows. It skips
+/// `#light "on"` and `#indent "on"` whatever follows, and wherever any of them is on its
+/// line. We leave the ones that share a line with code to the ordinary lexer (#2570).
+/// A tab beside the directive is an error in F#, unless it is in what FCS skips, so we
+/// leave those too.
+fn light_with_its_own_line(
+    source: &str,
+    start: usize,
+    word_end: usize,
+    line_end: usize,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    // FCS doesn't take a lone carriage return for a line break.
+    let is_line_start = start == 0 || bytes[start - 1] == b'\n';
+    let after = &source[line_end..];
+    let has_line_break = after.starts_with('\n') || after.starts_with("\r\n");
+    if !is_line_start || !(has_line_break || after.is_empty()) {
+        return None;
+    }
+    let hash = start + source[start..word_end].find('#')?;
+    let argument = word_end + leading_blanks(&source[word_end..line_end]);
+    count_read(argument - start);
+    if source[start..hash].contains('\t') {
+        return None;
+    }
+    if argument == line_end {
+        let is_light = &source[hash..word_end] == "#light";
+        return (is_light && has_line_break).then_some(line_end);
+    }
+    let end = argument + "\"on\"".len();
+    let rest = source[argument..line_end].strip_prefix("\"on\"")?;
+    let rest = rest.trim_start_matches(' ');
+    count_read(line_end - end - rest.len());
+    (argument > word_end && (rest.is_empty() || rest.starts_with("//"))).then_some(end)
+}
+
+/// The length of the blanks that `text` starts with.
+fn leading_blanks(text: &str) -> usize {
+    text.len() - text.trim_start_matches([' ', '\t']).len()
 }
 
 /// Read a line of an inactive branch as FCS does: as a directive, or as text to skip.
@@ -1148,8 +1205,62 @@ mod tests {
     }
 
     #[test]
-    fn light_is_not_a_cc_directive() {
-        assert!(recognise_directive("#light", 0).is_none());
+    fn a_light_directive_has_its_line_to_itself() {
+        let end = |source: &str, start| match recognise_directive(source, start) {
+            Some(Ok(Recognised {
+                directive: Directive::Light,
+                range,
+            })) => {
+                assert_eq!(range.start, start);
+                Some(range.end)
+            }
+            None => None,
+            other => panic!("{other:?} in {source:?}"),
+        };
+        for (source, length) in [
+            ("#light\n", 6),
+            ("  #light \t\r\n", 10),
+            ("\u{feff}#light\n", 9),
+            ("#light \"on\"", 11),
+            ("#light\t\"on\"  \nlet x = 1", 11),
+            (" #indent  \"on\" // c\n", 14),
+            ("#light \"on\"// c", 11),
+        ] {
+            assert_eq!(end(source, 0), Some(length), "{source:?}");
+            let after = format!("let a = 1\n{source}");
+            if !source.starts_with('\u{feff}') {
+                assert_eq!(end(&after, 10), Some(10 + length), "{after:?}");
+            }
+            // FCS doesn't take a lone carriage return for a line break.
+            assert_eq!(end(&format!("a\r{source}"), 2), None, "{source:?}");
+        }
+        for source in [
+            // FCS's parser is given these.
+            "#light",
+            "#light // c\n",
+            "#light\r",
+            "#light\"on\"\n",
+            "#light @\"on\"\n",
+            "#light (* c *) \"on\"\n",
+            "# light\n",
+            "#lights\n",
+            "#indent\n",
+            // FCS's lexer skips these, or reports an error.
+            "#light \"off\"\n",
+            "#light \"on\" let x = 1\n",
+            "#light \"on\" (* c *)\n",
+            "#light \"on\"\t\n",
+            "#light \"on\" // c\r",
+            "\t#light\n",
+            " \t#light \"on\"\n",
+        ] {
+            assert_eq!(end(source, 0), None, "{source:?}");
+        }
+        // Not at the start of its line.
+        for source in ["a #light\n", "a #light \"on\"\n"] {
+            let read = recognise_up_to_extra_text(source, 1, &mut LineEnd::default());
+            assert_eq!(read, None, "{source:?}");
+        }
     }
 
     #[test]
@@ -1653,6 +1764,7 @@ mod tests {
         assert!(Directive::NoWarn { numbers: vec![] }.is_trivia());
         assert!(Directive::WarnOn { numbers: vec![] }.is_trivia());
         assert!(line(1, None).is_trivia());
+        assert!(Directive::Light.is_trivia());
         assert!(!Directive::Else.is_trivia());
         assert!(!Directive::EndIf.is_trivia());
     }
