@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `3d3ed9a` on `claude/library-module-as-written-2476`, on top of `main` at 1d7d33f.
+**The commit:** `0355a22` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -40,6 +40,15 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
 
+## Codex's round 2 of the restart
+
+| finding | now |
+|---|---|
+| 1. the grid didn't look at an answer over the whole path `H.Leaf.Length` | it compares that with F# as well. The manifest says whose `Length` each side has |
+| 2. the manifest's line in `.gitattributes` | added |
+
+**The cells that go on tested nothing before.** The project's `Leaf` was a string in them, and we never answer `.Length` on that, with the change or without it. Now it's a module with a `Length`, so the whole path is a value of the project's. With the product change undone, 36 of these cells fail over the whole path, and with it none does. In 50 of them we take the project's, as F# does.
+
 ## Codex's round 1 of the restart
 
 | finding | now |
@@ -70,7 +79,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 ## How we know
 
 - **`project_and_library_module_grid`** is new: 2,308 paths against F#. None is wrong, but for 15 that are #2473: there we take the library's, as `main` does.
-- **Round 6's third finding is fixed there:** `Leaf` is compared even if F# rejects what comes after it, and the error is noted by itself. The five cells in question read `fcs=L+error ours=L`.
+- **Round 6's third finding is fixed there:** `Leaf` is compared even if F# rejects what comes after it, and the error is noted by itself. Three such cells are left now that round 2 changed the project's `Leaf`, and they read `fcs=L+error ours=L`.
 - **17 programs in `other_ways_to_a_librarys_module_agree_with_fcs`.** Nine go through an abbreviation and take the project's. They're pinned under #2541, and the test fails if the list of wrong ones changes in either direction. The verdict expected eleven. The new one for `module rec` gives no answer.
 - **Every spelling that a simple model makes of a name is found** (`every_spelling_of_a_name_is_found`), and the keys take at most three times the space of the names.
 - **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 10 and 7.4 times for 8 times the input. With a lookup that reads every name, it grows 58 times and the test fails.
@@ -106,6 +115,6 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
 
-**On 1d7d33f,** after round 1, I ran again: Clippy, formatting, the docs, the scaling test, the gate's `resolution` step, and the groups of tests whose manifests or causes move. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
+**On 70531a8,** after round 2, which only changed a test and `.gitattributes`, I ran again: Clippy, formatting, every group of tests whose manifest moves, the table of hostile inputs and the check of the merge driver's manifests. The docs, the scaling test and the gate's `resolution` step are from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
