@@ -1,8 +1,34 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
-Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (c1a0eff6),
-straight on `origin/main` 0b2463e2. Round 4's two findings are fixed; ready
-for round 5.
+Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit
+(9a2311da), amended on your 6a28a5b7 (on main 3605cf15). Round 5's finding is
+fixed; ready for round 6.
+
+## Round 5 (on 6a28a5b7)
+
+**P1, test: the directive-line sweep was per byte times line.** Fixed in the
+test. `directives_are_refused` now asks `on_a_directive_line` at each
+directive token's first, middle (first char boundary from halfway) and last
+byte. The function answers for the whole line at every char boundary, so
+those three stand for every byte. It asserts that no token holds a line
+end, so the claim fails loudly if it's ever wrong. The long name stays in
+the alphabet.
+
+- Time of `cargo test -p borzoi --lib -- symbol_sets directive_lines
+  handlers::definition file_folds` (46 tests): **3,730 s before** (round 4's
+  run, with the long name), **178 s after**. The directive-line tests alone
+  take 2.5 s.
+- The other sweeps that draw hostile source, timed with the long name in
+  round 4: `borzoi-cst` unit tests 30 s, `fsyacc_engine` 6 s, `fsyacc_units`
+  17 s, `handlers_document_symbol` 16 s, `path_equal_buffers` 35 s,
+  `stray_bytes` 91 s (92 s without the entry), `borzoi-oracle-harness` 15 s.
+  None does per-byte work.
+- In the product, `on_a_directive_line` reads the cursor's line once per
+  request, plus once per set (`LocatedFile::reads`): at most 33 reads of one
+  line. It's linear already, so there's nothing to change. Step 5 calls it the same way.
+
+Checks on 9a2311da: fmt, Clippy (`borzoi`, all targets and features), the 46
+tests above.
 
 ## Round 4 (on 20f65ba3)
 
