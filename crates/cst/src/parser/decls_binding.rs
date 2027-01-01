@@ -930,7 +930,11 @@ impl<'src> Parser<'src> {
             // `localBinding`, which admits static optimization), `false` for a
             // computation-expression `let!`/`use!`/`and!` (`ceBindingCore`,
             // which does not). So it doubles as the static-optimization gate.
-            opened_block = self.parse_let_equals_rhs(allow_modifiers);
+            opened_block = self.parse_let_equals_rhs(if allow_modifiers {
+                RhsGrammar::LocalBinding
+            } else {
+                RhsGrammar::Typed
+            });
         }
         // Recorded last, after any binding nested in the RHS recorded its own.
         self.last_binding_owns_close = opened_block && self.rhs_closed_cleanly;
