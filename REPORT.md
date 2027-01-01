@@ -8,7 +8,7 @@ Rules for a project for which we read no FSharp.Core, measured on about 81,900 a
 | no .NET type whose name FSharp.Core has | 18 | 23 |
 | **this commit:** the same, but only before a dot, and only if the type lacks the name after it | **18** | **0** |
 
-**The commit:** `dc2721c` on `claude/no-fsharp-core-names-2472`, on top of `main` at b52bd09. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
+**The commit:** `ccd61fe` on `claude/no-fsharp-core-names-2472`, on top of `main` at 870379e. It replaces `claude/no-fsharp-core-2472`, which shouldn't land.
 
 ## PR text
 
@@ -21,9 +21,9 @@ let f (xs: string list) = xs |> String.concat ", "     // we said System.String
 
 This `String` is a module of FSharp.Core, since F# looks for modules first before a dot. We took it for .NET's `System.String` in a project for which we read no FSharp.Core: one that gets it through a `<Reference>`, or whose package folder holds FSharp.Core's directory without the DLL. F#'s compiler still has one there.
 
-Now a library's type gets no answer if it's the first name of a path, it lacks the name after the dot, and FSharp.Core has a type or a module of its name. Hover says that we read no FSharp.Core and how to get it back. If a project reference isn't built either, hover names that too, since it may add the missing name as an extension.
+Now a library's type gets no answer if it's the first name of a path, it lacks the name after the dot, and FSharp.Core has a type or a module of its name. Hover says that we read no FSharp.Core and how to get it back. If a project reference isn't built or couldn't be read either, hover names that too, since it may add the missing name as an extension.
 
-**18 wrong answers go, and no right one.** We asked for hover at each of the 128,826 names in 25 files of `Fable.Transforms`, which gets its FSharp.Core through a `<Reference>`, with and without the change, and compared with F#'s own answers. Only those 18 differ, and F# takes FSharp.Core's `String` in all of them. Names like `String.IsNullOrEmpty` and `Task<int>` keep their answers.
+**18 wrong answers go, and no right one.** We asked for hover at each of the 129,807 names in the 26 files of `Fable.Transforms`, which gets its FSharp.Core through a `<Reference>`, with and without the change, and compared with F#'s own answers. Only those 18 differ, and F# takes FSharp.Core's `String` in all of them. Names like `String.IsNullOrEmpty` and `Task<int>` keep their answers.
 
 | rule | wrong answers that go | right answers lost |
 |---|---|---|
@@ -35,6 +35,13 @@ The names of FSharp.Core are a fixed list, and a test compares it with the real 
 
 **It doesn't cover** a function that the project declares and FSharp.Core has too, such as `failwith`, with an `open` of FSharp.Core's namespace after it. We still take the project's there, and F# takes FSharp.Core's.
 
+## Codex's round 2
+
+| finding | now |
+|---|---|
+| 1. the grid only asked whether an answer was FSharp.Core's | it compares the very declaration (`assembly_answer_agrees`), and wants at least four graded answers from the renamed library |
+| 2. a reference that couldn't be read went unmentioned | hover has FSharp.Core's explanation first, and then a note for each of the two: not read, with the pointer to the log, and not built. One test asks the server with each kind and with both |
+
 ## Codex's round 1
 
 | finding | now |
@@ -42,8 +49,6 @@ The names of FSharp.Core are a fixed list, and a test compares it with the real 
 | 1. the compiled name was looked up | the source name is. The grid against F# has a type called `String` in source alone and one called `Array` in metadata alone, and both orders of the `open`s. Before the fix, both directions failed |
 | 2. hover named only the missing FSharp.Core | it names an unbuilt project reference as well. A test through the server has both causes |
 | 3. a row in `boundaries.tsv` | added |
-
-**Not changed:** a reference that we *couldn't read* gets no such note, as with every other reason.
 
 ## What was wrong, and what we do now
 
@@ -86,19 +91,21 @@ None of the three findings applies any more: the shortfall, its hover text and t
 | all tests of `borzoi-sema` | 2,326 pass, none fails |
 | all tests of `borzoi-corpus-diff` | 158 pass, none fails |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and its manifest doesn't move |
-| undoing 9 parts, one at a time | a test fails each time |
+| undoing 11 parts, one at a time | a test fails each time |
 
-**On b52bd09,** after round 1, I ran again: the docs, formatting, Clippy, all tests of `borzoi`, the 177 tests of `borzoi-sema` that bear on this, the table of hostile inputs, and the undo checks of the two new parts. The rest is from e142fe1, before round 1.
+**On 870379e,** the newest `main`, I ran formatting and the tests that this change adds or touches.
+
+**On 70531a8,** after round 2, I ran again: the docs, formatting, Clippy, all tests of `borzoi`, the tests of `borzoi-sema` that bear on this, and the undo checks of the two new notes. With the renamed library left out of what we read, the grid fails as well. The rest is from e142fe1 and b52bd09.
 
 **Against F#:** `a_dot_after_a_shared_name_agrees_with_fcs` takes each name that .NET's `System.Runtime` and `System.Collections` and a small F# library share with FSharp.Core. After the dot comes each public static name that either side has, with and without the namespace in front, and in both orders of the `open`s. Where we name a library's type, F# does too, and no right answer goes.
 
 **Through the server:** one test asks for hover without FSharp.Core, then lets a restore bring it, and asks the same server again.
 
-**On Fable:** I asked for hover at each of the 128,826 names in those 25 files, with the first version of this commit (`d751159`) and with `main`, both at 6688e48. The 18 are the only answers that differ. I didn't ask again after finding 1, which only changes the answer for an F# type with a `CompiledName`. The 26th file is `WarningCodes.fs`, see below.
+**On Fable:** I asked for hover at each of the 129,807 names in all 26 files, with this version and with `main`, both at 70531a8. The 18 are the only answers that differ. Two files were asked with servers built without debug assertions, as released ones are: see below. The first two rows of the tables are from an earlier measurement, without `WarningCodes.fs`.
 
 **Not run:** the sweeps, the other steps of the gate, and codex. The sema sweeps can't move: only the server switches the rule on.
 
 ## Also seen on the way, both on `main`
 
-- **The server panics in debug builds** on hover over a string that has backticks in it, such as the one in Fable's `WarningCodes.fs`. `quotes_are_fenced` in `hover.rs` takes the double backticks around the whole text for F#'s. It's a `debug_assert`, so released builds aren't affected.
+- **The server panics in debug builds** on hover over a string that has a backtick in it, such as `"System.Nullable`1"` in Fable's `Transforms.Util.fs`, or the ones in `WarningCodes.fs`. `quotes_are_fenced` in `hover.rs` takes the double backticks around the whole text for F#'s. It's a `debug_assert`, so released builds aren't affected.
 - **17 right answers in `FSharp2Fable.Util.fs` went** between ba7d25d and 6688e48. All are names in the arguments of an active pattern, such as `ctx` in `Some(Transform com ctx body) ->`, and two uses that follow. I think that's the intended cost of #1989 and #1847, which withhold a name that may be a pattern's parameter.
