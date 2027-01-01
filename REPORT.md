@@ -34,8 +34,10 @@ step 4's final 7c032699 (on main 3605cf15). The rebase was clean, and it
 brings round 6's narrower `reads` with it: step 5 already asks about the
 directive line once, before its loop. Product code: 520 lines added, 52
 removed. An independent adversarial review ran and its findings are fixed
-or answered (below). The full gate is running on d8dd4664. No Codex round
-yet.
+or answered (below). The full gate passed on d8dd4664: fmt, workspace Clippy, strict
+rustdoc, every test of `borzoi` (1,284 unit, 856 integration),
+`borzoi-oracle-harness` and `borzoi-corpus-diff`, and the `lsp` sweeps. The
+whole-project corpus gate is running. No Codex round yet.
 
 - `UsesUnknown::UsesDifferBySymbols { found }`, with `found` in the
   `RequestFailed` error's `data`, and `TargetDiffersBySymbols`, with none.
