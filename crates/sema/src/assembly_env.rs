@@ -516,6 +516,71 @@ impl ValueSurface<'_> {
     }
 }
 
+/// What an `open` of each namespace and module FSharp.Core declares under
+/// `Microsoft.FSharp` brings in, keyed by the dotted path (`Microsoft.FSharp.Core.Operators`):
+/// for each simple name, the declarations it stands for. The names are those
+/// of the path's types and modules, of the namespaces right under it, the
+/// values, cases and pattern names its fold lists, and those of its
+/// `[<AutoOpen>]` modules. A name whose fold target is uncertain is listed
+/// with no declaration.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FSharpCoreOpens {
+    by_path: HashMap<String, OpenedNames>,
+}
+
+impl FSharpCoreOpens {
+    /// What an `open` of the dotted path `full` brings from FSharp.Core, or
+    /// `None` where FSharp.Core declares nothing there.
+    pub(crate) fn names(&self, full: &str) -> Option<&OpenedNames> {
+        self.by_path.get(full)
+    }
+}
+
+/// [`FSharpCoreOpens`]'s names for one path.
+pub(crate) type OpenedNames = HashMap<String, Vec<CoreDecl>>;
+
+/// One declaration an `open` of FSharp.Core brings in under a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CoreDecl {
+    /// A type or module.
+    Entity(EntityHandle),
+    /// A value or other member.
+    Member {
+        /// The declaring module or type.
+        parent: EntityHandle,
+        /// The member's index in it.
+        idx: MemberIndex,
+    },
+    /// A union case.
+    UnionCase {
+        /// The union.
+        union: EntityHandle,
+        /// The case's index.
+        case: UnionCaseIndex,
+    },
+    /// A namespace under the opened one, by its dotted path.
+    Namespace(String),
+}
+
+/// Add the names `surface` lists, with their targets, to `names`.
+fn add_opened_surface(names: &mut OpenedNames, surface: &OpenFoldSurface) {
+    for entry in &surface.entries {
+        let decls = names.entry(entry.name.clone()).or_default();
+        let decl = match entry.target {
+            OpenFoldTarget::Member { parent, idx } => CoreDecl::Member { parent, idx },
+            OpenFoldTarget::Entity(h) => CoreDecl::Entity(h),
+            OpenFoldTarget::UnionCase { union, case } => CoreDecl::UnionCase { union, case },
+            OpenFoldTarget::Opaque(_) => continue,
+        };
+        if !decls.contains(&decl) {
+            decls.push(decl);
+        }
+    }
+    for name in &surface.contestant_names {
+        names.entry(name.clone()).or_default();
+    }
+}
+
 /// One unqualified name introduced by an `open`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenFoldName {
@@ -843,6 +908,10 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
 /// [`Self::mark_referenced_assemblies_incomplete`] before resolving names.
 #[derive(Debug, Default, Clone)]
 pub struct AssemblyEnv {
+    /// Whether `open FSharp.X` leaves alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, as before #2212: a test compares
+    /// the rule's answers with these.
+    fsharp_opens_unwithheld: bool,
     nodes: Vec<EntityNode>,
     /// `namespace` → handles of its top-level `[<AutoOpen>]` modules. F# opens
     /// these into unqualified scope whenever their enclosing namespace is open
@@ -956,6 +1025,8 @@ pub struct AssemblyEnv {
     measure_head_cache: MeasureHeadCache,
     /// [`Self::primitive_binds`]'s core library, computed on first use.
     core_library: std::sync::OnceLock<Option<HashSet<String>>>,
+    /// [`Self::fsharp_core_opens`], built on first use.
+    fsharp_core_opens: std::sync::OnceLock<FSharpCoreOpens>,
     /// Memo for [`Self::core_attribute_aliases`]: a scan of every entity,
     /// asked once per project fold.
     core_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
@@ -2597,6 +2668,165 @@ impl AssemblyEnv {
         for child in children {
             self.nodes[child.index()].owning_namespace = namespace.to_vec();
             self.propagate_owning_namespace(child, namespace);
+        }
+    }
+
+    /// This env with `open FSharp.X` leaving alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, for a test to compare with.
+    #[cfg(feature = "test-support")]
+    pub fn without_withheld_fsharp_opens(mut self) -> Self {
+        self.fsharp_opens_unwithheld = true;
+        self
+    }
+
+    /// Whether `open FSharp.X` declines what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change.
+    pub(crate) fn withholds_fsharp_opens(&self) -> bool {
+        !self.fsharp_opens_unwithheld
+    }
+
+    /// What an `open` of each namespace and module FSharp.Core declares under
+    /// `Microsoft.FSharp` brings in ([`FSharpCoreOpens`]), built on first use.
+    pub(crate) fn fsharp_core_opens(&self) -> &FSharpCoreOpens {
+        self.fsharp_core_opens
+            .get_or_init(|| self.build_fsharp_core_opens())
+    }
+
+    /// Each path of the table of what FSharp.Core's opens bring in, with the names an `open` of
+    /// it brings, both sorted: for a test to generate programs from.
+    #[cfg(feature = "test-support")]
+    pub fn fsharp_core_open_table(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = self
+            .fsharp_core_opens()
+            .by_path
+            .iter()
+            .map(|(path, names)| {
+                let mut names: Vec<String> = names.keys().cloned().collect();
+                names.sort();
+                (path.clone(), names)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// [`Self::fsharp_core_opens`]: empty unless exactly one referenced
+    /// assembly is FSharp.Core. Only that assembly's public declarations
+    /// count.
+    fn build_fsharp_core_opens(&self) -> FSharpCoreOpens {
+        let mut out = FSharpCoreOpens::default();
+        let mut cores = self
+            .assembly_identities
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| id.as_ref().is_some_and(|id| id.name == "FSharp.Core"));
+        let core = match (cores.next(), cores.next()) {
+            (Some((core, _)), None) => match u32::try_from(core) {
+                Ok(core) => AssemblyId(core),
+                Err(_) => return out,
+            },
+            _ => return out,
+        };
+        let ours = |h: EntityHandle| self.is_public(h) && self.assembly_provenance(h) == Some(core);
+        let mut namespaces: std::collections::BTreeMap<Vec<String>, Vec<EntityHandle>> =
+            std::collections::BTreeMap::new();
+        for &h in &self.top_level_types {
+            let namespace = &self.entity(h).namespace;
+            if ours(h) && namespace.starts_with(&["Microsoft".to_string(), "FSharp".to_string()]) {
+                namespaces.entry(namespace.clone()).or_default().push(h);
+            }
+        }
+        for namespace in namespaces.keys() {
+            for depth in 2..namespace.len() {
+                let names = out.by_path.entry(namespace[..depth].join(".")).or_default();
+                let decl = CoreDecl::Namespace(namespace[..=depth].join("."));
+                let decls = names.entry(namespace[depth].clone()).or_default();
+                if !decls.contains(&decl) {
+                    decls.push(decl);
+                }
+            }
+        }
+        for (namespace, direct) in &namespaces {
+            let key = namespace.join(".");
+            let mut names = out.by_path.remove(&key).unwrap_or_default();
+            for &h in direct {
+                self.add_opened_entity(&mut names, h);
+            }
+            for surface in self.build_namespace_fold_surfaces(namespace, direct) {
+                add_opened_surface(&mut names, &surface);
+            }
+            for &h in direct {
+                if self.entity(h).is_auto_open {
+                    self.add_auto_opened_children(&mut names, h, &ours);
+                }
+            }
+            out.by_path.insert(key, names);
+            let mut modules: Vec<EntityHandle> = direct
+                .iter()
+                .copied()
+                .filter(|&h| self.entity(h).kind == EntityKind::Module)
+                .collect();
+            while let Some(module) = modules.pop() {
+                let mut names = OpenedNames::default();
+                for &child in self.children(module) {
+                    if ours(child) {
+                        self.add_opened_entity(&mut names, child);
+                        if self.entity(child).kind == EntityKind::Module {
+                            modules.push(child);
+                            if self.entity(child).is_auto_open {
+                                self.add_auto_opened_children(&mut names, child, &ours);
+                            }
+                        }
+                    }
+                }
+                add_opened_surface(&mut names, &self.open_fold_surface(module));
+                let full = self.entity_full_name(module);
+                if let Some(stem) = full.strip_suffix("Module") {
+                    out.by_path.insert(stem.to_string(), names.clone());
+                }
+                out.by_path.insert(full, names);
+            }
+        }
+        out
+    }
+
+    /// Add `h` to `names` under its source name without a generic arity, and
+    /// a module named `XModule` under `X` as well.
+    fn add_opened_entity(&self, names: &mut OpenedNames, h: EntityHandle) {
+        let e = self.entity(h);
+        let spelled = e.source_name.as_deref().unwrap_or(&e.name);
+        let bare = spelled.split('`').next().unwrap_or(spelled);
+        names
+            .entry(bare.to_string())
+            .or_default()
+            .push(CoreDecl::Entity(h));
+        if e.kind == EntityKind::Module
+            && let Some(stem) = bare.strip_suffix("Module")
+            && !stem.is_empty()
+        {
+            names
+                .entry(stem.to_string())
+                .or_default()
+                .push(CoreDecl::Entity(h));
+        }
+    }
+
+    /// Add the types and modules of `[<AutoOpen>]` module `module`, and of the
+    /// `[<AutoOpen>]` modules in it, which an `open` of its parent brings.
+    fn add_auto_opened_children(
+        &self,
+        names: &mut OpenedNames,
+        module: EntityHandle,
+        ours: &impl Fn(EntityHandle) -> bool,
+    ) {
+        for &child in self.children(module) {
+            if ours(child) {
+                self.add_opened_entity(names, child);
+                if self.entity(child).kind == EntityKind::Module && self.entity(child).is_auto_open
+                {
+                    self.add_auto_opened_children(names, child, ours);
+                }
+            }
         }
     }
 
@@ -5104,6 +5334,7 @@ impl AssemblyEnv {
     fn invalidate_fold_surfaces(&mut self) {
         self.types_by_namespace.reset_fold_memos();
         self.implicit_seed = std::sync::OnceLock::new();
+        self.fsharp_core_opens = std::sync::OnceLock::new();
     }
 
     /// Drop the memoised [`Self::bare_value_index`],

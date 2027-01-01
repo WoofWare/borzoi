@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced library of tests/all/fsharp_core_open_table_grid.rs:
+       for each namespace and module FSharp.Core declares under
+       `Microsoft.FSharp`, a namespace `Rival.P<n>` declaring the names an
+       `open` of it brings, as a class, an attribute and (for a lowercase
+       name) a value. `Generated*.fs` are emitted by the test from
+       FSharp.Core's table and are not checked in. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaFSharpCoreRivalsFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <NoWarn>$(NoWarn);49;64;1182;3370</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- One file per namespace: a single file of every one overflows the
+         compiler's stack. -->
+    <Compile Include="Generated*.fs" />
+  </ItemGroup>
+
+</Project>
