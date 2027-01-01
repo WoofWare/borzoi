@@ -1,0 +1,81 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_annotation_constraints_grid::
+"module M\nlet f (x: 'T when 'T : ( [<A;B>] member M : int -> int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( [<A;B>] member M : int with get )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( [<A;B>] new : unit -> 'T )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( [<A>] member M : int -> int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( [<A>] member M : int with get )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( [<A>] new : unit -> 'T )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( default M : int -> int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( default M : int with get )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( member M : / int -> int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( member M : / int with get )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( member M : int -> / int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( member M : int / get )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( member M : int / int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( member M : int = get )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( member M : int = int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when 'T : ( new : / unit -> 'T )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( new : unit -> / 'T )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( new : unit / 'T )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when 'T : ( val M : int -> int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( A or ^T ) : ( [<A;B>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( A or ^T ) : ( [<A;B>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( A or ^T ) : ( [<A>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( A or ^T ) : ( [<A>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( A or ^T ) : ( static member M : / int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when ( A or ^T ) : ( static val M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( [<A;B>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( [<A;B>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( [<A>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( [<A>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( static member M : / int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when ( ^T or ^U ) : ( static val M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ^T : ( [<A;B>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ^T : ( [<A;B>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ^T : ( [<A>] member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ^T : ( [<A>] static member M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when ^T : ( static member M : / int )) = x\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f (x: 'T when ^T : ( static val M : int )) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when _ :> A < int >) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f (x: 'T when _ :> System.IDisposable) = x\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A;B>] member M : int -> int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A;B>] member M : int with get )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A;B>] new : unit -> 'T )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A>] member M : int -> int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A>] member M : int with get )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( [<A>] new : unit -> 'T )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( default M : int -> int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( default M : int with get )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( member M : / int -> int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( member M : / int with get )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( member M : int -> / int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( member M : int / get )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( member M : int / int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( member M : int = get )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( member M : int = int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when 'T : ( new : / unit -> 'T )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( new : unit -> / 'T )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( new : unit / 'T )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when 'T : ( val M : int -> int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( [<A;B>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( [<A;B>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( [<A>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( [<A>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( static member M : / int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when ( A or ^T ) : ( static val M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( [<A;B>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( [<A;B>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( [<A>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( [<A>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( static member M : / int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when ( ^T or ^U ) : ( static val M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ^T : ( [<A;B>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ^T : ( [<A;B>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ^T : ( [<A>] member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ^T : ( [<A>] static member M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when ^T : ( static member M : / int )\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = x : 'T when ^T : ( static val M : int )\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when _ :> A < int >\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = x : 'T when _ :> System.IDisposable\nlet after = 1\n" | we reject, FCS accepts

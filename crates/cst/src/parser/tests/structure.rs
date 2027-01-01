@@ -558,26 +558,19 @@ fn sig_val_literal_value_facade() {
     assert_lossless(source, &parse);
 }
 
-/// Phase 10.12 (literal) — a `;`-separated sibling spec *after* a literal-value
-/// `val` (`val x : int = 1; val y : int`) is accepted leniently and losslessly,
-/// where FCS rejects it (FS0010 "Unexpected symbol ';' in value signature").
-/// The `;` lands *inside* the literal RHS's offside expression block (LexFilter
-/// closes the block before the `val` keyword, so the trailing `;` precedes the
-/// close); the shared `parse_seq_block_body` gatherer tolerates that trailing
-/// separator — the same already-documented "Repeated sequence separators"
-/// leniency that accepts `let x = a; ; b`. So `val x`'s literal stays exactly
-/// `1` and `val y` parses as a normal sibling (contrast the *non-literal*
-/// `val x : int; val y : int`, where `;` is a genuine `topSeparators` —
-/// `diff_sig_val_semi_separated`). Tightening belongs in the shared gatherer,
-/// not as a val-sig special case. Pins a codex-review point (whose premise — that
-/// FCS keeps the sibling — the fcs-dump oracle refutes).
+/// Phase 10.12 (literal) — a `;` after a literal-value `val`
+/// (`val x : int = 1; val y : int`) is an error, as in FCS (FS0010
+/// "Unexpected symbol ';' in value signature"): the `;` lands *inside* the
+/// literal's offside block, which holds one `declExpr`. Without a literal it
+/// is a genuine `topSeparators` (`diff_sig_val_semi_separated`). The literal
+/// and the sibling both survive the error.
 #[test]
-fn sig_val_literal_then_semi_sibling_is_lenient_lossless() {
+fn sig_val_literal_then_semi_sibling_is_an_error_that_keeps_both() {
     use crate::syntax::{AstNode, Expr, SigDecl, SigFile};
     let source = "module M\nval x : int = 1; val y : int\n";
     let parse = parse_sig(source);
-    // Lenient: no error (FCS would emit FS0010 here).
-    assert!(parse.errors.is_empty(), "errors: {:?}", parse.errors);
+    assert_eq!(parse.errors.len(), 1, "errors: {:?}", parse.errors);
+    assert_eq!(&source[parse.errors[0].span.clone()], ";");
     let file = SigFile::cast(parse.root.clone()).expect("a SIG_FILE root");
     let module = file.modules().next().expect("a MODULE_OR_NAMESPACE");
     let vals: Vec<_> = module
@@ -588,7 +581,7 @@ fn sig_val_literal_then_semi_sibling_is_lenient_lossless() {
         })
         .collect();
     assert_eq!(vals.len(), 2, "both `val`s present (no sibling swallowed)");
-    // The trailing `;` did not corrupt `val x`'s literal — it is still just `1`.
+    // `val x`'s literal is still just `1`.
     assert!(
         matches!(vals[0].literal_value(), Some(Expr::Const(_))),
         "`val x` literal is a lone const, not a `;`-joined sequence"

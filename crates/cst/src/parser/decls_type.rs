@@ -877,18 +877,28 @@ impl<'src> Parser<'src> {
     /// typar handling (a type *variable* `SynType.Var`), but emits a typar
     /// *declaration* node.
     ///
-    /// `allow_intersection` gates the trailing `& …` run: FCS's `typarDecl`
-    /// admits it, but a bare `typar` (a constraint subject `'a : …`, a
-    /// paren-alternative `(^a or ^b)`, a static-optimization condition) does not,
-    /// so those callers pass `false` — an `&` there belongs to (or is a clean
-    /// error in) the enclosing construct, never this declaration.
-    pub(super) fn parse_typar_decl(&mut self, allow_intersection: bool) {
+    /// `is_declared` tells FCS's `typarDecl` from a bare `typar` (a constraint
+    /// subject `'a : …`, a static-optimization condition), which has neither
+    /// the attributes, an error there, nor the trailing `& …` run: an `&` there
+    /// belongs to (or is a clean error in) the enclosing construct.
+    pub(super) fn parse_typar_decl(&mut self, is_declared: bool) {
         self.builder.start_node(SyntaxKind::TYPAR_DECL);
         // Leading attribute run — FCS's `SynTyparDecl.attributes` (`[<Measure>]
         // 'a`). Parse one `[< … >]` list at a time, re-gating each on the
         // raw-aligned `peek_at_type_attribute` (as `parse_signature_parameter`
         // does), and drain any inter-list / pre-sigil offside `BlockSep` as
         // zero-width ERRORs so the sigil match below lands on a real token.
+        // A bare `typar` has none.
+        if !is_declared && self.peek_at_type_attribute() {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "a type parameter takes attributes only where it is declared".to_string(),
+                span,
+            });
+        }
         while self.peek_at_type_attribute() {
             self.parse_attribute_list();
             while matches!(
@@ -939,9 +949,9 @@ impl<'src> Parser<'src> {
         }
         // The `& <flexible-type>` intersection-constraint run (FCS's
         // `SynTyparDecl.intersectionConstraints`, `'t & #seq<int>`). Only in a
-        // declaration list — a bare-typar caller passes `allow_intersection =
+        // declaration list — a bare-typar caller passes `is_declared =
         // false`, and the run is a no-op anyway when no `&` follows.
-        if allow_intersection {
+        if is_declared {
             self.parse_intersection_constraint_run();
         }
         self.builder.finish_node(); // TYPAR_DECL
@@ -957,7 +967,12 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::TYPAR_CONSTRAINTS);
         self.bump_into(SyntaxKind::WHEN_TOK);
         self.parse_typar_constraint();
-        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
+        // The `and` must be the next raw token too: past the clause's own `)`,
+        // which the filtered stream lacks, it belongs to what holds the clause
+        // (`with get () = (x : 'T when 'T : null) and set v = …`).
+        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _)))
+            && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::And))
+        {
             self.bump_into(SyntaxKind::AND_TOK);
             self.parse_typar_constraint();
         }

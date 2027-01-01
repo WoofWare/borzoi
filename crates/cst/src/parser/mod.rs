@@ -34,7 +34,7 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
 use dual_keyword::{DualKeyword, KeywordForm};
 use error_list::{ErrorMark, ParseErrors};
-use expr::decl_expr_keyword;
+use expr::{RhsGrammar, decl_expr_keyword};
 use filtered_cursor::FilteredCursor;
 
 /// FCS's `parsAugmentationsIllegalOnDelegateType` (`FSComp.txt:545`) — a
