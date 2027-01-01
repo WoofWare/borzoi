@@ -28,7 +28,7 @@ use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
     RowPath, visit_rows_mut,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The `ValFlags.IsExtensionMember` bit. FCS tests it as
 /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
@@ -626,6 +626,137 @@ pub(crate) fn apply_extension_member_index(
             ecma.static_extension_member_names = statics;
         }
     }
+    Ok(())
+}
+
+/// Drop the properties that `[<CompiledName>]` renames, by the F# signature, and
+/// each one that shares a name with one in its type. Both names of a renamed one
+/// are recorded as skipped there.
+///
+/// The accessors don't always show it. A reference assembly leaves out one that
+/// others can't use. With `member val P = 1 with private get, set`, each accessor
+/// has a property of its own, and the attribute is only the getter's. What is
+/// left then is a setter that looks as if nothing renamed it.
+///
+/// Two properties that compile to one have the type and attributes of whichever
+/// comes first in the source, which can be one that a reference assembly leaves
+/// out. The signature shows that too, except for a property that a signature file
+/// hides, or lists without its `[<CompiledName>]`: a visible property of its
+/// compiled name can still have its type or attributes.
+pub(crate) fn refuse_renamed_properties(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+    join: &PickleJoin,
+) -> Result<(), ImportError> {
+    let mut vals = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |_, entity, _, _, _| {
+            vals.extend(entity.module_type.vals.iter().copied());
+            Ok(())
+        },
+    )?;
+    // The type that declares each renamed property, and its two names.
+    let mut renamed: Vec<(&PickledTcRef, [&str; 2])> = Vec::new();
+    for stamp in vals {
+        let v = pickled.tables.vals.get(stamp)?;
+        // An extension property compiles to a function of its module.
+        let Some(info) = v.member_info.as_ref().filter(|info| {
+            v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER == 0
+                && matches!(
+                    info.flags.kind,
+                    PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
+                )
+        }) else {
+            continue;
+        };
+        let class = ["Microsoft", "FSharp", "Core", "CompiledNameAttribute"];
+        if let Some(attr) = pickled_attribute(pickled, &v.attribs, &class)
+            && let Some(Some(PickledConst::String(compiled))) =
+                attr.args_unnamed.first().map(pickled_attribute_const)
+        {
+            let own = (v.logical_name.strip_prefix("get_"))
+                .or_else(|| v.logical_name.strip_prefix("set_"))
+                .unwrap_or(&v.logical_name);
+            if own != compiled {
+                renamed.push((&info.apparent_parent, [own, compiled]));
+            }
+        }
+    }
+    if renamed.is_empty() {
+        return Ok(());
+    }
+
+    // A member names the type that declares it by its logical path from the root.
+    let mut paths: HashMap<u32, Vec<&str>> = HashMap::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |stamp, entity, _, _, _| {
+            let own = paths.entry(stamp).or_default().clone();
+            for &child in &entity.module_type.entities {
+                let name = pickled.tables.tycons.get(child)?.logical_name.as_str();
+                paths.insert(child, [own.as_slice(), &[name]].concat());
+            }
+            Ok(())
+        },
+    )?;
+    let by_path: HashMap<&[&str], u32> = (paths.iter())
+        .map(|(&stamp, path)| (path.as_slice(), stamp))
+        .collect();
+    let strings = &pickled.header.strings;
+    let declaring_row = |parent: &PickledTcRef| {
+        let stamp = match *parent {
+            PickledTcRef::Local(stamp) => stamp,
+            PickledTcRef::NonLocal(index) => {
+                let named = pickled.header.nlerefs.get(index as usize)?;
+                let path: Option<Vec<&str>> = (named.path.iter())
+                    .map(|&i| strings.get(i as usize).map(String::as_str))
+                    .collect();
+                *by_path.get(path?.as_slice())?
+            }
+        };
+        join.joined_path(stamp)
+    };
+    let mut of_one: HashMap<&RowPath, BTreeSet<&str>> = HashMap::new();
+    // Where we can't tell which type it is, it could be any.
+    let mut of_all: BTreeSet<&str> = BTreeSet::new();
+    for (parent, names) in renamed {
+        match declaring_row(parent) {
+            Some(row) => of_one.entry(row).or_default().extend(names),
+            None => of_all.extend(names),
+        }
+    }
+    let none = BTreeSet::new();
+    visit_rows_mut(entities, &mut |row, entity| {
+        if entity.kind == EntityKind::Module {
+            return;
+        }
+        let own = row.and_then(|row| of_one.get(row)).unwrap_or(&none);
+        let mut names: BTreeSet<&str> = own.clone();
+        entity.members.retain(|m| {
+            let Member::Property(p) = m else { return true };
+            let name = (own.get(p.name.as_str())).or_else(|| of_all.get(p.name.as_str()));
+            names.extend(name);
+            name.is_none()
+        });
+        for name in names {
+            let is_known = (entity.skipped_members.iter()).any(|m| m.is_renamed && m.name == name);
+            if !is_known {
+                let skipped = SkippedMember::renamed_property(name);
+                entity.skipped_members.push(skipped);
+            }
+        }
+    });
     Ok(())
 }
 
@@ -1845,28 +1976,30 @@ fn rebuild_module_member_list(
                 .iter()
                 .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
             match claimed {
-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
-                // literal cannot be surfaced under its F# name — record it as a skip
-                // (which makes the consumer conservative) rather than surface it under
-                // the wrong one.
-                Some(i)
-                    if v.compiled_name
-                        .as_deref()
-                        .is_none_or(|c| c == v.logical_name) =>
-                {
+                // A literal that `[<CompiledName>]` renames has no answer under
+                // either name. F# lets no other literal of the module have the
+                // compiled name as its own (FS0037).
+                Some(i) if v.logical_name == name => {
                     let Some(field) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
                     members.push(field);
                 }
-                _ => ecma.skipped_members.push(SkippedMember {
-                    name: name.to_string(),
-                    reason: format!(
-                        "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
-                         (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
-                        v.logical_name
-                    ),
-                }),
+                _ => {
+                    let names = BTreeSet::from([name, v.logical_name.as_str()]);
+                    let is_renamed = names.len() > 1;
+                    ecma.skipped_members
+                        .extend(names.into_iter().map(|name| SkippedMember {
+                            name: name.to_string(),
+                            reason: format!(
+                                "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
+                                 (absent, or renamed by \
+                                 `[<CompiledName>]`)",
+                                v.logical_name
+                            ),
+                            is_renamed,
+                        }));
+                }
             }
             continue;
         }
@@ -2026,6 +2159,7 @@ fn rebuild_module_member_list(
                     "pickled module val `{}` ({shape:?}) has no matching projected IL member",
                     v.logical_name
                 ),
+                is_renamed: false,
             }),
         }
     }
@@ -2083,6 +2217,7 @@ fn rebuild_module_member_list(
                 name,
                 reason: "projected IL member has no pickled module val (pickle-driven member list)"
                     .to_string(),
+                is_renamed: false,
             });
         } else {
             members.push(slot);
@@ -3939,6 +4074,7 @@ fn settle_compiled_shapes(
                 reason: "an F# member fsc compiled under another staticness than it declares, \
                      which the projection cannot attribute to its declaration"
                     .to_string(),
+                is_renamed: false,
             }
         }));
     reshaped
@@ -7384,6 +7520,7 @@ mod tests {
                             ValMember::Refused => entity.skipped_members.push(SkippedMember {
                                 name: format!("M{}", item.name),
                                 reason: "refused".to_string(),
+                                is_renamed: false,
                             }),
                             ValMember::Elided => {}
                         }
@@ -7678,6 +7815,7 @@ mod tests {
                             ValMember::Refused => entity.skipped_members.push(SkippedMember {
                                 name: format!("M{}", item.name),
                                 reason: "refused".to_string(),
+                                is_renamed: false,
                             }),
                             ValMember::Elided => {}
                         }
@@ -9437,6 +9575,7 @@ mod tests {
                     ValMember::Refused => entity.skipped_members.push(SkippedMember {
                         name: format!("M{}", item.name),
                         reason: "refused".to_string(),
+                        is_renamed: false,
                     }),
                     ValMember::Elided => {}
                 }

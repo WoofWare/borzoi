@@ -204,6 +204,8 @@ impl SyntheticOwner {
                 self.strings.push(m.name.clone());
             }
         }
+        self.strings
+            .extend(entity.skipped_members.iter().map(|m| m.name.clone()));
         if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
             self.strings.extend(cases.iter().map(|c| c.name.clone()));
         }

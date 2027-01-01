@@ -756,6 +756,7 @@ fn base_walk_defers_when_a_skipped_member_may_hide() {
         derived.skipped_members.push(SkippedMember {
             name: name.to_string(),
             reason: "test: undecodable".to_string(),
+            is_renamed: false,
         });
     }
     let env = AssemblyEnv::from_entities(entities);
