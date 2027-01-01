@@ -208,9 +208,35 @@ impl<'a> Resolver<'a> {
     pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
         let written: Vec<_> = segments.iter().map(id_text).collect();
         let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
-        self.assemblies
-            .existence()
-            .a_module_may_take_the_path(&written)
+        self.an_abbreviation_may_reach_a_library(&written)
+            || self
+                .assemblies
+                .existence()
+                .a_module_may_take_the_path(&written)
+    }
+
+    /// Whether a referenced assembly may have an expression's dotted path that
+    /// the project has too, so that F# may use the assembly's (#2476)
+    /// ([`ExistenceSet::a_library_may_have`](crate::assembly_env::existence::ExistenceSet)).
+    pub(super) fn a_library_may_have(&self, segments: &[SyntaxToken]) -> bool {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        self.an_abbreviation_may_reach_a_library(&written)
+            || self.assemblies.existence().a_library_may_have(&written)
+    }
+
+    /// Whether the first name of the path `written` may be an abbreviation of a
+    /// referenced assembly's module that has the path. We don't look at what an
+    /// abbreviation stands for, nor at which are in scope: it's enough that the
+    /// file abbreviates some module by that name, and that some F# assembly has
+    /// the next name for anything at all. The names after that one can be
+    /// members of a value, which no F# assembly need have.
+    fn an_abbreviation_may_reach_a_library(&self, written: &[&str]) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        self.index.abbreviated_modules.contains(*head)
+            && self.assemblies.existence().an_fsharp_library_has(next)
     }
 
     /// The one owner a reading may commit, or `None` when the owners are

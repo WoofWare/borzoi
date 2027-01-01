@@ -390,10 +390,6 @@ struct Cell {
 /// excuses under its issue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KnownWrong {
-    /// An earlier file's `Calc.Zero` at the written qualifier from the root,
-    /// committed at the probe over the fixture's `Outer.`-relative reading,
-    /// which FCS binds.
-    EarlierRootOverEnclosing,
     /// The same-file type ``` ``global`` ``` at the head and its static
     /// member or union case `Rooty` over the path, committed where FCS reads
     /// the head as the fixture's `global` namespace.
@@ -403,7 +399,6 @@ enum KnownWrong {
 impl KnownWrong {
     fn issue(self) -> u32 {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => 1355,
             KnownWrong::SameFileTypeOverNamespace => 1357,
         }
     }
@@ -418,11 +413,6 @@ impl KnownWrong {
         decl: Option<(&str, &str)>,
     ) -> bool {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => {
-                range == probe
-                    && matches!(res, Resolution::Item(_))
-                    && decl == Some(("Earlier.fs", "Zero"))
-            }
             // The type at the head, and its member or case over the path.
             KnownWrong::SameFileTypeOverNamespace => {
                 let head =
@@ -458,21 +448,13 @@ fn declared_at<'f>(
     Some((name.as_str(), text))
 }
 
-/// The positions whose rooted path commits from the root: a plain `open`
-/// and a module abbreviation. A type path, an expression, `open type`, an
-/// attribute and a pattern decline a rooted path (#1362), as does a single
-/// identifier after the marker (#1358).
+/// The position whose rooted path commits from the root: a plain `open`. A type
+/// path, an expression, `open type`, an attribute and a pattern decline a rooted
+/// path (#1362), as does a single identifier after the marker (#1358). A path
+/// through a module abbreviation declines wherever a library has the name after
+/// it (#2476), as the fixture does here.
 fn rooted_path_commits(position: Position) -> bool {
-    matches!(position, Position::Open | Position::ModuleAbbrev)
-}
-
-/// The earlier file a position's must-commit cell has: the abbreviated
-/// modules for [`Position::ModuleAbbrev`], none for the rest.
-fn plain_earlier(position: Position) -> Earlier {
-    match position {
-        Position::ModuleAbbrev => Earlier::AllCalcs,
-        _ => Earlier::None,
-    }
+    matches!(position, Position::Open)
 }
 
 /// The one diagnostic FCS reports for a cell's program, if it rejects it:
@@ -529,14 +511,9 @@ fn cells() -> Vec<Cell> {
                         probe,
                         must_commit: spelling == Spelling::Rooted
                             && scope == Scope::Module
-                            && earlier == plain_earlier(position)
+                            && earlier == Earlier::None
                             && rooted_path_commits(position),
-                        known_wrong: if position == Position::Value
-                            && scope == Scope::InOuter
-                            && earlier.calc_namespace() == Some(spelling.qualifier().as_str())
-                        {
-                            Some(KnownWrong::EarlierRootOverEnclosing)
-                        } else if position == Position::RootConstructor
+                        known_wrong: if position == Position::RootConstructor
                             && matches!(scope, Scope::GlobalType | Scope::GlobalUnion)
                             && spelling == Spelling::Escaped
                         {

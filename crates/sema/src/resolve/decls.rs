@@ -530,6 +530,7 @@ impl<'a> Resolver<'a> {
                         // nearer alias still shadows an outer real module of the same
                         // name, so it stops the walk.
                         self.mark_decl(first).alias = true;
+                        self.index.abbreviated_modules.insert(first.clone());
                     }
                     // Resolve the RHS target the same way an `open` path is resolved
                     // (relative to the enclosing namespace / prior opens, `global.`

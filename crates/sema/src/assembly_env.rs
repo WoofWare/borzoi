@@ -1926,7 +1926,7 @@ impl AssemblyEnv {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
             match view.existence_index() {
                 Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
+                Err(_) => env.existence.mark_unread(),
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
@@ -5049,7 +5049,7 @@ impl AssemblyEnv {
     pub fn mark_referenced_assemblies_incomplete(&mut self) {
         self.assembly_identities_incomplete = true;
         // An assembly the env cannot name may declare anything.
-        self.existence.mark_unknowable();
+        self.existence.mark_unread();
         // Chase results depend on this flag (a `CcuRef` hop declines on an
         // incomplete identity set), so memoised entries computed before the
         // mark are stale for THIS env — replace the whole cache handle. A
