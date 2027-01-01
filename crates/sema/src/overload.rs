@@ -1264,6 +1264,7 @@ mod tests {
         decimal.skipped_members.push(SkippedMember {
             name: "op_Implicit".to_owned(),
             reason: "test: undecodable conversion signature".to_owned(),
+            is_renamed: false,
         });
         let env = AssemblyEnv::from_entities(vec![value("Int32", vec![]), decimal]);
         let m = method(

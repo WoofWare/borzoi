@@ -7959,11 +7959,13 @@ pub(super) fn type_static_entries(
         .collect();
     // The members the projection dropped are statics FCS still opens, by
     // names the entries above do not list. An accessor's IL name carries
-    // its property's.
+    // its property's. A renamed property is there under its own names, which can
+    // look like an accessor's.
     let dropped = assemblies.entity(handle).skipped_members.iter().map(|m| {
         let name = m.name.as_str();
         ["get_", "set_", "add_", "remove_"]
             .iter()
+            .filter(|_| !m.is_renamed)
             .find_map(|p| name.strip_prefix(p))
             .unwrap_or(name)
             .to_string()

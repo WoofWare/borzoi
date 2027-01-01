@@ -2757,6 +2757,45 @@ pub fn ensure_active_pattern_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// The libraries that [`build_over_an_older_library`] builds.
+pub struct OverAnOlderLibrary {
+    pub older: PathBuf,
+    /// The newer library's DLL, and its reference assembly.
+    pub newer: [PathBuf; 2],
+}
+
+/// Build the library that `newer` is the source of, over the one that `older`
+/// is. They are the projects `Renamed<name>.fsproj` in `tests/fixtures/<project>`
+/// and `Older<name>.fsproj` in its folder `older`, which compile `Generated.fs`.
+/// For one caller in a test binary.
+pub fn build_over_an_older_library(
+    project: &str,
+    name: &str,
+    older: &str,
+    newer: &str,
+) -> OverAnOlderLibrary {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(project);
+    let mut builds = lock_fixture_builds();
+    for (folder, source) in [(project.join("older"), older), (project.clone(), newer)] {
+        std::fs::write(folder.join("Generated.fs"), source).expect("write Generated.fs");
+    }
+    builds.dotnet_build(&project, &format!("dotnet build the libraries of {name}"));
+    let dll = format!("Renamed{name}.dll");
+    OverAnOlderLibrary {
+        older: project
+            .join("older/bin/Release/net10.0")
+            .join(format!("Older{name}.dll")),
+        newer: [
+            project.join("bin/Release/net10.0").join(&dll),
+            // The compiler's own output. The copy in `ref` keeps an old one if
+            // the public part is the same, whatever the F# signature says.
+            project.join("obj/Release/net10.0/refint").join(&dll),
+        ],
+    }
+}
+
 /// Build the **union-case shadow** fixture
 /// (`tests/fixtures/union_case_shadow_env`, `SemaUnionCaseShadowFixture.dll`)
 /// once per test binary and return its `.dll` path: the referenced-assembly

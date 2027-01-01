@@ -3870,6 +3870,7 @@ fn a_merged_open_with_an_incomplete_half_defers_its_visible_names() {
     incomplete.skipped_members = vec![borzoi_assembly::SkippedMember {
         name: "undecodable".to_string(),
         reason: "projection could not read it".to_string(),
+        is_renamed: false,
     }];
 
     let env = AssemblyEnv::from_entities(vec![visible, incomplete]);
@@ -4240,6 +4241,7 @@ fn an_incomplete_module_half_makes_the_namespace_half_defer() {
     module_half.skipped_members = vec![SkippedMember {
         name: "Undecodable".to_string(),
         reason: "test: a member we could not project — it could be a `Zero`".to_string(),
+        is_renamed: false,
     }];
 
     // The NAMESPACE half at the same FQN: an `[<AutoOpen>]` module in namespace `P.M`,

@@ -33,7 +33,7 @@ use crate::reader::{
     TypeSig, Variance as RawVariance, parse,
 };
 use crate::view::{EcmaView, FSharpResource};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// The F# pickle format version this reader understands
 /// (`FSharpBinaryMetadataFormatRevision` = `"2.0.0.0"`, compared as
@@ -547,6 +547,7 @@ impl Ecma335Assembly {
                     // unions stay empty (= unknowable, bounded by
                     // `fsharp_abbreviations_unknowable`).
                     crate::fsharp_pickle_merge::apply_union_cases(&mut out, &ccu, &join)?;
+                    crate::fsharp_pickle_merge::refuse_renamed_properties(&mut out, &ccu, &join)?;
                     if authoritative {
                         // Record and exception member properties, vouched for
                         // by the pickle's published member list.
@@ -916,6 +917,18 @@ struct ProjectedMembers {
 }
 
 impl ProjectedMembers {
+    /// Drop every property that has one of `names`, and record each name as
+    /// skipped, whether or not a property has it.
+    fn refuse_properties(&mut self, names: &BTreeSet<String>) {
+        self.kept
+            .retain(|m| !matches!(m, Member::Property(p) if names.contains(&p.name)));
+        self.skipped.extend(
+            names
+                .iter()
+                .map(|name| SkippedMember::renamed_property(name)),
+        );
+    }
+
     /// Record the outcome of projecting one member: keep it on `Ok`, or drop it
     /// — storing its `name` and the error's `Display` — on `Err`. The error is
     /// deliberately *not* propagated: that is what localizes the failure to this
@@ -926,6 +939,7 @@ impl ProjectedMembers {
             Err(e) => self.skipped.push(SkippedMember {
                 name: name.to_string(),
                 reason: e.to_string(),
+                is_renamed: false,
             }),
         }
     }
@@ -941,6 +955,7 @@ impl ProjectedMembers {
             Err(e) => self.skipped.push(SkippedMember {
                 name: name.to_string(),
                 reason: e.to_string(),
+                is_renamed: false,
             }),
         }
     }
@@ -1014,6 +1029,9 @@ impl Ecma335Assembly {
             self.project_il_members(td, type_context)?
         };
         self.record_hidden_extensions(td, &mut projected);
+        if self.fsharp_marker && kind != EntityKind::Module {
+            projected.refuse_properties(&renamed_property_names(td));
+        }
         let ProjectedMembers {
             kept: members,
             skipped: skipped_members,
@@ -2835,6 +2853,7 @@ impl Ecma335Assembly {
                     reason: "an `[Extension]` method the projection hides, which FCS calls as an \
                              extension"
                         .to_string(),
+                    is_renamed: false,
                 });
             }
         }
@@ -4069,34 +4088,6 @@ impl Ecma335Assembly {
                     kind,
                     EntityKind::Union | EntityKind::Record | EntityKind::Exception
                 ) {
-                    // The pickle vouches for a candidate by its accessor's name
-                    // (`get_P`), which is the member's F# name; a
-                    // `[<CompiledName>]` renames the IL *property* but not its
-                    // accessors. A property whose accessor names another one —
-                    // `member First` compiled as property `Second` beside
-                    // `member Second` compiled as `First` — would be vouched
-                    // for under the wrong name and type, and `Property`
-                    // carries no source name to say which, so it is refused
-                    // (recorded as a skip): visibly absent, never present and
-                    // wrong.
-                    let accessor_names_property =
-                        |accessor: Option<crate::reader::MethodId>, prefix: &str| {
-                            accessor.is_none_or(|m| {
-                                td.methods[m.0 as usize].name.strip_prefix(prefix)
-                                    == Some(p.name.as_str())
-                            })
-                        };
-                    if !accessor_names_property(p.getter, "get_")
-                        || !accessor_names_property(p.setter, "set_")
-                    {
-                        return Err(ImportError::UnsupportedEcmaLayout {
-                            detail: format!(
-                                "F# property `{}` is `[<CompiledName>]`-renamed: its accessors \
-                                 carry its F# name, which the projection cannot represent",
-                                p.name
-                            ),
-                        });
-                    }
                     return Ok(Some(Member::Property(self.project_property(
                         td,
                         p,
@@ -4418,6 +4409,39 @@ fn reject_other_accessors(
             "non-standard (Other) method-semantics accessor on {owner_kind} `{owner_name}`"
         ),
     })
+}
+
+/// Every name, F#'s and the compiled one, of the properties of an F# type that
+/// `[<CompiledName>]` renames.
+///
+/// The attribute renames a property and leaves its accessors: `member _.Prop`
+/// compiled as `Alias` has the getter `get_Prop`. Where two F# properties
+/// compile to one, the second can lose its accessor's place in it, and then the
+/// accessor belongs to no property. A private accessor never has one.
+fn renamed_property_names(td: &TypeDef) -> BTreeSet<String> {
+    let own_name = |m: &Method| {
+        m.name
+            .strip_prefix("get_")
+            .or_else(|| m.name.strip_prefix("set_"))
+            .map(str::to_string)
+    };
+    let accessors = accessor_ids(td);
+    let left_out = td.methods.iter().enumerate().filter(|(i, m)| {
+        m.is_special_name
+            && !accessors.contains(&(*i as u32))
+            && !matches!(m.accessibility, Ok(MemberAccess::Private))
+    });
+    let mut names: BTreeSet<String> = left_out.filter_map(|(_, m)| own_name(m)).collect();
+    for p in &td.properties {
+        for accessor in p.getter.into_iter().chain(p.setter) {
+            if let Some(name) = own_name(&td.methods[accessor.0 as usize])
+                && name != p.name
+            {
+                names.extend([name, p.name.clone()]);
+            }
+        }
+    }
+    names
 }
 
 /// The set of method indices (`MethodId` offsets into `td.methods`) that serve
@@ -6130,6 +6154,92 @@ mod tests {
         );
     }
 
+    /// The accessors alone say which names a type's renamed properties have,
+    /// also where the F# signature can't be read.
+    #[test]
+    fn the_accessors_name_the_renamed_properties() {
+        use crate::reader::{
+            Accessibility as RawAccessibility, MemberAccess, Method, MethodId, ModifiedType,
+            Primitive as RawPrimitive, Property as RawProp, SigError, TypeDef, TypeName, TypeSig,
+        };
+
+        let method = |name: &str, access: MemberAccess, is_special_name: bool| Method {
+            token: 0x0600_0001,
+            name: name.to_string(),
+            accessibility: Ok(access),
+            is_static: true,
+            is_abstract: false,
+            is_virtual: false,
+            is_final: false,
+            is_rt_special_name: false,
+            is_special_name,
+            is_new_slot: false,
+            is_hide_by_sig: false,
+            generic_params: vec![],
+            signature: Err(SigError::Truncated),
+            attributes: vec![],
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            has_other_method_impl: false,
+        };
+        let names = |methods: Vec<Method>, getter: Option<u32>, setter: Option<u32>| {
+            let td = TypeDef {
+                name: TypeName {
+                    namespace: String::new(),
+                    name: "T".to_string(),
+                },
+                accessibility: RawAccessibility::Public,
+                is_interface: false,
+                is_sealed: false,
+                extends: None,
+                implements: vec![],
+                generic_params: vec![],
+                enclosing: None,
+                nested: vec![],
+                methods,
+                fields: vec![],
+                properties: vec![RawProp {
+                    name: "Alias".to_string(),
+                    signature: Ok(ModifiedType::plain(TypeSig::Primitive(RawPrimitive::Int32))),
+                    index_parameters: Ok(vec![]),
+                    has_this: Some(false),
+                    getter: getter.map(MethodId),
+                    setter: setter.map(MethodId),
+                    other_accessors: vec![],
+                    attributes: vec![],
+                }],
+                events: vec![],
+                attributes: vec![],
+            };
+            super::renamed_property_names(&td)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        use MemberAccess::{Private, Public};
+        let own = || method("get_Alias", Public, true);
+        let none: [&str; 0] = [];
+        assert_eq!(names(vec![own()], Some(0), None), none);
+        // Renamed, by either accessor.
+        let renamed = ["Alias", "Prop"];
+        let getter = method("get_Prop", Public, true);
+        assert_eq!(names(vec![getter], Some(0), None), renamed);
+        let setter = method("set_Prop", Public, true);
+        assert_eq!(names(vec![setter.clone()], None, Some(0)), renamed);
+        assert_eq!(
+            names(vec![own(), setter.clone()], Some(0), Some(1)),
+            renamed
+        );
+        // An accessor that belongs to no property, because its property shares
+        // the compiled one.
+        assert_eq!(names(vec![own(), setter], Some(0), None), ["Prop"]);
+        // A private accessor never has one, and an ordinary method can have
+        // such a name.
+        for (access, is_special_name) in [(Private, true), (Public, false)] {
+            let other = method("set_Prop", access, is_special_name);
+            assert_eq!(names(vec![own(), other], Some(0), None), none);
+        }
+    }
+
     /// A module `let mutable` value's setter is consumed only as the
     /// mutability bit (its method is hidden by the accessor-exclusion set), so
     /// a *defective* setter — compilercontrolled visibility — must refuse the
@@ -6156,6 +6266,7 @@ mod tests {
             is_virtual: false,
             is_final: false,
             is_rt_special_name: false,
+            is_special_name: false,
             is_new_slot: false,
             is_hide_by_sig: false,
             generic_params: vec![],
