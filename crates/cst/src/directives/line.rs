@@ -119,7 +119,6 @@ pub struct Recognised {
     pub directive: Directive,
     /// Bytes occupied by the directive, excluding the line ending.
     /// [`recognise_directive`] includes any leading whitespace.
-    /// [`recognise_warn_directive_mid_line`] starts at the `#`.
     pub range: Range<usize>,
 }
 
@@ -150,21 +149,23 @@ pub enum DirectiveErrorKind {
     UnexpectedTokensAfterDirective,
 }
 
-/// Every symbol that a line of `source` spelt as an `#if` or `#elif` mentions,
-/// wherever the line is: in a region that is skipped, or inside a string or a
-/// comment. The preprocessor reads a condition only at the start of a line,
-/// through [`recognise_directive`], so whatever symbols are defined, the names
-/// it looks up are among these.
+/// Every symbol that the condition of an `#if` or `#elif` in `source` mentions,
+/// wherever it is: after other code on its line, in a region that is skipped, or
+/// inside a string or a comment. The preprocessor reads a condition only at a
+/// `#`, so whatever symbols are defined, the names it looks up are among these.
 pub fn names_in_conditions(source: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    let bytes = source.as_bytes();
-    let starts = std::iter::once(0)
-        .chain((1..=bytes.len()).filter(|&at| matches!(bytes[at - 1], b'\n' | b'\r')));
-    for start in starts {
+    let mut line_end = LineEnd::default();
+    for (hash, _) in source.match_indices('#') {
+        let word = &source[hash + 1..];
+        // Another directive could read the rest of its line, at every `#` there.
+        if !word.starts_with("if") && !word.starts_with("elif") {
+            continue;
+        }
         if let Some(Ok(Recognised {
             directive: Directive::If(condition) | Directive::Elif(condition),
             ..
-        })) = recognise_directive(source, start)
+        })) = recognise_up_to_extra_text(source, hash, &mut line_end)
         {
             names.extend(condition.names().map(str::to_owned));
         }
@@ -182,7 +183,21 @@ pub fn recognise_directive(
     source: &str,
     line_start: usize,
 ) -> Option<Result<Recognised, DirectiveError>> {
-    let recognised = match recognise_up_to_extra_text(source, line_start)? {
+    if line_start > source.len() {
+        return None;
+    }
+    // Line-anchored: either we're at the start of the source, or the byte
+    // immediately before us is one of the three line terminators the Logos
+    // lexer accepts (`\n`, `\r`, or the `\n` of a CRLF pair — in all three
+    // cases the byte at `line_start - 1` is `\n` or `\r`).
+    if line_start > 0 {
+        let prev = source.as_bytes().get(line_start - 1).copied();
+        if prev != Some(b'\n') && prev != Some(b'\r') {
+            return None;
+        }
+    }
+    let mut line_end = LineEnd::default();
+    let recognised = match recognise_up_to_extra_text(source, line_start, &mut line_end)? {
         Ok(recognised) => recognised,
         Err(error) => return Some(Err(error)),
     };
@@ -210,32 +225,21 @@ pub(super) fn extra_text_after(source: &str, end: usize) -> Option<Range<usize>>
 /// Like [`recognise_directive`], but don't look at extra text after an `#else` or
 /// `#endif`: the range ends before it. FCS's rules for these take the word, with the
 /// spaces and the comment after it.
+///
+/// `start` may be anywhere on the line, as FCS reads a directive after other code too.
 pub(super) fn recognise_up_to_extra_text(
     source: &str,
-    line_start: usize,
+    start: usize,
+    line_end: &mut LineEnd,
 ) -> Option<Result<Recognised, DirectiveError>> {
-    if line_start > source.len() {
-        return None;
-    }
-    // Line-anchored: either we're at the start of the source, or the byte
-    // immediately before us is one of the three line terminators the Logos
-    // lexer accepts (`\n`, `\r`, or the `\n` of a CRLF pair — in all three
-    // cases the byte at `line_start - 1` is `\n` or `\r`).
-    if line_start > 0 {
-        let prev = source.as_bytes().get(line_start - 1).copied();
-        if prev != Some(b'\n') && prev != Some(b'\r') {
-            return None;
-        }
-    }
-
     let bytes = source.as_bytes();
-    let mut pos = line_start;
+    let mut pos = start;
 
     // At the very start of source, skip a UTF-8 BOM (`U+FEFF` = `EF BB BF`).
     // The lexer reads a mark there as whitespace too, so the directive layer
     // must; otherwise a BOM-prefixed file with a first-line directive would
     // slip past the `#` check.
-    if line_start == 0 {
+    if start == 0 {
         const BOM: &[u8] = b"\xEF\xBB\xBF";
         if bytes.starts_with(BOM) {
             pos += BOM.len();
@@ -251,7 +255,7 @@ pub(super) fn recognise_up_to_extra_text(
         return None;
     }
     pos += 1;
-    let line_end = end_of_line(bytes, pos);
+    let line_end = line_end.at(bytes, pos);
 
     // Matched *before* the alphabetic-keyword loop, which would otherwise
     // over-eagerly consume `#warnonx` as keyword "warnonx" and then fail to
@@ -259,7 +263,7 @@ pub(super) fn recognise_up_to_extra_text(
     if let Some(directive) = warn_directive_after_hash(source, pos, line_end) {
         return Some(Ok(Recognised {
             directive,
-            range: line_start..line_end,
+            range: start..line_end,
         }));
     }
 
@@ -291,7 +295,7 @@ pub(super) fn recognise_up_to_extra_text(
         let file = line_directive_tail(bytes, source, pos, line_end)?;
         return Some(Ok(Recognised {
             directive: Directive::Line { number, file },
-            range: line_start..line_end,
+            range: start..line_end,
         }));
     }
 
@@ -306,7 +310,7 @@ pub(super) fn recognise_up_to_extra_text(
         }
     }
 
-    let range = line_start..line_end;
+    let range = start..line_end;
 
     match keyword {
         "if" | "elif" => {
@@ -331,12 +335,18 @@ pub(super) fn recognise_up_to_extra_text(
                 return Some(Err(DirectiveError {
                     keyword: directive_kind,
                     kind: DirectiveErrorKind::MissingSeparator,
-                    range: line_start..after_keyword,
+                    range: start..after_keyword,
                 }));
             }
 
             let body = &source[pos..line_end];
-            match parse_if_expr(body) {
+            let parsed = parse_if_expr(body);
+            count_read(match &parsed {
+                // A comment ends the condition.
+                Ok(_) => body.find("//").unwrap_or(body.len()),
+                Err(e) => e.at,
+            });
+            match parsed {
                 Ok(expr) => Some(Ok(Recognised {
                     directive: match directive_kind {
                         DirectiveKind::If => Directive::If(expr),
@@ -376,7 +386,7 @@ pub(super) fn recognise_up_to_extra_text(
                 } else {
                     Directive::EndIf
                 },
-                range: line_start..pos,
+                range: start..pos,
             }))
         }
         // `#nowarn` and `#warnon` are handled by the literal-prefix check
@@ -432,6 +442,7 @@ pub(super) fn recognise_up_to_extra_text(
 pub(super) fn recognise_directive_in_inactive_branch(
     source: &str,
     line_start: usize,
+    line_end: &mut LineEnd,
 ) -> Option<Result<Recognised, DirectiveError>> {
     let bytes = source.as_bytes();
     let hash = skip_blanks(bytes, line_start);
@@ -441,7 +452,7 @@ pub(super) fn recognise_directive_in_inactive_branch(
         }
         let mut end = skip_blanks(bytes, hash + word.len());
         if bytes[end..].starts_with(b"//") {
-            end = end_of_line(bytes, end);
+            end = line_end.at(bytes, end);
         }
         let first_word = bytes[line_start..]
             .iter()
@@ -453,7 +464,7 @@ pub(super) fn recognise_directive_in_inactive_branch(
         }));
     }
     // FCS has no rule here for an `#if` or `#elif` without a space after it.
-    recognise_up_to_extra_text(source, line_start).filter(|result| {
+    recognise_up_to_extra_text(source, line_start, line_end).filter(|result| {
         !matches!(
             result,
             Err(DirectiveError {
@@ -508,6 +519,7 @@ fn line_directive_tail(
         while pos < line_end && bytes[pos] != b'"' {
             pos += 1;
         }
+        count_read(pos - body_start);
         // FCS regex `[^'\n''\r''"']+` requires ≥1 body char, plus a closing
         // `"`. Newlines inside don't apply because we already stop at
         // `line_end`; an unterminated quote (`pos == line_end`) fails here.
@@ -547,7 +559,18 @@ fn line_directive_tail(
 /// u32::MAX`) overflows `int32` in FCS and so must map to `0` here too. The
 /// successful result is non-negative, so the `as u32` cast is exact.
 fn parse_line_number(digits: &str) -> u32 {
+    count_read(digits.len());
     digits.parse::<i32>().map(|n| n as u32).unwrap_or(0)
+}
+
+/// Whether the number of `directive`, the text of a `#line` or `# N`, is over the limit.
+/// FCS reports that (FS1162), and goes on as if the number were zero.
+pub(super) fn line_number_is_too_large(directive: &str) -> bool {
+    let digits = directive.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    digits[..end].parse::<i32>().is_err()
 }
 
 /// The `#nowarn` / `#warnon` directive whose keyword starts at `after_hash`
@@ -573,27 +596,6 @@ fn warn_directive_after_hash(
     })
 }
 
-/// Recognise `#nowarn` or `#warnon` after other tokens on the same
-/// line. Pass the byte offset of the `#`. F# reports FS3874 for this
-/// placement but still reads the directive to the end of the line.
-pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
-    let bytes = source.as_bytes();
-    // The prefix first: the line-end scan is paid only by a directive,
-    // which then takes the line, so no byte is scanned twice.
-    let after = source.get(hash + 1..)?;
-    if bytes.get(hash) != Some(&b'#')
-        || !(after.starts_with("nowarn") || after.starts_with("warnon"))
-    {
-        return None;
-    }
-    let line_end = end_of_line(bytes, hash + 1);
-    let directive = warn_directive_after_hash(source, hash + 1, line_end)?;
-    Some(Recognised {
-        directive,
-        range: hash..line_end,
-    })
-}
-
 /// The first byte at or after `from` that isn't a space or a tab.
 fn skip_blanks(bytes: &[u8], from: usize) -> usize {
     bytes[from..]
@@ -602,12 +604,47 @@ fn skip_blanks(bytes: &[u8], from: usize) -> usize {
         .map_or(bytes.len(), |i| from + i)
 }
 
+/// Note that `bytes` more bytes were read, so that a test can hold us to linear time. The
+/// scans here report this by hand, so one added later has to do it too.
+fn count_read(bytes: usize) {
+    #[cfg(test)]
+    BYTES_READ.with(|read| read.set(read.get() + bytes));
+    let _ = bytes;
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes that [`count_read`] was told about on this thread.
+    pub(super) static BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where the line that is being read ends. It's looked for once for each line, as a line
+/// may have many directives.
+#[derive(Debug, Default)]
+pub(super) struct LineEnd(Option<Range<usize>>);
+
+impl LineEnd {
+    /// The end of the line that `at` is on.
+    fn at(&mut self, bytes: &[u8], at: usize) -> usize {
+        match &self.0 {
+            Some(rest) if (rest.start..=rest.end).contains(&at) => rest.end,
+            _ => {
+                let end = end_of_line(bytes, at);
+                self.0 = Some(at..end);
+                end
+            }
+        }
+    }
+}
+
 /// Stop at the first byte of the lexer's `\r\n | \n | \r` terminator, or EOF.
 fn end_of_line(bytes: &[u8], from: usize) -> usize {
-    bytes[from..]
+    let end = bytes[from..]
         .iter()
         .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(bytes.len(), |i| from + i)
+        .map_or(bytes.len(), |i| from + i);
+    count_read(end - from);
+    end
 }
 
 /// Extract the warning numbers from the body of a `#nowarn` / `#warnon`
@@ -633,6 +670,7 @@ fn end_of_line(bytes: &[u8], from: usize) -> usize {
 ///   parse are dropped (FCS diagnoses them, but the recogniser only reports
 ///   directive *shape*, so payload parsing is best-effort here).
 fn parse_warn_numbers(body: &str) -> Vec<WarningArgument> {
+    count_read(body.len());
     let after = body.trim_start_matches([' ', '\t']);
     if after.len() == body.len() && !body.is_empty() {
         // The keyword was glued to a non-whitespace byte (`#nowarn40`).
@@ -877,6 +915,55 @@ mod tests {
         let err = recognise_directive("#elif !", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::Elif);
         assert!(matches!(err.kind, DirectiveErrorKind::ExpressionParse(_)));
+    }
+
+    /// A line can have a `#` every few bytes, and each may start a directive. None may
+    /// read the rest of the line again.
+    #[test]
+    fn a_line_of_directives_is_read_in_linear_time() {
+        const N: usize = 2_000;
+        const BYTES_READ_PER_BYTE: usize = 8;
+        for word in [
+            "#nowarn 1 ",
+            "#warnon 1 // ",
+            "#line 1 ",
+            "#line 1 \"",
+            "# 1 ",
+            "#if A ",
+            "#if A && ",
+            "#if (",
+            "#elif A // ",
+            "#else ",
+            "#endif // ",
+            "#",
+            "x # ",
+        ] {
+            for start in ["", "x ", "#endif ", "// ", "\"", "$\"{"] {
+                let source = format!("{start}{}", word.repeat(N));
+                let count = |read: &dyn Fn()| {
+                    BYTES_READ.set(0);
+                    read();
+                    let read = BYTES_READ.get();
+                    assert!(
+                        read <= BYTES_READ_PER_BYTE * source.len(),
+                        "{read} bytes read of {}, for {start:?} and {word:?}",
+                        source.len()
+                    );
+                };
+                count(&|| drop(names_in_conditions(&source)));
+                count(&|| drop(crate::directives::preprocess(&source, &Default::default())));
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_line_is_looked_for_once() {
+        let mut line_end = LineEnd::default();
+        let source = b"# #\r\n#";
+        assert_eq!(line_end.at(source, 1), 3);
+        // Later on that line, it answers without looking at the text.
+        assert_eq!(line_end.at(b"", 3), 3);
+        assert_eq!(line_end.at(source, 6), 6);
     }
 
     #[test]
