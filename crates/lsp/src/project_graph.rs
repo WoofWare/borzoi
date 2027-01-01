@@ -196,6 +196,8 @@ pub enum NodeResult {
         references_uncertain: bool,
         /// See [`ProjectNode::references_incomplete`].
         references_incomplete: bool,
+        /// See [`ProjectNode::own_conflict_rules`].
+        own_conflict_rules: bool,
     },
     /// The project file does not exist on disk.
     NotFound,
@@ -214,6 +216,7 @@ impl NodeResult {
             compiled: None,
             references_uncertain: false,
             references_incomplete: false,
+            own_conflict_rules: false,
         }
     }
 }
@@ -276,6 +279,9 @@ pub struct ProjectNode {
     /// real; the env built over them is not complete, for the same reason
     /// [`Self::references_uncertain`]'s is not.
     pub references_incomplete: bool,
+    /// Whether the project, or a file it imports from outside the SDK, may change
+    /// the rule by which the SDK settles a clash of two reference DLLs.
+    pub own_conflict_rules: bool,
 }
 
 /// A problem with one project reference and the XML location to highlight in a
@@ -391,6 +397,7 @@ impl Builder {
                 compiled,
                 references_uncertain,
                 references_incomplete,
+                own_conflict_rules,
             } => {
                 let key = lexically_normalize(path);
                 if via.is_none() {
@@ -407,6 +414,7 @@ impl Builder {
                     compiled,
                     references_uncertain,
                     references_incomplete,
+                    own_conflict_rules,
                 });
                 for edge in references {
                     if self.other_builds.may_come_with(&edge.target) {
@@ -485,6 +493,7 @@ impl Builder {
                         compiled: None,
                         references_uncertain: false,
                         references_incomplete: false,
+                        own_conflict_rules: false,
                     });
                 }
             }
@@ -531,6 +540,7 @@ impl Builder {
                         compiled,
                         references_uncertain: _,
                         references_incomplete: _,
+                        own_conflict_rules: _,
                     } => {
                         self.visited.insert(key.clone());
                         self.nodes.push(ProjectNode {
@@ -551,6 +561,7 @@ impl Builder {
                             // first and keeps its own mark.
                             references_uncertain: false,
                             references_incomplete: false,
+                            own_conflict_rules: false,
                         });
                     }
                 }
@@ -1007,6 +1018,7 @@ mod tests {
             compiled: None,
             references_uncertain: true,
             references_incomplete: false,
+            own_conflict_rules: false,
         };
 
         // P0 -[OutputOnly]→ P1, and P1's list is suppressed.
