@@ -390,12 +390,6 @@ impl<'src> Parser<'src> {
         self.push_missing_operand_error_with("expected operand after prefix operator");
     }
 
-    /// As [`Self::push_missing_operand_error`] but with a caller-supplied
-    /// message — for recovery sites whose missing-operand position isn't a
-    /// prefix operator (e.g. the `_.` accessor-function shorthand with no body
-    /// expression, FCS's `UNDERSCORE DOT recover`). Records the error at the
-    /// current token (or end-of-source) and emits the same zero-width ERROR
-    /// placeholder, so the enclosing node still closes losslessly.
     /// Record a diagnostic for a construct FCS's grammar recovers in place
     /// (see [`ParseErrors`]).
     pub(super) fn push_in_place_recovery_error(&mut self, error: ParseError) {
@@ -417,11 +411,24 @@ impl<'src> Parser<'src> {
         self.errors.added_since(mark)
     }
 
+    /// As [`Self::push_missing_operand_error`] but with a caller-supplied
+    /// message — for recovery sites whose missing-operand position isn't a
+    /// prefix operator (e.g. the `_.` accessor-function shorthand with no body
+    /// expression, FCS's `UNDERSCORE DOT recover`). Records the error at the
+    /// current token (or end-of-source) and emits the same zero-width ERROR
+    /// placeholder, so the enclosing node still closes losslessly.
+    ///
+    /// A `)` or `}` that the lex filter swallowed is where the operand is
+    /// missing, though the filtered stream goes straight to the token after it,
+    /// which may be the next declaration's.
     pub(super) fn push_missing_operand_error_with(&mut self, message: &str) {
-        let span = self
-            .peek()
-            .map(|(_, s)| s.clone())
-            .unwrap_or_else(|| self.source.len()..self.source.len());
+        let next = if self.at_swallowed_seq_closer() {
+            self.next_non_trivia_raw_at_pos_with_span()
+                .map(|(_, span)| span)
+        } else {
+            self.peek().map(|(_, span)| span.clone())
+        };
+        let span = next.unwrap_or(self.source.len()..self.source.len());
         self.errors.push(ParseError {
             message: message.to_string(),
             span,

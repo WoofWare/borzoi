@@ -1,0 +1,190 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all operand_before_a_closer_grid::
+"let x = (& !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (& ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (- ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1 = ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1, ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..!!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..%%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..&&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..+)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..-.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (1..~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (f ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy !!)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy !)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy %%)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy %)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy &&)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy &)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy +)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy -)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy -.)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy ^)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy assert)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy downcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy fixed)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy lazy)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy upcast)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy ~-)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = (lazy ~~~)\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = ! } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = ! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = !! } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = !! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = % } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = % }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = %% } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = %% }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = & } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = & }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = && } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = && }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = + } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = + }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = - } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = - }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = -. } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = -. }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = ^ } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = ^ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = assert } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = assert }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = downcast } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = downcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = fixed } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = fixed }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = lazy } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = lazy }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = upcast } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = upcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = ~- } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = ~- }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = seq { 1 = ~~~ } let y = 1 in y\nlet after = 1\n" | loses module[0]/Let@0
+"let x = seq { 1 = ~~~ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { ! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { !! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { % }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { %% }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { & }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { && }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { + }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { - }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { -. }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = ! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = !! }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = % }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = %% }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = & }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = && }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = + }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = - }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = -. }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = ^ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = assert }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = downcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = fixed }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = lazy }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = upcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = ~- }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { A = ~~~ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { ^ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { assert }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { downcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { fixed }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { lazy }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { upcast }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { ~- }\n  t\nlet after = 1\n" | loses module[0]/Expr@0
+"let x = { ~~~ }\n  t\nlet after = 1\n" | loses module[0]/Expr@0

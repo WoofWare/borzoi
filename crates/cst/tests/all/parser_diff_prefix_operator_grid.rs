@@ -355,17 +355,21 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
             lang,
         },
     );
-    let ours = normalise_parse(&parse);
+    let we_reject = !parse.errors.is_empty();
+    let only_fs1208 = fcs_errors.iter().eq([&1208])
+        && we_reject
+        && parse
+            .errors
+            .iter()
+            .all(|e| e.message == FS1208_USE || e.message == FS1208_DEFINITION);
+    // A tree with another error is compared with nothing, and can have an operator
+    // with no operand, which the normalised tree has no form for.
+    let ours = (!we_reject || only_fs1208).then(|| normalise_parse(&parse));
     Graded {
         fcs_errors: fcs_errors.iter().copied().collect(),
-        we_reject: !parse.errors.is_empty(),
-        only_fs1208: fcs_errors.iter().eq([&1208])
-            && !parse.errors.is_empty()
-            && parse
-                .errors
-                .iter()
-                .all(|e| e.message == FS1208_USE || e.message == FS1208_DEFINITION),
-        same_tree: ours == fcs,
+        we_reject,
+        only_fs1208,
+        same_tree: ours.as_ref() == Some(&fcs),
         fcs_tree: format!("{fcs:?}"),
         fcs_rhs: right_hand_side(&fcs).cloned(),
         fcs_raw,
