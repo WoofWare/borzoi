@@ -46,6 +46,8 @@ type Base (seed : int) =
         with get () = state
         and set (value : int) = state <- value
 
+    member val Count = 0 with get, private set
+
     interface IDisposable with
         member this.Dispose () = ()
 

@@ -753,9 +753,9 @@ pub enum TyparConstraintKind {
     Delegate,
 }
 
-/// The keywords that introduce a method or constructor.
+/// The keywords that introduce a method, a property or a constructor.
 /// For example, `static member M() = 1` starts with [`Self::StaticMember`].
-/// An explicit constructor starts with [`Self::New`].
+/// Only an explicit constructor starts with [`Self::New`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberLeading {
     Member,

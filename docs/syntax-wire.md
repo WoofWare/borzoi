@@ -85,8 +85,13 @@ one), the declaration is a method, or a constructor if it is a `new` in a signat
 it is a property with a getter, so the first two lines of the table declare the same property. For an
 `AutoProperty`, `Member` always means a property with a getter.
 
-The tree doesn't say whether one of the accessors has an access modifier of its own, as in
-`with get, private set`.
+An accessor can have an access modifier of its own, as in `with get, private set`. In a `MemberSig`
+or an `AutoProperty`, the fields `getter_access` and `setter_access` hold those modifiers. The field
+`access` holds only the modifier of the whole property, which is written before its name. An
+`AbstractSlot` has none of these fields, because F# refuses a modifier there.
+
+A property whose accessors have bodies, such as `member x.P with get () = 1`, is a `GetSetMember`.
+Its accessors are in the fields `getter` and `setter`, and each has its own `access`.
 
 ## What has no wire
 
@@ -125,8 +130,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0xa922ca639bdd7e97` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xb9a353153063a935` |
-| 8.0 | `v8.txt` | `0xa4c24a5c01b4a494` |
-| 9.0, 10.0 | `v9.txt` | `0xfa935b22029c8370` |
-| 11.0 | `v11.txt` | `0x93ed4bf9f71bbd19` |
+| 4.6, 4.7 | `v4_6.txt` | `0xe26e15e3e32a2e6e` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xa920e5c6fee511be` |
+| 8.0 | `v8.txt` | `0xfb7adf0e24a9c7d5` |
+| 9.0, 10.0 | `v9.txt` | `0xc51c41f6ad46251f` |
+| 11.0 | `v11.txt` | `0x9b7e52596bce3514` |

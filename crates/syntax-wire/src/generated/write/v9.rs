@@ -85,9 +85,12 @@ write_node!(v9::AutoProperty = 20, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     n.expr().into_wire(),
+    n.getter_access().into_wire(),
     n.ident().into_wire(),
     n.is_static().into_wire(),
+    n.leading_keyword().into_wire(),
     n.prop_kind().into_wire(),
+    n.setter_access().into_wire(),
     n.ty().into_wire()
 ]);
 write_node!(v9::Binding = 21, |n| [
@@ -202,6 +205,7 @@ write_node!(v9::GetSetMember = 50, |n| [
     n.getter().into_wire(),
     n.head_pat().into_wire(),
     n.is_static().into_wire(),
+    n.leading_keyword().into_wire(),
     n.name().into_wire(),
     n.setter().into_wire()
 ]);
@@ -365,8 +369,10 @@ write_node!(v9::MemberMethod = 96, |n| [
 write_node!(v9::MemberSig = 97, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.getter_access().into_wire(),
     n.leading_keyword().into_wire(),
     n.prop_kind().into_wire(),
+    n.setter_access().into_wire(),
     n.val_sig().into_wire()
 ]);
 write_node!(v9::ModuleAbbrevDecl = 98, |n| [
@@ -610,6 +616,8 @@ write_node!(v9::ValSig = 160, |n| [
     n.active_pat_name().into_wire(),
     list(n.constraints()),
     n.ident().into_wire(),
+    n.is_inline().into_wire(),
+    n.is_mutable().into_wire(),
     n.literal_value().into_wire(),
     n.ty().into_wire(),
     n.typar_decls().into_wire()

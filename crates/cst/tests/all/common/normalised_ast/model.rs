@@ -633,6 +633,8 @@ pub enum NormalisedMember {
         /// `static member P with get …` — FCS's `SynMemberFlags.IsInstance =
         /// false` on the accessor bindings.
         is_static: bool,
+        /// `Member`, `StaticMember`, `Override` or `Default`.
+        leading_keyword: NormalisedLeadingKeyword,
         get: Option<Box<NormalisedAccessor>>,
         set: Option<Box<NormalisedAccessor>>,
     },
@@ -648,6 +650,9 @@ pub enum NormalisedMember {
     AutoProperty {
         name: String,
         is_static: bool,
+        /// What is before the `val`: `Member`, `StaticMember`, `Override` or
+        /// `Default`.
+        leading_keyword: NormalisedLeadingKeyword,
         ty: Option<NormalisedType>,
         prop_kind: NormalisedPropKind,
         /// What the `with` clause names, as an [`Self::AbstractSlot`]'s are.
