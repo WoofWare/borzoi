@@ -13,6 +13,7 @@
 use borzoi_sema::FcsRange as _;
 use std::collections::HashMap;
 
+use borzoi_cst::doc_comment;
 use borzoi_cst::syntax::NodeOrToken;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
@@ -68,23 +69,13 @@ pub enum SourceDocDecline {
     PatternBinder,
     /// A declaration shape whose grab token is not modelled.
     UnmodelledDeclaration(DeclShape),
-    /// A `(*)` inside a block comment in the trivia before the grab token —
-    /// an immediate grab point in FCS's comment lexer, whose interior rules
-    /// (strings and characters inside comments) are not re-lexed here.
-    BlockCommentGrabPoint,
     /// The `///` block holds an `<inheritdoc`, which FCS expands when it hands
     /// the symbol its doc (`SymbolHelpers`), resolving the reference it names or
     /// implies; the expansion is not modelled.
     InheritDoc,
-    /// A `///` line ended by a lone carriage return, which FCS's comment lexer
-    /// drops the line at (`singleLineComment`'s catch-all rule).
-    LoneCarriageReturn,
-    /// A `#line` directive in the trivia before the grab token: FCS re-keys
-    /// every later position by it, which the differential cannot observe.
-    LineDirective,
-    /// A `#light` or `#indent` directive at the edge of the trivia before the
-    /// grab token: FCS's lexer consumes it without a grab point, so a block
-    /// continues across it, but the tree holds it as tokens.
+    /// A `#light` or `#indent` directive is before the comment: FCS's lexer
+    /// skips most spellings of one, so a block continues across it, but the
+    /// tree holds it as tokens.
     LexerDirective,
     /// The file did not parse cleanly, so the tree may not be the one FCS
     /// grabs from.
@@ -136,29 +127,12 @@ pub enum DeclShape {
     /// A type definition whose leading token is neither `type`, `and` nor an
     /// attribute list.
     TypeDefinition,
-    /// A bar-less first union or enum case carrying attributes, which the
-    /// grammar does not accept.
-    AttributedBarlessCase,
-}
-
-/// The token a declaration grabs its documentation at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum GrabRule {
-    /// The block keyed at this token.
-    At(SyntaxToken),
-    /// An `and` binding or type: the block before `and` if there is one,
-    /// otherwise the block before the first token after it.
-    AndOrInner {
-        and: SyntaxToken,
-        inner: SyntaxToken,
-    },
 }
 
 /// An index of one source file for repeated documentation lookups.
 #[derive(Debug, Clone)]
 pub struct SourceDocIndex {
     root: SyntaxNode,
-    tokens: Vec<SyntaxToken>,
 }
 
 /// The doc FCS attaches for the `///` `lines` a declaration grabs, unless
@@ -174,103 +148,26 @@ fn attached(lines: Vec<String>) -> SourceDoc {
 
 impl SourceDocIndex {
     pub fn new(root: &SyntaxNode) -> Self {
-        let tokens = root
-            .descendants_with_tokens()
-            .filter_map(NodeOrToken::into_token)
-            .collect();
-        SourceDocIndex {
-            root: root.clone(),
-            tokens,
-        }
+        SourceDocIndex { root: root.clone() }
     }
 
     /// The documentation FCS attaches to the declaration `def` names. `def`
     /// must be a binder of the file this index was built over.
     pub fn doc_for(&self, def: &Binder) -> SourceDoc {
-        match self.grab_rule(def) {
+        match self.declaration(def) {
             Ok(None) => SourceDoc::Attached(Vec::new()),
-            Ok(Some(GrabRule::At(token))) => match self.block_before(&token) {
-                Ok(lines) => attached(lines),
-                Err(why) => SourceDoc::Declined(why),
-            },
-            Ok(Some(GrabRule::AndOrInner { and, inner })) => {
-                match self.block_before(&and) {
-                    // `HasComments`: any saved line, blank or not, wins.
-                    Ok(lines) if !lines.is_empty() => attached(lines),
-                    Ok(_) => match self.block_before(&inner) {
-                        Ok(lines) => attached(lines),
-                        Err(why) => SourceDoc::Declined(why),
-                    },
-                    Err(why) => SourceDoc::Declined(why),
-                }
+            Ok(Some(node)) if follows_light_directive(&node) => {
+                SourceDoc::Declined(SourceDocDecline::LexerDirective)
             }
+            Ok(Some(node)) => attached(
+                doc_comment::of_declaration(&node)
+                    .iter()
+                    .filter_map(|line| doc_comment::line_text(line.text()))
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             Err(why) => SourceDoc::Declined(why),
         }
-    }
-
-    /// The `///` lines FCS keys at `grab`: the trivia run between the previous
-    /// real token and `grab`, folded through the collector's state machine.
-    fn block_before(&self, grab: &SyntaxToken) -> Result<Vec<String>, SourceDocDecline> {
-        let at = self.index_of(grab).ok_or(SourceDocDecline::NoDeclaration)?;
-        let mut start = at;
-        while start > 0 && !is_real(&self.tokens[start - 1]) {
-            start -= 1;
-        }
-        // `#light` / `#indent`: real tokens in the tree, but consumed by FCS's
-        // lexer with no grab point, so FCS's block may continue past it.
-        if start > 0
-            && let Some(directive) = self.tokens[start - 1]
-                .parent_ancestors()
-                .find(|n| n.kind() == SyntaxKind::HASH_DIRECTIVE_DECL)
-            && directive
-                .children_with_tokens()
-                .filter_map(NodeOrToken::into_token)
-                .any(|t| {
-                    t.kind() == SyntaxKind::IDENT_TOK && matches!(t.text(), "light" | "indent")
-                })
-        {
-            return Err(SourceDocDecline::LexerDirective);
-        }
-        let run = &self.tokens[start..at];
-        let mut lines: Vec<String> = Vec::new();
-        // A delayed grab point is armed (an ordinary comment followed some
-        // saved lines); the next `///` line commits the saved lines elsewhere.
-        let mut delayed = false;
-        for (i, token) in run.iter().enumerate() {
-            match token.kind() {
-                SyntaxKind::LINE_COMMENT => {
-                    if let Some(line) = doc_line_text(token.text()) {
-                        let next = run.get(i + 1).or_else(|| self.tokens.get(at));
-                        if next.is_some_and(|n| n.kind() == SyntaxKind::NEWLINE && n.text() == "\r")
-                        {
-                            return Err(SourceDocDecline::LoneCarriageReturn);
-                        }
-                        if delayed {
-                            lines.clear();
-                            delayed = false;
-                        }
-                        lines.push(line.to_string());
-                    } else if !lines.is_empty() {
-                        delayed = true;
-                    }
-                }
-                SyntaxKind::BLOCK_COMMENT => {
-                    if token.text().contains("(*)") {
-                        return Err(SourceDocDecline::BlockCommentGrabPoint);
-                    }
-                    if !lines.is_empty() {
-                        delayed = true;
-                    }
-                }
-                SyntaxKind::HASH_LINE => return Err(SourceDocDecline::LineDirective),
-                // Whitespace, newlines, the other directives, dead regions, and
-                // the parser's zero-width virtual tokens: not lexer tokens (the
-                // lexer consumes them under `skip = true`), so invisible to the
-                // collector.
-                _ => {}
-            }
-        }
-        Ok(lines)
     }
 
     /// The type definition `def` names.
@@ -299,23 +196,9 @@ impl SourceDocIndex {
         })
     }
 
-    /// `token`'s position in this file's token list, or `None` for a token of
-    /// another tree.
-    fn index_of(&self, token: &SyntaxToken) -> Option<usize> {
-        let start = token.fcs_range().start();
-        let from = self
-            .tokens
-            .partition_point(|t| t.fcs_range().start() < start);
-        self.tokens[from..]
-            .iter()
-            .take_while(|t| t.fcs_range().start() == start)
-            .position(|t| t == token)
-            .map(|i| from + i)
-    }
-
-    /// Which token `def`'s declaration grabs at, or `None` for a binder FCS
+    /// The node of the declaration that `def` names, or `None` for a binder FCS
     /// gives no documentation (parameters, pattern locals, type parameters).
-    fn grab_rule(&self, def: &Binder) -> Result<Option<GrabRule>, SourceDocDecline> {
+    fn declaration(&self, def: &Binder) -> Result<Option<SyntaxNode>, SourceDocDecline> {
         let element = covering(&self.root, def.range).ok_or(SourceDocDecline::NoDeclaration)?;
         match def.kind {
             // An active-pattern case token's own symbol (`FSharpActivePatternCase`
@@ -334,16 +217,30 @@ impl SourceDocIndex {
     }
 }
 
-/// The text after the `///` of an XML doc comment, or `None` for an ordinary
-/// line comment (`//`, `////`, a shebang).
-pub fn doc_line_text(comment: &str) -> Option<&str> {
-    let rest = comment.strip_prefix("///")?;
-    (!rest.starts_with('/')).then_some(rest)
+/// Whether the token before the comment of the declaration `node`, or before the
+/// declaration if it has none, is part of a `#light` or `#indent`.
+fn follows_light_directive(node: &SyntaxNode) -> bool {
+    let place = doc_comment::places(node).into_iter().next();
+    let before = |token: &SyntaxToken| token.prev_token();
+    place
+        .and_then(|place| std::iter::successors(before(&place), before).find(is_real))
+        .and_then(|token| {
+            token
+                .parent_ancestors()
+                .find(|n| n.kind() == SyntaxKind::HASH_DIRECTIVE_DECL)
+        })
+        .is_some_and(|directive| {
+            directive
+                .children_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+                .any(|t| {
+                    t.kind() == SyntaxKind::IDENT_TOK && matches!(t.text(), "light" | "indent")
+                })
+        })
 }
 
-/// A token the FCS lexer returns to the lex filter — one that takes the
-/// pending block as a grab point. Trivia and the parser's zero-width virtual
-/// tokens are not.
+/// Whether `token` is neither trivia nor one of the parser's zero-width virtual
+/// tokens.
 fn is_real(token: &SyntaxToken) -> bool {
     !token.kind().is_trivia() && !token.text().is_empty()
 }
@@ -374,22 +271,11 @@ pub(super) fn ancestors(
     std::iter::successors(start, |n| n.parent())
 }
 
-/// The previous sibling element of `node` that is neither trivia nor a
-/// zero-width virtual token.
-fn previous_real_sibling(node: &SyntaxNode) -> Option<NodeOrToken<SyntaxNode, SyntaxToken>> {
-    std::iter::successors(node.prev_sibling_or_token(), |e| e.prev_sibling_or_token()).find(|e| {
-        match e {
-            NodeOrToken::Token(t) => is_real(t),
-            NodeOrToken::Node(n) => first_real_token(n).is_some(),
-        }
-    })
-}
-
 /// A `let` / `use` binder (value, function, active-pattern recognizer or case).
 fn binding_rule(
     element: &NodeOrToken<SyntaxNode, SyntaxToken>,
     range: TextRange,
-) -> Result<Option<GrabRule>, SourceDocDecline> {
+) -> Result<Option<SyntaxNode>, SourceDocDecline> {
     if is_self_identifier(element, range) {
         return Ok(None);
     }
@@ -411,16 +297,7 @@ fn binding_rule(
             DeclShape::BindingContainer,
         ));
     }
-    match previous_real_sibling(&binding) {
-        Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::AND_TOK => {
-            let inner = first_real_token(&binding).ok_or(SourceDocDecline::NoDeclaration)?;
-            Ok(Some(GrabRule::AndOrInner { and: t, inner }))
-        }
-        _ => {
-            let first = first_real_token(&container).ok_or(SourceDocDecline::NoDeclaration)?;
-            Ok(Some(GrabRule::At(first)))
-        }
-    }
+    Ok(Some(binding))
 }
 
 /// Whether the value binder at `range` is a self identifier — the `x` of
@@ -465,8 +342,8 @@ pub(super) fn is_self_identifier(
             .is_some_and(|t| t.kind() == SyntaxKind::DOT_TOK)
 }
 
-/// A signature file's `val`: its first attribute or the `val` keyword.
-fn val_rule(decl: &SyntaxNode, range: TextRange) -> Result<GrabRule, SourceDocDecline> {
+/// A signature file's `val`.
+fn val_rule(decl: &SyntaxNode, range: TextRange) -> Result<SyntaxNode, SourceDocDecline> {
     let names_it = decl
         .children()
         .filter(|n| n.kind() == SyntaxKind::VAL_SIG)
@@ -478,8 +355,9 @@ fn val_rule(decl: &SyntaxNode, range: TextRange) -> Result<GrabRule, SourceDocDe
     if !names_it {
         return Err(SourceDocDecline::NoDeclaration);
     }
-    let first = first_real_token(decl).ok_or(SourceDocDecline::NoDeclaration)?;
-    Ok(GrabRule::At(first))
+    decl.children()
+        .find(|n| n.kind() == SyntaxKind::VAL_SIG)
+        .ok_or(SourceDocDecline::NoDeclaration)
 }
 
 /// Whether the value binder at `range` is bound by `binding`'s head pattern —
@@ -498,7 +376,7 @@ pub(super) fn in_head_pattern(binding: &SyntaxNode, range: TextRange) -> bool {
 fn type_rule(
     element: &NodeOrToken<SyntaxNode, SyntaxToken>,
     range: TextRange,
-) -> Result<GrabRule, SourceDocDecline> {
+) -> Result<SyntaxNode, SourceDocDecline> {
     let defn = ancestors(element)
         .find(|n| n.kind() == SyntaxKind::TYPE_DEFN)
         .ok_or(SourceDocDecline::NoDeclaration)?;
@@ -511,27 +389,18 @@ fn type_rule(
     }
     let first = first_real_token(&defn).ok_or(SourceDocDecline::NoDeclaration)?;
     match first.kind() {
-        SyntaxKind::AND_TOK => {
-            let inner = defn
-                .descendants_with_tokens()
-                .filter_map(NodeOrToken::into_token)
-                .filter(is_real)
-                .nth(1)
-                .ok_or(SourceDocDecline::NoDeclaration)?;
-            Ok(GrabRule::AndOrInner { and: first, inner })
-        }
-        SyntaxKind::TYPE_TOK | SyntaxKind::LBRACK_LESS_TOK => Ok(GrabRule::At(first)),
+        SyntaxKind::TYPE_TOK | SyntaxKind::AND_TOK | SyntaxKind::LBRACK_LESS_TOK => Ok(defn),
         _ => Err(SourceDocDecline::UnmodelledDeclaration(
             DeclShape::TypeDefinition,
         )),
     }
 }
 
-/// A union or enum case: the `|` before it, or a bar-less first case's name.
+/// A union or enum case.
 fn case_rule(
     element: &NodeOrToken<SyntaxNode, SyntaxToken>,
     range: TextRange,
-) -> Result<GrabRule, SourceDocDecline> {
+) -> Result<SyntaxNode, SourceDocDecline> {
     let case = ancestors(element)
         .find(|n| matches!(n.kind(), SyntaxKind::UNION_CASE | SyntaxKind::ENUM_CASE))
         .ok_or(SourceDocDecline::NoDeclaration)?;
@@ -548,22 +417,7 @@ fn case_rule(
             return Err(SourceDocDecline::SameNameDeclarations);
         }
     }
-    match previous_real_sibling(&case) {
-        Some(NodeOrToken::Token(bar)) if bar.kind() == SyntaxKind::BAR_TOK => Ok(GrabRule::At(bar)),
-        None => {
-            if case
-                .children()
-                .any(|n| n.kind() == SyntaxKind::ATTRIBUTE_LIST)
-            {
-                return Err(SourceDocDecline::UnmodelledDeclaration(
-                    DeclShape::AttributedBarlessCase,
-                ));
-            }
-            let first = first_real_token(&case).ok_or(SourceDocDecline::NoDeclaration)?;
-            Ok(GrabRule::At(first))
-        }
-        Some(_) => Err(SourceDocDecline::NoDeclaration),
-    }
+    Ok(case)
 }
 
 fn is_case_name(case: &SyntaxNode, range: TextRange) -> bool {
@@ -595,7 +449,7 @@ pub(super) fn unticked(name: &str) -> String {
 fn exception_rule(
     element: &NodeOrToken<SyntaxNode, SyntaxToken>,
     range: TextRange,
-) -> Result<GrabRule, SourceDocDecline> {
+) -> Result<SyntaxNode, SourceDocDecline> {
     let defn = ancestors(element)
         .find(|n| n.kind() == SyntaxKind::EXCEPTION_DEFN)
         .ok_or(SourceDocDecline::NoDeclaration)?;
@@ -606,16 +460,14 @@ fn exception_rule(
     if !is_case_name(&case, range) {
         return Err(SourceDocDecline::NoDeclaration);
     }
-    let first = first_real_token(&defn).ok_or(SourceDocDecline::NoDeclaration)?;
-    Ok(GrabRule::At(first))
+    Ok(defn)
 }
 
 /// A member definition — a method, a property (with or without explicit
-/// accessors), an auto-property — or a signature's member: its first
-/// attribute or modifier or keyword.
+/// accessors), an auto-property — or a signature's member.
 fn member_rule(
     element: &NodeOrToken<SyntaxNode, SyntaxToken>,
-) -> Result<GrabRule, SourceDocDecline> {
+) -> Result<SyntaxNode, SourceDocDecline> {
     let member = ancestors(element)
         .find(|n| {
             matches!(
@@ -627,8 +479,17 @@ fn member_rule(
             )
         })
         .ok_or(SourceDocDecline::NoDeclaration)?;
-    let first = first_real_token(&member).ok_or(SourceDocDecline::NoDeclaration)?;
-    Ok(GrabRule::At(first))
+    // FCS's own tree has the comment of a method on its binding, and that of a
+    // signature on its value.
+    let inner = match member.kind() {
+        SyntaxKind::MEMBER_DEFN => SyntaxKind::BINDING,
+        SyntaxKind::MEMBER_SIG => SyntaxKind::VAL_SIG,
+        _ => return Ok(member),
+    };
+    member
+        .children()
+        .find(|n| n.kind() == inner)
+        .ok_or(SourceDocDecline::NoDeclaration)
 }
 
 /// The name a member definition (`MEMBER_DEFN`, `GET_SET_MEMBER`) declares:
@@ -1166,20 +1027,7 @@ mod tests {
         SourceDoc::Attached(lines.iter().map(|l| l.to_string()).collect())
     }
 
-    #[test]
-    fn three_slashes_exactly_make_a_doc_line() {
-        assert_eq!(doc_line_text("/// a"), Some(" a"));
-        assert_eq!(doc_line_text("///"), Some(""));
-        assert_eq!(doc_line_text("///<summary>"), Some("<summary>"));
-        assert_eq!(doc_line_text("//// a"), None);
-        assert_eq!(doc_line_text("// a"), None);
-        assert_eq!(doc_line_text("#!/usr/bin/env"), None);
-        // A slash past the fourth position is text.
-        assert_eq!(doc_line_text("/// <summary/>"), Some(" <summary/>"));
-    }
-
-    /// The text after a doc comment's slashes, read apart from
-    /// [`doc_line_text`]: the comment opens with exactly three `/` bytes.
+    /// The text after a doc comment's slashes, of which it has exactly three.
     fn model_doc_line_text(comment: &str) -> Option<&str> {
         let slashes = comment.bytes().take_while(|&b| b == b'/').count();
         (slashes == 3).then(|| &comment[3..])
@@ -1197,17 +1045,6 @@ mod tests {
             all.extend(last.iter().cloned());
         }
         all
-    }
-
-    #[test]
-    fn doc_line_text_takes_exactly_three_slashes_on_every_short_comment() {
-        for comment in strings_over(&['/', ' ', 'a', '<'], 6) {
-            assert_eq!(
-                doc_line_text(&comment),
-                model_doc_line_text(&comment),
-                "{comment:?}"
-            );
-        }
     }
 
     #[test]
@@ -1329,14 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn unmodelled_trivia_declines() {
-        for comment in ["(* x (*) y *)", "(* x(*)y *)"] {
-            assert_eq!(
-                doc_of(&format!("module M\n/// a\n{comment}\nlet v = 1\n"), "v"),
-                SourceDoc::Declined(SourceDocDecline::BlockCommentGrabPoint),
-                "{comment}"
-            );
-        }
+    fn a_reference_to_other_documentation_declines() {
         // An `<inheritdoc` element, however it is written.
         for line in [
             "/// <inheritdoc/>",
@@ -1349,23 +1179,10 @@ mod tests {
                 "{line}"
             );
         }
-        assert_eq!(
-            doc_of("module M\n/// a\rlet v = 1\n", "v"),
-            SourceDoc::Declined(SourceDocDecline::LoneCarriageReturn)
-        );
-        assert_eq!(
-            doc_of("module M\n/// a\n# 3 \"x.fs\"\nlet v = 1\n", "v"),
-            SourceDoc::Declined(SourceDocDecline::LineDirective)
-        );
-        for directive in ["#light \"on\"", "#indent \"on\""] {
-            assert_eq!(
-                doc_of(&format!("module M\n/// a\n{directive}\nlet v = 1\n"), "v"),
-                SourceDoc::Declined(SourceDocDecline::LexerDirective),
-                "{directive}"
-            );
-        }
-        // Another directive is a token like any other: the block after it is
-        // the declaration's.
+    }
+
+    #[test]
+    fn a_block_starts_after_a_directive_that_is_a_token() {
         assert_eq!(
             doc_of("module M\n#r \"x.dll\"\n/// a\nlet v = 1\n", "v"),
             attached(&[" a"])
@@ -1519,42 +1336,44 @@ mod tests {
         src
     }
 
-    /// What FCS's collector attaches for `trivia` before a declaration's grab
-    /// token, read off the module docs apart from the token walk: a doc line
-    /// is saved; an ordinary or block comment after saved lines arms a
-    /// delayed break, which the next doc line takes, giving the saved lines
-    /// away; the declines are the first unmodelled construct met. A
-    /// directive that is a token ends the run: only the trivia after the last
-    /// one count, and when that last one is a `#light`/`#indent` (which FCS's
-    /// lexer consumes without a grab point) the collector declines first of
-    /// all.
+    /// What FCS's collector attaches for `trivia` before a declaration, read
+    /// forwards as its lexer does: a doc line is saved; an ordinary or block
+    /// comment after saved lines arms a delayed break, which the next doc line
+    /// takes, giving the saved lines away; and a `(*)` in a block comment gives
+    /// them away at once. A directive that is a token does too, but if the last one
+    /// is a `#light` or `#indent`, which our tree has and FCS's lexer skips, we
+    /// decline.
     fn model_collect(trivia: &[Trivia]) -> SourceDoc {
-        let decline = |why| SourceDoc::Declined(why);
-        let token = trivia
-            .iter()
-            .rposition(|t| matches!(t, Trivia::Light | Trivia::Indent | Trivia::Reference));
-        if token.is_some_and(|i| trivia[i] != Trivia::Reference) {
-            return decline(SourceDocDecline::LexerDirective);
+        let is_token =
+            |t: &&Trivia| matches!(t, Trivia::Light | Trivia::Indent | Trivia::Reference);
+        if (trivia.iter().rfind(is_token)).is_some_and(|last| *last != Trivia::Reference) {
+            return SourceDoc::Declined(SourceDocDecline::LexerDirective);
         }
         let mut lines: Vec<String> = Vec::new();
         let mut delayed = false;
-        for (i, t) in trivia.iter().enumerate().skip(token.map_or(0, |i| i + 1)) {
+        for (i, t) in trivia.iter().enumerate() {
             let line = match t {
                 Trivia::Doc | Trivia::LiveDoc => format!(" d{i}"),
                 Trivia::EmptyDoc => String::new(),
                 Trivia::InheritDoc => "<inheritdoc/>".to_string(),
                 Trivia::InheritDocCref => " <inheritdoc cref=\"T:M.T\"/>".to_string(),
-                Trivia::DocLoneCr => return decline(SourceDocDecline::LoneCarriageReturn),
-                Trivia::BlockGrab => return decline(SourceDocDecline::BlockCommentGrabPoint),
-                Trivia::LineDirective => return decline(SourceDocDecline::LineDirective),
                 Trivia::FourSlashes | Trivia::LineComment | Trivia::BlockComment => {
                     delayed |= !lines.is_empty();
                     continue;
                 }
-                Trivia::Blank | Trivia::Spaces | Trivia::DeadRegion => continue,
-                Trivia::Light | Trivia::Indent | Trivia::Reference => {
-                    unreachable!("the run starts after the last directive token")
+                Trivia::BlockGrab | Trivia::Reference => {
+                    lines.clear();
+                    delayed = false;
+                    continue;
                 }
+                // If these are not the last directive, then the one that is takes what
+                // is before them.
+                Trivia::Light | Trivia::Indent => continue,
+                Trivia::DocLoneCr
+                | Trivia::LineDirective
+                | Trivia::Blank
+                | Trivia::Spaces
+                | Trivia::DeadRegion => continue,
             };
             if delayed {
                 lines.clear();
@@ -1563,7 +1382,7 @@ mod tests {
             lines.push(line);
         }
         if lines.iter().any(|l| l.contains("<inheritdoc")) {
-            decline(SourceDocDecline::InheritDoc)
+            SourceDoc::Declined(SourceDocDecline::InheritDoc)
         } else {
             SourceDoc::Attached(lines)
         }
@@ -1643,9 +1462,8 @@ mod tests {
         }
     }
 
-    /// Every pair of trivia of every kind, the declines and directives
-    /// among them, with each line ending; the declaration and header turn
-    /// with the pair.
+    /// Every pair of trivia of every kind, with each line ending; the
+    /// declaration and header turn with the pair.
     #[test]
     fn the_collector_agrees_with_the_model_on_every_pair_of_trivia() {
         let forms = forms();

@@ -1111,20 +1111,12 @@ fn is_xml_doc_comment(text: &str) -> bool {
     text.starts_with("///") && !text.starts_with("////")
 }
 
+/// Whether `node` is a directive such as `#light "on"`, which FCS's lexer skips, so that
+/// there is none in its tree.
 pub(super) fn is_light_hash_directive(node: &SyntaxNode) -> bool {
-    if !HashDirectiveDecl::can_cast(node.kind()) {
-        return false;
-    }
-    let token = |kind| {
-        node.children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .find(move |token| token.kind() == kind)
-    };
-    match (token(SyntaxKind::HASH_TOK), token(SyntaxKind::IDENT_TOK)) {
-        (Some(hash), Some(ident)) => {
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
-        }
-        _ => false,
+    HashDirectiveDecl::can_cast(node.kind()) && {
+        let root = node.ancestors().last().expect("the node itself");
+        borzoi_generator::skipped_directive(node, &root.text().to_string()).is_some()
     }
 }
 

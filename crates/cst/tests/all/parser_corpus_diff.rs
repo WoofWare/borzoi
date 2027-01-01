@@ -94,6 +94,7 @@ use crate::common::catch_unwind_silent;
 use crate::common::corpus_manifest::{
     check_manifest, corpus_count_item, corpus_relative, regenerate_ignored, sort_by_corpus_key,
 };
+use crate::common::normalised_ast::docs::compare_docs;
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{Relation, grade};
 use crate::common::{
@@ -242,6 +243,9 @@ struct Outcome {
     /// For a match (or an exact recovered tree), the accessors our projection
     /// read: every one of them was compared with FCS and agreed.
     reads: BTreeSet<&'static str>,
+    /// For a file whose tree is FCS's, whether its doc comments are too. They are not
+    /// compared if a generator gets no tree of the file.
+    has_docs_compared: bool,
 }
 
 /// A recovered-tree verdict as the manifest records it, plus the first
@@ -258,6 +262,7 @@ impl Outcome {
             range_message: None,
             recovery: None,
             reads: BTreeSet::new(),
+            has_docs_compared: false,
         }
     }
 
@@ -288,6 +293,7 @@ impl Outcome {
             range_message: None,
             recovery: Some(recovery),
             reads,
+            has_docs_compared: false,
         }
     }
 }
@@ -361,16 +367,28 @@ fn classify(
     if ours_norm != fcs_norm {
         return Outcome::bucket(Bucket::AstDivergent);
     }
+    // A generator gets no tree of a file with one of these, and the comments beside one
+    // can be other than F#'s.
+    let has_docs_compared = borzoi_generator::skipped_directive(&ours.root, src).is_none();
+    if has_docs_compared {
+        let (docs, doc_reads) = record(|| compare_docs(&ours, line, src));
+        if let Err(message) = docs {
+            panic!("{}: {message}", path.display());
+        }
+        reads.extend(doc_reads);
+    }
     match catch_unwind_silent(|| record(|| ast_ranges_match(&ours, line, src))) {
         Ok((Ok(()), range_reads)) => {
             reads.extend(range_reads);
             Outcome {
                 reads,
+                has_docs_compared,
                 ..Outcome::bucket(Bucket::Match)
             }
         }
         Ok((Err(message), _)) => Outcome {
             range_message: Some(message),
+            has_docs_compared,
             ..Outcome::bucket(Bucket::RangeDivergent)
         },
         Err(_) => Outcome::bucket(Bucket::RangeAuditPanicked),
@@ -421,6 +439,7 @@ fn sweep(root: &Path) -> Sweep {
     let mut range_messages: Vec<(&PathBuf, String)> = Vec::new();
     let mut recovery_divergences: Vec<(&PathBuf, String)> = Vec::new();
     let mut projected: BTreeSet<&'static str> = BTreeSet::new();
+    let mut docs_compared = 0;
     let classified = par_map(files.len(), |i| {
         let path = &files[i];
         let src = match read_corpus_source(path) {
@@ -433,6 +452,7 @@ fn sweep(root: &Path) -> Sweep {
     });
     for (path, outcome) in files.iter().zip(classified) {
         projected.extend(&outcome.reads);
+        docs_compared += usize::from(outcome.has_docs_compared);
         if let Some(message) = outcome.range_message {
             range_messages.push((path, message));
         }
@@ -471,6 +491,7 @@ fn sweep(root: &Path) -> Sweep {
         count(Bucket::RangeAuditPanicked),
         count(Bucket::NonUtf8),
     );
+    eprintln!("the doc comments of {docs_compared} files are FCS's");
     for (bucket, heading) in [
         (Bucket::AstDivergent, "AST divergences"),
         (Bucket::WeAcceptFcsRejects, "We accept / FCS rejects"),

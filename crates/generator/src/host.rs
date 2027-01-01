@@ -12,7 +12,10 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
+use crate::{
+    Input, Language, Output, ReadError, Request, SkippedDirective, Stopped, Table,
+    skipped_directive,
+};
 
 /// Maximum number of calls to a generator in one [`run`]. A generator that
 /// needs several files can request them all in one call.
@@ -76,6 +79,18 @@ pub enum Refusal {
         /// The missing symbols, sorted by name.
         symbols: Vec<String>,
     },
+    /// The generator requested the syntax tree of an input with a directive that F#'s
+    /// lexer skips and ours doesn't.
+    SkippedDirective {
+        /// The name of the input containing the directive.
+        input: String,
+        /// Which kind of directive it is.
+        directive: SkippedDirective,
+        /// The directive as the input has it, without any blanks after it.
+        text: String,
+        /// The bytes of the input that it takes up.
+        range: Range<usize>,
+    },
     /// The host couldn't parse an input using the requested version of F#.
     Unparsed {
         /// The name of the input that failed to parse.
@@ -136,6 +151,18 @@ impl fmt::Display for Refusal {
                     [symbol] => format!("{symbol} is"),
                     symbols => format!("{} are", symbols.join(", ")),
                 }
+            ),
+            Refusal::SkippedDirective {
+                input,
+                directive,
+                text,
+                range,
+            } => write!(
+                f,
+                "the input {input:?} has `{text}` at byte {}, and the host can't give a generator \
+                 the syntax tree of a file with that. {}",
+                range.start,
+                directive.advice()
             ),
             Refusal::Unparsed {
                 input,
@@ -267,6 +294,16 @@ impl Declared {
                     return Err(Refusal::Unassigned {
                         input: input.clone(),
                         symbols: unassigned,
+                    });
+                }
+                // Ask this before whether there are errors. The directive can be why there
+                // are, and then this says more.
+                if let Some((directive, range)) = skipped_directive(&parse.root, text) {
+                    return Err(Refusal::SkippedDirective {
+                        input: input.clone(),
+                        directive,
+                        text: text[range.clone()].trim_end().to_owned(),
+                        range,
                     });
                 }
                 borzoi_syntax_wire::write(&parse).map_err(|error| match error {

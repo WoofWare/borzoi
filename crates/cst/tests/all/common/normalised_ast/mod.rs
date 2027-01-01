@@ -15,6 +15,7 @@
 //! and [`decode`] holds the literal/interpolation text decoders both share.
 
 mod decode;
+pub mod docs;
 mod from_cst;
 mod from_fcs;
 mod model;

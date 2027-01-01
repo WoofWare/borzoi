@@ -9,6 +9,7 @@
 //! [`crate::lexfilter::filter`].
 
 mod callbacks;
+pub(crate) use callbacks::block_comment_holds_parenthesised_star;
 pub(crate) mod ident;
 pub mod interp;
 mod kind;
