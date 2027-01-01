@@ -19,6 +19,7 @@ use borzoi_verdict::Verdict;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::project_graph::OtherBuilds;
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 
 /// How many causes a single capability's explanation renders before summarising
@@ -227,6 +228,43 @@ impl<'a> ProjectEvaluation<'a> {
                 (item, contribution)
             })
             .collect()
+    }
+
+    /// The projects that the entry may ask MSBuild for another build of: those
+    /// that one of its references leads to with metadata such as
+    /// `SetTargetFramework` ([`ResolvedItem::unmodelled_reference_metadata`]).
+    /// MSBuild may pass the compiler that build, even where a plain reference
+    /// or another project leads to the same one. We don't know which build it
+    /// is, so the graph leaves the project out however it's reached. A
+    /// reference that the build uses nothing of doesn't count.
+    ///
+    /// They're known by file name alone ([`OtherBuilds`]), so the project is
+    /// left out however its path is spelt, and through a link to a folder too.
+    /// Any other project that may have the same file name is then left out as
+    /// well.
+    ///
+    /// **Not claimed:** that nothing else changes which build of a reference
+    /// MSBuild uses. We don't look for:
+    ///
+    /// - properties, targets and items that steer how references are built,
+    ///   such as `NuGetTargetMoniker`, or a target that changes the
+    ///   `ProjectReference` items;
+    /// - a reference that we couldn't read, which may be a second one to a
+    ///   project that we have;
+    /// - two references to one project that differ in `ExcludeAssets` or the
+    ///   other asset lists, of which restore reads only one;
+    /// - other metadata that a task may read, such as `ResolveableAssembly`;
+    /// - one project file that has two names, through a hard link or a symbolic
+    ///   link to the file itself. Two names are taken for two projects;
+    /// - metadata under a condition that holds in an ordinary build and not in
+    ///   ours, because we evaluate with a `Configuration` and a `Platform`.
+    pub(crate) fn other_builds(&self) -> OtherBuilds {
+        let mut others = OtherBuilds::default();
+        (self.kept_references().unwrap_or_default().iter())
+            .filter(|item| item.unmodelled_reference_metadata)
+            .filter(|item| !crate::workspace::compile_edge_kind(item, true).exact)
+            .for_each(|item| others.insert(&item.include));
+        others
     }
 
     /// The entry's `DisableTransitiveProjectReferences`, as far as borzoi
