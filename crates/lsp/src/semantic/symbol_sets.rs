@@ -42,16 +42,24 @@ pub(crate) const MOST_FILES_READ: usize = 1024;
 /// symbol set comes to, stopping at a checkpoint before each file once
 /// `watch` sees a notification. A file's names are scanned once for each text
 /// it has (`scanned`).
+///
+/// No set is tried where the evaluation doesn't trust the project's
+/// `LangVersion` (`version_doubted`): each set's fold would parse every file
+/// whose tree may depend on the version once more at each other version the
+/// build may use, so a project of 32 sets would parse such a file 64 times
+/// more. Requests there fall back as for any refused project. The evaluation
+/// says so before any file is parsed.
 pub(super) fn symbol_sets(
     files: &[PathBuf],
     decided: &DecidedSymbols,
+    version_doubted: bool,
     docs: &Vfs,
     scanned: &mut ScannedNames,
     watch: &Watch,
 ) -> Result<Option<SymbolSetsVerdict>, Superseded> {
     // Only a project whose own defines are known has names a set can give a
     // value ([`SymbolSet::apply`]).
-    if !matches!(decided, DecidedSymbols::AllButAdded { .. }) {
+    if !matches!(decided, DecidedSymbols::AllButAdded { .. }) || version_doubted {
         return Ok(None);
     }
     let mut names = BTreeSet::new();
@@ -120,10 +128,6 @@ impl ScannedNames {
 
 /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
 /// first giving every name `false`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no request is answered over symbol sets yet")
-)]
 pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
     (0..1u64 << names.len())
         .map(|bits| {
