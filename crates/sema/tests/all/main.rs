@@ -117,6 +117,8 @@ mod opened_module_head_grid;
 mod operator_name_diff;
 mod overload_corpus_diff;
 mod overloads_oracle;
+mod private_case_open_grid;
+mod private_case_withdrawal;
 mod project_half_matrix;
 mod record_label_gen_diff;
 mod referenced_oracle;

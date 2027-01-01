@@ -22,12 +22,12 @@ use super::model::{
     DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
     Resolution, SlotClass, TypeSlot,
 };
-use super::open_scope::{OpacityLevels, PrefixRef};
+use super::open_scope::{OpacityLevels, OpenedPrefix, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
-    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
-    RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
-    TieredResolution,
+    AssemblyPath, CaseTier, CrossFileCase, MarkReach, NamePosition, OpenInterpretation,
+    OpenedApShape, RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto,
+    ShorteningPrefix, TieredResolution,
 };
 use super::types::FoundUnion;
 use super::unknowables::Unknowable;
@@ -446,6 +446,9 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
+        for name in &entity.private_case_names {
+            self.scope.add_private_case(name, open_pos, false);
+        }
         let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
             UnionCases::Known(cases) => cases
                 .iter()
@@ -822,6 +825,12 @@ impl<'a> Resolver<'a> {
         demote: bool,
         demote_cases: bool,
     ) {
+        for (name, below_a_value) in surfaces
+            .iter()
+            .flat_map(OpenFoldSurface::private_case_names)
+        {
+            self.scope.add_private_case(name, open_pos, below_a_value);
+        }
         let generation = self.scope.open_generation;
         // A name supplied by two *different* surfaces is a reference-order contest:
         // demote it. Within ONE surface, fold order decides (latest push wins), so
@@ -3405,6 +3414,61 @@ impl<'a> Resolver<'a> {
             })
     }
 
+    /// Where the last `open` is that brings in a library's type `name`, `0` if it
+    /// is an implicit one.
+    fn last_open_of_assembly_type(&self, name: &str) -> u32 {
+        let name = NameKey::of(self.assemblies.names(), name);
+        let has_it = |open: &&OpenedPrefix| {
+            let prefix = PathKey::new(Some(open.id), &open.path);
+            let types = self.assemblies.public_types_named_at(prefix, name);
+            !types.is_empty()
+        };
+        let opens = self.scope.assembly_open_prefixes.iter().filter(has_it);
+        opens.map(|open| open.pos).max().unwrap_or(0)
+    }
+
+    /// Note the answer just recorded for `name` at `range` for withdrawal
+    /// ([`Self::withdraw_answers_behind_private_cases`]) if it was in scope before an
+    /// `open` that brought in a private case of the name
+    /// ([`OpenScope::private_cases`](super::open_scope::OpenScope::private_cases)).
+    ///
+    /// An answer whose place isn't known counts as one from before. Of what comes
+    /// from the same `open` as the case, only what is certainly after it stays: a
+    /// value of the same module, and what the project declares.
+    pub(super) fn withhold_if_private_case(
+        &mut self,
+        name: &str,
+        range: TextRange,
+        position: NamePosition,
+    ) {
+        let Some(&case) = self.scope.private_cases.get(name) else {
+            return;
+        };
+        let entry = match position {
+            NamePosition::Expression => self.lookup_entry(name),
+            NamePosition::Pattern => self.case_reference_entry(name, false),
+        };
+        let since = match entry {
+            Some(e) if e.from_open || e.mark.is_some() => e.open_pos,
+            Some(e) => self
+                .value_resolution_def_range(e.resolution)
+                .map_or(0, |r| u32::from(r.start())),
+            // A class of a library, used as its constructor.
+            None => self.last_open_of_assembly_type(name),
+        };
+        // What one `open` brings in from the project comes after what it brings in
+        // from libraries.
+        let of_the_project = entry.is_some_and(|e| matches!(e.resolution, Resolution::Item(_)));
+        let outranked = match position {
+            NamePosition::Expression => case.below_a_value || of_the_project,
+            NamePosition::Pattern => of_the_project,
+        };
+        let before = since < case.pos || since == case.pos && !outranked;
+        if before {
+            self.behind_private_case.push(range);
+        }
+    }
+
     /// If a *constructor case* named `name` is in scope — a union case, an
     /// exception constructor, or an active-pattern case (an entry pointing at its
     /// recognizer) — return its resolution: a constructor-shaped pattern head
@@ -3443,6 +3507,7 @@ impl<'a> Resolver<'a> {
         let res = self.case_reference(name);
         if let Some(res) = res {
             self.record(range, res);
+            self.withhold_if_private_case(name, range, NamePosition::Pattern);
         }
         if res.is_none_or(|r| matches!(r, Resolution::Deferred(_)))
             && let Some(cause) = self.bare_case_decline(name, true)

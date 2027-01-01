@@ -1158,6 +1158,7 @@ impl Ecma335Assembly {
             union_cases: UnionCases::Unknowable,
             union_case_makers,
             static_extension_member_names: Vec::new(),
+            private_case_names: Vec::new(),
             // FCS's `IsTyconRefUsedForCSharpStyleExtensionMembers`: the container
             // marker on a C# `static class` of extension methods (or an F#
             // `[<Extension>]` type). Half of the C#-style extension predicate a

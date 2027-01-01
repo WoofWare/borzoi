@@ -197,6 +197,15 @@ pub(super) struct ScopeEntry {
     pub(super) undecided_case: bool,
 }
 
+/// Where a name is used, which decides the table that FCS looks it up in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamePosition {
+    /// As an expression, or as the head of a dotted path read as a value.
+    Expression,
+    /// As the head of a pattern.
+    Pattern,
+}
+
 /// Which namespaces a contributor mark ([`ScopeEntry::mark`]) shadows in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MarkReach {
@@ -1119,6 +1128,9 @@ pub(super) struct Resolver<'a> {
     /// The file's additions to FCS's record-label table so far
     /// ([`LabelTable`]).
     pub(super) labels: LabelTable,
+    /// The names whose answers are withdrawn when the walk is over
+    /// ([`Self::withhold_if_private_case`]). Nothing the walk decides reads it.
+    pub(super) behind_private_case: Vec<TextRange>,
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,
@@ -1172,6 +1184,9 @@ impl AliasTargets {
 pub(crate) struct ImplicitSeed {
     /// In push order, each stamped with generation 0.
     entries: Vec<ScopeEntry>,
+    /// The names of the private cases among what is opened implicitly, each with
+    /// whether a value of the same surface comes after it.
+    pub(super) private_cases: Vec<(String, bool)>,
 }
 
 impl ImplicitSeed {
@@ -1180,6 +1195,7 @@ impl ImplicitSeed {
     pub(crate) fn build(assemblies: &AssemblyEnv) -> Self {
         ImplicitSeed {
             entries: implicit_seed_entries(assemblies, 0),
+            private_cases: assemblies.implicit_private_cases(),
         }
     }
 

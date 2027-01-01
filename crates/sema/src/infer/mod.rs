@@ -679,6 +679,35 @@ impl InferredFile {
         }
     }
 
+    /// Each type and member that this has and `other`, an inference of the same
+    /// file, lacks or has otherwise.
+    #[cfg(feature = "surface-reference")]
+    pub(crate) fn not_in(&self, other: &InferredFile) -> Vec<String> {
+        fn differing<K: Eq + std::hash::Hash + std::fmt::Debug, V: PartialEq + std::fmt::Debug>(
+            what: &str,
+            ours: &HashMap<K, V>,
+            theirs: &HashMap<K, V>,
+            out: &mut Vec<String>,
+        ) {
+            for (key, value) in ours {
+                let other = theirs.get(key);
+                if other != Some(value) {
+                    out.push(format!(
+                        "{what} {key:?}: {value:?}, and {other:?} in the other"
+                    ));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        differing("type", &self.types, &other.types, &mut out);
+        differing("definition", &self.def_types, &other.def_types, &mut out);
+        let (ours, theirs) = (&self.receiver_types, &other.receiver_types);
+        differing("receiver", ours, theirs, &mut out);
+        let (ours, theirs) = (&self.member_resolutions, &other.member_resolutions);
+        differing("member", ours, theirs, &mut out);
+        out
+    }
+
     /// Maximum number of nested expressions visited at once. Use this to
     /// measure how deep the recursion went.
     pub fn deepest_expression_walk(&self) -> usize {

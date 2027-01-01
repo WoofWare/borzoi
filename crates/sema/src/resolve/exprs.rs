@@ -12,7 +12,7 @@ use crate::def::{Def, DefId, DefKind};
 use crate::hash::HashSet;
 
 use super::model::{DeclineCause, DeclineSite, DeferredReason, Resolution};
-use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
+use super::state::{AliasTargets, Frame, NamePosition, Resolver, ScopeEntry};
 use super::types::{TypePathResolution, can_only_be_a_parameter};
 use super::{Walk, id_text};
 
@@ -1157,6 +1157,7 @@ impl<'a> Resolver<'a> {
             other => other,
         };
         self.record(tok.fcs_range(), res);
+        self.withhold_if_private_case(name, tok.fcs_range(), NamePosition::Expression);
         matches!(res, Resolution::Deferred(_))
     }
 
