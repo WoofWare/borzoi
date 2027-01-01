@@ -35,6 +35,7 @@ pub fn is_references_refusal(method: &str, code: i32) -> bool {
     method == "textDocument/references" && code == lsp_server::ErrorCode::RequestFailed as i32
 }
 
+pub mod cancel_at;
 pub mod diagnostics_reference;
 pub mod host_fs;
 pub mod hostfxr;
@@ -126,6 +127,34 @@ fn ensure_fcs_dump_built() -> &'static Path {
                 .join("Release")
                 .join("net10.0")
                 .join("fcs-dump.dll")
+        })
+        .as_path()
+}
+
+/// Build the `MiniLibPdb` fixture of `borzoi-assembly`'s tests once, in a
+/// copy of its own, and return the produced `.dll`: a tiny F# library whose
+/// embedded portable PDB carries its sources, so that go-to-definition into
+/// it answers at little cost.
+pub fn ensure_minilib_pdb_dll() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let fixture =
+                workspace_root().join("crates/assembly/tests/fixtures/assembly/MiniLibPdb");
+            // Kept for the whole run: callers hold a path into the build.
+            let tmp = Box::leak(Box::new(tempfile::TempDir::new().unwrap()));
+            let project = tmp.path().join("MiniLibPdb");
+            std::fs::create_dir_all(&project).unwrap();
+            for name in ["MiniLibPdb.fsproj", "Library.fs"] {
+                std::fs::copy(fixture.join(name), project.join(name)).unwrap();
+            }
+            let mut cmd = Command::new("dotnet");
+            cmd.args(["build", "-c", "Release", "--nologo"])
+                .arg(&project);
+            BoundedCommand::new(cmd)
+                .timeout(BUILD_TIMEOUT)
+                .run_ok("dotnet build MiniLibPdb");
+            project.join("bin/Release/net10.0/MiniLibPdb.dll")
         })
         .as_path()
 }
