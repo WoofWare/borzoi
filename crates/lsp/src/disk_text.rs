@@ -4,9 +4,55 @@
 //!
 //! Leave text from `didOpen` and `didChange` exactly as the client supplied it. Its
 //! positions count every character in that text.
+//!
+//! Some F# sources aren't UTF-8, and are read all the same ([`with_stray_bytes`]).
+
+use borzoi_cst::lexer::{Token, lex};
 
 /// The UTF-8 byte-order mark.
 const BOM: char = '\u{feff}';
+
+/// The text of an F# source that isn't UTF-8, without a byte-order mark, if the bytes that
+/// aren't ASCII are all inside comments, and each stands alone. An old editor's dash is one.
+///
+/// The compiler reads such a file without a warning, and each of those bytes is one character
+/// to it: U+FFFD, or some other if the build passes a `--codepage`. That holds for each code
+/// page that .NET has built in, but for UTF-16's and UTF-32's, by which the file is no F#. A
+/// comment has the same extent whichever character is in it. So the code is the same, and in
+/// the same place, whatever the build passes, and we needn't know. A user can only meet such a
+/// byte in the text of a documentation comment, as the U+FFFD that F# has with no code page.
+///
+/// `None` for any other file:
+/// - one with a character of several bytes, which is several characters by another code page,
+///   or a start of one, which is one U+FFFD for several bytes;
+/// - one with such a byte in code. A string counts: it can be a name, as in
+///   `CustomOperation("...")`;
+/// - one where we can't be sure what is in a comment. A NUL may mean UTF-16. A `#` in code may
+///   start a directive: which text is code then depends on the build's symbols (`#if`), or a
+///   quote on that line opens a string for one compiler and not for another. And where the
+///   code in an interpolated string ends takes more of F#'s rules than we have.
+pub fn with_stray_bytes(bytes: &[u8]) -> Option<String> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = String::from_utf8_lossy(bytes);
+    if text.chars().count() != bytes.len() || text.contains('\0') {
+        return None;
+    }
+    // Up to the first directive or interpolated string, the compiler and we agree. So we do see
+    // that one, wherever it is.
+    let certain = lex(&text).all(|(token, span)| match token {
+        Ok(Token::BlockComment) => true,
+        // `#!` starts one too.
+        Ok(Token::LineComment) => text[span].starts_with("//"),
+        // In `x!//`, the compiler takes the `!` for part of the name, and starts a comment.
+        Ok(Token::Op(op)) if op.contains("//") => false,
+        Ok(Token::InterpString(_)) | Err(_) => false,
+        Ok(_) => {
+            let code = &text[span];
+            !code.starts_with('#') && !code.contains(char::REPLACEMENT_CHARACTER)
+        }
+    });
+    certain.then(|| text.into_owned())
+}
 
 /// Text read from disk, without a leading byte-order mark.
 pub fn without_bom(mut text: String) -> String {

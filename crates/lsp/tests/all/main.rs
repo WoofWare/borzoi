@@ -89,6 +89,7 @@ mod server_quit_children;
 mod stale_reference_answers;
 mod stale_reference_real_builds;
 mod stale_reference_sessions;
+mod stray_bytes;
 mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
 mod walk_stack_bound;

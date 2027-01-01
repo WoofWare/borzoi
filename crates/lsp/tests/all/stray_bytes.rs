@@ -1,0 +1,586 @@
+//! An F# source that isn't UTF-8, but whose odd bytes are all in comments, has the names where
+//! the compiler has them, whatever code page the build passes (#2468). Any other such file is
+//! unreadable.
+//!
+//! The judges are the SDK's own compiler, to which a file defines each name twice, and the
+//! error says where; and F#'s lexer, by the tokens that it gives with another character in place
+//! of each odd byte.
+//!
+//! Requires the .NET SDK on `PATH`: run under `nix develop`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use borzoi::disk_text::with_stray_bytes;
+use borzoi::handlers::definition::DefinitionOutcome;
+use borzoi::handlers::{definition, diagnostic};
+use borzoi::position::offset_to_position;
+use borzoi::server::State;
+use borzoi::uri::UriExt as _;
+use borzoi_spawn::BoundedCommand;
+use lsp_types::{
+    GotoDefinitionParams, GotoDefinitionResponse, Location, Position, Range,
+    TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree as _;
+use proptest::test_runner::TestRunner;
+use tempfile::TempDir;
+
+use crate::common::host_fs::{self, HostPath as _};
+
+/// Where odd bytes may be: each `~` stands for them, and each `^` for the row's number. The
+/// name `n^` comes after them, on the same line if it can.
+const CONTAINERS: [&str; 9] = [
+    "let (* ~ *) n^ = 1",
+    "let (*~*) n^ = 1",
+    "let (* (* ~ *) \"~\" '~' \"\"\"~\"\"\" @\"~\\\" *) n^ = 1",
+    // Beside a string, and what looks like a comment in one.
+    "let (\"\\\"(*\", (* ~ *) n^) = \"\", 1 // \"~",
+    "let (@\"\\\", (* \"~\" *) n^) = \"\", 1",
+    "let (* ~\n~ *) n^ = 1",
+    "let a^ = 0 // ~\nlet n^ = 1",
+    "/// ~\nlet n^ = 1",
+    "//~\nlet n^ = 1",
+];
+
+/// Each byte that isn't ASCII, alone, and each two and three of those that UTF-8's rules tell
+/// apart: a byte that starts a character of each length, or continues one, or can't be in one.
+fn odd_bytes() -> Vec<Vec<u8>> {
+    const CLASSES: [u8; 17] = [
+        0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xDF, 0xE0, 0xE1, 0xED, 0xEE, 0xF0, 0xF1,
+        0xF4, 0xF5,
+    ];
+    let one = (0x80..=0xFF).map(|byte| vec![byte]);
+    let two = CLASSES
+        .iter()
+        .flat_map(|a| CLASSES.iter().map(|b| vec![*a, *b]));
+    let three = CLASSES.iter().map(|a| vec![*a, *a, b' ', *a]);
+    one.chain(two).chain(three).collect()
+}
+
+/// `container` with the number `n` and the bytes `odd` in it.
+fn fill(container: &str, n: usize, odd: &[u8]) -> Vec<u8> {
+    let container = container.replace('^', &n.to_string());
+    let parts: Vec<&[u8]> = container.split('~').map(str::as_bytes).collect();
+    parts.join(odd)
+}
+
+/// The compiler of the SDK, on `files` in `root`, with `options`: the range of each name that
+/// a file defines twice, and what it first says of each file that it can't parse. It checks no
+/// file unless it can parse each.
+fn compile(
+    root: &Path,
+    options: &[String],
+    files: &[String],
+) -> (BTreeMap<(String, String), Range>, BTreeMap<String, String>) {
+    let dotnet = PathBuf::from(std::env::var_os("DOTNET_ROOT").expect("run in `nix develop`"));
+    let newest = |dir: PathBuf, holds: &str| -> PathBuf {
+        let entries = host_fs::read_dir(&dir).unwrap();
+        let entries = entries.map(|entry| entry.unwrap().path());
+        let mut entries: Vec<PathBuf> = entries
+            .filter(|path| path.join(holds).host_exists())
+            .collect();
+        entries.sort();
+        entries.pop().unwrap_or_else(|| panic!("{}", dir.display()))
+    };
+    let fsharp = newest(dotnet.join("sdk"), "FSharp/fsc.dll").join("FSharp");
+    let pack = newest(
+        dotnet.join("packs/Microsoft.NETCore.App.Ref"),
+        "ref/net10.0",
+    );
+    let mut fsc = Command::new("dotnet");
+    fsc.arg(fsharp.join("fsc.dll"));
+    fsc.args(["--nologo", "--noframework", "--targetprofile:netcore"]);
+    fsc.args(["--vserrors", "--maxerrors:1000000", "--target:library"]);
+    fsc.arg(format!("-o:{}", root.join("out.dll").display()));
+    fsc.arg(format!("-r:{}", fsharp.join("FSharp.Core.dll").display()));
+    for dll in host_fs::read_dir(pack.join("ref/net10.0")).unwrap() {
+        let dll = dll.unwrap().path();
+        if dll.extension().is_some_and(|extension| extension == "dll") {
+            fsc.arg(format!("-r:{}", dll.display()));
+        }
+    }
+    fsc.args(options);
+    fsc.args(files.iter().map(|name| root.join(name)));
+    let out = BoundedCommand::new(fsc)
+        .timeout(Duration::from_secs(600))
+        .run()
+        .expect("the SDK's compiler");
+    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    let (mut names, mut unread) = (BTreeMap::new(), BTreeMap::new());
+    for line in said.lines().filter(|line| line.contains(" error FS")) {
+        let (before, what) = line.split_once("): ").unwrap_or_else(|| panic!("{line}"));
+        let (path, range) = before.rsplit_once('(').unwrap();
+        let file = path.rsplit(['/', '\\']).next().unwrap().to_string();
+        if !what.contains("FS0037") {
+            unread.entry(file).or_insert_with(|| line.to_string());
+            continue;
+        }
+        let name = what.split('\'').nth(1).unwrap().to_string();
+        let range: Vec<u32> = range.split(',').map(|n| n.parse().unwrap()).collect();
+        let at = |line: u32, column: u32| Position::new(line - 1, column - 1);
+        let range = Range::new(at(range[0], range[1]), at(range[2], range[3]));
+        names.insert((file, name), range);
+    }
+    (names, unread)
+}
+
+/// One container's file: its rows' text, without the lines that define each name a first time.
+struct File {
+    name: String,
+    rows: usize,
+    bytes: Vec<u8>,
+}
+
+fn files() -> Vec<File> {
+    // What's several bytes of one character, or can't be told from it, is no stray byte.
+    let odd = odd_bytes().into_iter();
+    let alone = |odd: &Vec<u8>| String::from_utf8_lossy(odd).chars().count() == odd.len();
+    let odd: Vec<Vec<u8>> = odd.filter(alone).collect();
+    assert!(odd.len() > 128 + 100, "{}", odd.len());
+    let files = CONTAINERS.iter().enumerate().map(|(i, container)| {
+        let rows = odd.iter().enumerate();
+        let rows: Vec<Vec<u8>> = rows.map(|(n, odd)| fill(container, n, odd)).collect();
+        File {
+            name: format!("Lib{i}.fs"),
+            rows: rows.len(),
+            bytes: rows.join(&b"\n"[..]),
+        }
+    });
+    files.collect()
+}
+
+/// A file of the module `module`, with `rows` lines before those in `bytes`.
+fn source(module: &str, before: &str, bytes: &[u8]) -> Vec<u8> {
+    [
+        format!("module {module}\n{before}").as_bytes(),
+        bytes,
+        b"\n",
+    ]
+    .concat()
+}
+
+/// In each container, after each odd byte and run of them: the name is in our text where it is
+/// to the compiler, with no code page and with each that reads the file as F#. So are the names
+/// in a file with UTF-8's mark, with the others too, which make no F# of a file without it.
+#[test]
+fn names_are_where_the_compiler_has_them_under_every_code_page() {
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let mut files = files();
+    let marked = File {
+        name: "Marked.fs".to_string(),
+        rows: files[0].rows,
+        bytes: files[0].bytes.clone(),
+    };
+    files.push(marked);
+    let mut ours = BTreeMap::new();
+    for file in &files {
+        let module = file.name.strip_suffix(".fs").unwrap();
+        let before: String = (0..file.rows).map(|n| format!("let n{n} = 0\n")).collect();
+        let mut bytes = source(module, &before, &file.bytes);
+        if module == "Marked" {
+            bytes.splice(..0, *b"\xEF\xBB\xBF");
+        }
+        std::fs::write(root.join(&file.name), &bytes).unwrap();
+        let text = with_stray_bytes(&bytes).unwrap_or_else(|| panic!("{} is read", file.name));
+        for n in 0..file.rows {
+            // The second time that it's defined.
+            let second = [format!(" n{n} = 1"), format!(" n{n}) = ")];
+            let found = second.iter().find_map(|name| text.rfind(name)).unwrap() + 1;
+            let end = found + format!("n{n}").len();
+            let range = Range::new(
+                offset_to_position(&text, found),
+                offset_to_position(&text, end),
+            );
+            ours.insert((file.name.clone(), format!("n{n}")), range);
+        }
+    }
+    let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
+    let page = |page: u32| format!("--codepage:{page}");
+    let language = |version: &str| format!("--langversion:{version}");
+    let narrow = [
+        vec![],
+        vec![page(65001)],
+        vec![page(28591)],
+        vec![page(20127)],
+        vec![language("8.0")],
+        vec![page(28591), language("preview")],
+    ];
+    for options in narrow {
+        let (theirs, unread) = compile(&root, &options, &names);
+        assert!(unread.is_empty(), "{options:?}: {unread:?}");
+        assert_eq!(theirs.len(), ours.len(), "{options:?}");
+        for (name, theirs) in &theirs {
+            assert_eq!(&ours[name], theirs, "{options:?}, {name:?}");
+        }
+    }
+    let marked = ["Marked.fs".to_string()];
+    let unmarked = &names[..names.len() - 1];
+    for wide in [1200, 1201, 12000, 12001] {
+        let (theirs, unread) = compile(&root, &[page(wide)], &marked);
+        assert!(unread.is_empty(), "{wide}");
+        assert_eq!(theirs.len(), files[0].rows);
+        for (name, theirs) in &theirs {
+            assert_eq!(&ours[name], theirs, "{wide}, {name:?}");
+        }
+        let (theirs, unread) = compile(&root, &[page(wide)], unmarked);
+        assert!(theirs.is_empty(), "{wide}");
+        let unread: Vec<&String> = unread.keys().collect();
+        let every: BTreeSet<&String> = unmarked.iter().collect();
+        assert_eq!(unread, every.into_iter().collect::<Vec<_>>(), "{wide}");
+    }
+}
+
+/// Files that stay unreadable: `~` stands for a byte that isn't UTF-8.
+const DECLINED: [&str; 41] = [
+    // In code.
+    "let caf~ = 1",
+    "let ``caf~`` = 1",
+    "~",
+    "let a = 1~",
+    "let a = 1 +~ 2",
+    "let a = '~'",
+    // A string can be a name.
+    "let a = \"~\"",
+    "let a = @\"~\"",
+    "let a = \"\"\"~\"\"\"",
+    "let a = \"~\"B",
+    "type B() =\n  [<CustomOperation(\"caf~\")>]\n  member _.C(x: int) = x",
+    // Beside an interpolated string, or in one.
+    "let a = $\"~\"",
+    "let a = $\"{1}\" // ~",
+    "let a = $\"{(* ~ *) 1}\"",
+    "let a = $@\"{(* ~ *) 1}\"",
+    "let a = @$\"{1}\" // ~",
+    "let a = $$\"\"\"{{1}}\"\"\" // ~",
+    "let y = $\"\"\"{ [box {| a = typeof<int>|}; box \"{ \"; box 1 // \" ~ }\n ]}\"\"\"",
+    // A `#` in code. The line of some directives hides a quote from one compiler, or from all,
+    // and it can start in mid-line.
+    "#line 3 \"a.fs\"\nlet a = 1 // ~",
+    "#line 3 \"C:\\src\\\"\nlet after~ = 2 // \"",
+    "# 3 \"\\\"\nlet after~ = 2 // \"",
+    "let a = 1 # 3 \"\\\"\nlet a = \"(*\" + b~ // *)\"",
+    "let a = 1 #line 3 \"\\\"\nlet a = \"(*\" + b~ // *)\"",
+    "let a = 1 (* b *) # 3 @\"\\\"\nlet a = 1 // ~",
+    "#nowarn \"40\"\nlet a = 1 // ~",
+    "#nowarn \"\\\"\nlet caf~ = 1 // \"",
+    "#nowarn \"40\" (* a\nlet caf~ = 1 // *)",
+    "#!~",
+    "let a = 1\n#!~",
+    "#:~",
+    "#: \"\nlet a = 1 // ~",
+    "let f (a: #seq<int>) = a // ~",
+    // The compiler has a comment where we have an operator.
+    "let a = x!//(*\n~ (* b *) *)",
+    "let a = x!//(*\nlet b = 1 // *) ~",
+    // Which text is code depends on the build's symbols.
+    "#if A\nlet a = 1\n#endif\nlet b = 1 // ~",
+    "#if A\nlet a = \"\n#endif\n#if B\nlet b = \"\n#endif\nlet c = 1 // ~",
+    // No comment or string to its end.
+    "let a = 1 (* ~",
+    "let a = 1 // ~\nlet b = \"",
+    "let a = 1 // ~\nlet b = \"\"\"",
+    // A NUL.
+    "let a = 1 // \0~",
+    "// ~\nlet a = \"\0\"",
+];
+
+/// Odd bytes that aren't stray, wherever they are: they're one character to us, and more by
+/// another code page, or fewer to us than there are bytes.
+const NOT_STRAY: [&[u8]; 8] = [
+    b"\xE2\x82",
+    b"\xF0\x9F\x92",
+    b"\xF0\x9F",
+    b"\xE9\xC3\xA9",
+    b"\xC3\xA9 \xE9",
+    b"\xE2\x80\x93\x96",
+    b"\xEF\xBF\xBD \xE9",
+    b"\xE9 \xEF\xBB\xBF",
+];
+
+/// Everything else that isn't UTF-8 has no text, as before.
+#[test]
+fn other_files_that_are_not_utf8_stay_unreadable() {
+    for row in DECLINED {
+        let bytes = source("M", "", &fill(row, 0, b"\xE9"));
+        assert_eq!(with_stray_bytes(&bytes), None, "{row}");
+        let marked = [b"\xEF\xBB\xBF", &bytes[..]].concat();
+        assert_eq!(with_stray_bytes(&marked), None, "{row}, marked");
+    }
+    for odd in NOT_STRAY {
+        for container in CONTAINERS {
+            let bytes = source("M", "", &fill(container, 0, odd));
+            assert!(std::str::from_utf8(&bytes).is_err(), "{odd:x?}");
+            assert_eq!(with_stray_bytes(&bytes), None, "{container}, {odd:x?}");
+        }
+    }
+    let text = "module M\nlet a = 1 // \u{e9}\n";
+    let little: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let big: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let wide: Vec<u8> = text
+        .chars()
+        .flat_map(|c| (c as u32).to_le_bytes())
+        .collect();
+    for (mark, text) in [
+        (b"\xFF\xFE".as_slice(), &little),
+        (b"\xFE\xFF", &big),
+        (b"\xFF\xFE\0\0", &wide),
+        (b"", &little),
+        (b"", &big),
+        (b"", &wide),
+    ] {
+        let bytes = [mark, text].concat();
+        assert_eq!(with_stray_bytes(&bytes), None, "{mark:x?}");
+    }
+}
+
+/// Pieces of F# that open, close, escape or look like a comment or a string, lines that a
+/// compiler may take whole, and the odd byte, `~`.
+const PIECES: [&str; 68] = [
+    "~",
+    "~",
+    "~",
+    "~",
+    "~",
+    "~",
+    "~",
+    "~",
+    "(* ~ *)",
+    "(*~*)",
+    "//~\n",
+    "(* \"~\" *)",
+    "// ~\n",
+    "'~'",
+    "\"",
+    "\"",
+    "\"\"\"",
+    "@\"",
+    "\"B",
+    "(*",
+    "*)",
+    "(*)",
+    "//",
+    "///",
+    "\n",
+    "\n",
+    "\r\n",
+    "'",
+    "'a",
+    "'\"'",
+    "'\\\"'",
+    "'\\''",
+    "\\",
+    "\\\"",
+    "\\\\",
+    "\\\n  ",
+    "\\123",
+    "\\x4",
+    "\\u0041",
+    "``",
+    "x",
+    "let ",
+    " = ",
+    "1",
+    "%d",
+    "{",
+    "}",
+    "(",
+    ")",
+    "<@",
+    " ",
+    "\t",
+    "\n#nowarn \"4\"",
+    "\n#nowarn \"",
+    "\n#warnon ",
+    "\n#line 3 \"a\"\n",
+    "\n#line 3 \"a\\\"\n",
+    "\n# 3 \"a\\\"\n",
+    "\n#light\n",
+    "\n#r \"a\"",
+    "\n#else\n",
+    "\n#endif\n",
+    " # 3 \"a\\\"\n",
+    " #line 3 \"a\\\"\n",
+    "#3\"a\\\"\n",
+    " # 3 @\"a\"\n",
+    " #nowarn \"",
+    " #nowarn \"4\"",
+];
+
+/// What F#'s own lexer and layout rules make of each text at its language version: the kinds
+/// and ranges of its tokens, or `None` where they give up.
+fn tokens(root: &Path, texts: &[(String, &str)]) -> Vec<Option<serde_json::Value>> {
+    let mut requests = String::new();
+    for (i, (text, version)) in texts.iter().enumerate() {
+        let path = root.join(format!("{i}.fs"));
+        std::fs::write(&path, text).unwrap();
+        requests += &format!("{}\t{version}\n", path.display());
+    }
+    let lexer = crate::common::fcs_dump_command("tokens-lexfilter-internal-batch");
+    let out = BoundedCommand::new(lexer)
+        .stdin_bytes(requests.into_bytes())
+        .timeout(Duration::from_secs(900))
+        .run_ok("F#'s lexer");
+    let answers = String::from_utf8(out.stdout).unwrap();
+    let answers: Vec<_> = answers
+        .lines()
+        .map(|line| {
+            let mut answer: serde_json::Value = serde_json::from_str(line).unwrap();
+            let tokens = answer["Tokens"].take();
+            (!tokens.is_null()).then_some(tokens)
+        })
+        .collect();
+    assert_eq!(answers.len(), texts.len());
+    answers
+}
+
+/// In a file that we read, every token is where it is with any other character in place of the
+/// odd bytes, to F#'s own lexer, at each language version. In many that we don't, one isn't.
+#[test]
+fn the_tokens_are_the_same_whatever_a_stray_byte_is() {
+    const FILES: usize = 1500;
+    const ATTEMPTS: usize = 100 * FILES;
+    const VERSIONS: [&str; 4] = ["7.0", "8.0", "9.0", "latestmajor"];
+    let mut runner = TestRunner::deterministic();
+    let pieces = prop::collection::vec(prop::sample::select(PIECES.to_vec()), 2..14);
+    let (mut read, mut unread) = (Vec::new(), Vec::new());
+    for _ in 0..ATTEMPTS {
+        if read.len() == FILES {
+            break;
+        }
+        let pieces = pieces.new_tree(&mut runner).unwrap().current();
+        let text = format!("module M\n{}\nlet z = 1\n", pieces.concat());
+        if !text.contains('~') {
+            continue;
+        }
+        let files = match with_stray_bytes(&fill(&text, 0, b"\xE9")) {
+            Some(ours) => {
+                assert_eq!(ours, text.replace('~', "\u{fffd}"));
+                &mut read
+            }
+            None => &mut unread,
+        };
+        files.push(text);
+    }
+    assert_eq!(read.len(), FILES, "in {ATTEMPTS} attempts");
+    unread.truncate(FILES / 3);
+    let tmp = TempDir::new().unwrap();
+    // U+FFFD is what the compiler has with no code page. The others are what it has by Latin-1,
+    // U+0085 ending a line in some languages, and by ASCII.
+    let differ = |files: &[String], name: &str| -> (Vec<String>, usize) {
+        let root = tmp.path().join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        let characters = ["\u{fffd}", "\u{e9}", "\u{85}", "?"];
+        let texts: Vec<(String, &str)> = files
+            .iter()
+            .enumerate()
+            .flat_map(|(i, file)| {
+                let version = VERSIONS[i % VERSIONS.len()];
+                characters.map(|character| (file.replace('~', character), version))
+            })
+            .collect();
+        let tokens = tokens(&root, &texts);
+        let each = tokens.chunks(characters.len()).zip(files).enumerate();
+        let mut lexed = 0;
+        let mut moved = Vec::new();
+        for (i, (tokens, file)) in each {
+            lexed += usize::from(tokens[0].is_some());
+            if tokens.iter().any(|other| *other != tokens[0]) {
+                moved.push(format!("{file:?} at {}", VERSIONS[i % VERSIONS.len()]));
+            }
+        }
+        (moved, lexed)
+    };
+    let (moved, lexed) = differ(&read, "read");
+    assert!(
+        moved.is_empty(),
+        "{} of {FILES}, the shortest: {:?}",
+        moved.len(),
+        moved.iter().min_by_key(|file| file.len())
+    );
+    assert!(lexed > FILES / 2, "only {lexed} of {FILES} were lexed");
+    let (moved, _) = differ(&unread, "unread");
+    assert!(moved.len() > FILES / 10, "{}", moved.len());
+}
+
+/// A project of `library` and a client that uses its name `after`, which alone is open.
+fn project(library: &[u8]) -> (TempDir, State, Uri, Uri) {
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let sources = [("Lib.fs", ""), ("Client.fs", CLIENT)];
+    let (mut state, uris) = crate::common::runtime_project_state_in(&root, &sources);
+    std::fs::write(root.join("Lib.fs"), library).unwrap();
+    state.docs.remove(&uris[0]);
+    let [library, client] = <[Uri; 2]>::try_from(uris).unwrap();
+    (tmp, state, library, client)
+}
+
+const CLIENT: &str = "module Client\nopen Lib\nlet used = after\n";
+
+/// Where the server says that the client's `after` is defined.
+fn defined(state: &mut State, client: &Uri) -> Option<Location> {
+    let params = GotoDefinitionParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier {
+                uri: client.clone(),
+            },
+            position: offset_to_position(CLIENT, CLIENT.find("after").unwrap()),
+        },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    match definition::handle(state, params) {
+        DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(location))) => Some(location),
+        DefinitionOutcome::Ready(None) => None,
+        _ => panic!("a definition in a project's own source needs no fetch"),
+    }
+}
+
+/// How many problems the server reports in the file at `uri`.
+fn problems(state: &mut State, uri: &Uri) -> usize {
+    let params = lsp_types::DocumentDiagnosticParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        identifier: None,
+        previous_result_id: None,
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    let report = serde_json::to_value(diagnostic::handle(state, params).0).unwrap();
+    report["items"].as_array().unwrap().len()
+}
+
+/// A dash from an old editor costs a project nothing. A byte in a name still leaves it without
+/// answers, and the answers come and go with it.
+#[test]
+fn a_project_with_a_stray_byte_has_answers() {
+    let good = b"module Lib\n// one \x96 two\nlet (* \x96 *) after = 1\n".as_slice();
+    let bad = b"module Lib\nlet caf\xE9 = 2\nlet (* \x96 *) after = 1\n".as_slice();
+    let broken = b"module Lib\nlet (* \x96 *) after = 1\nlet = 2\n".as_slice();
+    let (_tmp, mut state, library, client) = project(good);
+    let path = library.to_file_path().unwrap();
+    for (bytes, answers) in [(good, true), (bad, false), (good, true), (broken, true)] {
+        std::fs::write(&path, bytes).unwrap();
+        state.begin_generation();
+        let found = defined(&mut state, &client);
+        let expected = answers.then(|| Location {
+            uri: library.clone(),
+            range: Range::new(Position::new(2, 12), Position::new(2, 17)),
+        });
+        // The broken file has the name a line higher.
+        let expected = expected.map(|mut location| {
+            if bytes == broken {
+                location.range.start.line -= 1;
+                location.range.end.line -= 1;
+            }
+            location
+        });
+        assert_eq!(found, expected);
+        let problems = problems(&mut state, &library);
+        assert_eq!(problems > 0, bytes == broken, "{problems}");
+        state.end_generation();
+    }
+}
