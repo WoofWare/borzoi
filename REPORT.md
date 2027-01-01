@@ -1,5 +1,10 @@
 # Report: #2254, an operator written right against the `..` of a range
 
+**Where it stands: waiting for `claude/operators-after-a-casts-type`** (report `cast-operators`).
+Round 6's two findings aren't fixed here: `[1..=t :> int mod y]` is accepted, and the exception
+for casts in the grid is too wide. Once that branch is under this one, the casts come back as
+in round 4, and both findings and the exception go. Nothing below has changed since round 6.
+
 **Commit `d1b919f`** on `claude/operators-against-ranges-2254`. It is on top of step 1,
 `claude/operand-before-a-swallowed-closer` (`db613cf`), which has to land first. It's the
 narrower claim that the design review asked for, after Codex's round 3 (on `832cf6f15`).
