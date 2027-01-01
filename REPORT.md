@@ -1,7 +1,7 @@
 # Report: #1864 and #2250, a quoted emoji is no character literal
 
-**Commit `f9d5836`** on `claude/emoji-in-comment-2250`, one commit on
-`origin/main` `6aaa6c4`. #1864 and #2250 are the same mistake, and this fixes
+**Commit `eb40872`** on `claude/emoji-in-comment-2250`, one commit on
+`origin/main` `4f38c3a`. #1864 and #2250 are the same mistake, and this fixes
 both.
 
 ## What it claims
@@ -19,10 +19,11 @@ again.
 
 ## What it doesn't claim
 
-- An attribute with such a literal in its argument (`[<A('😀')>]`) is lost,
-  where F# keeps it. The declaration after it is kept. The same happens for
-  `'\'` there on `main`. A test lists these four cells, and
-  fails when they improve.
+- An attribute with such a literal in its argument (`[<A('😀')>]`) is lost, where F#
+  keeps it. The declarations are kept. The same happens for `'\'` there on `main`.
+  **Round 1's finding was on the test for this.** It now pins all three things for
+  each of the four files: F#'s units, ours, and the verdict. So losing `x` or `after`
+  fails it, and so does any other change.
 - No product code uses the `(*)`s that #1864 mentions (F#'s doc-comment "grab
   points"), so there was nothing to change for them.
 
@@ -45,36 +46,61 @@ the parent commit too: the change fixes 325 comment ends and adds none.
 Two sources that both sides reject now recover differently from F#; with
 U+0008 in place of the emoji they differ too.
 
-It found these gaps, all on `main`, and none about such characters. I didn't
-check them again, or look for their issues:
-- We reject, F# accepts: a first line indented more than the next
-  (`␠␠let x = 1⏎let w = 1`), `let x = f<'a>> 1`, `let x = ^y`, `"a"#1`.
-- We accept, F# rejects: `let x = $"a}b"`, a lone `\r`.
-- A lone `\r` in a skipped `#if` branch makes us read an `#endif` after it as
-  real.
+It found some gaps on `main` that have nothing to do with such characters. I checked
+them at `0b2463e`:
+- Fixed since: `let x = f<'a>> 1`, `let x = ^y`, and a lone `\r` in a skipped `#if`
+  branch.
+- `"a"#1`: #1322 has it. F# reads `#1` there as a line directive.
+- A first line indented more than the next (#2275), and a lone `\r` (#2574).
+- **`let x = $"a}b"` is still wrong, and I found no issue for it:**
+
+> **cst: a lone `}` in an interpolated string is accepted (FS3383)**
+>
+> F# rejects each of these: "A '}' character must be escaped (by doubling) in an
+> interpolated string." We accept them with no error:
+>
+>     let x = $"a}b"
+>     let x = $"a{1}b}c"
+>     let x = $@"a}b"
+>     let x = $"""a}b"""
+>
+> F# reports it at the `}` or the text before it, and keeps the declaration. The three
+> places in `lex.fsl` are the ones with `lexRBraceInInterpolatedString`. With two
+> dollars, `$$"""a}b"""` is valid and `$$"""a}}b"""` is not. We read `$"a}}b"` and
+> `$$"""a}b"""` right.
 
 ## Checks
 
-On `main` at `6aaa6c4`:
+On this commit, which changes only the test since round 1:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
-- The new test: 4 passed, none failed.
+- The four tests of `lexer_comment_end_grid`: passed. Undoing the change inside comments
+  fails the first, and undoing the one outside them fails the other two that it should.
 
-On the commit before I rebased it from `9dddaa8` (both rebases were clean; of
-the new commits on `main`, only #1639's fix touches the parser):
+On the same change at `9dddaa8`:
 - All `cst` tests: 5,654 passed and 85 failed, all in `print_roundtrip`. I had
   overloaded the machine, and its F# process ran out of its 120 seconds. Alone,
   all 446 `print_roundtrip` tests passed.
 - Clippy on the workspace, Clippy on `cst` without features, and both
   documentation builds passed.
 
-**One run over all four of my branches, merged locally** (never pushed), on the
-old base:
-- Tests of everything that depends on `cst` (`print`, `sema`, the server and the
-  rest): all passed but one, `steps_grow_with_the_errors_not_their_square` in
-  the server. #2231 caused it, and it's fixed there.
-- The `cst` sweeps: all passed but `parser-corpus-diff`, where three lines moved.
-  They are #2231's too, and explained in its report.
-- The sweep of `print` and the first six of `sema` passed. Then the run hit its
-  time limit, inside `infer-incremental`.
-- **Left to CI:** `infer-incremental` and the `sema` sweeps after it, the
-  server's sweeps, and `project-corpus-gate.sh`.
+**Left to CI:** the full `cst` tests on today's `main`, the sweeps, and everything that
+depends on `cst`.
+
+## PR text
+
+TITLE: Don't read a quoted emoji as a character literal (#2250, #1864)
+
+A character literal holds one UTF-16 unit in F#, and a character above U+FFFF is two.
+We took any one character.
+
+Inside a block comment, that put the comment's end in the wrong place. In
+`(* '😀'"' *)` we skipped `'😀'`, took the `"` for the start of a string, and lost the
+code after the comment with no error. Outside a comment, we accepted `let c = '😀'`,
+which F# rejects. Now neither place reads such a character as a literal.
+
+How it was checked: 1,624 comments and 308 quoted characters, generated from the
+classes of characters that F#'s rules tell apart, each compared with F#. On `main`, 2
+comments ended elsewhere and 14 quoted characters had the wrong verdict.
+
+Not covered: an attribute with such a literal in its argument is lost, as it is for any
+other character there that starts no token. The declarations are kept.
