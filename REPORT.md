@@ -1,6 +1,6 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `ee4d067`: `66a282daac4d6d1d005286d50c39aa1c9aaaac53`.
+Branch `claude/shared-compiled-names-2171`, one commit on `8be0529`: `b54f03e690f1b78cdd22657cb803e28aeefeb1f1`.
 
 ## What it claims
 
@@ -35,15 +35,26 @@ left alone. An unrenamed method could carry a forged one, so a group with an unr
 function is left alone as well. F# in fact rejects a function whose compiled name is
 another function's own (FS0037), so only an extension member can be unrenamed there.
 
-## The findings
+## The findings of round 2
 
-1. **The hand-written attribute** and 2. **the hidden helper** and 3. **the second
-   overload**: each program is in the fixture. The first gets no answer, and the other two
-   get `main`'s, which is F#'s.
-4. **The unread probes** check the last identifier now, with its backticks, as every
-   dotted use does. Letting extension members through, which swaps the methods in the
-   first program, fails them.
-5. **`boundaries.tsv`** has the row.
+1. **Cubic time.** The recorded functions now take their methods before any other function looks
+   for one, so nothing checks a list of them, and the lists that the matching goes through are
+   indexed once for the module. A test counts the steps with 20, 40 and 80 recorded functions beside
+   as many missing ones, against the same module without the recorded names: about the same. With
+   the old check back, 20 of each take 9,260 steps instead of about 1,050. A missing function still
+   goes through the pool twice, as on `main`.
+2. **The package test** keeps `byref`, `inref` and `outref`, and a module of the generated library
+   has functions that only those tell apart. It fails without the flag. An `outref<'T>` and an
+   `[<Out>] x: byref<'T>` have one compiled signature, so the test writes them alike.
+3. **The lost documentation key.** Recorded functions are left out of the pairing. The library has
+   two public and two internal functions in one group, and the unit test compares every fact that a
+   method has without the recorded names. Both fail without the fix.
+
+**Fact by fact with `main`'s reader:** in the generated library 37 methods gain facts and none
+loses one, and over the 191 DLLs 39 gain and none loses, as before.
+
+The findings of round 1 (the hand-written attribute, the hidden helper, the second overload, the
+unread probes and the row in `boundaries.tsv`) stay fixed, each with its program in the fixture.
 
 ## What the subagent found
 
@@ -102,25 +113,25 @@ groups that `main` answers fails one too.
 No manifest moves. The line of `DocIdsFs.txt` that moved in the first version is back.
 
 The test's tools have your fixes from round 4 of #2197: struct and long tuples,
-`System.Tuple<int>`, a literal `null`, and paths that keep the number of type parameters. Part 1
-of #108 has the last two as well.
+`System.Tuple<int>`, a literal `null`, and paths that keep the number of type parameters.
 
 ## Checks
 
-All on this commit, but for the dump:
+On this change on `780c355`. The rebase since had no conflict:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
-- `borzoi-assembly`: all pass (596 library, 501 others, 7 doctests).
+- `borzoi-assembly`: all pass (597 library, 501 others, 7 doctests).
 - `borzoi-sema`: all pass (377 library, 1,946 others, 4 doctests).
-- The new tests and the sweep over packages: pass.
+- The sweep over packages, and the dump of 191 DLLs: as above.
 - The project gate's first step (`resolution`): passes, and its manifest doesn't move.
-- The dump of 191 DLLs, on the same change before the last rebase: the 39 methods above.
-- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
-  `sema` and `lsp` sweeps, and the gate's other steps.
+
+On the pushed commit itself: formatting, the new tests, and the reader's 85 tests of the merge.
+
+**Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
+`sema` and `lsp` sweeps, and the gate's other steps.
 
 ## For whoever merges
 
-Part 1 of #108 has a test that expects these functions to have no F# names, five rows of
-`the_reader_counts_what_each_pattern_takes`. Whichever lands second must update them, and I'll do
-it. The restarted #2197 touches the same file, `fsharp_pickle_merge.rs`.
+The restarted #2197 touches the same file, `fsharp_pickle_merge.rs`. Whichever lands second, I'll
+rebase it. The smaller #108 doesn't conflict.
