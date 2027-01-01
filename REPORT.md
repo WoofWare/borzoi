@@ -1,8 +1,8 @@
 # #2197, second restart: no answer for a renamed property, and nothing else silenced
 
-Branch `claude/renamed-properties-by-type-2197`, one commit on `71dcd6d9b`: `65149fc267b3dc0921807ad46a11d2f58877a21f`.
+Branch `claude/renamed-properties-by-type-2197`, one commit on `0bd00bcdc`: `7df7c6c3b1b2bd61e7c5aea105f03666e78cb6c2`.
 
-It follows your five points. It is 258 lines of product code and 55 of comments.
+It follows your five points. It is 274 lines of product code and 56 of comments.
 
 ## What it claims
 
@@ -16,6 +16,30 @@ hides or lists without the attribute (#2510).
 
 **One thing is wider than you wrote:** in `New.Shapes.T.Prop`, the module `Shapes` has no answer either, and
 not just `T`. `main` has one way to decline a path, which is the whole of it.
+
+## The findings of round 1
+
+1. **The preference for the plain type is gone,** also within one DLL. No package here has the case. In one DLL it was
+   right, and F#'s order there is known, so `Result2.Ok` now has no answer if `Result2<'a>` renames `Ok`. It is a
+   path that can mean either type, and borzoi gives none today if both simply have the name. The grid has both
+   forms.
+2. **A parent counts as read only if it is exactly the one that the reference means:** the assembly, the name, the number
+   of type parameters, and forwarders followed. `main` has that lookup (`il_type_definition`), which the
+   LSP's documentation uses. Anything short of one sure match refuses. Each type's parents are looked up once.
+3. **`get_X`** is used, and older and base types have it. They can't have `X` too, which F# rejects.
+
+**The look through for the same form,** "we found something like it, so we're sure":
+
+| where something is found | what else could match | now |
+|---|---|---|
+| the plain type beside a generic one | the same name in a later DLL | no preference (1) |
+| a parent by name | another assembly, or number of parameters | exact, or refused (2) |
+| a parent by its F# name, on the way to an instance's member (`resolve_base`, as on `main`) | a type whose *compiled* name that is. The chain then goes through the wrong type and misses the rename | **a third fault of this form.** Each of those lookups asks the exact question first |
+| an abbreviation of a parent's name | nothing: no reference in metadata is to one | they don't count, or `type T = T<int>` would refuse for all heirs |
+| `System.Object`, if we don't have it | a library's own `System.Object`, which could rename | only if no library here has the reference's type. If one does, or it can't be told, refused |
+| the declaring type, by either name of its path | two types | both refuse |
+| a static member after `open type`, of an instance property's name | nothing: if there is none, F# opens none | as it was |
+| an accessor without a property | only asked where the signature can't be read | as it was |
 
 ## How each of your points came out
 
@@ -32,8 +56,8 @@ not just `T`. `main` has one way to decline a path, which is the whole of it.
    the library:** what round 5 saw was a compiled name with a dot (`X.Y`). That type's row is known, though
    `main` doesn't trust it for other things. If a type has no row at all, we don't have the type either.
 5. **A parent that can't be followed.** I don't follow the chain by `main`'s rules, which stop at a generic or
-   nested parent. A parent's reference has its name, so I go to every type of that name, whichever
-   library it is in. Only a parent that we don't have at all refuses each name that any type renames.
+   nested parent. The reference is looked up exactly (see finding 2). A parent that we can't be sure of refuses each name
+   that any type renames.
 
 ## What the fresh reviewer found
 
@@ -45,25 +69,24 @@ hand. **No new wrong answer.** But the first version silenced too much, in cases
    name of an instance one, which was the wrong answer of round 5.
 2. **A class lost its own members** of a name that an interface of its renames. F# classes don't inherit an
    interface's statics. **Fixed:** only an interface inherits from interfaces.
-3. **`Result2.Ok` was lost if `Result2<'a>` renames `Ok`.** F# takes the type without type parameters first, if
-   it has the name. **Fixed,** in the same namespace. If the plain type is in an older one, it is
-   still lost (see below).
+3. **`Result2.Ok` was lost if `Result2<'a>` renames `Ok`.** I had fixed this, and round 1 has shown that the fix was
+   wrong across DLLs. It is lost again (see finding 1).
 4. **Two slow cases,** with 300 `open type`s and 30,000 renamed names (20 s), and with very deep inheritance (14 s).
    **Fixed:** both now take as long as without the change.
 5. The module in front (above).
 6. A library with a `System.Object` of its own that renames a property. **Fixed** as well.
 
-The grid now demands the right answers in 1, 2 and 3. I also ran its 26 generated sets on the
-fixed code. No answer differs from `main`'s other than by being withdrawn. On the 14 sets that it reported,
-the right answers lost go from 977 to 699 of 50,641 places. I looked at a sample of 14 of those: 13 are a path
-to a type that refuses the name, and one the module in front of it. Apart from modules in front, six are
-neither: a module of the same name has the member, and F# takes that one.
+The grid now demands the right answers in 1 and 2. I also ran its 26 generated sets, on the code of this round too: **no
+answer differs from `main`'s other than by being withdrawn.** My last report said so of round 1's code, and that
+wasn't exact: 19 answers were new there, all F#'s, from the preference that is gone now. Of the right answers on those
+sets, 1,477 are withdrawn and 1,473 were in round 1. In the samples that I looked at, each was a path to a type that
+refuses the name or to another of its name, or the module in front of it.
 
 ## How I know
 
-- **`a_renamed_property_gets_no_answer`**, the old grid: 30,694 uses over a DLL and its reference assembly. For a
+- **`a_renamed_property_gets_no_answer`**, the old grid: 31,178 uses over a DLL and its reference assembly. For a
   refused name the only right outcome is none. Any other use has F#'s answer or none, and the
-  kinds for which we never have one are pinned. 0 wrong. Without the change, 7,209 uses fail it. New in it are
+  kinds for which we never have one are pinned. 0 wrong. Without the change, about 7,200 uses fail it. New in it are
   two types that swap names, which the 1981 index had trouble with.
 - **`nothing_reads_a_renamed_property`**, the swap. It resolves the grid's plain types, and sixteen more forms of
   expression over each, and compares everything that is said: what each name is, each type, and the lookups by
@@ -72,7 +95,8 @@ neither: a module of the same name has the member, and F# takes that one.
   test states: after `open type`, a renamed property that becomes static can withdraw an answer.
 - The reader's own tests have the dotted name, in a reference assembly where only the signature shows it,
   and what the accessors say where the signature can't be read.
-- **I undid 19 parts one at a time,** and each fails a test. That includes each of the reviewer's points.
+- A unit test has what a parent's reference can and can't mean, and the lookups on an instance.
+- **I undid 19 parts one at a time** in round 1, and the eight that this round changes or adds now. Each fails a test.
 
 **A mistake of mine on the way:** I told you that the grid had no wrong answer when it had just failed on
 types I'd added. The fault was in the grid, and I had taken it for output of the undo steps.
@@ -80,31 +104,28 @@ types I'd added. The fault was in the grid, and I had taken it for output of the
 ## What it costs
 
 - **Nothing in the packages I have,** since none renames a property.
-- A plain type in an *older* namespace loses a name that a newer generic type of its name renames
-  (`Old.Box.Prop` beside `New.Box<'a>`), where F# takes the plain one.
+- A plain type loses a name that a generic type of its name renames, in the same namespace or in a newer one
+  (`Box.Prop` beside `Box<'a>`), where F# takes the plain one.
 - A type that declares such a name itself, and inherits from one that renames it, gets no answer by path.
 
 ## Checks
 
 On this commit:
 
-- `cargo fmt --check` and Clippy on the workspace, and strict rustdoc for `assembly` and `sema` without
-  features: clean.
-- `borzoi-assembly`: all pass (600 library, 506 others, 7 doctests).
-- `borzoi-sema`: the 381 library tests, and 219 others: the new ones, the two `own_module` grids, and those of
-  the index of names and the assembly reader. No manifest moves.
-- The comparison with `main`'s reader over 210 DLLs, and the undo steps in the reader.
+- `cargo fmt --check` and Clippy on the workspace: clean.
+- `borzoi-sema`'s 383 library tests and the new ones, and the project gate's first step (`resolution`): pass, and its
+  manifest doesn't move.
 
-On the same change one commit of `main` earlier:
+On the same change one commit of `main` earlier (#2599, which changes the inference of types):
 
-- All of `borzoi-sema` (381 and 1,961) and `borzoi-oracle-harness`, strict rustdoc for the workspace, and Clippy for
-  `assembly` and `sema` without features.
-- `borzoi`'s tests of documentation, semantics and completion, and `borzoi-corpus-diff`'s library tests.
-- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
+- Strict rustdoc for the workspace, and Clippy and rustdoc for `assembly` and `sema` without features: clean.
+- All of `borzoi-assembly` (600, 506, 7) and `borzoi-sema` (382, 1,962): pass. No manifest moves.
+- `borzoi`'s tests of documentation and completion, as `il_type_definition` is theirs too: pass.
 
-**Left to CI:** the rest of the tests of `borzoi` and `borzoi-corpus-diff`, the `sema` and `lsp` sweeps, and the
-gate's other steps. **Nobody but me has read the fixes** for the reviewer's findings, though its own cases
-and libraries ran on them.
+The comparison of the reader with `main`'s over 210 DLLs is round 1's. This round doesn't change the reader.
+
+**Left to CI:** the rest of the tests of `borzoi`, those of `borzoi-corpus-diff`, the `sema` and `lsp` sweeps, and the
+gate's other steps. Nobody but me has read this round's changes.
 
 ## For the 1981 session
 
