@@ -551,7 +551,11 @@ mod tests {
                 .zip(texts)
                 .zip(parsed)
                 .map(|((((file, qnof), path), text), source)| ParsedItem {
-                    file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained),
+                    file: ProjectFile::new(
+                        file,
+                        qnof,
+                        SyntaxRecovery::Unretained { recovered: false },
+                    ),
                     path: path.clone(),
                     text,
                     source,

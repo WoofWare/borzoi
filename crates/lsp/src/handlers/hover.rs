@@ -252,8 +252,9 @@ pub(crate) fn single_file_unavailable_reason(
 ) -> Option<(DefinitionUnavailable, TextRange)> {
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(uri, text, FileKind::Impl)?;
-    let file = ImplFile::cast(source.parse()?.root.clone())?;
-    let resolved = super::resolve_alone(&file);
+    let parse = source.parse()?;
+    let file = ImplFile::cast(parse.root.clone())?;
+    let resolved = super::resolve_alone(&file, parse);
     single_file_unavailable_reason_in(state, uri, text, byte, analysis, &file, &resolved)
 }
 

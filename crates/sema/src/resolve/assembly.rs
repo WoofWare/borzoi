@@ -72,6 +72,13 @@ impl<'a> Resolver<'a> {
         // interned holds no type.
         let prefixes = PathPrefixes::under(self.assemblies.names(), prefix, &source.names, &names);
 
+        // A project module that a self-opening module lends under the
+        // written head may hold the rest of the path, and F# tries it first.
+        if source.texts.len() >= 2
+            && self.auto_open_may_lend_module(&source.texts[0], &source.texts[1])
+        {
+            return AssemblyPath::Occupied(DeclineCause::ProjectAutoOpenShadow);
+        }
         // Decline a path F# resolves within the project (see
         // [`Self::project_shadow_cause`]), searched before referenced
         // assemblies. A path shadowed *only* by the current module's own name is
@@ -1325,6 +1332,11 @@ impl<'a> Resolver<'a> {
         if let Some(cause) = self.project_type_shadow_cause(&prefixes) {
             return AssemblyPath::Occupied(cause);
         }
+        // As in [`Self::assembly_path_records`]: a module that a self-opening
+        // module lends under the written head may hold the rest of the path.
+        if segments.len() >= 2 && self.auto_open_may_lend_module(&segments[0], &segments[1]) {
+            return AssemblyPath::Occupied(DeclineCause::ProjectAutoOpenShadow);
+        }
 
         // Longest prefix `[..k]` (with `k >= base`, a source segment) whose
         // `(namespace, name)` is a public top-level type. The arity is applied to
@@ -1726,6 +1738,11 @@ impl<'a> Resolver<'a> {
     /// could shorten the name through a path we cannot see; a fully-qualified
     /// path (tier 3) needs no open, so it is still honoured.
     pub(super) fn opened_type_target(&self, path: &[String]) -> Option<EntityHandle> {
+        // A module that a self-opening project module lends under the head may
+        // hold the type, and F# tries it first.
+        if path.len() >= 2 && self.auto_open_may_lend_module(&path[0], &path[1]) {
+            return None;
+        }
         // The shortening tiers (explicit opens, enclosing namespace) only when no
         // unmodelled open could invisibly provide the name.
         if !self.scope.opacity.qualified_paths_unmodelled() {

@@ -1123,7 +1123,9 @@ mod tests {
             let project: Vec<ProjectFile> = srcs
                 .into_iter()
                 .zip(qnofs)
-                .map(|(f, q)| ProjectFile::new(f, q, SyntaxRecovery::Unretained))
+                .map(|(f, q)| {
+                    ProjectFile::new(f, q, SyntaxRecovery::Unretained { recovered: false })
+                })
                 .collect();
             let env = AssemblyEnv::from_entities(vec![abbrev_marker("Lib", &["Lib"], alias, None)]);
             let resolved = resolve_project_files(&project, &env);
