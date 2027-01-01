@@ -127,10 +127,18 @@ crates keep its name, which no project sees.
   is what was just generated for it.
 - **A generator is either a file named by its path, or part of a NuGet package.** `packages.rs`
   finds the package using `obj/project.assets.json`, which `dotnet restore` writes, so Doggerel
-  doesn't evaluate the project. It only looks in the first package folder that the file lists,
-  which is where NuGet installs packages. If anything it needs isn't there, that's an error: it
-  never goes on to look somewhere else, such as in a fallback folder. It trusts the contents of an
-  installed package, as `dotnet restore` does, and doesn't compare them with the package's hash.
+  doesn't evaluate the project. That file lists the project's package folders: NuGet's main one, then
+  any fallback folders. Doggerel trusts the contents of an installed package, as `dotnet restore`
+  does, and doesn't compare them with the package's hash.
+- **Every installed copy of a generator's package must have the same generator.** Doggerel looks in all
+  of the package folders. Each must either have a complete package, or have nothing at the package's
+  path, and anything else is an error. The .NET SDK uses the first folder that has the package, but it
+  can also remember the folder that an earlier build used (`project.assets.cache`). So Doggerel doesn't
+  try to work out which copy the SDK uses, and instead checks that it makes no difference. A state of
+  the disk in which NuGet would find a package and Doggerel reports an error isn't a defect. It is a
+  defect if Doggerel succeeds with a generator that differs from the SDK's copy.
+- **Creating the outputs can't change what was found in a package folder.** If Doggerel finds nothing
+  at a path that the run itself could create, that's an error (`Disk::find`).
 - **Each failure is told, once**: by the output, the generator, the input's file and the line,
   and not for an output that only lacks another.
 - **What to do is decided first.** `Plan::of` changes nothing, and only `Plan::write` writes.
@@ -312,7 +320,9 @@ text for drawn files; and to F#'s checker, which takes what is generated beside 
 library's reading of every short text. `generate.rs` holds every output of drawn projects,
 whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
 runs the command on a disk that has each file and directory it looks at, and each directory on the
-way to the outputs, in every state of `hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
+way to the outputs, in every state of `hostile::fs`, and makes another run between any two times that one touches the disk.
+`package_folders.rs` does the same for three package folders. Whenever Doggerel succeeds there, the .NET SDK
+has to use a package with the same generator. `step.rs`
 uses `dotnet` to build projects that import the MSBuild step directly, starting from a clean
 checkout. `package.rs` does the same for projects that reference the NuGet package, which it
 packs and restores first.

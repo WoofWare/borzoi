@@ -110,25 +110,46 @@ For Doggerel to find the package:
   directory, restoring one overwrites the `project.assets.json` of the other.
 - **The project must use the package**, either directly or because another package depends on it.
   If several of its target frameworks use the package, they must use the same version.
-- **The package must be installed in NuGet's main package folder**, which is `~/.nuget/packages`
-  by default. Doggerel doesn't look in fallback folders, such as those that the environment
-  variable `NUGET_FALLBACK_PACKAGES` lists. It also doesn't support the MSBuild property
-  `RestoreLegacyPackagesDirectory`.
+- **The package must be installed in one of NuGet's package folders.** This can be the main folder,
+  which is `~/.nuget/packages` by default. It can also be a fallback folder, such as one that the
+  environment variable `NUGET_FALLBACK_PACKAGES` lists (see [below](#fallback-folders)). Doggerel
+  doesn't support the MSBuild property `RestoreLegacyPackagesDirectory`.
 
 If Doggerel finds that one of these isn't the case, it reports an error. However, it can't tell
 whether `project.assets.json` is out of date, and if it is, Doggerel uses the versions in it. This
 can happen if:
 
-- the project has changed since it was last restored
+- the project, or the list of fallback folders, has changed since the project was last restored
 - a restore failed without updating the file
 - the project's `obj` directory has moved, but the old one is still there
 - the `obj` directory was copied from another project with the same file name
 
-Doggerel also trusts the contents of NuGet's package folder. If you replace an installed package
+Doggerel also trusts the contents of NuGet's package folders. If you replace an installed package
 with a different one that has the same name and version, Doggerel uses the replacement.
 
 A package's name can contain ASCII letters, digits and `_`, with a single `.` or `-` between
 words, and can be at most 100 bytes long. As in NuGet, the case of the letters doesn't matter.
+
+### Fallback folders
+
+`project.assets.json` lists the main package folder and the fallback folders that the restore used,
+and Doggerel looks for the package in all of them.
+
+**It's fine if several folders have the package, as long as the generator in each of them is the
+same.** If two generators differ, that's an error. The .NET SDK uses the first folder that has the
+package, but between restores it can also remember which folder it used in the last build. So Doggerel
+can't know which copy the SDK uses, and it only succeeds if that makes no difference.
+
+These are errors too, and each error names the path where the problem is:
+
+- **A fallback folder doesn't exist.** This is an error even if the package is in another folder,
+  because the SDK needs all of them. The main folder doesn't have to exist.
+- **A folder has part of the package.** For example, a restore may have been interrupted. NuGet would
+  sometimes use the next folder, but Doggerel doesn't.
+- **Doggerel can't tell whether a folder has the package**, for example because there is a broken link
+  or a file where a directory should be, or because it isn't allowed to open a directory.
+- **The output directory is where a folder or the package would be.** When Doggerel creates its
+  output directory, that mustn't change which folders have the package.
 
 ## An input that is not F#
 

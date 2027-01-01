@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
@@ -23,6 +23,9 @@ const ASSETS: &str = "obj/project.assets.json";
 
 /// The path of the generator within a package.
 const GENERATOR: &str = "doggerel/generator.wasm";
+
+/// The file in a package's directory that NuGet writes last when it installs the package.
+const METADATA: &str = ".nupkg.metadata";
 
 /// Why Doggerel couldn't find a package's generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +58,17 @@ pub enum PackageError {
     SeveralVersions(PackageName, Vec<String>),
     /// The package's files aren't in the directory where NuGet puts them by default.
     Layout(PackageName),
-    /// This version of the package isn't installed in NuGet's main package folder. The path is where
-    /// it should be.
-    NotInstalled(PackageName, String, PathBuf),
+    /// None of the package folders has this version of the package. The paths are those of the
+    /// folders.
+    NotInstalled(PackageName, String, Vec<PathBuf>),
+    /// There is something at the path where NuGet would install the package, but it isn't a
+    /// complete package.
+    Incomplete(PackageName, PathBuf),
+    /// A fallback folder doesn't exist.
+    NoFallback(PathBuf),
+    /// Two package folders have this package, with different generators. The paths are those of the
+    /// generators.
+    Different(PackageName, PathBuf, PathBuf),
     /// The package has no generator. The path is where it should be.
     NoGenerator(PackageName, PathBuf),
 }
@@ -124,12 +135,35 @@ impl fmt::Display for PackageError {
                 "cannot use the package {name} because NuGet installed it in a non-standard \
                  directory. Doggerel does not support RestoreLegacyPackagesDirectory"
             ),
-            PackageError::NotInstalled(name, version, path) => write!(
+            PackageError::NotInstalled(name, version, folders) => {
+                let folders = folders.iter().map(|folder| Shown(folder).to_string());
+                write!(
+                    f,
+                    "version {} of the package {name} is not installed in any of the project's \
+                     package folders ({}). Run `dotnet restore`",
+                    version.escape_debug(),
+                    folders.collect::<Vec<_>>().join(", ")
+                )
+            }
+            PackageError::Incomplete(name, path) => write!(
                 f,
-                "version {} of the package {name} is not installed at {}. Run `dotnet restore`. \
-                 Doggerel does not use packages from NuGet's fallback folders",
-                version.escape_debug(),
+                "the package {name} is not completely installed at {path}, because that directory \
+                 has no file called {METADATA}. Delete the directory, then run `dotnet restore`",
+                path = Shown(path)
+            ),
+            PackageError::NoFallback(path) => write!(
+                f,
+                "NuGet's fallback folder {} does not exist. The .NET SDK needs every fallback \
+                 folder to exist. Create it, or remove it from the project's settings and run \
+                 `dotnet restore`",
                 Shown(path)
+            ),
+            PackageError::Different(name, one, other) => write!(
+                f,
+                "two package folders have different generators for the same version of the package \
+                 {name}: {} and {}. Delete the package from one of the folders",
+                Shown(one),
+                Shown(other)
             ),
             PackageError::NoGenerator(name, path) => write!(
                 f,
@@ -145,10 +179,9 @@ impl fmt::Display for PackageError {
 struct Assets {
     /// The key is `name/version`.
     libraries: BTreeMap<String, Library>,
-    /// NuGet's main package folder, where it installs packages. The file lists it first, followed
-    /// by any fallback folders.
+    /// NuGet's main package folder, where it installs packages, followed by any fallback folders.
     #[serde(rename = "packageFolders")]
-    folder: FirstKey,
+    folders: Keys,
     project: Project,
     #[serde(default)]
     logs: Vec<Log>,
@@ -181,31 +214,34 @@ struct Restore {
     project: String,
 }
 
-/// The first key of a JSON object, in the order that the file lists them. We can't use
-/// `serde_json::Map` for this, because it sorts its keys.
-struct FirstKey(String);
+/// The keys of a JSON object that has at least one, in the order that the file lists them. We can't
+/// use `serde_json::Map` for this, because it sorts its keys.
+struct Keys(Vec<String>);
 
-impl<'de> Deserialize<'de> for FirstKey {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<FirstKey, D::Error> {
-        struct FirstKeyVisitor;
+impl<'de> Deserialize<'de> for Keys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Keys, D::Error> {
+        struct KeysVisitor;
 
-        impl<'de> Visitor<'de> for FirstKeyVisitor {
-            type Value = FirstKey;
+        impl<'de> Visitor<'de> for KeysVisitor {
+            type Value = Keys;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("an object with at least one key")
             }
 
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<FirstKey, A::Error> {
-                let Some((first, IgnoredAny)) = map.next_entry()? else {
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Keys, A::Error> {
+                let mut keys = Vec::new();
+                while let Some((key, IgnoredAny)) = map.next_entry()? {
+                    keys.push(key);
+                }
+                if keys.is_empty() {
                     return Err(A::Error::invalid_length(0, &self));
-                };
-                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(FirstKey(first))
+                }
+                Ok(Keys(keys))
             }
         }
 
-        deserializer.deserialize_map(FirstKeyVisitor)
+        deserializer.deserialize_map(KeysVisitor)
     }
 }
 
@@ -245,8 +281,14 @@ impl Packages {
             .map_err(|error| PackageError::Unreadable(path.clone(), error.to_string()))?;
         // We build paths from these, so check that they have the form that NuGet writes.
         let unexpected = |what: &str| Err(PackageError::Unreadable(path.clone(), what.to_owned()));
-        if !Path::new(&assets.folder.0).is_absolute() {
-            return unexpected("the first package folder is not an absolute path");
+        for folder in &assets.folders.0 {
+            let folder = Path::new(folder);
+            if !folder.is_absolute() {
+                return unexpected("it lists a package folder that is not an absolute path");
+            }
+            if folder.components().any(|part| part == Component::ParentDir) {
+                return unexpected("it lists a package folder whose path contains `..`");
+            }
         }
         for (key, library) in &assets.libraries {
             let version = key.split_once('/').map(|(_, version)| version);
@@ -271,8 +313,22 @@ impl Packages {
         Ok(Packages(assets))
     }
 
-    /// Returns the path of the generator in the package `name`.
-    pub fn generator(&self, disk: &Disk<'_>, name: &PackageName) -> Result<PathBuf, PackageError> {
+    /// Returns the path of the generator in each installed copy of the package `name`. There is at
+    /// least one. `outputs` is the project's output directory.
+    ///
+    /// The .NET SDK takes the package from the first folder that has it, but it can remember that
+    /// folder from an earlier build. So the disk doesn't tell us which copy the SDK uses, and the
+    /// caller has to check that the generators are all the same.
+    ///
+    /// For each folder, we have to be sure whether it has the package. There are only two states
+    /// that we accept: either there is nothing at the package's path, or a complete package is
+    /// there. In some of the other states, the SDK would go on to the next folder.
+    pub fn generators(
+        &self,
+        disk: &Disk<'_>,
+        name: &PackageName,
+        outputs: &Path,
+    ) -> Result<Vec<PathBuf>, PackageError> {
         let Packages(assets) = self;
         let mut found = Vec::new();
         for (key, library) in &assets.libraries {
@@ -295,24 +351,40 @@ impl Packages {
         if library.path.as_ref() != Some(&path) {
             return Err(PackageError::Layout(name.clone()));
         }
-        let is_file = |path: &Path| {
-            disk.is_file(path)
-                .map_err(|error| PackageError::Unreadable(path.to_owned(), error.to_string()))
+        let unreadable = |path: &Path| {
+            let path = path.to_owned();
+            move |error: io::Error| PackageError::Unreadable(path, error.to_string())
         };
-        let directory = Path::new(&assets.folder.0).join(path);
-        // NuGet writes this file last, so without it the package may be incomplete.
-        if !is_file(&directory.join(".nupkg.metadata"))? {
-            return Err(PackageError::NotInstalled(
-                name.clone(),
-                version.to_owned(),
-                directory,
-            ));
+        let exists = |path: &Path| {
+            let found = disk.find(path, outputs).map_err(unreadable(path))?;
+            Ok(found.is_some())
+        };
+        let is_file = |path: &Path| disk.is_file(path).map_err(unreadable(path));
+        let folders = || assets.folders.0.iter().map(Path::new);
+        let mut generators = Vec::new();
+        for (index, folder) in folders().enumerate() {
+            // NuGet creates its main folder when it first installs a package there.
+            let is_main = index == 0;
+            if !is_main && !exists(folder)? {
+                return Err(PackageError::NoFallback(folder.to_owned()));
+            }
+            let directory = folder.join(&path);
+            if !exists(&directory)? {
+                continue;
+            }
+            if !is_file(&directory.join(METADATA))? {
+                return Err(PackageError::Incomplete(name.clone(), directory));
+            }
+            let generator = directory.join(GENERATOR);
+            if !is_file(&generator)? {
+                return Err(PackageError::NoGenerator(name.clone(), generator));
+            }
+            generators.push(generator);
         }
-        let generator = directory.join(GENERATOR);
-        if is_file(&generator)? {
-            Ok(generator)
-        } else {
-            Err(PackageError::NoGenerator(name.clone(), generator))
+        if generators.is_empty() {
+            let (version, folders) = (version.to_owned(), folders().map(Path::to_owned).collect());
+            return Err(PackageError::NotInstalled(name.clone(), version, folders));
         }
+        Ok(generators)
     }
 }
