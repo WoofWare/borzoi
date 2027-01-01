@@ -1,0 +1,25 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all fsharp_references_to_another_build_match_msbuild
+name.backslash	excluded: no such name has a twin that could be another spelling of it
+name.case-fold	owed
+name.confusable	owed
+name.control-char	excluded: no such name has a twin that could be another spelling of it
+name.dot-name	excluded: no such name has a twin that could be another spelling of it
+name.early-colon	excluded: no such name has a twin that could be another spelling of it
+name.edge-dot-or-space	excluded: no such name has a twin that could be another spelling of it
+name.expansion	excluded: no such name has a twin that could be another spelling of it
+name.glob-char	excluded: no such name has a twin that could be another spelling of it
+name.invisible	owed
+name.kind-by-extension	excluded: no such name has a twin that could be another spelling of it
+name.line-break	excluded: no such name has a twin that could be another spelling of it
+name.list-separator	excluded: no such name has a twin that could be another spelling of it
+name.long	excluded: no such name has a twin that could be another spelling of it
+name.non-utf8	excluded: no such name has a twin that could be another spelling of it
+name.normalisation	owed
+name.percent-escape	excluded: no such name has a twin that could be another spelling of it
+name.quote	excluded: no such name has a twin that could be another spelling of it
+name.switch-shaped	excluded: no such name has a twin that could be another spelling of it
+name.utf16-width	excluded: no such name has a twin that could be another spelling of it
+name.xml-markup	excluded: no such name has a twin that could be another spelling of it
+plain	owed
