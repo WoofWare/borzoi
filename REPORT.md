@@ -1,8 +1,9 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
-Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (a05e4ef7),
+Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (f7b46303),
 on the extraction `claude/fold-over-a-given-environment-1254` (8acf630e, report
-`1254-fold-over`), which is on `origin/main` 81472803. Ready for Codex round 1.
+`1254-fold-over`), which is on `origin/main` 81472803. Round 1's findings are
+fixed; ready for round 2.
 
 **This is a restart** of `claude/definition-alone-over-symbol-sets-1254`
 (334bf16a), which took 9 rounds. That branch was itself the restart of
@@ -37,6 +38,9 @@ agreed to.
 >   request tries again.
 > - **The place** (a line index, or a referenced assembly's PDB) is worked out
 >   once, for the target the sets agree on.
+> - **Sets are made one at a time,** and the first no stops the request: none is
+>   made on a directive's line, and a set that skips the cursor's code, declines
+>   or names another target leaves the rest unmade.
 >
 > Hover isn't answered over the sets; in an implementation file where they are
 > tried, it no longer says "No definition available". The message says that
@@ -80,6 +84,41 @@ agreed to.
 > This restarts `claude/definition-alone-over-symbol-sets-1254` (9 rounds),
 > itself a restart of the parked definition-and-hover branch (5 rounds), as the
 > structure an independent review proposed.
+
+## Codex round 1
+
+No wrong answer. Two findings, fixed in f7b46303. It's still stacked on the
+extraction (8acf630e), which hadn't merged when I pushed: main was at
+e8f93181.
+
+1. **Each set made as it's needed, with the first no stopping the request.**
+   - `locate_file_over_symbol_sets` is split. `symbol_sets_for` gives the
+     project and the sets to try, parsing nothing. `locate_under` makes one
+     set's parses and locates the file in them.
+   - The loop checks the cursor's line for a directive before any set is made.
+     Then, for each set in order, it locates the file, checks whether that set
+     reads the cursor's code, folds it, and compares its target, stopping at
+     the first no with `Served(None)`, so nothing falls back.
+   - The new test, `a_request_stops_at_the_first_set_that_says_no`, pins parses
+     and folds on a fresh server over 32 sets (n = 6 files):
+
+   | cursor | folds | parses | answered |
+   |---|---|---|---|
+   | a directive's line | 0 | 1 (the project's own fold, stopping at the first file) | no |
+   | code the first set skips (inside `#if NET8_0`) | 0 | n | no |
+   | a name the sets declare apart (`M0.x0`) | 3 | n + 2 | no |
+   | a name every set agrees on | 32 | n + 31 | yes |
+
+   The disagreement is found at the third set, not the second: the sets
+   follow the sorted names, so `NET472` flips first and `NET8_0` second.
+
+   Undo check: making every set before looking at the cursor gives 37 parses
+   for the dead cursor instead of 6, and the test fails.
+2. **Interruptions between two sets.** The state test measures the cold
+   request over its starting texts: 15 checkpoints, 2 folds. It draws each
+   interruption from 1 to that count, counts the folds an interrupted request
+   made, and requires at least one that stopped after some sets and before
+   the rest. One does (`between_sets: 1`).
 
 ## What changed from the restarted branch
 
@@ -136,8 +175,8 @@ Results:
 
 ## Checks
 
-- Passed on a05e4ef7: `cargo fmt --check`; workspace Clippy; featureless
-  Clippy for `borzoi`; strict rustdoc, with and without features; the 8
+- Passed on f7b46303: `cargo fmt --check`; workspace Clippy; featureless
+  Clippy for `borzoi`; strict rustdoc, with and without features; the 9
   `symbol_sets_*` integration tests; the `symbol_sets`, `handlers::definition`,
   `file_folds`, `project_deferral` and `parses` unit tests (99); the FCS test;
   and the oracle-harness tests.
