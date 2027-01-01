@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generate::{Contents, Manifest, Source, Why, generate};
-use borzoi_generator::{Language, MAX_INPUT_BYTES, Refusal, Request, Value};
+use borzoi_generator::{Language, MAX_INPUT_BYTES, MAX_LINE_BYTES, Refusal, Request, Value};
 use borzoi_generator_fixture::{Plan, file_of};
 use borzoi_print::print_impl_file;
 use proptest::prelude::*;
@@ -340,6 +340,27 @@ fn a_failure_says_what_and_where() {
             }
         ),
         "{why:?}"
+    );
+    // A directive that the host can't read, which also keeps the file from parsing.
+    let file = b"\n#light \"on\"\nmodule A\n";
+    let why = one(
+        &output("A.fs", &[("a", "light.fs")]),
+        &[("light.fs", file)],
+        "has the directive `#light` at byte 1. doggerel can't read a file with that directive yet \
+         (it is light.fs:2)",
+    );
+    let refusal = Refusal::SkippedDirective {
+        input: "a".to_owned(),
+        text: "#light".to_owned(),
+        range: 1..7,
+    };
+    let about = Some("light.fs:2".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
+    let line = format!("module A\n\n//{}\n", " ".repeat(MAX_LINE_BYTES));
+    one(
+        &output("A.fs", &[("a", "line.fs")]),
+        &[("line.fs", line.as_bytes())],
+        "line 3 of the input \"a\" is longer than 4194303 bytes (it is line.fs:3)",
     );
     // One of the preprocessor.
     one(

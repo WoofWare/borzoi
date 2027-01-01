@@ -42,13 +42,16 @@ mod host;
 mod migrate;
 #[cfg(feature = "host")]
 mod module;
+#[cfg(feature = "host")]
+mod skipped;
 mod wire;
 
 use std::collections::BTreeMap;
 
 #[cfg(feature = "host")]
 pub use host::{
-    COMPILED, Declared, InputFile, MAX_INPUT_BYTES, MAX_ROUNDS, Refusal, SyntaxErrors, run,
+    COMPILED, Declared, InputFile, MAX_INPUT_BYTES, MAX_LINE_BYTES, MAX_ROUNDS, Refusal,
+    SyntaxErrors, run,
 };
 #[cfg(all(feature = "host", feature = "test-support"))]
 pub use migrate::{Step, call};
@@ -56,6 +59,8 @@ pub use migrate::{Step, call};
 pub use module::{
     MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES, VERSION_EXPORT,
 };
+#[cfg(feature = "host")]
+pub use skipped::skipped_directive;
 pub use wire::{Malformed, ReadError};
 
 // "Changing a format" in AGENTS.md says when to change this, and what to do then.
