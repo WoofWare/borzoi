@@ -141,6 +141,19 @@ pub(super) struct SigRoot {
     pub(super) implicit: bool,
 }
 
+/// Paths of the containers in a signature that hold a type which is or may be
+/// `[<AutoOpen>]` ([`SigScreen::auto_open_type_containers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct AutoOpenTypeContainers {
+    /// The type's attribute is spelled so, or the container brings in a name that
+    /// nothing can list.
+    pub(super) certain: Vec<Vec<String>>,
+    /// The type has static members and an attribute, which is `[<AutoOpen>]` only
+    /// if something in the project or a library renames that
+    /// ([`ProjectItems::trusts_attribute_spellings_of`]).
+    pub(super) if_renamed: Vec<Vec<String>>,
+}
+
 /// What a `.fsi` signature file contributes to the Compile-order fold in
 /// Stage 1 of `docs/fsi-signature-restriction-plan.md`: not exports (Stage 2),
 /// but a **screen** — the roots it constrains plus a deliberately
@@ -161,6 +174,14 @@ pub(super) struct SigScreen {
     pub(super) roots: Vec<SigRoot>,
     /// Every name the signature could possibly expose (over-approximate).
     pub(super) names: HashSet<String>,
+    /// The operators among [`Self::names`] that the signature uses as a name, as in
+    /// `val (=): …`, by their compiled names.
+    ///
+    /// `None` if the signature can have a name that isn't spelled in it: the parser
+    /// had to guess anywhere, a name is punctuation that isn't an operator's (`([])`),
+    /// or there is a `|` in one in double backticks, which F# splits by rules of its
+    /// own (``|A||B|`` has the cases `A` and `|B`).
+    pub(super) operators: Option<HashSet<String>>,
     /// Paths of `[<AutoOpen>]` modules the signature declares directly under a
     /// `namespace` fragment. Folded (at the paired implementation's slot) into
     /// [`ProjectItems::auto_open_module_paths`] so a later file's `open` of
@@ -174,7 +195,7 @@ pub(super) struct SigScreen {
     /// [`HiddenNames::Borrowed`]. Collected from the signature because its
     /// attribute is authoritative on its own (fsc-probed: it fires with a
     /// bare implementation type, exactly as for modules — conclusion 6).
-    pub(super) auto_open_type_containers: Vec<Vec<String>>,
+    pub(super) auto_open_type_containers: AutoOpenTypeContainers,
     /// Qualified paths of **value-namespace members the signature declares
     /// directly under a `namespace` fragment** — union/enum case names and
     /// exception constructors (a `val` cannot sit directly under a
@@ -235,6 +256,25 @@ pub(super) struct SigScreen {
     /// referenced assembly's undecoded abbreviation could be one of its
     /// attributes ([`ProjectItems::trusts_attribute_spellings_of`]).
     pub(super) attribute_spellings: HashSet<String>,
+}
+
+impl SigScreen {
+    /// Whether an `open` of a module of the signature can bring in `name`, as the
+    /// scope has it: if the signature spells it anywhere. An active pattern's function
+    /// has a name of several tokens, so each one counts.
+    ///
+    /// An `[<AutoOpen>]` type can bring in others, and
+    /// [`Self::auto_open_type_containers`] says where one is.
+    pub(super) fn can_bring_in(&self, name: &str) -> bool {
+        let Some(operators) = &self.operators else {
+            return true;
+        };
+        name.starts_with('|')
+            || match name.starts_with("op_") {
+                true => operators.contains(name),
+                false => self.names.contains(name),
+            }
+    }
 }
 
 /// One export the paired signature contributes **at the implementation's
@@ -743,6 +783,8 @@ pub struct ProjectItems {
     /// to signature-slot order — so the cross-screen exemption rule ranks
     /// by this index, never by push order.
     pub(super) sig_screens: Vec<(Arc<SigScreen>, usize)>,
+    /// The indices in [`Self::sig_screens`] of the signatures with each root.
+    pub(super) sig_roots: HashMap<Vec<String>, Vec<usize>>,
     /// The implicit filename modules of earlier **unpaired headerless**
     /// implementation files (see [`Self::note_implicit_module_shadow`]).
     pub(super) implicit_module_shadows: HashSet<Vec<String>>,
@@ -1531,6 +1573,23 @@ impl ProjectItems {
         )
     }
 
+    /// The signature file that says all that an `open` of module `path` brings in
+    /// from modules with one, as an index of [`Self::sig_screens`]: `path` is its
+    /// module or one in that.
+    ///
+    /// `None` if there is no one such file, or if it may bring in a name that isn't
+    /// spelled in it.
+    pub(super) fn signature_of_module(&self, path: &[String]) -> Option<usize> {
+        let roots = (0..=path.len()).filter_map(|n| self.sig_roots.get(&path[..n]));
+        let mut covering = roots.flatten().copied();
+        let index = covering.next()?;
+        let only = covering.all(|other| other == index);
+        let screen = &self.sig_screens[index].0;
+        // Under another name, any attribute can be `[<AutoOpen>]`.
+        let spelled = screen.operators.is_some() && self.trusts_attribute_spellings_of(screen);
+        (only && spelled).then_some(index)
+    }
+
     pub(super) fn sig_screened_path(&self, names: &[String]) -> bool {
         self.screened_path(names, false)
     }
@@ -1869,6 +1928,10 @@ impl ProjectItems {
         if let Some(impl_idx) = partner
             && let Some(screen) = sig_screen
         {
+            for root in &screen.roots {
+                let of_root = self.sig_roots.entry(root.path.clone()).or_default();
+                of_root.push(self.sig_screens.len());
+            }
             self.sig_screens.push((Arc::clone(screen), impl_idx));
         }
 
@@ -2644,7 +2707,13 @@ impl FileExportIndices {
             // signature text need not name, and its verdict does not depend on
             // the implementation carrying the attribute — so the marker comes
             // from the screen rather than the implementation's own decl.
-            for path in &screen.auto_open_type_containers {
+            let containers = &screen.auto_open_type_containers;
+            let if_renamed = (!trust_attribute_spellings).then_some(&containers.if_renamed);
+            for path in containers
+                .certain
+                .iter()
+                .chain(if_renamed.into_iter().flatten())
+            {
                 push_hidden(&mut fi, DeclPath::new(names, path), HiddenNames::Borrowed);
             }
         } else {

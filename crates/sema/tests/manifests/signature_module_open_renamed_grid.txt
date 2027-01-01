@@ -1,0 +1,39 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all signature_module_open_grid::
+abbreviation that opens itself / RenamedInSignature / Case / unmentioned | wrong
+abbreviation that opens itself / RenamedInSignature / Value / unmentioned | wrong
+abbreviation that opens itself, in the signature alone / RenamedInSignature / Case / unmentioned | wrong
+abbreviation that opens itself, in the signature alone / RenamedInSignature / Value / unmentioned | wrong
+module that opens itself / RenamedInSignature / Case / declared | wrong
+module that opens itself / RenamedInSignature / Module / part of what was declared | wrong
+module that opens itself / RenamedInSignature / Value / declared before a dot | wrong
+module that opens itself / RenamedInSignature / Value / declared | wrong
+module that opens itself by a common attribute's name, in the signature alone / ModuleInModule / Case / declared | wrong
+module that opens itself by a common attribute's name, in the signature alone / ModuleInModule / Value / declared before a dot | wrong
+module that opens itself by a common attribute's name, in the signature alone / ModuleInModule / Value / declared | wrong
+module that opens itself by a common attribute's name, in the signature alone / RenamedInSignature / Case / declared | wrong
+module that opens itself by a common attribute's name, in the signature alone / RenamedInSignature / Module / part of what was declared | wrong
+module that opens itself by a common attribute's name, in the signature alone / RenamedInSignature / Value / declared before a dot | wrong
+module that opens itself by a common attribute's name, in the signature alone / RenamedInSignature / Value / declared | wrong
+type that opens itself / RenamedInSignature / Case / declared | wrong
+type that opens itself / RenamedInSignature / Value / declared before a dot | wrong
+type that opens itself / RenamedInSignature / Value / declared | wrong
+type that opens itself, its static member in an augmentation / RenamedInSignature / Case / declared | wrong
+type that opens itself, its static member in an augmentation / RenamedInSignature / Value / declared before a dot | wrong
+type that opens itself, its static member in an augmentation / RenamedInSignature / Value / declared | wrong
+type that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Case / declared | wrong
+type that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Value / declared before a dot | wrong
+type that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Value / declared | wrong
+type that opens itself, its static member in both / RenamedInSignature / Case / declared | wrong
+type that opens itself, its static member in both / RenamedInSignature / Value / declared before a dot | wrong
+type that opens itself, its static member in both / RenamedInSignature / Value / declared | wrong
+union that opens itself, its static member in an augmentation / RenamedInSignature / Case / declared | wrong
+union that opens itself, its static member in an augmentation / RenamedInSignature / Value / declared before a dot | wrong
+union that opens itself, its static member in an augmentation / RenamedInSignature / Value / declared | wrong
+union that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Case / declared | wrong
+union that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Value / declared before a dot | wrong
+union that opens itself, its static member in an augmentation, in the signature alone / RenamedInSignature / Value / declared | wrong
+value, and a type that opens itself in a module that does / RenamedInSignature / Case / declared | wrong
+value, and a type that opens itself in a module that does / RenamedInSignature / Value / declared before a dot | wrong
+value, and a type that opens itself in a module that does / RenamedInSignature / Value / declared | wrong

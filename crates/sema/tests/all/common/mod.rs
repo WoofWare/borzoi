@@ -199,6 +199,21 @@ pub fn invoke_fcs_dump_types_project(paths: &[&Path]) -> Vec<(String, String)> {
     invoke_fcs_dump_types_project_with_refs(paths, &[])
 }
 
+/// Check `paths` (Compile order, `.fsi` files included) as one project and return the
+/// names in scope at the end of the last, each with the file that declares it
+/// (`fcs-dump`'s `names-in-scope` of a project). The files can have errors.
+pub fn invoke_fcs_dump_names_in_scope(paths: &[&Path]) -> String {
+    let request = serde_json::json!({
+        "kind": "names-in-scope",
+        "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "refs": [],
+    })
+    .to_string();
+    let line = fcs_file_batch_pool().request_within(&request, PROJECT_TIMEOUT);
+    reject_batch_error(&line, "names-in-scope");
+    line
+}
+
 /// One member FCS reads as an extension in a referenced assembly
 /// (`fcs-dump`'s `extension-members` kind).
 #[derive(Debug, Clone, serde::Deserialize)]

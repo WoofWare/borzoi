@@ -507,7 +507,7 @@ impl<'a> Resolver<'a> {
                 self.mark_decl(name).qualified_case = true;
             }
             if !require_qualified {
-                let generation = self.scope.open_generation;
+                let generation = self.scope.open_generation();
                 self.lexical
                     .module_frame()
                     .push(ScopeEntry::binding_named(name_id, res, generation));
@@ -566,7 +566,7 @@ impl<'a> Resolver<'a> {
             ));
         }
         if !require_qualified {
-            let generation = self.scope.open_generation;
+            let generation = self.scope.open_generation();
             let assemblies = self.assemblies;
             self.lexical.module_frame().push(ScopeEntry::undecided_case(
                 assemblies.names(),
@@ -710,7 +710,7 @@ impl<'a> Resolver<'a> {
         // access on it) — but distinct from a `let` value, because at a dotted
         // *head* it does not commit member access (see [`DeclKinds::exception_ctor`]).
         self.mark_decl(entry_name).exception_ctor = true;
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         self.lexical
             .module_frame()
             .push(ScopeEntry::binding_named(entry_id, res, generation));
@@ -906,7 +906,7 @@ impl<'a> Resolver<'a> {
             // finds it. Without this an `Item`-backed case would leak into
             // expression lookup and shadow a same-named ordinary value.
             let mut entry =
-                ScopeEntry::binding_named(case_id, case_res, self.scope.open_generation);
+                ScopeEntry::binding_named(case_id, case_res, self.scope.open_generation());
             entry.pattern_only = true;
             entries.push(entry);
         }
@@ -1067,13 +1067,13 @@ impl<'a> Resolver<'a> {
                         Resolution::Deferred(_) => ScopeEntry::undecided_case(
                             self.assemblies.names(),
                             name,
-                            self.scope.open_generation,
+                            self.scope.open_generation(),
                         ),
                         _ => ScopeEntry::binding(
                             self.assemblies.names(),
                             name,
                             *res,
-                            self.scope.open_generation,
+                            self.scope.open_generation(),
                         ),
                     })
                     .collect()
@@ -1094,7 +1094,7 @@ impl<'a> Resolver<'a> {
                     self.assemblies.names(),
                     &name,
                     Resolution::Deferred(DeferredReason::UnboundName),
-                    self.scope.open_generation,
+                    self.scope.open_generation(),
                 ));
             }
         }
@@ -1721,11 +1721,11 @@ impl<'a> Resolver<'a> {
         };
         let mut entries = Vec::new();
         if has_base {
-            entries.push(unmodelled("base", self.scope.open_generation));
+            entries.push(unmodelled("base", self.scope.open_generation()));
         }
         match self_tok {
             Some(tok) if tok.text() != "_" => entries.extend(self.bind_self_ident(tok)),
-            Some(_) | None => entries.push(unmodelled("_", self.scope.open_generation)),
+            Some(_) | None => entries.push(unmodelled("_", self.scope.open_generation())),
         }
         entries
     }
@@ -1749,7 +1749,7 @@ impl<'a> Resolver<'a> {
         Some(ScopeEntry::binding_named(
             name,
             res,
-            self.scope.open_generation,
+            self.scope.open_generation(),
         ))
     }
 

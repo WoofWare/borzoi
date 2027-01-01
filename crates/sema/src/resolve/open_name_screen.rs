@@ -172,8 +172,9 @@ mod tests {
                         })
                         .collect(),
                     names: names.into_iter().collect(),
+                    operators: None,
                     auto_open_nested: Vec::new(),
-                    auto_open_type_containers: Vec::new(),
+                    auto_open_type_containers: Default::default(),
                     value_paths,
                     exported_value_paths: exported.into_iter().collect(),
                     exported_case_paths: HashSet::default(),
@@ -244,8 +245,9 @@ mod tests {
         SigScreen {
             roots: Vec::new(),
             names: HashSet::default(),
+            operators: None,
             auto_open_nested: Vec::new(),
-            auto_open_type_containers: Vec::new(),
+            auto_open_type_containers: Default::default(),
             value_paths: Vec::new(),
             exported_value_paths: HashSet::default(),
             exported_case_paths: HashSet::default(),
