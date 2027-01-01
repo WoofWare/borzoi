@@ -58,17 +58,17 @@ const LEFTS: &[&str] = &["f<int>", "1.0<m>", "$\"{p}\"", "$\"a\"", "(p)", "p"];
 const OPERATORS: &[&str] = &[
     "-", "+", "+.", "-.", "%", "%%", "&", "&&", ".", "..", "?", "??", ":=", "::", "*", "**", "/",
     "->", "<-", "=", "<", ">", "<>", "!=", "$", "|>", "||", "&&&", "!", "~~", "@", "^", ":", ":>",
-    ":?", ":?>", ".!", "+=",
+    ":?", ":?>", ".!", "+=", "?%", "?<", "?+", "?-", "$*", "$+", ".+", ":+",
 ];
 
 /// Operators that, joined to the `>` that closes a type application or a
 /// measure (`f<int>:>x`), FCS reads and we don't yet. FCS's `TyparsCloseOp`
-/// takes any `>`-led token as the close, splitting off `:` (`>:`) and
-/// dropping a tail it has no token for (`>:>`, `>:?`, `>:?>`, `>.!`), and
-/// its grammar compares with a second closing `>` (`>>`); our port of
-/// `TyparsCloseOp` refuses those tails, and our parser refuses that `>`.
-/// The cells stay in the manifest, and the test fails once one agrees.
-const JOINED_TO_THE_CLOSE: &[&str] = &[">", ":", ":>", ":?", ":?>", ".!"];
+/// takes any `>`-led token as the close and drops a tail it has no token for
+/// (`>:>`, `>:?`, `>:?>`, `>.!`, `>.+`, `>:+`), so that `f<int>:>x` is
+/// `f<int> x`; we have no way to drop text from the tree, so our port refuses
+/// those tails. The cells stay in the manifest, and the test fails once one
+/// agrees.
+const JOINED_TO_THE_CLOSE: &[&str] = &[":>", ":?", ":?>", ".!", ".+", ":+"];
 
 /// Whether `key`'s operator is one of [`JOINED_TO_THE_CLOSE`], joined to the
 /// `>` of a type application or a measure.

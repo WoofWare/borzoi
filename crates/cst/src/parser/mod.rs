@@ -28,7 +28,8 @@ use crate::directives::{PreprocError, Preprocessed, TriviaToken};
 use crate::language_version::{FcsEffect, LanguageFeature, LanguageVersion};
 use crate::lexer::{LexError, Token, TokenKind};
 use crate::lexfilter::{
-    ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual, filter_collect,
+    ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, SplitOperatorReading, Virtual,
+    filter_collect,
 };
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
@@ -603,6 +604,7 @@ fn parse_tree(
     let filter_run = filter_collect(&raw_tokens, lang);
     let mut filtered_tokens = filter_run.tokens;
     let adjacent_prefix_ops = filter_run.adjacent_prefix_ops;
+    let split_operator_readings = filter_run.split_operator_readings;
     let offside_diagnostics: Vec<OffsideDiagnostic> = filter_run.diagnostics;
     let extended_openers = extended_interpolation_openers(source, &raw_tokens);
     let shape_depends_on_language_version =
@@ -672,6 +674,7 @@ fn parse_tree(
         raw_tokens,
         filtered_tokens,
         adjacent_prefix_ops,
+        split_operator_readings,
         initial_stop,
     );
     // A recursion limit alone misses chains like `f a a a`. A loop
@@ -1333,6 +1336,11 @@ struct Parser<'src> {
     /// ([`crate::lexfilter::FilterRun::adjacent_prefix_ops`]), for
     /// [`Self::op_is_adjacent_prefix`].
     adjacent_prefix_ops: Vec<u32>,
+    /// How FCS reads each operator the lex filter split off a closing `>`,
+    /// where that differs from its text
+    /// ([`crate::lexfilter::FilterRun::split_operator_readings`]), for
+    /// [`Self::split_operator_reading`].
+    split_operator_readings: Vec<(u32, SplitOperatorReading)>,
     /// `block_depth_prefix[i]`: `OBLOCKBEGIN`s minus `OBLOCKEND`s among the
     /// filtered tokens `0..i` ([`Self::block_balance`]).
     block_depth_prefix: Vec<i32>,

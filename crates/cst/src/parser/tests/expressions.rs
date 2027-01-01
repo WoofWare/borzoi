@@ -1207,6 +1207,128 @@ fn adjacent_prefix_minus_not_treated_as_infix() {
     assert_lossless(source, &parse);
 }
 
+/// How an operator reads after an expression: as a prefix on what follows,
+/// or as an infix of the precedence `lbp` ([`Parser::peek_infix_op`]'s).
+#[derive(Debug, PartialEq, Eq)]
+enum OperatorReading {
+    Prefix,
+    Infix(u16),
+}
+
+/// The token FCS's `TyparsCloseOp` (LexFilter.fs:543) gives the operator
+/// `after` that it splits off a run of `>`, as its reading. `None` where FCS
+/// has no token for it and drops the text.
+fn fcs_typars_close_op_reading(after: &str) -> Option<OperatorReading> {
+    use OperatorReading::{Infix, Prefix};
+    // The arms in FCS's order: the exact ones first, then `StartsWith`.
+    Some(match after {
+        "-" => Infix(60),
+        "*" | "%" | "%%" => Infix(70),
+        "." | "]" | ".." | "?" | "??" | ":=" | "::" | "&" | "->" | "<-" | "=" | "<" | "$" => {
+            unreachable!("{after:?} is a dedicated token, not an operator")
+        }
+        _ if ["=", "!=", "<", ">", "$", "&", "|"]
+            .iter()
+            .any(|p| after.starts_with(p)) =>
+        {
+            Infix(30)
+        }
+        _ if ["!", "?", "~"].iter().any(|p| after.starts_with(p)) => Prefix,
+        _ if ["@", "^"].iter().any(|p| after.starts_with(p)) => Infix(40),
+        _ if ["+", "-"].iter().any(|p| after.starts_with(p)) => Infix(60),
+        _ if after.starts_with("**") => Infix(80),
+        _ if ["*", "/", "%"].iter().any(|p| after.starts_with(p)) => Infix(70),
+        _ => return None,
+    })
+}
+
+/// Every operator of up to three characters after a `>` reads as FCS reads
+/// it once the lex filter splits it off the `>` closing a type application:
+/// FCS gives it a token by its first character, where on its own its lexer
+/// first skips a leading `.`, `$` or `?`, so the parser reads the filter's
+/// record for those ([`crate::lexfilter::FilterRun::split_operator_readings`])
+/// and the text for the rest. And the split keeps exactly the operators FCS
+/// has a token for.
+#[test]
+fn operator_split_off_a_close_reads_as_fcs_reads_it() {
+    use crate::lexfilter::{
+        SplitOperatorReading, split_tail_reading_for_test, typars_close_op_split_for_test,
+    };
+    const OP_CHARS: &[u8] = b"!$%&*+-./<=>?@^|~:";
+    let mut tails: Vec<String> = vec![String::new()];
+    let mut checked = 0;
+    for _ in 0..3 {
+        tails = tails
+            .iter()
+            .flat_map(|t| OP_CHARS.iter().map(move |&c| format!("{t}{}", c as char)))
+            .collect();
+        for tail in tails.iter().filter(|t| !t.starts_with('>')) {
+            let op = format!(">{tail}");
+            // We refuse a tail FCS has no token for, and drops, which we
+            // can't.
+            let Some(split) = typars_close_op_split_for_test(&op) else {
+                let fcs = fcs_typars_close_op_reading(tail);
+                assert!(
+                    fcs.is_none(),
+                    "we refuse {op:?}, which FCS reads as {fcs:?}"
+                );
+                continue;
+            };
+            // A dedicated token (`.`, `->`, …), as FCS's.
+            let Some(Token::Op(text)) = split.tail else {
+                continue;
+            };
+            assert_eq!(text, tail);
+            let fcs = fcs_typars_close_op_reading(tail);
+            let ours = match split_tail_reading_for_test(text) {
+                Some(SplitOperatorReading::Prefix) => OperatorReading::Prefix,
+                Some(SplitOperatorReading::Compare) => OperatorReading::Infix(30),
+                None if is_prefix_op_text(text) => OperatorReading::Prefix,
+                None => OperatorReading::Infix(
+                    classify_op_text(text)
+                        .unwrap_or_else(|| panic!("{text:?} is neither infix nor prefix"))
+                        .0,
+                ),
+            };
+            assert_eq!(Some(ours), fcs, "after a closing `>` in {op:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 5000, "only {checked} operators checked");
+}
+
+/// The operator that the lex filter splits off a type application's closing
+/// `>` reads as FCS's `TyparsCloseOp` reads it: `?%` in `f<int>?%p` is a
+/// prefix operator on `p` (FCS then reports FS1208, an invalid prefix
+/// operator), and `$*` in `f<int>$*x+y` a comparison, which binds more loosely
+/// than `+`, so that FCS reads `f<int> $* (x+y)`. On their own, `?%` and `$*`
+/// are `%` and `*` operators.
+#[test]
+fn operator_split_off_a_close_reads_by_its_first_character() {
+    let prefix = parse("f<int>?%p\n");
+    let tree = debug_tree(&prefix.root);
+    assert!(
+        !tree.contains("INFIX_APP_EXPR"),
+        "`?%` should be a prefix operator:\n{tree}"
+    );
+    assert_lossless("f<int>?%p\n", &prefix);
+
+    let parse = parse("f<int>$*x+y\n");
+    let tree = debug_tree(&parse.root);
+    assert!(
+        tree.contains("INFIX_APP_EXPR@8..10"),
+        "`$*` should bind more loosely than `+`, leaving `x+y` its right:\n{tree}"
+    );
+    let messages: Vec<&str> = parse.errors.iter().map(|e| e.message.as_str()).collect();
+    // FCS's FS0035, as for any operator with a `$`.
+    assert_eq!(
+        messages,
+        ["'$' is not permitted as a character in operator names and is reserved for future use"],
+        "on `f<int>$*x+y`"
+    );
+    assert_lossless("f<int>$*x+y\n", &parse);
+}
+
 /// `1 +2` — symmetric to [`adjacent_prefix_minus_not_treated_as_infix`].
 /// Same LexFilter rewrite (adjacent-right `+` becomes
 /// `ADJACENT_PREFIX_OP`), so we must not produce `1 + 2` infix.

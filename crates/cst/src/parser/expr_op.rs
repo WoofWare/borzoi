@@ -1211,6 +1211,31 @@ impl<'src> Parser<'src> {
             .is_ok_and(|start| self.adjacent_prefix_ops.binary_search(&start).is_ok())
     }
 
+    /// How FCS reads the operator that starts at `start`, if the lex filter
+    /// split it off the `>` closing a type application and FCS reads it
+    /// otherwise than its text: `?%` in `f<int>?%p` is a prefix operator, and
+    /// `$*` in `f<int>$*x` a comparison
+    /// ([`crate::lexfilter::FilterRun::split_operator_readings`]).
+    pub(super) fn split_operator_reading(&self, start: usize) -> Option<SplitOperatorReading> {
+        let start = u32::try_from(start).ok()?;
+        let i = self
+            .split_operator_readings
+            .binary_search_by_key(&start, |&(at, _)| at)
+            .ok()?;
+        Some(self.split_operator_readings[i].1)
+    }
+
+    /// Whether the operator `text`, starting at `start`, is a prefix operator
+    /// (FCS's `PREFIX_OP`): by its text, or because the lex filter split it
+    /// off a closing `>` ([`Self::split_operator_reading`]).
+    pub(super) fn op_is_prefix_at(&self, text: &str, start: usize) -> bool {
+        match self.split_operator_reading(start) {
+            Some(SplitOperatorReading::Prefix) => true,
+            Some(SplitOperatorReading::Compare) => false,
+            None => is_prefix_op_text(text),
+        }
+    }
+
     /// Whether the significant raw token before the cursor opens a bracket
     /// (`(`, `[`, `[|`, `{`, `{|`, `begin`): the bracket's contents are
     /// missing, so an operator straight after it is the bracket's to recover,
@@ -1404,19 +1429,25 @@ impl<'src> Parser<'src> {
     /// `App(op, Tuple([lhs; rhs]))`, so it rides
     /// [`Parser::peek_cons_continuation`] into a [`SyntaxKind::CONS_EXPR`].
     pub(super) fn peek_infix_op(&self) -> Option<(u16, u16)> {
-        let (res, _) = self.peek()?;
+        let (res, span) = self.peek()?;
         let tok = match res {
             Ok(FilteredToken::Raw(t)) => t,
             _ => return None,
         };
         match tok {
-            Token::Op(s) => classify_op_text(s),
-            // The compare bucket. `Less(true)` / `Greater(true)` are the
-            // typar-bracket form (LexFilter promotes the bool); only the
-            // `false` variant is a binary compare.
+            Token::Op(s) => match self.split_operator_reading(span.start) {
+                Some(SplitOperatorReading::Prefix) => None,
+                Some(SplitOperatorReading::Compare) => Some((30, 31)),
+                None => classify_op_text(s),
+            },
+            // The compare bucket. `Less(true)` is the typar-bracket form
+            // (LexFilter promotes the bool), so only `Less(false)` is a binary
+            // compare. FCS's `declExpr GREATER declExpr` takes either `>`: a
+            // `>` that the lex filter split off a type application's closing
+            // one (`f<int>>x`) compares.
             Token::Equals => Some((30, 31)),
             Token::Less(false) => Some((30, 31)),
-            Token::Greater(false) => Some((30, 31)),
+            Token::Greater(_) => Some((30, 31)),
             Token::Dollar => Some((30, 31)),
             // `&&` is INFIX_AMP-style boolean conjunction (pars.fsy:355
             // `%left AMP AMP_AMP`). Bare `Token::Amp` is *intentionally

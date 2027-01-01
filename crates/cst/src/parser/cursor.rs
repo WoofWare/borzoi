@@ -6,13 +6,15 @@ use super::*;
 
 impl<'src> Parser<'src> {
     /// A parser over `filtered_tokens`, with the lex filter's
-    /// [`crate::lexfilter::FilterRun::adjacent_prefix_ops`] for them, that
+    /// [`crate::lexfilter::FilterRun::adjacent_prefix_ops`] and
+    /// [`crate::lexfilter::FilterRun::split_operator_readings`] for them, that
     /// stops at tree height `tree_height_stop` (see [`parse_inner`]).
     pub(super) fn new(
         source: &'src str,
         raw_tokens: RawTokens<'src>,
         filtered_tokens: FilteredTokens<'src>,
         adjacent_prefix_ops: Vec<u32>,
+        split_operator_readings: Vec<(u32, SplitOperatorReading)>,
         tree_height_stop: usize,
     ) -> Self {
         let mut block_depth_prefix = Vec::with_capacity(filtered_tokens.len() + 1);
@@ -36,6 +38,7 @@ impl<'src> Parser<'src> {
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
             adjacent_prefix_ops,
+            split_operator_readings,
             block_depth_prefix,
             raw_consumed_end: 0,
             in_member_head: false,
@@ -66,6 +69,7 @@ impl<'src> Parser<'src> {
             self.raw_tokens,
             self.filtered.into_tokens(),
             self.adjacent_prefix_ops,
+            self.split_operator_readings,
             stop,
         )
     }
@@ -1178,6 +1182,7 @@ mod tests {
                 ],
             ),
             Vec::new(),
+            Vec::new(),
             TREE_HEIGHT_STOP,
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
@@ -1205,6 +1210,7 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
             Vec::new(),
             TREE_HEIGHT_STOP,
         );

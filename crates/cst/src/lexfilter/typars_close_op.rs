@@ -6,18 +6,18 @@
 //! parent's `impl Filter` methods consume it through three small entry
 //! points but the helpers themselves don't touch `Filter` state.
 
-use super::TokenContent;
+use super::{SplitOperatorReading, TokenContent};
 use crate::lexer::{Token, TokenKind};
 
 /// Result of [`typars_close_op_split`]: a leading run of `>` characters
 /// (each becoming a `Greater(false)` token) followed by an optional tail
 /// classified as a single token.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct TyparsCloseSplit<'a> {
+pub(crate) struct TyparsCloseSplit<'a> {
     /// Number of leading `>` chars (and thus `Greater(false)` tokens to emit).
-    pub(super) greater_count: usize,
+    pub(crate) greater_count: usize,
     /// Tail token, if any. `None` when the op text is all `>`s.
-    pub(super) tail: Option<Token<'a>>,
+    pub(crate) tail: Option<Token<'a>>,
 }
 
 /// FCS's `TyparsCloseOp` active pattern (LexFilter.fs:530-579). Splits a
@@ -27,17 +27,22 @@ pub(super) struct TyparsCloseSplit<'a> {
 /// adjacent operator chars (e.g. `>>` for nested generics, `>=` would-be,
 /// `>.` for property access on a generic call).
 ///
-/// Returns `None` when the input does not start with `>` *or* when the tail
-/// after the `>`-run is one FCS itself would reject (e.g. a leading `:` —
-/// not in any `StartsWith` arm of the FCS pattern). The tail is `None`
-/// when the entire input is `>`s.
+/// Returns `None` when the input does not start with `>` *or* when FCS has
+/// no token for the tail after the `>`-run (one led by `:` or `.`, other than
+/// `:=`, `::`, `.` and `..`, which no `StartsWith` arm of the FCS pattern
+/// takes). FCS still closes the type application there and drops the tail's
+/// text (`f<int>:>x` is `f<int> x`); a tree can't drop text, so we refuse
+/// it, and the scan's caller handles `>:` apart, as FCS's smash does. The
+/// tail is `None` when the entire input is `>`s.
 ///
 /// FCS classifies the tail into specific INFIX_* token kinds; our lexer
 /// represents most operator strings as `Token::Op(&str)`, so the tail
 /// collapses to either a dedicated single-purpose token (`Dot`, `Equals`,
-/// `RArrow`, …) or a generic `Op(slice)` for multi-char operators. The
-/// returned `Token`s borrow from the input string.
-pub(super) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_>> {
+/// `RArrow`, …) or a generic `Op(slice)` for multi-char operators, whose
+/// reading, where its text alone would differ from FCS's token, is
+/// [`split_tail_reading`]'s. The returned `Token`s borrow from the input
+/// string.
+pub(crate) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_>> {
     if !op_text.starts_with('>') {
         return None;
     }
@@ -64,11 +69,8 @@ pub(super) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_
         "<" => Some(Token::Less(false)),
         "$" => Some(Token::Dollar),
         // Catch-all: FCS uses `StartsWith` arms keyed on the first char.
-        // Anything not in this set (notably a leading `:`, `,`, `;`,
-        // `(`, `)`, etc.) is rejected outright. Our `Op` regex only
-        // contains the operator-character class, so the only realistic
-        // rejection in practice is `:`-leading tails like `>::` (already
-        // a literal match) and `>:` (rejected here).
+        // Our `Op` regex takes only operator characters, so a tail outside
+        // these arms starts with `:` or `.`: one FCS drops.
         _ => {
             let first = after.as_bytes()[0];
             let accepted = matches!(
@@ -99,6 +101,21 @@ pub(super) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_
         greater_count,
         tail,
     })
+}
+
+/// How FCS reads a tail that [`typars_close_op_split`] gives as an operator,
+/// where that differs from how it reads the same text on its own. FCS's
+/// `TyparsCloseOp` picks the tail's token by its first character
+/// (`StartsWith "?"` is a `PREFIX_OP`, `StartsWith "$"` an
+/// `INFIX_COMPARE_OP`), where its lexer first skips a leading run of `.`, `$`
+/// and `?` (`?%` on its own is a `%` operator). For a tail led by any other
+/// character the two agree, so this answers `None`.
+pub(crate) fn split_tail_reading(tail: &str) -> Option<SplitOperatorReading> {
+    match tail.as_bytes().first() {
+        Some(b'?') => Some(SplitOperatorReading::Prefix),
+        Some(b'$') => Some(SplitOperatorReading::Compare),
+        _ => None,
+    }
 }
 
 /// Tokens that, when followed by an adjacent `<`, trigger the typar
@@ -177,6 +194,14 @@ pub(super) fn classify_typar_scan_token<'t>(
             let s = text();
             if s == "</" || s == "<^" {
                 TyparScanAction::OpenParen
+            } else if s == ">:" {
+                // FCS's `TyparsCloseOp` closes on `>:` with no token after
+                // the `>`, and its smash then splits off the `:`
+                // (LexFilter.fs:1204), so `f<int>:x` is `f<int> : x`.
+                TyparScanAction::CloseOpSplit {
+                    greater_count: 1,
+                    has_tail: false,
+                }
             } else if s.starts_with('>') {
                 // `>`-prefixed fused operator: split + classify.
                 match typars_close_op_split(s) {

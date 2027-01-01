@@ -1530,6 +1530,13 @@ impl<'src> Parser<'src> {
                 .next_non_trivia_raw_after(lparen_span.end)
                 .as_ref()
                 .is_some_and(raw_after_lparen_starts_expr),
+            // An operator FCS reads as a prefix only because the lex filter
+            // split it off a closing `>` (`?%` in `f<int>?%p`).
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), span))
+                if self.op_is_prefix_at(text, span.start) =>
+            {
+                true
+            }
             Some((Ok(FilteredToken::Raw(t)), _)) if raw_starts_atomic_expr(t) => true,
             // `_.member` — the accessor-function shorthand as a bare application
             // argument (`List.map _.Length xs`). `Underscore` is not an atomic
@@ -1605,6 +1612,13 @@ impl<'src> Parser<'src> {
                 .next_non_trivia_raw_after(lparen_span.end)
                 .as_ref()
                 .is_some_and(raw_after_lparen_starts_expr),
+            // An operator FCS reads as a prefix only because the lex filter
+            // split it off a closing `>` (`?%` in `f<int>?%p`).
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), span))
+                if self.op_is_prefix_at(text, span.start) =>
+            {
+                true
+            }
             Some((Ok(FilteredToken::Raw(t)), _)) if raw_starts_atomic_expr(t) => true,
             // `_.member` — the accessor-function shorthand is an `atomicExpr`,
             // so prefix-form operand recovery accepts it (`! _.Foo`). Recognised

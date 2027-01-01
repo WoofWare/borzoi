@@ -36,7 +36,14 @@ mod undentation_tests;
 
 use continuators::kind_is_infix;
 use typars_close_op::{
-    TyparScanAction, classify_typar_scan_token, is_typar_application_trigger, typars_close_op_split,
+    TyparScanAction, classify_typar_scan_token, is_typar_application_trigger, split_tail_reading,
+    typars_close_op_split,
+};
+/// For the parser's test that a split operator reads as FCS reads it.
+#[cfg(test)]
+pub(crate) use typars_close_op::{
+    split_tail_reading as split_tail_reading_for_test,
+    typars_close_op_split as typars_close_op_split_for_test,
 };
 
 /// FCS's source position: 1-based line, 0-based column in UTF-16 code units
@@ -750,7 +757,18 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
         adjacent_prefix_ops: f.adjacent_prefix_ops,
+        split_operator_readings: sorted_readings(f.split_operator_readings),
     }
+}
+
+/// [`FilterRun::split_operator_readings`] from the filter's record, which a
+/// rescan can add to more than once, and out of order.
+fn sorted_readings(
+    mut readings: Vec<(u32, SplitOperatorReading)>,
+) -> Vec<(u32, SplitOperatorReading)> {
+    readings.sort_unstable_by_key(|&(start, _)| start);
+    readings.dedup();
+    readings
 }
 
 /// Like [`filter_collect`], also recording where the filter dropped `)`,
@@ -788,6 +806,7 @@ fn filter_collect_logged<'src>(
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
         adjacent_prefix_ops: f.adjacent_prefix_ops,
+        split_operator_readings: sorted_readings(f.split_operator_readings),
     };
     (run, log)
 }
@@ -892,6 +911,25 @@ pub struct FilterRun<'a> {
     /// `>+` in `f<int>+x`. The parser and its sign fold read this rather than
     /// decide again.
     pub adjacent_prefix_ops: Vec<u32>,
+    /// The start of each operator that the filter split off the `>` closing
+    /// a type application (`?%` in `f<int>?%p`) and that FCS reads otherwise
+    /// than it reads the same text on its own, with how FCS reads it, in
+    /// source order. The parser reads this rather than classify the text.
+    pub split_operator_readings: Vec<(u32, SplitOperatorReading)>,
+}
+
+/// How FCS reads an operator that its lex filter split off the `>` closing a
+/// type application, where that differs from how it reads the same text on
+/// its own. FCS's `TyparsCloseOp` gives the operator a token by its first
+/// character alone, where its lexer first skips a leading `.`, `$` or `?`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitOperatorReading {
+    /// A prefix operator (`PREFIX_OP`): one that starts with `?`, such as the
+    /// `?%` of `f<int>?%p`, which on its own is a `%` operator.
+    Prefix,
+    /// A comparison (`INFIX_COMPARE_OP`): one that starts with `$`, such as
+    /// the `$*` of `f<int>$*x`, which on its own is a `*` operator.
+    Compare,
 }
 
 /// The kinds of token [`filter_collect_swallowed`] records.
@@ -992,6 +1030,9 @@ struct Filter<'a> {
     last_real_was_atomic_end: bool,
     /// [`FilterRun::adjacent_prefix_ops`], so far.
     adjacent_prefix_ops: Vec<u32>,
+    /// [`FilterRun::split_operator_readings`], so far, in the order the
+    /// filter split the operators.
+    split_operator_readings: Vec<(u32, SplitOperatorReading)>,
     /// FCS's `tokensThatNeedNoProcessingCount` (LexFilter.fs:696). Tokens
     /// pushed via `delay_token_no_processing` increment this; the next N
     /// `pop_next_token_tup` results bypass dispatch and are returned raw.
@@ -1211,6 +1252,7 @@ impl<'a> Filter<'a> {
             last_real_end: 0,
             last_real_was_atomic_end: false,
             adjacent_prefix_ops: Vec::new(),
+            split_operator_readings: Vec::new(),
             tokens_that_need_no_processing: 0,
             strict_indentation_is_error: lang.supports(LanguageFeature::StrictIndentation),
             relax_whitespace: lang.supports(LanguageFeature::RelaxWhitespace),
@@ -1817,9 +1859,7 @@ impl<'a> Filter<'a> {
             // optional tail token (LIFO: tail delayed first).
             // FCS has a dedicated `INFIX_COMPARE_OP ">:"` arm (LexFilter.fs:
             // 1204-1207) that splits the fused operator into `GREATER res +
-            // COLON` — even though `TyparsCloseOp` rejects `>:`. Mirror that
-            // here so the post-smash stream matches FCS when a successful
-            // scan included `>:` (necessarily at n_paren > 1 via OtherToken).
+            // COLON`, where `TyparsCloseOp` alone would drop the `:`.
             TokenContent::Real(TokenKind::Op) if op_text == ">:" => {
                 self.delay_pair_split_at_1(
                     &tt,
@@ -1829,11 +1869,9 @@ impl<'a> Filter<'a> {
             }
             TokenContent::Real(TokenKind::Op) if op_text.starts_with('>') => {
                 let Some(split) = typars_close_op_split(op_text) else {
-                    // This can be reached via the `OtherToken` scan path for
-                    // other `>`-prefixed ops that `typars_close_op_split`
-                    // rejects (none currently in F# beyond `>:`, which is
-                    // handled above). Mirror FCS's catch-all `delayToken
-                    // tokenTup` (LexFilter.fs:1241): re-emit unchanged.
+                    // A tail FCS has no token for (`>:>`, `>.!`), which FCS
+                    // drops and we can't, so the scan refused it and the
+                    // operator stays whole, as a comparison.
                     self.delay_token(tt);
                     return;
                 };
@@ -1894,6 +1932,13 @@ impl<'a> Filter<'a> {
                         },
                         end: next.end,
                     });
+                }
+                if let Some(Token::Op(tail_text)) = &split.tail
+                    && let Some(reading) = split_tail_reading(tail_text)
+                {
+                    let start =
+                        u32::try_from(tail_start_byte).expect("a source is shorter than 4 GiB");
+                    self.split_operator_readings.push((start, reading));
                 }
                 if let Some(tail_tt) = tail_to_emit {
                     self.delay_token(tail_tt);

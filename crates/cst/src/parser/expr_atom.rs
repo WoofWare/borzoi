@@ -142,7 +142,9 @@ impl<'src> Parser<'src> {
     /// its operand's; every other head is a self-contained atom.
     pub(super) fn parse_atomic_expr_head(&mut self) -> EndsInAdjacentApp {
         match self.peek().cloned() {
-            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if is_prefix_op_text(text) => {
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), span))
+                if self.op_is_prefix_at(text, span.start) =>
+            {
                 return self.parse_prefix_op_app();
             }
             Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), _)) => {
