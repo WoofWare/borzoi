@@ -1,6 +1,6 @@
 # `175-maps`: which projects compile a file, and which reach a project
 
-**Commit:** `1b75378b0` on `claude/project-maps-175`, on top of `6688e4816`. It doesn't rest on `hint-path` or #2480.
+**Commit:** `00a2c527b` on `claude/project-maps-175`, on top of `780c3559c`. It doesn't rest on `hint-path` or #2480.
 
 ## What it does
 
@@ -52,7 +52,7 @@ The corpus has three projects that are unsure if their SDK's package (`Microsoft
 
 ## Checks
 
-On `1b75378b0`, unless it says otherwise:
+These ran on `1b75378b0`, before the last rebase, unless it says otherwise:
 
 | Check | Result |
 |---|---|
@@ -64,6 +64,6 @@ On `1b75378b0`, unless it says otherwise:
 
 `d9eff62a5` is the same commit with a smaller version of this change's own test. Nothing else differs.
 
-`main` has gained one commit since (`780c3559c`). This merges with it without conflicts, but I haven't tested the two together.
+**The last rebase took in three commits of `main`, and had one conflict,** in `boundaries.tsv`: both sides had changed neighbouring rows. On `00a2c527b` all of `borzoi-oracle-harness` passes, which checks that table. The lints and the full tests are running on it again, and I'll add their results here. (An earlier version of this report said that there was no conflict. That was wrong.)
 
 **Not checked:** macOS and Windows.
