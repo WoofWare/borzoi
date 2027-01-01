@@ -1,145 +1,122 @@
-# #2197, restarted: no answer for a renamed property or literal
+# #2197, question: should a type with a renamed member count as one that we couldn't read?
 
-Branch `claude/renamed-members-get-no-answer-2197`, one commit on `8147280`: `ac238c88e8facb7ba709cd97e34e342f63a68ff3`.
+**Yes, for types, with three changes to the rule as you put it.** `main` has no mark to reuse, so it
+needs a small one. Modules should stay out of it. And finding the type must be done by both of its names.
 
-This restarts `claude/renamed-members-2197` (parked as `claude/parked-renamed-members-2197`),
-which took five Codex rounds. This one has had four, and another whose answer was malformed.
-**The next is the fifth.**
+All of this is from reading, and from counting in dumps that I already had. I ran and changed
+nothing. The branch is where round 5 read it (`ac238c88e`, unpushed since). The report on that
+version is the commit before this one on this branch.
 
-## What it claims
+I have no objection to any of the three findings. The first is a fault that I made while fixing
+what the subagent found: one name can be of a static and an instance property, and I noted one.
 
-- **A property, event or literal that `[<CompiledName>]` renames gets no answer,** under its F#
-  name or its compiled one, and nothing older or inherited is given instead. A property or event
-  that shares a name with one in its type gets none either.
-- Where a path names one (`T.Prop`), `T` gets no answer either, since F# may find both in an
-  older `T`. So it is where `T` inherits from something in a library that we didn't read.
+## 1. Does `main` have such a mark, and who respects it?
 
-**The gap it leaves** is in the commit message and in #2510.
+**No, not for a type.** A dropped member is handled *by its name* (`has_skipped_member`): other names on
+the type are answered, and `open type` marks that name alone. Only a **module** with a dropped
+member is doubted as a whole, and only after an `open` of it (`OpenFoldSurface::residue`).
 
-## The findings of round 4
+**The nearest thing is a base chain that can't be completed** (`BaseChain::Incomplete`), which does mean
+that every lookup declines. If a marked type made its own chain incomplete, and that of its heirs,
+these would decline without further change:
 
-1. **Cost.** References are looked up through an index of the assemblies and types by name, made on
-   first use. With the 168 assemblies of the .NET reference pack, 235 lookups take 4.6 ms, with the
-   index, instead of 160 ms. All 4,800 answers that I compared are `main`'s. A test counts the types
-   that are looked at. I left out the flag for the whole environment, as it would save nothing now.
-2. **Events.** My last report said that a renamed event gets no answer. **That was wrong:** I had
-   seen its names in the list, and not checked that the event was gone. It is now, and the grid has
-   events.
-3. **The documentation key.** See the next section. A test reads the key that the compiler
-   recorded, and fails with the old reading.
-4. **The test index** goes by the file's place in the project.
+- methods by instance and by type, in classes and in interfaces;
+- inherited properties and fields;
+- static members by path, and whether a name that isn't there may be;
+- what a pattern can find in a type.
 
-## The two surveys
+**These go around it,** and each needs a line or so:
 
-**Who reads the skipped names.** Fifteen places in three crates, as the LSP has some. Most ask about
-members that we couldn't *decode*. At least eight would have needed an exception for renamed ones,
-of which finding 3 was the second. So they have **a list of their own** now,
-`Entity::renamed_members`, with whether each is static. `SkippedMember` is as on `main`, and so is
-every reader of it. The new list is read by the lookups of a name, `open type`, the list of names that
-a library has, and two places in the LSP's documentation that ask for a name.
+| where | why | what it needs |
+|---|---|---|
+| `data_member_at_level` | the type's own members are read before its chain | decline if the type is marked |
+| `own_static_is_the_whole_group` | returns early for a field, and for an interface without parents | the same, first |
+| a path, `T.Prop` (`resolve/assembly.rs`) | the member declines, and `T` keeps its answer, where F# may mean an older `T` | decline the whole path |
+| `open type T` | uses only the type's own statics | pass `certain = false`, and set `unlisted`, which already makes every earlier name doubtful |
+| completion (`public_instance_member_names`) | lists the members as they are | list none |
 
-**Which members can carry the attribute,** each tried with the compiler, and with a use by each name:
+**These don't need it,** as nothing is taken out any more: extension containers (round 5's second
+finding), custom operations, constructors, union cases, and all of the LSP's documentation. They read
+what they read on `main`. That is the best argument for the rule: the whole class of fault that
+rounds 3 to 5 found can't occur.
 
-| | |
+**Heirs.** The mark must reach every type that may inherit from a marked one, also through a base type
+that is generic or in a module, which `base_chain` can't follow. I'd spread it once, when the
+environment is built, and only if a library has a marked type at all, going by the parent's bare
+name. That can only mark too much. The index of references and `may_have_renamed` could then go.
+
+## 2. What would it cost?
+
+**Nothing, in what I have:**
+
+| 191 DLLs, 99 of them F# libraries | |
 |---|---|
-| property, indexer, `member val`, on one accessor only, in a `type T with`, event | renamed: refused, and in the grid |
-| literal | renamed: refused, and in a grid of its own |
-| default indexer (`Item`) | renamed: refused. Not in the grid, as we never answer for `x[1]` |
-| `val` field, record field, enum case, union case | accepted, and renames nothing |
-| method, operator, C#-style extension | renamed, with its F# name in the metadata, which `main` reads |
-| anything else in a module | renamed, with its F# name in the signature, which `main` reads |
-| abstract, `default`, `override`, interface implementation | rejected (FS0755) |
+| types and modules | 105,060 |
+| types with a renamed property or event | **0** |
+| so types that inherit from one, and names that lose an answer | **0** |
+| modules with a renamed literal | 2 |
 
-## What a fresh subagent found
+The subagent scanned about 365 DLLs, which include many of these, and found no renamed property either.
+It is a sample, and a library of somebody's own can have one. Then that type and its heirs lose
+every member, where the list of names loses two.
 
-It read the reworked version with the issue and not my reasoning, and wrote 17 sets of libraries.
+**Leave modules out.** The two are ExtCore's `String` module (`empty`) and one of Suave's (`setCookie`).
+Marking them would cost 49 functions, `String.xxx` by path, for nothing: a literal shares its
+metadata with no other, `main` already doubts the module after an `open`, and has the F# names of the rest.
+All that `main` lacks is the literal's F# name in the record of what was dropped.
 
-**No wrong answer.** It found four ways in which a right answer of `main` was lost:
+## 3. Is it enough for the 1981 fix?
 
-1. An abbreviation beside a generic base type (`type B = B<int>`) made the base type count as not
-   read. **Fixed.**
-2. `open type` of a type with a renamed *instance* property hid the file's own values of its
-   names. **Fixed.**
-3. A member of a type's own gets no answer if a base type renames a property to or from its name.
-   **Kept, and in the commit message.** Most lookups decline beside an ordinary base member too.
-4. `T` in `T.M` had no answer if a base type near it has `M`, and one further up renames something to
-   `M`. **Fixed.**
+**I think so,** but I have only read the index of names (round 11 of `library-names-index-1981`), and not
+the rule that will use it, which isn't on `main`.
 
-The grid couldn't see 1 and 2, and can now. A unit test has 4. On its libraries, 32 answers are
-back, none is newly wrong, and each answer still lost is of a contested name, or has a parent that
-we don't read there.
+- That index takes F#'s names from the signature. It doesn't read our members, so nothing that
+  we leave in or take out there changes it.
+- What can go wrong is an answer that we give by the .NET name. With the mark, no name on such a type
+  is answered, nor the type in front of one.
+- Its grid lists what the reader leaves out. With the mark that line would stay as on `main`, but for
+  the F# names of the renamed literals.
 
-## How I know
+Whoever wrote the rule should confirm the second point.
 
-`renamed_members_diff` is a closed grid over the DLL and its reference assembly:
+## What the rule doesn't solve
 
-- **Properties:** two members of a type, over twelve kinds of accessor, access, order, types, static
-  or instance, nine kinds of type, and eight ways to share names. Types that inherit them, in seven
-  ways. Uses by path, on an instance, and after `open type`. An older library has every name, and so
-  has a base type.
-- **Literals:** in modules, with a literal or an ordinary value beside them, by path, after
-  an `open`, and in a pattern.
-- For each use the grid says whether it must be refused, and checks that by itself. Anything else
-  has no answer or F#'s: the member, its type, whether it is obsolete, and the type in front.
-  Some must be answered, and the kinds where we never do are pinned, and the same on `main`.
+1. **Finding the type is still the hard part,** and most of the reader's half of the change stays: the
+   walk of the signature, the accessors for where it can't be read, and the search for the declaring type.
+2. **That search has a fault on the branch now, I think.** I look the type up by its F# name alone. Round 11
+   of the 1981 index found that the signature can have the compiled one there: with `T` compiled as
+   `U` beside a type `U`, the wrong type is found. Under a list of names that is a wrong answer, and
+   under the mark too, as the wrong type gets it. So look it up by both names, and if that finds no
+   type or two, mark all of them. **The index needs the same search, so the two should share one.**
+3. **The third finding** becomes a flag for the library: if the type can't be found, all of its types are
+   marked. As no library renames a property, that costs nothing either.
+4. **#2510 stays,** and for the same reason: nothing says that the hidden property is there.
+5. **A parent in a library that we didn't read.** The branch declines `T` there too. `main` doesn't, and it
+   has little to do with renaming. I'd leave it out, as an issue of its own.
 
-| | uses | a wrong answer would show | wrong here | wrong on `main` |
-|---|---|---|---|---|
-| properties | 30,771 | 6,218 | 0 and 0 | 6,125 and 6,159 |
-| literals | 990 | 426 | 0 and 0 | 134 and 134 |
+## What I'd suggest to the user
 
-(DLL and reference assembly. `main`'s numbers are for 30,607 of the uses, before the additions for
-the subagent's findings.) It takes about 200 s.
+The coarser rule, as a new change from `main`, for types alone:
 
-Undone one at a time, each part fails a test: either name of the two, finding the declaring type,
-extension properties, names that don't change, the accessors, events, the retained members, each
-reader of the new list in `sema`, parents (interfaces, generic, in a module, unread, beside an
-abbreviation, a near one that has the name), and static or instance.
+- **Claim:** if a type may have a property or event that `[<CompiledName>]` renames, or may inherit from one
+  that has, no name on it is answered, nor the type in front of such a name. A renamed literal has no
+  answer by either name. Everything else is as on `main`.
+- **It deletes** the list of names, what is taken out, static or instance, events as a case of their own,
+  the index of references, and the walk of parents at each lookup. Those are about 300 of the 680 added
+  lines of product code, by a rough count. It adds the mark, its spreading, and the five places above.
+- **The tests stay.** The grid needs one change: on a marked type every name must be refused, which is
+  simpler to check than what it checks now.
 
-## What it costs
+**Two alternatives,** if the user wants to choose:
 
-**Nothing in the packages I have.** Over 191 DLLs, 99 of them F# libraries, the reader gives exactly
-what `main`'s does, and two literals' names in the new list (ExtCore's `empty` and Suave's
-`setCookie`). No library there renames a property or an event. The subagent scanned 365 and found
-none either.
+- **Coarser still:** mark every type of a library that renames any property. It needs no search for the type,
+  so points 1 to 3 go, and costs as little in these packages. But one renamed property would silence
+  all of the types in somebody's library.
+- **Leave #2197 open,** as with #108. No package here has the case. The reason not to is that the 1981 fix
+  needs a guarantee and not a likelihood, and that the issue's program does get a wrong name today.
 
-What moved in the tests:
-
-- `own_module_contest_grid`: the line `(unread)`, which lists what the reader leaves out of that grid's
-  library. 81 names joined, both of each renamed property or event and the F# name of each renamed
-  literal. No answer moved.
-- `DocIdsFs.txt`: four lines go from `hit` to `miss`, all renamed properties, and three are new, for
-  the test of finding 3.
-- `the_env_projects_every_member_fcs_bound` and `renamed_record_and_union_properties_…` expect
-  renamed properties in the new list.
-
-## Older problems, each worth an issue
-
-- At a name that an interface lacks (`New.J.R`, beside an older `Old.J.R`), or a type with a generic
-  base type or one in a module, we stay with the newer type, and F# takes the older one.
-- `x.get_Q()`, where the type has a property `Q` and its base type a method `get_Q`: F# takes the
-  property's accessor, and we the method.
-- `[<assembly: AutoOpen("Imp.V")>]` that names a module: for a literal `id` in it, F# takes that,
-  and we FSharp.Core's.
-- After `module Q` and then an `open type` of a type with a static `Q`, `Q.z` is the module's to
-  F# and the property's to us.
-
-## Checks
-
-All on this commit, one after another:
-
-- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
-  strict rustdoc: clean.
-- `borzoi-assembly`: all pass (596 library, 504 others, 7 doctests).
-- `borzoi-sema`: all pass (379 library, 1,951 others, 4 doctests).
-- `borzoi`'s documentation tests (88 and 158), and `borzoi-corpus-diff`'s 105 library tests: pass.
-- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
-
-The dump of 191 DLLs is from before the fixes for the subagent's findings, which change in the
-reader only that the list says what is static.
-
-**Left to CI:** the rest of the tests of `borzoi` and `borzoi-corpus-diff`, the `sema` and `lsp`
-sweeps, and the gate's other steps.
-
-**Not checked:** compilers older than this SDK's, `--standalone`, and libraries built by VB. Nobody but
-me has read the fixes for the subagent's findings.
+**How sure I am:** of the counts, and that `main` has no such mark, very. Of the table of readers,
+fairly: I went through all 22 functions of `assembly_env.rs` that read a type's members, and their
+callers outside it, once. Each round has found a reader that I had missed, so a test should find them and
+not a person. One that swaps the members of every marked type for nonsense, and checks that no answer
+changes, would.
