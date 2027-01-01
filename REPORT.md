@@ -1,3 +1,15 @@
+# Update: Codex round 4 (P2) fixed, now 6090c9fa3 on main 9536cf3ad
+
+A declaration FCS names no assembly for is no longer taken for another
+library's: if its file is one of the project's, the parse panics, naming the
+symbol and the file it is used in; otherwise it is outside the project as
+before. New test `a_declaration_of_no_assembly_in_a_project_file_is_refused`
+(fails without the refusal). WoofWare.PawPrint.Test has no such case: it is
+unchanged (2 divergences, #2502's). Checks: fmt, clippy, the six parser
+groups (14 pass).
+
+---
+
 # Update: Codex round 3 (P2) fixed, now 683dfbedb on main 9536cf3ad
 
 The question we mean is asked first: a declaration that FCS says another
