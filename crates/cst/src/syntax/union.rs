@@ -1730,7 +1730,7 @@ impl ExternRet {
     }
 
     /// The C-style suffixes (`&`, `*`, `[]`) attached to the return type, in
-    /// source order.
+    /// source order. A `| null` among them (`byte[] | null`) is left out.
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternRet::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
@@ -1761,7 +1761,7 @@ impl ExternArg {
     }
 
     /// The C-style suffixes (`&`, `*`, `[]`) attached to the argument type, in
-    /// source order.
+    /// source order. A `| null` among them (`byte[] | null`) is left out.
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternArg::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
