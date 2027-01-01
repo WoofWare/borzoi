@@ -387,7 +387,7 @@ fn grid() -> Vec<Program> {
 }
 
 /// Programs that once got a wrong answer and that the grids don't contain.
-const FOUND: [&str; 46] = [
+const FOUND: [&str; 48] = [
     // F# rejects a qualified name in a binding.
     "(b: bool) = (let Missing.X = 1 in \"q\")\n",
     // F# goes on after `(())`, but keeps no type for the body.
@@ -457,6 +457,9 @@ const FOUND: [&str; 46] = [
     "= (let (:? int) = 1 in 2).CompareTo(\"s\".Length)\n",
     "= (let u = (let (:? int) = 1 in 2) in u.CompareTo(\"s\".Length))\n",
     "= (let (u, v) = ((fun (:? int) -> 1), 1) in (u 1).CompareTo(\"s\".Length))\n",
+    // Which field a name is, in code that F# skips.
+    "(r: R) =\n    let v = both [ 1 ] (fun y -> r.X)\n    r\n",
+    "(r: R) =\n    let v = both undecided (fun y -> r.X)\n    r\n",
 ];
 
 /// Programs where we must publish every [`ACCESS`] even though the prefix ended

@@ -2820,6 +2820,12 @@ mod tests {
                  applied more coarsely than hover and go-to-definition do, so they may know more \
                  here. This doesn't mean the name has no uses.",
             ),
+            (
+                UsesUnknown::RecordField,
+                "This is a record field. Find-references can't list the uses of one yet, because \
+                 it doesn't find the ones in a record's braces, such as `{ N = 1 }`. This doesn't \
+                 mean it has none.",
+            ),
         ] {
             let error = references_response(RequestId::from(1), &Err(why.clone()))
                 .response_result

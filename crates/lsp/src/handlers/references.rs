@@ -59,6 +59,10 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The cursor is on a record field. We know the uses that inference finds
+    /// (`r.N`), but not the ones in a record's braces (`{ N = 1 }`), so a list
+    /// would be incomplete.
+    RecordField,
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -91,6 +95,11 @@ impl UsesUnknown {
                                            decides what is applied more coarsely than hover and \
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
+                .to_string(),
+            UsesUnknown::RecordField => "This is a record field. Find-references can't list the \
+                                         uses of one yet, because it doesn't find the ones in a \
+                                         record's braces, such as `{ N = 1 }`. This doesn't mean \
+                                         it has none."
                 .to_string(),
         }
     }
@@ -240,10 +249,12 @@ impl ProjectFold {
 }
 
 /// Whether inference's member table ([`InferredFile::member_resolutions`])
-/// can hold `res`. It holds referenced-assembly members (or their deferral
-/// under an incomplete projection) and nothing else, so a target of any other
-/// kind is served at its uses by the resolver alone, wherever inference is
-/// read: a references answer for it reads no inference.
+/// can hold `res`, where `res` is something that we list the uses of. It holds
+/// referenced-assembly members (or their deferral under an incomplete
+/// projection) and record fields ([`UsesUnknown::RecordField`]), and nothing
+/// else. So a target of any other kind is served at its uses by the resolver
+/// alone, wherever inference is read: a references answer for it reads no
+/// inference.
 fn inference_can_name(res: Resolution) -> bool {
     matches!(res, Resolution::Member { .. })
 }
@@ -372,6 +383,15 @@ fn project_references(
             label_cost: LabelCost::default(),
         }));
     }
+    if is_record_field(fold.resolved.file(idx), target_res) {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(UsesUnknown::RecordField),
+            label_cost: LabelCost::default(),
+        }));
+    }
     let mut labels = ProjectLabels::new(&fold);
     if labels.ambiguous_ranges_in(idx).contains(&target_range) {
         return Ok(ProjectAnswer::Answer(ReferencesAnswer {
@@ -399,6 +419,12 @@ fn project_references(
         scan: Ok(scan),
         label_cost: labels.cost,
     }))
+}
+
+/// Whether `res`, an answer about `file`, is a field of a record.
+fn is_record_field(file: &ResolvedFile, res: Resolution) -> bool {
+    file.resolved_def(res)
+        .is_some_and(|def| def.kind == DefKind::RecordField)
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -679,6 +705,9 @@ fn single_file_references(
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return unknown(resolution_kind(target_res), reason());
+    }
+    if is_record_field(&resolved, target_res) {
+        return unknown(resolution_kind(target_res), UsesUnknown::RecordField);
     }
     let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), &mut 0, |_| false);
     if ambiguous_labels.contains(&target_range) {

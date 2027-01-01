@@ -571,7 +571,7 @@ pub(crate) use annotations::{
 pub(crate) use builtins::is_conversion_target;
 #[cfg(feature = "test-support")]
 pub(crate) use project_types::rekey_records;
-pub(crate) use project_types::{ProjectCase, ProjectRecord, ProjectRecords};
+pub(crate) use project_types::{ProjectCase, ProjectField, ProjectRecord, ProjectRecords};
 
 /// Types and member lookups for one implementation file. Missing entries mean
 /// inference couldn't establish an answer.
@@ -823,6 +823,17 @@ impl InferredFile {
     /// [`Self::project_records`](InferredFile).
     pub(crate) fn project_records(&self) -> &ProjectRecords {
         &self.project_records
+    }
+
+    /// The type that a record of this file declares for its field `field`, over the
+    /// record's type parameters: `'a` for `V` in `type Box<'a> = { V: 'a }`. `None`
+    /// if inference doesn't read the field.
+    pub fn declared_field_type(&self, field: DefId) -> Option<&Ty> {
+        let mut fields = self
+            .project_records
+            .values()
+            .flat_map(|record| record.fields.values());
+        fields.find(|f| f.def == field).map(|f| &f.ty)
     }
 
     /// Number of expressions with a known type. This excludes the separate maps

@@ -1226,7 +1226,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:100:17
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:101:17-23 "Actual"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:106:60-62 "T"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:106:60-62 "T" handlers plain hover first	declined expected declined-project
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:107:15-30 "SnapshotValue"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:107:15-30 "SnapshotValue"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:109:13-37 "Serialize"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:109:39-47 "Actual"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:110:16-34 "Parse"	assembly-deferral qualified-access assembly_type_member
@@ -1237,7 +1237,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:112:16
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:113:64-72 "Actual"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:116:68-70 "T"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:117:15-20 "state" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:117:15-34 "SnapshotValue"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:117:15-34 "SnapshotValue"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:119:28-40 "Actual"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:120:25-33 "snapshot" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:124:21-39 "Parse"	assembly-deferral qualified-access assembly_type_member
@@ -1259,21 +1259,23 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:135:70
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:135:86-97 "RootElement"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:148:3-25 "RequireQualifiedAccessAttribute"	assembly-deferral shadowable-type attribute_unrulable@pre_walk	shadowed-constructor
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:150:55-57 "T"	project-deferral unrecorded type_parameter
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:151:66-74 "Format"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:151:66-74 "Format"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:151:9-17 "Actual"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:154:72-74 "T"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:156:13-18 "state" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:156:13-25 "Actual"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:159:24-29 "state" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:159:24-36 "Format"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:159:24-36 "Format"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:162:12-26 "Expected"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:163:19-33 "Expected"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:167:40-44 "elt"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:167:78-82 "elt"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:167:78-82 "elt" handlers plain hover first	declined expected declined-project
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:168:15-27 "Actual"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:172:15-29 "Snapshot"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:177:19-34 "Formatter"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:168:15-27 "Actual"	project-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:172:15-29 "Snapshot"	project-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:172:15-29 "Snapshot" handlers plain references last	declined expected served-project-member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:172:15-29 "Snapshot" handlers plain references middle	declined expected served-project-member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:177:19-34 "Formatter"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:179:32-42 "ToString"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:182:13-21 "Expected"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:183:13-19 "Format"	project-deferral unrecorded field_label
@@ -1293,13 +1295,13 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:198:3-
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:1:20-26 "Expect"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:200:49-51 "T"	project-deferral unrecorded type_parameter
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:201:40-48 "Caller"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:201:40-48 "Caller"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:201:50-74 "CompletedSnapshotGeneric"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:201:50-86 "replacement" hover-type plain	in-file-value withheld-in-file-function at last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:201:87-88 "s" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:203:83-87 "elt"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:203:83-87 "elt" handlers plain hover first	declined expected declined-project
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:204:34-42 "Caller"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:204:34-42 "Caller"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:204:44-72 "CompletedListSnapshotGeneric"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:204:44-84 "replacement" hover-type plain	in-file-value withheld-in-file-function at last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:24:59-78 "JsonDocumentOptions" handlers plain definition first	declined expected served-assembly x2
@@ -1324,8 +1326,8 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:66:9-1
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:68:35-37 "T"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:68:67-69 "T"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:68:67-69 "T" handlers plain hover first	declined expected declined-project
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:69:15-29 "Snapshot"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:69:31-43 "Actual"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:69:15-29 "Snapshot"	project-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:69:31-43 "Actual"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:75:25-52 "JsonSerialiserOptions"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:77:35-55 "JsonDocOptions"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj Domain.fs:81:31-36 "state" hover-type plain	local withheld-in-file-parameter at first,middle,last
@@ -1476,11 +1478,13 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.f
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:227:24-38 "StartLine"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:228:34-38 "line" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:228:34-48 "Substring"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:228:53-69 "StartColumn"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:228:53-69 "StartColumn"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:229:33-47 "Substring"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:229:48-62 "EndColumn"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:236:32-46 "StartLine"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:237:30-42 "EndLine"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:229:48-62 "EndColumn"	project-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:236:32-46 "StartLine"	project-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:236:32-46 "StartLine" handlers plain references last	declined expected served-project-member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:236:32-46 "StartLine" handlers plain references middle	declined expected served-project-member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:237:30-42 "EndLine"	project-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:239:26-56 "Substring"	assembly-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:239:61-77 "StartColumn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:240:25-53 "Substring"	assembly-deferral unrecorded member_access_on_expression
@@ -6063,7 +6067,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:21:45-52 "Exn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:23:9-16 "reraise" references whole list	differs
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:23:9-16 "reraise" references whole list missing Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1478:9-32	-
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:24:13-22 "Backtrace"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:24:13-22 "Backtrace"	project-match member
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:24:9-28 "Throw"	assembly-match member
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:4:13-20 "Runtime"	assembly-deferral unrecorded declaration_path
@@ -8830,7 +8834,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:12:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:19-21 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:19-21 "a" handlers plain hover first	declined expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:38-44 "Init"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:38-44 "Init"	project-match member
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:9-13 "init" references whole list	differs
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:15:9-13 "init" references whole list missing Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1104:58-75	-
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:16:20-22 "a"	project-deferral unrecorded type_parameter
@@ -8850,7 +8854,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:44-50 "TimeNs"	assembly-deferral shadowable-type alias_target_unchaseable@explicit_open
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:54-56 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:73-75 "sf" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:73-80 "Init"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:73-80 "Init"	project-match member
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:23:81-89 "Steps"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:27:13-17 "Init"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:28:13-18 "Steps"	project-deferral unrecorded field_label
@@ -10243,7 +10247,7 @@ Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphe
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:48:17-26 "Left"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:48:35-42 "sibling" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:50:28-44 "findOrAddSibling" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:54:15-37 "PatternPriorities"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:54:15-37 "PatternPriorities"	project-match member
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:55:19-41 "PatternPriorities"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:57:30-45 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:57:46-63 "Length"	assembly-deferral qualified-access member_access_on_value
@@ -10763,7 +10767,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:107:11-43 "NestedFamANDAssem"	assembly-deferral unrecorded case_pattern_head_occupied@explicit_open
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:111:17-27 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:112:108-118 "Name"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:123:9-25 "TypeChain"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:123:9-25 "TypeChain"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:139:30-46 "MethodAttributes" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:139:30-46 "MethodAttributes" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:139:30-46 "MethodAttributes" handlers plain definition middle	declined expected served-assembly
@@ -10798,7 +10802,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:77:34-41 "Friends"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:77:61-78 "Assembly"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:77:9-11 "(||)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:94:19-35 "Visibility"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:94:19-35 "Visibility"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:94:40-54 "TypeAttributes" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:94:40-54 "TypeAttributes" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs:94:40-54 "TypeAttributes" handlers plain definition middle	declined expected served-assembly
@@ -11363,7 +11367,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:680:28-38 "Reflection"	assembly-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:680:39-47 "Metadata"	assembly-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:683:33-85 "ResourcesDirectory"	assembly-match member
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:683:38-46 "PeReader"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:683:38-46 "PeReader"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:683:47-56 "PEHeaders"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:683:57-66 "CorHeader"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:685:12-52 "RelativeVirtualAddress"	assembly-deferral qualified-access member_access_on_value
@@ -11376,7 +11380,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:6:25-34 "Immutable"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:6:6-12 "System"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:702:27-55 "GetSectionData"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:702:32-40 "PeReader"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:702:32-40 "PeReader"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:703:30-51 "GetReader"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:707:12-25 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:712:13-30 "ReadUInt32"	assembly-deferral qualified-access member_access_on_value
@@ -11396,7 +11400,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:731:13-42 "PayloadRelativeVirtualAddress"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:732:13-26 "PayloadLength"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:736:30-61 "GetMetadataReader"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:736:35-43 "PeReader"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:736:35-43 "PeReader"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:739:13-45 "ManifestResources"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:741:32-66 "GetManifestResource"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:742:28-52 "GetString"	assembly-deferral qualified-access member_access_on_value
@@ -11819,10 +11823,10 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:351:33-40 "decoded" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:351:33-45 "Args"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:354:35-42 "decoded" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:354:35-47 "Args"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:354:35-47 "Args"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:354:60-74 "formatFixedArg" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:359:20-36 "NumNamed"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:362:48-64 "NumNamed"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:362:48-64 "NumNamed"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:369:21-29 "generics" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:369:60-70 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:371:25-30 "names" hover-type plain	local withheld-in-file-value at first,middle,last
@@ -12123,7 +12127,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:73:13-18 "_Name"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:74:13-23 "_Namespace"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:75:13-22 "_Generics"	project-deferral unrecorded field_label
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:79:24-35 "_Generics"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:79:24-35 "_Generics"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:79:48-49 "f" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:79:53-79 "CreateRange"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj ConcreteType.fs:82:13-22 "_Identity"	project-deferral unrecorded field_label
@@ -12704,7 +12708,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:156:13-19 "Offset"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:157:13-35 "RelativeVirtualAddress"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:158:13-34 "MarshallingDescriptor"	project-deferral unrecorded field_label
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:162:29-48 "DeclaringType"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:162:29-48 "DeclaringType"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:162:52-64 "ConcreteType"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:162:76-77 "f" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FieldInfo.fs:165:13-19 "Handle"	project-deferral unrecorded field_label
@@ -12820,7 +12824,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:179:26-38 "Version"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:181:28-40 "Culture"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:183:14-43 "HasProcessorArchitecture"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:186:19-33 "PublicKey"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:186:19-33 "PublicKey"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:194:21-23 "(||)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:195:22-24 "(&&)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:196:14-22 "Length"	assembly-deferral qualified-access member_access_on_value
@@ -12844,8 +12848,8 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:230:54-66 "AssemblyName" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:230:54-66 "AssemblyName" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:230:54-66 "AssemblyName" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:232:15-28 "PublicKey"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:233:56-64 "Name"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:232:15-28 "PublicKey"	project-match member
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:233:56-64 "Name"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:233:65-73 "Name"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:245:22-38 "GetPublicKey"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:246:49-51 "(&&)"	assembly-deferral unbound-name operator
@@ -12859,7 +12863,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:261:49-70 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:267:33-41 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:267:42-50 "Name"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:296:19-32 "PublicKey"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:296:19-32 "PublicKey"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:299:34-36 "(&&)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:305:24-45 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:306:26-39 "defHasFullKey" hover-type plain	local withheld-in-file-value at first,middle,last
@@ -12869,7 +12873,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:331:13-15 "(||)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:331:16-31 "ContentType"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:331:34-49 "ContentType"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:342:19-30 "Version"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:342:19-30 "Version"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:345:28-39 "Version"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:345:28-39 "Version" handlers plain definition last	declined expected served-assembly-member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:345:28-39 "Version" handlers plain definition middle	declined expected served-assembly-member
@@ -12883,7 +12887,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:368:52-62 "Build"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:368:84-97 "Revision"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:368:98-111 "Revision"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:378:15-26 "Culture"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:378:15-26 "Culture"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:382:25-40 "CultureName"	assembly-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:386:13-26 "Equals"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:416:65-73 "WoofWare"	project-deferral unrecorded qualifier
@@ -12933,7 +12937,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:499:20-31 "ResizeArray"	assembly-deferral unbound-name unexplained
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:500:24-35 "ResizeArray"	assembly-deferral unbound-name unexplained
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:503:15-62 "TryGetValue"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:503:21-50 "CustomAttributesByParentToken"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:503:21-50 "CustomAttributesByParentToken"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:508:33-46 "MetadataToken"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:511:23-36 "MetadataToken"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj FriendAssemblies.fs:512:31-59 "TryGetValue"	assembly-deferral qualified-access member_access_on_value
@@ -14417,7 +14421,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:383:28-42 "NativeImport"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:384:13-21 "IsStatic"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:384:24-34 "IsStatic"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:392:24-34 "Generics"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:392:24-34 "Generics"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:392:52-78 "CreateRange"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:395:13-26 "DeclaringType"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:395:29-30 "m" hover-type plain	local withheld-in-file-parameter at first,middle,last
@@ -16511,7 +16515,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:548:54-62 "corelib"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:554:15-28 "PrimitiveType"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:554:40-61 "Boolean"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:554:44-53 "BaseTypes"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:554:44-53 "BaseTypes"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:555:15-28 "PrimitiveType"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:555:37-55 "Char"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:555:41-50 "BaseTypes"	project-deferral qualified-access member_access_on_value
@@ -16569,7 +16573,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:574:51-68 "Assembly"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:574:69-91 "TypeDefHandle"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:576:41-44 "ctx" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:576:41-58 "ConcreteTypes"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:576:41-58 "ConcreteTypes"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:57:13-23 "NextHandle"	project-deferral unrecorded field_label
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:42-50 "identity" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:51-69 "Namespace"	project-deferral qualified-access member_access_on_value
@@ -16586,7 +16590,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:600:54-62 "corelib"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:600:54-62 "corelib" handlers plain hover first	declined expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:604:19-51 "TryGetValue"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:604:23-39 "LoadedAssemblies"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:604:23-39 "LoadedAssemblies"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:604:52-77 "AssemblyFullName"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:606:88-113 "AssemblyFullName"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:609:24-32 "Assembly"	project-deferral qualified-access qualifier
@@ -16598,7 +16602,9 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:615:17-30 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:616:17-41 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:616:26-34 "Generics"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:618:32-49 "ConcreteTypes"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:618:32-49 "ConcreteTypes"	project-match member
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:618:32-49 "ConcreteTypes" handlers plain references last	declined expected served-project-member
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:618:32-49 "ConcreteTypes" handlers plain references middle	declined expected served-project-member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:622:51-69 "Namespace"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:622:70-83 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:626:38-46 "corelib"	project-deferral unrecorded type_parameter
@@ -16755,7 +16761,9 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:911:25-52 "FullName"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:915:17-42 "LoadAssembly"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:915:54-79 "Name"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:91:18-33 "NextHandle"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:91:18-33 "NextHandle"	project-match member
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:91:18-33 "NextHandle" handlers plain references last	declined expected served-project-member
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:91:18-33 "NextHandle" handlers plain references middle	declined expected served-project-member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:926:15-23 "Assembly"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:926:65-79 "ImmutableArray" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:926:65-79 "ImmutableArray" handlers plain definition last	declined expected served-assembly
@@ -17221,7 +17229,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:84:38-62 "RequiredParameterCount"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:93:26-42 "MethodReturnType"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:93:55-75 "ReturnType"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:96:27-51 "ParameterTypes"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:96:27-51 "ParameterTypes"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:99:31-33 "(::)"	assembly-deferral unrecorded operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeDefn.fs:9:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeIdentity.fs	compared records=206 definitions=49
@@ -17659,7 +17667,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:5:13-24 "Collections"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:5:25-34 "Immutable"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:5:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:600:28-39 "Generics"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:600:28-39 "Generics"	project-match member
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:601:13-21 "TypeDefn"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:67:19-27 "WoofWare"	project-deferral unrecorded qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:67:19-47 "MethodInfo"	project-deferral unrecorded project_type_path_shadow@root x2

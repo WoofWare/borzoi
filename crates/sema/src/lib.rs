@@ -72,6 +72,7 @@ mod resolve;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 mod ty;
+mod type_declarations;
 mod unify;
 
 pub use assembly_env::{

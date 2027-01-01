@@ -99,6 +99,8 @@ pub enum DefKind {
     /// qualified use like `Color.Red` can resolve to this definition even when
     /// the declaration token itself has no recorded resolution.
     Member,
+    /// A field of a record, such as `N` in `type R = { N: int }`.
+    RecordField,
     /// A type parameter scoped to the definition that declares it. Its range
     /// includes the initial `'` or `^` in `'T` or `^T`.
     TypeParam,
@@ -136,8 +138,8 @@ pub enum SemanticClass {
     Module,
     /// A method from a referenced assembly.
     Method,
-    /// A property or field from a referenced assembly. Both use the same
-    /// highlighting category.
+    /// A property or field from a referenced assembly, or a field of a record in
+    /// this project. They all use the same highlighting category.
     Property,
     /// An event from a referenced assembly.
     Event,
@@ -157,6 +159,7 @@ impl DefKind {
             DefKind::ActivePattern | DefKind::ActivePatternCase => SemanticClass::ActivePattern,
             DefKind::EnumCase => SemanticClass::EnumCase,
             DefKind::Member => SemanticClass::Member,
+            DefKind::RecordField => SemanticClass::Property,
             DefKind::TypeParam => SemanticClass::TypeParameter,
         }
     }

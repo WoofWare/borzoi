@@ -1046,6 +1046,7 @@ hover_types.by_class.active-pattern-case.withheld-in-file-enum-case
 hover_types.by_class.active-pattern-case.withheld-in-file-function
 hover_types.by_class.active-pattern-case.withheld-in-file-parameter
 hover_types.by_class.active-pattern-case.withheld-in-file-pattern-local
+hover_types.by_class.active-pattern-case.withheld-in-file-record-field
 hover_types.by_class.active-pattern-case.withheld-in-file-static-member
 hover_types.by_class.active-pattern-case.withheld-in-file-value
 hover_types.by_class.active-pattern-case.wrong
@@ -1069,6 +1070,7 @@ hover_types.by_class.assembly-entity.withheld-in-file-enum-case
 hover_types.by_class.assembly-entity.withheld-in-file-function
 hover_types.by_class.assembly-entity.withheld-in-file-parameter
 hover_types.by_class.assembly-entity.withheld-in-file-pattern-local
+hover_types.by_class.assembly-entity.withheld-in-file-record-field
 hover_types.by_class.assembly-entity.withheld-in-file-static-member
 hover_types.by_class.assembly-entity.withheld-in-file-value
 hover_types.by_class.assembly-entity.wrong
@@ -1092,6 +1094,7 @@ hover_types.by_class.assembly-field.withheld-in-file-enum-case
 hover_types.by_class.assembly-field.withheld-in-file-function
 hover_types.by_class.assembly-field.withheld-in-file-parameter
 hover_types.by_class.assembly-field.withheld-in-file-pattern-local
+hover_types.by_class.assembly-field.withheld-in-file-record-field
 hover_types.by_class.assembly-field.withheld-in-file-static-member
 hover_types.by_class.assembly-field.withheld-in-file-value
 hover_types.by_class.assembly-field.wrong
@@ -1115,6 +1118,7 @@ hover_types.by_class.assembly-member.withheld-in-file-enum-case
 hover_types.by_class.assembly-member.withheld-in-file-function
 hover_types.by_class.assembly-member.withheld-in-file-parameter
 hover_types.by_class.assembly-member.withheld-in-file-pattern-local
+hover_types.by_class.assembly-member.withheld-in-file-record-field
 hover_types.by_class.assembly-member.withheld-in-file-static-member
 hover_types.by_class.assembly-member.withheld-in-file-value
 hover_types.by_class.assembly-member.wrong
@@ -1138,6 +1142,7 @@ hover_types.by_class.assembly-union-case.withheld-in-file-enum-case
 hover_types.by_class.assembly-union-case.withheld-in-file-function
 hover_types.by_class.assembly-union-case.withheld-in-file-parameter
 hover_types.by_class.assembly-union-case.withheld-in-file-pattern-local
+hover_types.by_class.assembly-union-case.withheld-in-file-record-field
 hover_types.by_class.assembly-union-case.withheld-in-file-static-member
 hover_types.by_class.assembly-union-case.withheld-in-file-value
 hover_types.by_class.assembly-union-case.wrong
@@ -1161,6 +1166,7 @@ hover_types.by_class.assembly-value.withheld-in-file-enum-case
 hover_types.by_class.assembly-value.withheld-in-file-function
 hover_types.by_class.assembly-value.withheld-in-file-parameter
 hover_types.by_class.assembly-value.withheld-in-file-pattern-local
+hover_types.by_class.assembly-value.withheld-in-file-record-field
 hover_types.by_class.assembly-value.withheld-in-file-static-member
 hover_types.by_class.assembly-value.withheld-in-file-value
 hover_types.by_class.assembly-value.wrong
@@ -1184,6 +1190,7 @@ hover_types.by_class.constructor.withheld-in-file-enum-case
 hover_types.by_class.constructor.withheld-in-file-function
 hover_types.by_class.constructor.withheld-in-file-parameter
 hover_types.by_class.constructor.withheld-in-file-pattern-local
+hover_types.by_class.constructor.withheld-in-file-record-field
 hover_types.by_class.constructor.withheld-in-file-static-member
 hover_types.by_class.constructor.withheld-in-file-value
 hover_types.by_class.constructor.wrong
@@ -1207,6 +1214,7 @@ hover_types.by_class.earlier-file-value.withheld-in-file-enum-case
 hover_types.by_class.earlier-file-value.withheld-in-file-function
 hover_types.by_class.earlier-file-value.withheld-in-file-parameter
 hover_types.by_class.earlier-file-value.withheld-in-file-pattern-local
+hover_types.by_class.earlier-file-value.withheld-in-file-record-field
 hover_types.by_class.earlier-file-value.withheld-in-file-static-member
 hover_types.by_class.earlier-file-value.withheld-in-file-value
 hover_types.by_class.earlier-file-value.wrong
@@ -1230,6 +1238,7 @@ hover_types.by_class.in-file-value.withheld-in-file-enum-case
 hover_types.by_class.in-file-value.withheld-in-file-function
 hover_types.by_class.in-file-value.withheld-in-file-parameter
 hover_types.by_class.in-file-value.withheld-in-file-pattern-local
+hover_types.by_class.in-file-value.withheld-in-file-record-field
 hover_types.by_class.in-file-value.withheld-in-file-static-member
 hover_types.by_class.in-file-value.withheld-in-file-value
 hover_types.by_class.in-file-value.wrong
@@ -1253,6 +1262,7 @@ hover_types.by_class.local.withheld-in-file-enum-case
 hover_types.by_class.local.withheld-in-file-function
 hover_types.by_class.local.withheld-in-file-parameter
 hover_types.by_class.local.withheld-in-file-pattern-local
+hover_types.by_class.local.withheld-in-file-record-field
 hover_types.by_class.local.withheld-in-file-static-member
 hover_types.by_class.local.withheld-in-file-value
 hover_types.by_class.local.wrong
@@ -1276,6 +1286,7 @@ hover_types.by_class.project-entity.withheld-in-file-enum-case
 hover_types.by_class.project-entity.withheld-in-file-function
 hover_types.by_class.project-entity.withheld-in-file-parameter
 hover_types.by_class.project-entity.withheld-in-file-pattern-local
+hover_types.by_class.project-entity.withheld-in-file-record-field
 hover_types.by_class.project-entity.withheld-in-file-static-member
 hover_types.by_class.project-entity.withheld-in-file-value
 hover_types.by_class.project-entity.wrong
@@ -1299,6 +1310,7 @@ hover_types.by_class.project-field.withheld-in-file-enum-case
 hover_types.by_class.project-field.withheld-in-file-function
 hover_types.by_class.project-field.withheld-in-file-parameter
 hover_types.by_class.project-field.withheld-in-file-pattern-local
+hover_types.by_class.project-field.withheld-in-file-record-field
 hover_types.by_class.project-field.withheld-in-file-static-member
 hover_types.by_class.project-field.withheld-in-file-value
 hover_types.by_class.project-field.wrong
@@ -1322,6 +1334,7 @@ hover_types.by_class.project-member.withheld-in-file-enum-case
 hover_types.by_class.project-member.withheld-in-file-function
 hover_types.by_class.project-member.withheld-in-file-parameter
 hover_types.by_class.project-member.withheld-in-file-pattern-local
+hover_types.by_class.project-member.withheld-in-file-record-field
 hover_types.by_class.project-member.withheld-in-file-static-member
 hover_types.by_class.project-member.withheld-in-file-value
 hover_types.by_class.project-member.wrong
@@ -1345,6 +1358,7 @@ hover_types.by_class.project-union-case.withheld-in-file-enum-case
 hover_types.by_class.project-union-case.withheld-in-file-function
 hover_types.by_class.project-union-case.withheld-in-file-parameter
 hover_types.by_class.project-union-case.withheld-in-file-pattern-local
+hover_types.by_class.project-union-case.withheld-in-file-record-field
 hover_types.by_class.project-union-case.withheld-in-file-static-member
 hover_types.by_class.project-union-case.withheld-in-file-value
 hover_types.by_class.project-union-case.wrong
@@ -1368,6 +1382,7 @@ hover_types.by_class.type-parameter.withheld-in-file-enum-case
 hover_types.by_class.type-parameter.withheld-in-file-function
 hover_types.by_class.type-parameter.withheld-in-file-parameter
 hover_types.by_class.type-parameter.withheld-in-file-pattern-local
+hover_types.by_class.type-parameter.withheld-in-file-record-field
 hover_types.by_class.type-parameter.withheld-in-file-static-member
 hover_types.by_class.type-parameter.withheld-in-file-value
 hover_types.by_class.type-parameter.wrong
@@ -1391,6 +1406,7 @@ hover_types.by_class.unknown.withheld-in-file-enum-case
 hover_types.by_class.unknown.withheld-in-file-function
 hover_types.by_class.unknown.withheld-in-file-parameter
 hover_types.by_class.unknown.withheld-in-file-pattern-local
+hover_types.by_class.unknown.withheld-in-file-record-field
 hover_types.by_class.unknown.withheld-in-file-static-member
 hover_types.by_class.unknown.withheld-in-file-value
 hover_types.by_class.unknown.wrong
@@ -1414,6 +1430,7 @@ hover_types.by_verdict.withheld-in-file-enum-case
 hover_types.by_verdict.withheld-in-file-function
 hover_types.by_verdict.withheld-in-file-parameter
 hover_types.by_verdict.withheld-in-file-pattern-local
+hover_types.by_verdict.withheld-in-file-record-field
 hover_types.by_verdict.withheld-in-file-static-member
 hover_types.by_verdict.withheld-in-file-value
 hover_types.by_verdict.wrong
