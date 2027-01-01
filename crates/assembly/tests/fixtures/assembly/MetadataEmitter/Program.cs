@@ -102,6 +102,8 @@ internal static class Program
             "ownerless_generic_param_attribute" => EmitOwnerlessGenericParamAttribute(),
             _ when shape.StartsWith(SharedEntryPrefix, StringComparison.Ordinal) =>
                 EmitSharedEntry(shape.Substring(SharedEntryPrefix.Length)),
+            _ when shape.StartsWith(NestingPrefix, StringComparison.Ordinal) =>
+                EmitNesting(shape.Substring(NestingPrefix.Length)),
             _ => throw new ArgumentException($"unknown shape: {shape}"),
         };
         using var stdout = Console.OpenStandardOutput();
@@ -211,9 +213,12 @@ internal static class Program
     private static void WriteTypeToken(BlobBuilder sig, EntityHandle handle) =>
         sig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(handle));
 
-    private static BlobBuilder Finish(MetadataBuilder mb, BlobBuilder? managedResources = null)
+    private static BlobBuilder Finish(
+        MetadataBuilder mb,
+        BlobBuilder? managedResources = null,
+        bool suppressValidation = false)
     {
-        var root = new MetadataRootBuilder(mb);
+        var root = new MetadataRootBuilder(mb, suppressValidation: suppressValidation);
         var header = new PEHeaderBuilder(
             imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll);
         var peBuilder = new ManagedPEBuilder(
@@ -3211,6 +3216,49 @@ internal static class Program
     // `shared_entry:<columns>:<rows>:<bytes>` sets the row count and the
     // entry's size, and two columns joined by `+` name the entry both (where
     // the shape says so): the budget's boundary cases.
+
+    private const string NestingPrefix = "nesting:";
+
+    // `nesting:<visibility>:<enclosers>`: a class `App.Inner` whose visibility is that
+    // value of the seven in ECMA-335 II.23.1.15, and as many classes that each hold it.
+    // The two agree if a nested visibility (2 and up) has one, and any other has none.
+    private static BlobBuilder EmitNesting(string shape)
+    {
+        string[] parts = shape.Split(':');
+        var visibility = (TypeAttributes)int.Parse(parts[0]);
+        int enclosers = int.Parse(parts[1]);
+
+        var mb = new MetadataBuilder();
+        Preamble(mb, "NestingFixture", "nesting");
+        TypeReferenceHandle objectRef = mb.AddTypeReference(
+            AddMscorlib(mb),
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("Object"));
+        TypeDefinitionHandle Define(TypeAttributes flags, string name) =>
+            mb.AddTypeDefinition(
+                flags | TypeAttributes.Class,
+                mb.GetOrAddString("App"),
+                mb.GetOrAddString(name),
+                baseType: objectRef,
+                fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                methodList: MetadataTokens.MethodDefinitionHandle(1));
+
+        // A type comes after those that hold it (ECMA-335 II.22).
+        AddModuleType(mb);
+        var outer = new TypeDefinitionHandle[enclosers];
+        for (int i = 0; i < enclosers; i++)
+        {
+            outer[i] = Define(TypeAttributes.Public, "Outer" + i);
+        }
+        TypeDefinitionHandle inner = Define(visibility, "Inner");
+        foreach (TypeDefinitionHandle encloser in outer)
+        {
+            mb.AddNestedType(inner, encloser);
+        }
+
+        // The builder itself would refuse a class with two rows in the table.
+        return Finish(mb, suppressValidation: true);
+    }
 
     private const string SharedEntryPrefix = "shared_entry:";
     private const int SharedEntryRows = 256;

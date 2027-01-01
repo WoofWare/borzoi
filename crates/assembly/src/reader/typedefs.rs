@@ -39,6 +39,9 @@ pub(crate) struct Types {
 
 /// TypeAttributes visibility mask (§II.23.1.15).
 const VISIBILITY_MASK: u32 = 0x0000_0007;
+/// The visibility of a public top-level type. Every higher one is a nested
+/// type's.
+const PUBLIC: u32 = 0x0000_0001;
 /// This bit in `TypeAttributes` identifies an interface. Use it to
 /// classify a `MethodImpl` declaration on a type defined in this module.
 pub(super) const INTERFACE_FLAG: u32 = 0x0000_0020;
@@ -90,6 +93,11 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     for i in 0..count {
         let row = tables.row(table::TYPE_DEF, i as u32)?;
         let flags = row.int(0);
+        // FCS tells a top-level type by its visibility, and finds the nested
+        // ones in the table of those.
+        if (flags & VISIBILITY_MASK > PUBLIC) != enclosing[i].is_some() {
+            return Err(Error::ContradictoryNesting);
+        }
         let name = md.owned_string(row.int(1))?;
         let namespace = md.owned_string(row.int(2))?;
         let extends_coded = row.coded(3);
@@ -240,7 +248,9 @@ fn read_nesting(
         let row = tables.row(table::NESTED_CLASS, i)?;
         let child = typedef_index(row.int(0), count)?;
         let parent = typedef_index(row.int(1), count)?;
-        enclosing[child] = Some(TypeDefId(parent as u32));
+        if enclosing[child].replace(TypeDefId(parent as u32)).is_some() {
+            return Err(Error::ContradictoryNesting);
+        }
         nested[parent].push(TypeDefId(child as u32));
     }
     Ok((enclosing, nested))
