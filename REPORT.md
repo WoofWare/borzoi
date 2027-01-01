@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `98ecfef` on `claude/library-module-as-written-2476`, on top of `main` at 8c26b39.
+**The commit:** `ee637ef` on `claude/library-module-as-written-2476`, on top of `main` at 8147280. It's pull request #2559.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -39,6 +39,12 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **One question, asked in one place:** both ways to a project's value now end in `record_project_value`, which asks it first.
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
+
+## After round 9, which had no findings: a manifest for CI
+
+CI's `Whole-project resolution` failed in the tests of `borzoi-corpus-diff`. The new cause `LibraryMayHavePath` adds 14 metric paths, and `crates/corpus-diff/manifests/generator_metrics.txt` didn't list them. I hadn't run that crate's tests after I added the cause.
+
+The manifest has them now, and nothing else changed. The gate's whole step `corpus-diff-tests` passes: 190 tests, those with F# included.
 
 ## Codex's round 8 of the restart: this grid's own grader is gone
 
@@ -190,6 +196,7 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 | strict docs of `borzoi-sema`, with and without features, and of the workspace | pass |
 | all tests of `borzoi-sema` | 2,330 pass, none fails |
 | the table of hostile inputs | passes |
+| `project-corpus-gate.sh corpus-diff-tests` | 190 pass, none fails |
 | the 5 sema sweeps that have a manifest | all pass. One line of `infer_corpus_dump` moves |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers. One line of its manifest moves |
 | undoing 14 parts, one at a time | a test fails each time |
