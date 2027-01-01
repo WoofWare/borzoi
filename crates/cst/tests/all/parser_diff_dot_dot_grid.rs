@@ -107,6 +107,47 @@ const RANGE_SHAPES: &[&str] = &[
     "s....t",
     "s. ..",
     "..",
+    // An operator or an annotation after an open range takes the range as its
+    // left operand.
+    "1..=3",
+    "1.. = 3",
+    "s ..= 3",
+    "s .. = 3",
+    "1..<t>3",
+    "1..::t",
+    "1..:t",
+    "1..||t",
+    "1..**t",
+    "1..!=t",
+    "1..=2+3",
+    "1..=2..3",
+    "1..=2..=3",
+    "1..=2,3",
+    "..1..=3",
+    "1.. ..2..=3",
+    "s+1..=3",
+    "s=1..=3",
+    "(1..)=3",
+    "1..:=3",
+    "1..=",
+    "1..<",
+    "1..::",
+    // An operator that F#'s grammar takes before an operand starts the upper
+    // bound, even if it's no valid prefix operator.
+    "1..&&t",
+    "1..&t",
+    "1..%t",
+    "1..@t",
+    "1..+-t",
+    "1..++t",
+    "1.. ++ @ t",
+    "1..@",
+    "1..=2..@t",
+    "1..*t",
+    "1..* =t",
+    // F# has no rule for these.
+    "1..<-3",
+    "1..??t",
 ];
 
 /// Where a range shape sits: a plain binding body, after a receiver's own
@@ -127,12 +168,36 @@ const RANGE_CONTEXTS: &[&str] = &[
     "let x = a[@]\n",
     "let x = a.[@, 0]\n",
     "let x = a[0, @]\n",
+    "let x = [yield @]\n",
+    "let x = async { return @ }\n",
+    "let x = fixed @\n",
+    "let x = let q = 1 in @\n",
 ];
 
 /// Every range shape in every range context.
 #[test]
 fn diff_dot_dot_grid_ranges() {
     sweep("range", cross(RANGE_CONTEXTS, RANGE_SHAPES));
+}
+
+/// An invalid prefix operator after `..` is an error even where something
+/// outside the range could take it as an infix operator. F# may drop the
+/// declaration after such a range where we keep it, so only the verdicts are
+/// compared.
+#[test]
+fn diff_dot_dot_grid_invalid_prefix_operator_before_a_keyword() {
+    for context in RANGE_CONTEXTS {
+        for operator in ["@", "++", "^^", "+-"] {
+            for operand in ["lazy 1", "fixed 2", "fun a -> 1"] {
+                let range = format!("1..{operator}{operand}");
+                let source = format!("module M\n{}{AFTER}", context.replace(HOLE, &range));
+                assert!(
+                    !assert_parse_verdicts_match(&source),
+                    "FCS accepts {source:?}"
+                );
+            }
+        }
+    }
 }
 
 /// `..` spelt as an operator name, spaced and glued, with the neighbours a
