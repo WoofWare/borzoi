@@ -836,6 +836,7 @@ mod tests {
             interfaces: Vec::new(),
             members: Vec::new(),
             skipped_members: Vec::new(),
+            renamed_members: vec![],
             method_def_tokens: Vec::new(),
             is_sealed: false,
             nested_types: Vec::new(),

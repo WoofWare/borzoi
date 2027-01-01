@@ -977,6 +977,7 @@ mod tests {
             interfaces: vec![],
             members,
             skipped_members: vec![],
+            renamed_members: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
             is_readonly: false,

@@ -1285,10 +1285,12 @@ fn may_name(implemented: &ImplementedMember, im: &Member) -> bool {
 
 /// Whether `handle` dropped a member named `name` while projecting.
 fn has_skipped(env: &AssemblyEnv, handle: EntityHandle, name: &str) -> bool {
-    env.entity(handle)
+    let entity = env.entity(handle);
+    entity
         .skipped_members
         .iter()
         .any(|s| s.name == name || s.name.ends_with(&format!("_{name}")))
+        || entity.renamed_members.iter().any(|m| m.name == name)
 }
 
 /// Whether `handle` has a nested type named `name`.

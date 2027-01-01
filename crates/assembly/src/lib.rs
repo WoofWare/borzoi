@@ -85,9 +85,10 @@ pub use model::{
     FSharpConstraints, Field, FsharpOverlayKind, FsharpSourceRange, ImplementedMember,
     IndexParameter, InterfaceMemberImpl, Member, MemberMeasures, MethodLike, MethodSignature,
     ModuleValue, NamedTypeHead, Nullability, NullableType, Obsolete, ParamDefault, Parameter,
-    Primitive, Property, ReadValFacts, SkippedFsharpOverlay, SkippedMember, SkippedProjectionItem,
-    SplitParams, TypeForwarder, TypeParameter, TypeRef, UnclassifiedMethodImpl, UnionCase,
-    UnionCaseMaker, UnionCases, ValFacts, ValMeasures, Variance, Version,
+    Primitive, Property, ReadValFacts, RenamedMember, SkippedFsharpOverlay, SkippedMember,
+    SkippedProjectionItem, SplitParams, TypeForwarder, TypeParameter, TypeRef,
+    UnclassifiedMethodImpl, UnionCase, UnionCaseMaker, UnionCases, ValFacts, ValMeasures, Variance,
+    Version,
 };
 pub use pickle_join::{JoinCensus, JoinVerdict};
 pub use view::{EcmaView, FSharpResource, ResourceKind};

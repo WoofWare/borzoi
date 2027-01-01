@@ -370,6 +370,16 @@ type SharedName() =
     [<CompiledName("Shared")>]
     member _.Second = 2
 
+/// A property renamed to the name of an accessor, beside the property whose accessor
+/// has that name. They have nothing to do with each other.
+type NamedAsAccessor() =
+    /// The renamed one.
+    [<CompiledName("get_Plain")>]
+    member _.Odd = 1
+
+    /// The other.
+    member _.Plain = 2
+
 /// A union whose `None`-like case is `null`: fsc compiles its instance members
 /// as IL statics taking the receiver first, while F# (and its keys) still
 /// declare them instance members.

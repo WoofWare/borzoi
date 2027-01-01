@@ -101,6 +101,7 @@ fn synthetic_entity(
         interfaces: vec![],
         members: vec![],
         skipped_members: vec![],
+        renamed_members: vec![],
         method_def_tokens: vec![],
         nested_types: vec![],
         is_readonly: false,

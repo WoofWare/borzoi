@@ -7960,7 +7960,8 @@ pub(super) fn type_static_entries(
     // The members the projection dropped are statics FCS still opens, by
     // names the entries above do not list. An accessor's IL name carries
     // its property's.
-    let dropped = assemblies.entity(handle).skipped_members.iter().map(|m| {
+    let entity = assemblies.entity(handle);
+    let dropped = entity.skipped_members.iter().map(|m| {
         let name = m.name.as_str();
         ["get_", "set_", "add_", "remove_"]
             .iter()
@@ -7968,6 +7969,8 @@ pub(super) fn type_static_entries(
             .unwrap_or(name)
             .to_string()
     });
+    let renamed = entity.renamed_members.iter().filter(|m| m.is_static);
+    let dropped = dropped.chain(renamed.map(|m| m.name.clone()));
     let dropped = Contribution {
         values: dropped.collect(),
         ..Contribution::default()

@@ -541,6 +541,21 @@ fn the_env_projects_every_member_fcs_bound() {
             site.declaring_src,
             site.declaring_ty
         );
+        if site.member != site.compiled_name {
+            // The reader leaves out a property that `[<CompiledName>]` renames, and
+            // says so under both names.
+            let entity = run.env.entity(*handle);
+            for name in [&site.member, &site.compiled_name] {
+                assert!(
+                    run.env.member(*handle, name).is_none()
+                        && entity.renamed_members.iter().any(|m| m.name == *name),
+                    "cell {}: {name} of {}, a renamed property",
+                    site.label,
+                    site.declaring_ty
+                );
+            }
+            continue;
+        }
         assert!(
             run.env.member(*handle, &site.compiled_name).is_some(),
             "cell {}: FCS binds {}.{}, but our projection of that entity carries no \

@@ -401,6 +401,15 @@ pub struct TypeParameter {
     pub fsharp_constraints: FSharpConstraints,
 }
 
+/// One of the two names of a property, event or literal that `[<CompiledName>]`
+/// renames. See [`Entity::renamed_members`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RenamedMember {
+    pub name: String,
+    pub is_static: bool,
+}
+
 /// A member the reader couldn't decode. The rest of the type is still
 /// available. See [`Entity::skipped_members`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -644,6 +653,11 @@ pub struct Entity {
     /// use the rest of the type. See [`AssemblyProjectionSkips::dropped_types`]
     /// for types missing altogether.
     pub skipped_members: Vec<SkippedMember>,
+    /// The properties, events and literals that are left out because
+    /// `[<CompiledName>]` renames them. Each is here twice, under its F# name and its
+    /// compiled one, and no property or event in [`Self::members`] has either: what
+    /// the metadata says of one that shares a name can be another's.
+    pub renamed_members: Vec<RenamedMember>,
     /// Every `MethodDef` token declared directly on this type, in metadata
     /// order. A nested type has its own list. A synthetic entity can have an
     /// empty list.

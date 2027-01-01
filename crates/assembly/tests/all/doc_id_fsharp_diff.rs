@@ -362,6 +362,25 @@ fn fixture() {
     check("DocIdsFs", ensure_doc_ids_fs_built(), Pin::EveryKey, 100);
 }
 
+/// A property that compiles to `get_Plain` has nothing to do with the property
+/// `Plain`, whose recorded key stays.
+#[test]
+fn a_property_named_as_an_accessor_takes_no_key_from_another() {
+    let bytes = std::fs::read(ensure_doc_ids_fs_built()).expect("read the fixture");
+    let view = Ecma335Assembly::parse(&bytes).expect("parse the fixture");
+    let types = view.enumerate_type_defs().expect("read its types");
+    let ty = (types.iter().find(|ty| ty.name == "NamedAsAccessor")).expect("the type");
+    let renamed: Vec<&str> = ty.renamed_members.iter().map(|m| &*m.name).collect();
+    assert_eq!(renamed, ["Odd", "get_Plain"]);
+    let keys: Vec<Option<&str>> = (ty.members.iter())
+        .filter_map(|m| match m {
+            Member::Property(p) => Some(p.xml_doc_sig.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, [Some("P:DocIdsFs.NamedAsAccessor.Plain")]);
+}
+
 #[test]
 fn fsharp_core() {
     let dll = fcs_dump_bin_dir().join("FSharp.Core.dll");

@@ -586,11 +586,13 @@ impl Walk<'_> {
             }
             // A member dropped from any type of the parent's ID may carry the
             // ID too, under a name its record does not spell (a dropped
-            // property's accessor), so any drop there declines.
-            if parents
-                .iter()
-                .any(|p| !env.entity(p.owner()).skipped_members.is_empty())
-            {
+            // property's accessor), so any drop there declines. One that
+            // `[<CompiledName>]` renames has the ID of its compiled name.
+            if parents.iter().map(|p| env.entity(p.owner())).any(|p| {
+                !p.skipped_members.is_empty()
+                    || (p.renamed_members.iter())
+                        .any(|m| m.name == super::candidate::member_name(member))
+            }) {
                 return Err(Decline::Cref(CrefMiss::DroppedNearby));
             }
         }

@@ -561,6 +561,7 @@ mod synthetic {
             // poison the namespace in the extension-absence gate and read as
             // possibly-hiding members in the group walks).
             skipped_members: vec![],
+            renamed_members: vec![],
             ..template.clone()
         }
     }
