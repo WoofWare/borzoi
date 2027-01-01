@@ -1543,6 +1543,34 @@ pub fn check_sources_no_worse_than_on_main(
     check_sources_no_worse_than_base(sweep, cases, &named(&|d| d.keys.clone()), accepted);
 }
 
+/// The cases that `same` chooses have the same keys as under the base parser of
+/// [`check_sources_no_worse_than_on_main`], which pins these `cases` under `sweep`: none
+/// worse, and none better.
+pub fn check_sources_as_on_main(
+    sweep: &str,
+    compared: Compared,
+    cases: &[(String, String)],
+    same: impl Fn(&str) -> bool,
+) {
+    use super::corpus_manifest::{check_base_is_of, check_same_as_base};
+
+    check_base_is_of(sweep, cases);
+    let chosen: Vec<_> = cases.iter().filter(|(_, source)| same(source)).collect();
+    assert!(!chosen.is_empty(), "no case of `{sweep}` is chosen");
+    let keys: Vec<String> = super::par_map(chosen.len(), |i| {
+        let (name, source) = chosen[i];
+        let keys = differences_from_fcs(compared, name, source).keys;
+        keys.into_iter()
+            .map(|key| format!("{name} | {key}"))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    let names = chosen.iter().map(|(name, _)| name.as_str()).collect();
+    check_same_as_base(sweep, &names, &keys);
+}
+
 /// What [`check_sources_no_worse_than_on_main`] compares of each source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Compared {

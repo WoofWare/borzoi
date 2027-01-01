@@ -1164,7 +1164,25 @@ impl<'src> Parser<'src> {
                     // Flat/plain attributed `let` (no inline `in` body): wrap the
                     // attribute lists + the binding in one `LET_DECL` via the
                     // checkpoint, so the attrs are leading children of the binding.
+                    let is_let = self.next_non_trivia_raw_at_pos() == Some(Token::Let);
+                    self.last_binding_owns_close = false;
+                    let errors_before = self.error_mark();
                     self.parse_let_decl_at(Some(cp), SyntaxKind::LET_DECL);
+                    // Right before the `end` of a `begin … end` body, take the block
+                    // that the binding opened, so that it isn't taken for the body's.
+                    // Before anything else FCS rejects most such `let`s, which our lex
+                    // filter doesn't report (WoofWare/borzoi#2118). FCS's tree has a
+                    // `let` for a `use` here, and ours doesn't, so a `use` keeps its
+                    // error. So does every `let` in a file where no member has given
+                    // up a block that isn't its own.
+                    if is_let
+                        && self.member_without_block
+                        && self.last_binding_owns_close
+                        && !self.errors_added_since(errors_before)
+                        && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::End))
+                    {
+                        self.bump_layout_virtual();
+                    }
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;

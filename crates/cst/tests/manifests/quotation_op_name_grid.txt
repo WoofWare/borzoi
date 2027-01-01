@@ -66,39 +66,9 @@
 "module M\nlet a = 1\nlet y = M.(<@\n @>)\n;\nlet b = 2\n" | we reject, FCS accepts
 "module M\nlet a = 1\nlet y = M.(<@\n @>)\ndo ()\n" | we reject, FCS accepts
 "module M\nlet a = 1\nlet y = M.(<@\n @>)\nlet b = 2\n" | we reject, FCS accepts
-"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\n;\nlet b = 2\n" | loses module[0]/Let@62
-"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\ndo ()\n" | loses module[0]/Expr@60
-"module M\nlet a = 1\ntype T() =\n    static member ( <@   @> )\nlet b = 2\n" | loses module[0]/Let@60
 "module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\n;\nlet b = 2\n" | we reject, FCS accepts
 "module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\ndo ()\n" | we reject, FCS accepts
 "module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\nlet b = 2\n" | we reject, FCS accepts
-"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\n;\nlet b = 2\n" | loses module[0]/Let@66
-"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\ndo ()\n" | loses module[0]/Expr@64
-"module M\nlet a = 1\ntype T() =\n    static member (<@ (* c *) @>)\nlet b = 2\n" | loses module[0]/Let@64
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\n;\nlet b = 2\n" | loses module[0]/Let@58
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\ndo ()\n" | loses module[0]/Expr@56
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>)\nlet b = 2\n" | loses module[0]/Let@56
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>})\n;\nlet b = 2\n" | loses module[0]/Let@59
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>})\ndo ()\n" | loses module[0]/Expr@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @>})\nlet b = 2\n" | loses module[0]/Let@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\n;\nlet b = 2\n" | loses module[0]/Let@59
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\ndo ()\n" | loses module[0]/Expr@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@ @@>)\nlet b = 2\n" | loses module[0]/Let@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\n;\nlet b = 2\n" | loses module[0]/Let@59
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\ndo ()\n" | loses module[0]/Expr@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @>)\nlet b = 2\n" | loses module[0]/Let@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\n;\nlet b = 2\n" | loses module[0]/Let@60
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\ndo ()\n" | loses module[0]/Expr@58
-"module M\nlet a = 1\ntype T() =\n    static member (<@@ @@>)\nlet b = 2\n" | loses module[0]/Let@58
-"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\n;\nlet b = 2\n" | loses module[0]/Let@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\ndo ()\n" | loses module[0]/Expr@55
-"module M\nlet a = 1\ntype T() =\n    static member (<@@>)\nlet b = 2\n" | loses module[0]/Let@55
-"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\n;\nlet b = 2\n" | loses module[0]/Let@59
-"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\ndo ()\n" | loses module[0]/Expr@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@@@@>)\nlet b = 2\n" | loses module[0]/Let@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\n;\nlet b = 2\n" | loses module[0]/Let@59
-"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\ndo ()\n" | loses module[0]/Expr@57
-"module M\nlet a = 1\ntype T() =\n    static member (<@\n @>)\nlet b = 2\n" | loses module[0]/Let@57
 "module M\nlet inline g (x: ^a) = (^a : (static member ( <@   @> )\nlet b = 2\n" | reads a name that FCS does not (an unfinished constraint, #2137)
 "module M\nlet inline g (x: ^a) = (^a : (static member (<@ (* c *) @>) : ^a -> ^a) x)\nlet b = 2\n" | we reject, FCS accepts
 "module M\nlet inline g (x: ^a) = (^a : (static member (<@ @>)\nlet b = 2\n" | reads a name that FCS does not (an unfinished constraint, #2137)
@@ -109,14 +79,4 @@
 "module M\nlet y = M.(<@ (* c *) @>)\nlet b = 2\n" | we reject, FCS accepts
 "module M\nlet y = M.(<@\n @>) 1\nlet b = 2\n" | loses module[0]/Expr@9
 "module M\nlet y = M.(<@\n @>)\nlet b = 2\n" | we reject, FCS accepts
-"module M\ntype T() =\n    static member ( <@   @> )\nlet b = 2\n" | loses module[0]/Let@50
 "module M\ntype T() =\n    static member (<@ (* c *) @>) (a: T) = a\nlet b = 2\n" | we reject, FCS accepts
-"module M\ntype T() =\n    static member (<@ (* c *) @>)\nlet b = 2\n" | loses module[0]/Let@54
-"module M\ntype T() =\n    static member (<@ @>)\nlet b = 2\n" | loses module[0]/Let@46
-"module M\ntype T() =\n    static member (<@ @>})\nlet b = 2\n" | loses module[0]/Let@47
-"module M\ntype T() =\n    static member (<@ @@>)\nlet b = 2\n" | loses module[0]/Let@47
-"module M\ntype T() =\n    static member (<@@ @>)\nlet b = 2\n" | loses module[0]/Let@47
-"module M\ntype T() =\n    static member (<@@ @@>)\nlet b = 2\n" | loses module[0]/Let@48
-"module M\ntype T() =\n    static member (<@@>)\nlet b = 2\n" | loses module[0]/Let@45
-"module M\ntype T() =\n    static member (<@@@@>)\nlet b = 2\n" | loses module[0]/Let@47
-"module M\ntype T() =\n    static member (<@\n @>)\nlet b = 2\n" | loses module[0]/Let@47
