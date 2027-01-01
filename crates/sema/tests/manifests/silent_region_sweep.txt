@@ -6,7 +6,6 @@ buildtools/fsyacc/Parsing.fs member-of-augmentation x5
 buildtools/fsyacc/fsyaccast.fs let_decl x2
 docs/fcs-samples/FscExe/FscMain.fs attribute
 docs/fcs-samples/FsiExe/fsimain.fs attribute
-src/Compiler/AbstractIL/ILMetadataHeaps.fs member-of-augmentation x3
 src/Compiler/AbstractIL/il.fs attribute x16
 src/Compiler/AbstractIL/il.fs let_decl
 src/Compiler/AbstractIL/il.fs type_defn x4
@@ -40,7 +39,6 @@ src/Compiler/Driver/fsc.fs member-of-augmentation x7
 src/Compiler/Driver/fsc.fs type_defn
 src/Compiler/Facilities/AsyncMemoize.fs member-of-type x2
 src/Compiler/Facilities/DiagnosticsLogger.fs member x23
-src/Compiler/Facilities/DiagnosticsLogger.fs member-of-augmentation x52
 src/Compiler/Facilities/DiagnosticsLogger.fs type_defn
 src/Compiler/Facilities/RichText.fs type_defn
 src/Compiler/Facilities/TextLayoutRender.fs type_defn x2
@@ -136,7 +134,6 @@ src/FSharp.Core/quotations.fs let_decl x6
 src/FSharp.Core/quotations.fs member-of-augmentation x285
 src/FSharp.Core/quotations.fs member-of-type
 src/FSharp.Core/quotations.fs type_defn x2
-src/FSharp.Core/reflect.fs member-of-augmentation x98
 src/FSharp.Core/result.fs attribute
 src/FSharp.Core/resumable.fs attribute x6
 src/FSharp.Core/seq.fs attribute
@@ -361,11 +358,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/DuplicateBuiltinOperatorSymmetricOperands.fs member-of-augmentation x4
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionAccessibility.fs member-of-augmentation
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs member-of-augmentation x10
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/MiniFSharpPlusExtensionSRTP.fs member-of-augmentation x582
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/NestedTraverseSequenceSRTP.fs member-of-augmentation x30
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/MiniFSharpPlusExtensionSRTP.fs member-of-augmentation x571
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/NestedTraverseSequenceSRTP.fs member-of-augmentation x20
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpExplicitOptionalExtension.fs member-of-augmentation x6
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ScopeCapture.fs member-of-augmentation x4
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/StructExtensionMemberSRTP.fs member-of-augmentation x5
 tests/FSharp.Compiler.ComponentTests/ConstraintSolver/ObjInference.fs attribute x14
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionStepping.fs attribute x12
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AttributeTargets/AttributeTargets.fs attribute x3
@@ -418,7 +414,6 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/RecordTypeSpreads.fs attr
 tests/FSharp.Compiler.ComponentTests/EmittedIL/StaticInit/StaticInit.fs attribute x4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/StaticOptimizations/StaticOptimizations.fs attribute x4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/BaseType.fs attribute
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Extensions02.fs member-of-augmentation x5
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Structure.fs attribute
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/UnitsOfMeasure03.fs type_defn x2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunctions.fs attribute x78
@@ -433,7 +428,6 @@ tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncAsyncLoca
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerable.fs member-of-augmentation x18
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableTests.fs let_decl
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncSequenceBuilder.fs member-of-augmentation x7
-tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeTaskBuilder.fs member-of-augmentation x9
 tests/FSharp.Compiler.ComponentTests/Language/SequenceExpressions/SequenceExpressionTests.fs attribute x3
 tests/FSharp.Compiler.ComponentTests/Miscellaneous/MigratedCoreTests.fs attribute x4
 tests/FSharp.Compiler.ComponentTests/Miscellaneous/XmlDoc.fs attribute x2
@@ -513,7 +507,7 @@ tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/Cancellation.fs
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/MailboxProcessorType.fs attribute x2
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/Tasks.fs attribute x2
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/TasksDynamic.fs attribute x4
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/TasksDynamic.fs member-of-augmentation x36
+tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/TasksDynamic.fs member-of-augmentation x16
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Core/PrintTests.fs attribute x2
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Core/PrintfTests.fs attribute x2
 tests/FSharp.Core.UnitTests/FSharp.Core/NativeInterop.fs attribute x11
@@ -570,7 +564,7 @@ tests/fsharp/typecheck/sigs/neg122.fs member-of-augmentation x4
 tests/fsharp/typecheck/sigs/neg123.fs member-of-augmentation x6
 tests/fsharp/typecheck/sigs/neg16.fs let_decl x2
 tests/fsharp/typecheck/sigs/neg16.fs member-of-augmentation x2
-tests/fsharp/typecheck/sigs/neg23.fs member-of-augmentation x7
+tests/fsharp/typecheck/sigs/neg23.fs member-of-augmentation x5
 tests/fsharp/typecheck/sigs/neg24.fs member-of-augmentation x10
 tests/fsharp/typecheck/sigs/neg43.fs attribute x2
 tests/fsharp/typecheck/sigs/neg46.fs type_defn x18
@@ -583,7 +577,6 @@ tests/fsharp/typecheck/sigs/pos12.fs let_decl
 tests/fsharp/typecheck/sigs/pos12.fs member-of-augmentation x7
 tests/fsharp/typecheck/sigs/pos16.fs let_decl x3
 tests/fsharp/typecheck/sigs/pos35.fs member-of-augmentation x2
-tests/fsharp/typecheck/sigs/pos38.fs member-of-augmentation x4
 tests/projects/CompilerCompat/CompilerCompatLib/Library.fs attribute
 tests/projects/CompilerCompat/CompilerCompatLib/Library.fs member-of-augmentation
 tests/scripts/array-perf/array-perf.fs attribute

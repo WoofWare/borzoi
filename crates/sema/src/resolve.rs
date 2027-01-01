@@ -64,6 +64,7 @@ mod open_name_screen;
 mod open_scope;
 mod output;
 mod path_set;
+mod plain_extension;
 mod prescan;
 mod rooting;
 mod state;

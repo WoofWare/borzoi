@@ -1429,14 +1429,9 @@ src/Compiler/Utilities/ImmutableArray.fs:99:36 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:99:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs	compared fcs-check-errors b1=1578 assembly=1031 external=20
 src/Compiler/Utilities/illib.fs:1007:3 "Sealed"	assembly-gap
-src/Compiler/Utilities/illib.fs:100:48 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1014:13 "ExecutionToken"	gap x2
 src/Compiler/Utilities/illib.fs:1017:3 "Sealed"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:13 "x"	gap
 src/Compiler/Utilities/illib.fs:101:13 "x.EndsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:24 "value"	gap
-src/Compiler/Utilities/illib.fs:101:31 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:101:31 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1021:3 "AutoOpen"	assembly-gap
 src/Compiler/Utilities/illib.fs:1033:9 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:1033:9 "Unchecked.defaultof"	assembly-gap
@@ -1446,22 +1441,12 @@ src/Compiler/Utilities/illib.fs:1037:55 "'LockTokenType"	gap
 src/Compiler/Utilities/illib.fs:1037:73 "LockToken"	gap
 src/Compiler/Utilities/illib.fs:1037:89 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:1037:89 "Unchecked.defaultof"	assembly-gap
-src/Compiler/Utilities/illib.fs:103:58 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1040:31 "'LockTokenType"	gap x2
 src/Compiler/Utilities/illib.fs:1040:49 "LockToken"	gap x2
 src/Compiler/Utilities/illib.fs:1041:19 "obj"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:13 "x"	gap
 src/Compiler/Utilities/illib.fs:104:13 "x.EndsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:24 "value"	gap
-src/Compiler/Utilities/illib.fs:104:31 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:104:31 "StringComparison.OrdinalIgnoreCase"	assembly-gap
 src/Compiler/Utilities/illib.fs:1055:3 "Struct"	assembly-gap
-src/Compiler/Utilities/illib.fs:106:47 "string"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:13 "x"	gap
 src/Compiler/Utilities/illib.fs:107:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:23 "value"	gap
-src/Compiler/Utilities/illib.fs:107:30 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:107:30 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1083:35 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1083:52 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1084:23 "ConcurrentDictionary"	assembly-gap
@@ -1473,13 +1458,7 @@ src/Compiler/Utilities/illib.fs:1090:9 "encodeTable.GetOrAdd"	assembly-gap
 src/Compiler/Utilities/illib.fs:1090:9 "encodeTable.GetOrAdd(str, computeFunc).Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1092:22 "encodeTable.Keys"	assembly-gap
 src/Compiler/Utilities/illib.fs:1095:35 "'T"	gap x2
-src/Compiler/Utilities/illib.fs:109:47 "string"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:13 "x"	gap
 src/Compiler/Utilities/illib.fs:110:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:23 "value"	gap
-src/Compiler/Utilities/illib.fs:110:30 "startIndex"	gap
-src/Compiler/Utilities/illib.fs:110:42 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:110:42 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1112:45 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1113:17 "ConcurrentDictionary"	assembly-gap
 src/Compiler/Utilities/illib.fs:1117:21 "table.GetOrAdd"	assembly-gap
@@ -1489,18 +1468,11 @@ src/Compiler/Utilities/illib.fs:1118:9 "entry.Force"	assembly-gap
 src/Compiler/Utilities/illib.fs:1121:15 "table.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1123:33 "v.Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1127:30 "table.TryUpdate"	assembly-gap
-src/Compiler/Utilities/illib.fs:112:47 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:38 "kvp.Key"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:47 "kvp.Value.Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1131:51 "Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1137:28 "LazyWithContextFailure"	gap
-src/Compiler/Utilities/illib.fs:113:13 "x"	gap
 src/Compiler/Utilities/illib.fs:113:13 "x.IndexOf"	assembly-gap
-src/Compiler/Utilities/illib.fs:113:23 "value"	gap
-src/Compiler/Utilities/illib.fs:113:30 "startIndex"	gap
-src/Compiler/Utilities/illib.fs:113:42 "count"	gap
-src/Compiler/Utilities/illib.fs:113:49 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:113:49 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:1145:3 "DefaultAugmentation"	assembly-gap
 src/Compiler/Utilities/illib.fs:1146:15 "NoComparison"	assembly-gap
 src/Compiler/Utilities/illib.fs:1146:3 "NoEquality"	assembly-gap
@@ -1638,7 +1610,6 @@ src/Compiler/Utilities/illib.fs:1376:38 "Map.tryFind"	assembly-gap
 src/Compiler/Utilities/illib.fs:1378:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1378:36 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1378:36 "Map.add"	assembly-gap
-src/Compiler/Utilities/illib.fs:137:62 "Async"	assembly-gap
 src/Compiler/Utilities/illib.fs:137:68 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1380:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1380:37 "Map"	assembly-gap
@@ -1682,7 +1653,6 @@ src/Compiler/Utilities/illib.fs:1417:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1417:35 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1417:35 "Map.empty"	assembly-gap
 src/Compiler/Utilities/illib.fs:1419:36 "'T"	gap
-src/Compiler/Utilities/illib.fs:141:17 "computation"	gap
 src/Compiler/Utilities/illib.fs:1420:59 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1420:59 "List.ofSeq"	assembly-gap
 src/Compiler/Utilities/illib.fs:1420:77 "Map"	assembly-gap
@@ -1693,7 +1663,6 @@ src/Compiler/Utilities/illib.fs:1425:39 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1425:39 "List.ofSeq"	assembly-gap
 src/Compiler/Utilities/illib.fs:1426:12 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1426:12 "Map.ofSeq"	assembly-gap
-src/Compiler/Utilities/illib.fs:142:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:142:17 "tcs.SetResult"	assembly-gap
 src/Compiler/Utilities/illib.fs:1431:32 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1431:32 "List.exists"	assembly-gap
@@ -1703,7 +1672,6 @@ src/Compiler/Utilities/illib.fs:1434:15 "m.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:39 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:39 "Map.add"	assembly-gap
 src/Compiler/Utilities/illib.fs:1438:52 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:143:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:143:17 "tcs.SetException"	assembly-gap
 src/Compiler/Utilities/illib.fs:1441:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1441:9 "Map.foldBack"	assembly-gap
@@ -1719,7 +1687,6 @@ src/Compiler/Utilities/illib.fs:1448:48 "'a"	gap
 src/Compiler/Utilities/illib.fs:1448:52 "'b"	gap
 src/Compiler/Utilities/illib.fs:1449:10 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1449:10 "Map.empty"	assembly-gap
-src/Compiler/Utilities/illib.fs:144:17 "tcs"	gap
 src/Compiler/Utilities/illib.fs:144:17 "tcs.SetException"	assembly-gap
 src/Compiler/Utilities/illib.fs:1450:13 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:1450:13 "List.fold"	assembly-gap
@@ -1733,7 +1700,6 @@ src/Compiler/Utilities/illib.fs:1455:37 "List.rev"	assembly-gap
 src/Compiler/Utilities/illib.fs:1457:35 "'Key"	gap x2
 src/Compiler/Utilities/illib.fs:1459:3 "AutoOpen"	assembly-gap
 src/Compiler/Utilities/illib.fs:145:18 "cancellationToken"	assembly-gap
-src/Compiler/Utilities/illib.fs:145:38 "cancellationToken"	gap
 src/Compiler/Utilities/illib.fs:1461:32 "'Key"	gap
 src/Compiler/Utilities/illib.fs:1463:30 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1463:34 "'Key"	gap x2
@@ -1772,7 +1738,6 @@ src/Compiler/Utilities/illib.fs:1488:22 "Array"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:22 "Array.fold"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:41 "KeyValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1488:41 "KeyValue(k, v)"	gap
-src/Compiler/Utilities/illib.fs:148:13 "tcs"	gap
 src/Compiler/Utilities/illib.fs:148:13 "tcs.Task.GetAwaiter"	assembly-gap
 src/Compiler/Utilities/illib.fs:148:13 "tcs.Task.GetAwaiter().GetResult"	assembly-gap
 src/Compiler/Utilities/illib.fs:148:17 "Task"	assembly-gap
@@ -2080,7 +2045,6 @@ src/Compiler/Utilities/illib.fs:979:63 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:979:69 "'value"	gap x2
 src/Compiler/Utilities/illib.fs:979:88 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:979:97 "'value"	gap x2
-src/Compiler/Utilities/illib.fs:97:50 "string"	assembly-gap
 src/Compiler/Utilities/illib.fs:980:15 "dic.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:981:37 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:981:37 "List.exists"	assembly-gap
@@ -2093,11 +2057,7 @@ src/Compiler/Utilities/illib.fs:988:84 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:988:99 "'key"	gap x2
 src/Compiler/Utilities/illib.fs:989:9 "dic.GetOrAdd"	assembly-gap
 src/Compiler/Utilities/illib.fs:989:9 "dic.GetOrAdd(key, (fun k -> lazy factory k)).Value"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:13 "x"	gap
 src/Compiler/Utilities/illib.fs:98:13 "x.StartsWith"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:26 "value"	gap
-src/Compiler/Utilities/illib.fs:98:33 "StringComparison"	assembly-gap
-src/Compiler/Utilities/illib.fs:98:33 "StringComparison.Ordinal"	assembly-gap
 src/Compiler/Utilities/illib.fs:992:24 "'T"	gap
 src/Compiler/Utilities/illib.fs:992:31 "x.Force"	assembly-gap
 src/FSharp.Build/Fsi.fs	compared fcs-check-errors b1=188 assembly=135 external=18
@@ -4312,11 +4272,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingS
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs:23:20 "radius"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs:23:28 "radius"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs	compared fcs-check-errors b1=58 assembly=30 external=5
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:34 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:42 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:49 "a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:51 "*"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:13:53 "b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:15:6 "ExtA"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:16:6 "ExtB"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:18:24 "^T"	gap
@@ -4341,13 +4296,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:57 "String"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:71 "Array"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:71 "Array.replicate"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:87 "n"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:41:89 "s"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:32 "string"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:48 "string"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:58 "prefix"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:65 "+"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:44:67 "s"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:29 "^T"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:37 "int"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:46:45 "^T"	gap
@@ -4362,11 +4312,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:79 "^T"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:84 "string"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:47:94 "^T"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:34 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:42 "int"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:49 "a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:51 "+"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:9:53 "b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs	compared fcs-check-errors b1=10 assembly=16 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:11:11 "Ops"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:14:14 "int"	assembly-gap
@@ -4620,11 +4565,6 @@ tests/FSharp.Compiler.ComponentTests/Scripting/TypeCheckOnlyTests.fs:73:126 "dom
 tests/FSharp.Compiler.ComponentTests/Scripting/TypeCheckOnlyTests.fs:88:107 "domainPath.Replace"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs	compared fcs-clean b1=8 assembly=2 external=0
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs	compared fcs-check-errors b1=24 assembly=55 external=10
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:15:23 "string"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:20 "v"	gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:26 "System.StringSplitOptions.RemoveEmptyEntries"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:33 "StringSplitOptions"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:9 "x"	gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:16:9 "x.Split"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:27:20 "parts.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/TypeChecks/Graph/QueryTrieTests.fs:39:17 "parts.Length"	assembly-gap
@@ -5157,16 +5097,10 @@ tests/fsharp/typecheck/sigs/neg07.fs:92:7 "CompilationRepresentation"	assembly-g
 tests/fsharp/typecheck/sigs/neg11.fs	compared fcs-clean b1=2 assembly=1 external=0
 tests/fsharp/typecheck/sigs/neg11.fs:6:26 "'a"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs	compared fcs-check-errors b1=50 assembly=22 external=5
-tests/fsharp/typecheck/sigs/neg122.fs:10:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:10:77 "float"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:10:86 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:10:92 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:10:97 "fn"	gap
-tests/fsharp/typecheck/sigs/neg122.fs:11:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:11:77 "bool"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:11:85 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:11:91 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:11:96 "fn"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:38 "^a"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:44 "^b"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:13:51 "^b"	gap
@@ -5193,16 +5127,10 @@ tests/fsharp/typecheck/sigs/neg122.fs:17:83 "^a"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:17:97 "^T"	gap
 tests/fsharp/typecheck/sigs/neg122.fs:19:65 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:19:65 "Unchecked.defaultof"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:8:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:8:77 "string"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:8:87 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:8:93 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:8:98 "fn"	gap
-tests/fsharp/typecheck/sigs/neg122.fs:9:64 "string"	assembly-gap
-tests/fsharp/typecheck/sigs/neg122.fs:9:77 "int"	assembly-gap
 tests/fsharp/typecheck/sigs/neg122.fs:9:86 "^b"	gap x2
 tests/fsharp/typecheck/sigs/neg122.fs:9:92 "^b"	gap x2
-tests/fsharp/typecheck/sigs/neg122.fs:9:97 "fn"	gap
 tests/fsharp/typecheck/sigs/neg134.fs	compared fcs-check-errors b1=0 assembly=6 external=3
 tests/fsharp/typecheck/sigs/neg134.fs:5:12 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/neg134.fs:5:12 "Task.FromResult"	assembly-gap
@@ -5376,24 +5304,14 @@ tests/fsharp/typecheck/sigs/pos12.fs:30:104 "_arg1"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:113 "a.Return"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:123 "v.EndsWith"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:30:53 "a.Delay"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:104 "binder"	gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:31 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:36 "'T"	gap x2
 tests/fsharp/typecheck/sigs/pos12.fs:7:48 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:7:54 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:60 "'R"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:7:68 "x"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:68 "x.Bind"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:75 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:7:75 "Async.AwaitTask"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:7:91 "computation"	gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:37 "Task"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:42 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos12.fs:8:49 "x"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:49 "x.ReturnFrom"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:62 "Async"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:8:62 "Async.AwaitTask"	assembly-gap
-tests/fsharp/typecheck/sigs/pos12.fs:8:78 "computation"	gap
 tests/fsharp/typecheck/sigs/pos24.fs	our-parse-errors
 tests/fsharp/typecheck/sigs/pos35.fs	compared fcs-clean b1=356 assembly=360 external=9
 tests/fsharp/typecheck/sigs/pos35.fs:100:78 "Complex"	assembly-gap
@@ -5458,20 +5376,6 @@ tests/fsharp/typecheck/sigs/pos35.fs:253:51 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:253:51 "Unchecked.defaultof"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:253:71 "'output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:290:7 "AutoOpen"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:36 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:40 "Async"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:46 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:295:54 "Async"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:60 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:295:64 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:295:71 "failwith"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:37 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:41 "option"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:48 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:299:56 "option"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:63 "seq"	assembly-gap
-tests/fsharp/typecheck/sigs/pos35.fs:299:67 "'T"	gap x2
-tests/fsharp/typecheck/sigs/pos35.fs:299:74 "failwith"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:30 "^a"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:36 "^Output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:47 "^a"	gap

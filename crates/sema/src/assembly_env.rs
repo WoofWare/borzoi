@@ -4951,6 +4951,12 @@ impl AssemblyEnv {
         self.forwarded_target_at_path(scope, &path, ABBREV_CHASE_FUEL)
     }
 
+    /// Whether the entity is directly in a namespace, and not in a module or a
+    /// type.
+    pub(crate) fn is_top_level(&self, handle: EntityHandle) -> bool {
+        self.nodes[handle.index()].parent.is_none()
+    }
+
     /// What the member `parent.idx` is as a computation expression's builder:
     /// an F# module value has the type its getter returns, a static
     /// non-indexed property the type it holds; a module member of an

@@ -4,7 +4,7 @@ use crate::FcsRange as _;
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, Binding, GetSetMember, LongIdentPat, MemberDefn, MemberLeading,
     MemberLetBindings, ObjExpr, Pat, RecordReprItem, SyntaxKind, SyntaxNode, SyntaxToken,
-    TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, ValSig, VarType,
+    TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, ValSig, VarType,
 };
 
 use super::state::Frame;
@@ -28,7 +28,7 @@ use super::model::{
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
-    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
+    ActivePatternShape, AssemblyPath, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
     TieredResolution,
 };
 use crate::names::{NameKey, PathKey, Segments};
@@ -47,6 +47,10 @@ pub(super) enum MemberScope {
     /// Like every augmentation, not `T`'s constructor parameters or fields,
     /// which are scoped to `T`'s own definition.
     Intrinsic { own: DefId },
+    /// A certain extension of a type that the extension's own module doesn't
+    /// declare ([`Resolver::extends_another_modules_type`]). Its members see
+    /// nothing of that type.
+    Extension,
     /// An augmentation outside the subset whose scope is proven
     /// ([`Resolver::member_scope_of`]): its member bodies are not walked, and
     /// every name in them declines.
@@ -164,6 +168,22 @@ pub(super) fn typar_occurrence(node: &SyntaxNode) -> Option<(TextRange, String)>
     let (sigil, name) = (sigil?, name?);
     let range = TextRange::new(sigil.fcs_range().start(), name.fcs_range().end());
     Some((range, format!("{}{}", sigil.text(), name.text())))
+}
+
+/// Whether F# takes `entity` for a byref, which it doesn't let a program extend
+/// (`isByrefTyconRef`). A span isn't one.
+fn is_byref_type(entity: &borzoi_assembly::Entity) -> bool {
+    let namespace: Vec<&str> = entity.namespace.iter().map(String::as_str).collect();
+    match namespace.as_slice() {
+        ["System"] => matches!(
+            entity.name.as_str(),
+            "TypedReference" | "ArgIterator" | "RuntimeArgumentHandle"
+        ),
+        ["Microsoft", "FSharp", "Core"] => {
+            matches!(entity.name.as_str(), "byref" | "inref" | "outref")
+        }
+        _ => false,
+    }
 }
 
 impl<'a> Resolver<'a> {
@@ -1051,7 +1071,8 @@ impl<'a> Resolver<'a> {
         let own = match scope {
             MemberScope::Genuine { own } => *own,
             MemberScope::Intrinsic { own } if !own_fields => Some(*own),
-            MemberScope::Intrinsic { .. } | MemberScope::Unwalked => {
+            MemberScope::Extension if !own_fields => None,
+            MemberScope::Intrinsic { .. } | MemberScope::Extension | MemberScope::Unwalked => {
                 self.skip_unproven_augmentation(&members);
                 return;
             }
@@ -1170,8 +1191,137 @@ impl<'a> Resolver<'a> {
         }
         match self.proven_augmentation_target(defn, header) {
             Some(own) => MemberScope::Intrinsic { own },
+            None if self.extends_another_modules_type(defn, header) => MemberScope::Extension,
             None => MemberScope::Unwalked,
         }
+    }
+
+    /// Whether FCS certainly looks into an extension, and its members see nothing
+    /// of the type that it extends.
+    ///
+    /// They see something of it only if the extension's own module declares it
+    /// (`ComputeTyconDeclKind`).
+    fn extends_another_modules_type(&self, defn: &TypeDefn, header: usize) -> bool {
+        // Where the parser had to guess, a declaration may be missing.
+        let parsed = matches!(&self.recovery, SyntaxRecovery::Reported(spans) if spans.is_empty());
+        // FCS checks a group, and a whole `rec` block, together: if it stops at one
+        // definition there, it has nothing for the others.
+        let group = defn.syntax().parent().and_then(TypeDefnsDecl::cast);
+        let alone = group.is_some_and(|group| group.defns().count() == 1)
+            && !self.scope.recursive_module_active;
+        let here = &self.lexical.container_path;
+        let in_a_module = here.len() > self.lexical.namespace_depth;
+        if !parsed || !alone || !in_a_module || !super::plain_extension::is_plain(defn) {
+            return false;
+        }
+        let path: Vec<SyntaxToken> = defn
+            .long_id()
+            .map(|li| li.idents().collect())
+            .unwrap_or_default();
+        let Ok((Rooting::Relative, _)) = split_root(&path) else {
+            return false;
+        };
+        let names: Vec<String> = path.iter().map(|t| id_text(t).to_string()).collect();
+        let Some(name) = names.last() else {
+            return false;
+        };
+        let own_types = self.index.type_defs_by_arity.get(&here.id());
+        let declared_here = own_types.is_some_and(|types| types.keys().any(|(n, _)| n == name))
+            || self.prescan.own_exception_simple_names.contains(name);
+        !declared_here && self.names_one_type(&names, header)
+    }
+
+    /// Whether a header certainly names a type. If it names none, or one that
+    /// can't be extended, FCS reports the header and never looks at the members.
+    ///
+    /// Of two types that it could name, which one FCS takes isn't worked out: the
+    /// answer is yes only if the project and its references together have one.
+    fn names_one_type(&self, names: &[String], arity: usize) -> bool {
+        let Some(name) = names.last() else {
+            return false;
+        };
+        // Something that isn't known here could have a type of the name.
+        if self.scope.opacity.qualified_paths_unmodelled()
+            || self.assemblies.identities_incomplete()
+            || self.dropped_type_could_root_this_path(names)
+        {
+            return false;
+        }
+        let own = self.prescan.own_type_decl_counts.get(name).copied();
+        let earlier = self.preceding.earlier_types.get(name).map(Vec::len);
+        // An earlier file's extension of a type is listed among its types.
+        let extended = self.preceding.only_extended_types.get(name).copied();
+        match own.unwrap_or(0) + earlier.unwrap_or(0) - extended.unwrap_or(0) {
+            0 => self.one_assembly_type(names, arity) == Some(true),
+            1 => {
+                self.enclosing_container_declares(names, arity)
+                    && self.one_assembly_type(names, arity).is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `names` leads from a container around here to a type that the
+    /// project has declared before here at `arity`.
+    ///
+    /// An `open` is no evidence of a type, as FCS may reject it.
+    fn enclosing_container_declares(&self, names: &[String], arity: usize) -> bool {
+        let here = &self.lexical.container_path;
+        let declares = |path: &[String], declared: usize, access_root: Option<usize>| {
+            declared == arity
+                && access_root.is_none_or(|n| here.starts_with(&path[..n]))
+                && path.strip_suffix(names).is_some_and(|container| {
+                    here.starts_with(container) && self.container_prefix_in_scope(container.len())
+                })
+                // A module's own name isn't in scope inside it.
+                && (names.len() == 1 || !here.starts_with(&path[..=path.len() - names.len()]))
+        };
+        let own = self.out.placed_types.iter();
+        let earlier = names
+            .last()
+            .and_then(|name| self.preceding.earlier_types.get(name));
+        own.map(|t| (&*t.path, t.arity, t.access_root))
+            .any(|(path, n, root)| declares(path, n, root))
+            || earlier.is_some_and(|types| {
+                types
+                    .iter()
+                    .flatten()
+                    .any(|t| declares(&t.path, t.arity, t.access_root))
+            })
+    }
+
+    /// `None` if no referenced assembly has a type that `names` can reach at
+    /// `arity`, and otherwise whether there is certainly just one, which is in a
+    /// namespace and not in a module or a type, and which a program can extend.
+    fn one_assembly_type(&self, names: &[String], arity: usize) -> Option<bool> {
+        let source = Segments::new(self.assemblies.names(), names.to_vec());
+        let mut found: Option<EntityHandle> = None;
+        let mut certain = true;
+        for contributor in self.contributors_in_order() {
+            match self.assembly_type_path_core(contributor.prefix.key(), &source, arity) {
+                AssemblyPath::Resolved { payload, .. } => {
+                    let Some(leaf) = payload.leaf.filter(|&leaf| {
+                        self.assemblies.entity_class(leaf) != Some(crate::SemanticClass::Module)
+                            && self.assemblies.entity(leaf).generic_parameters.len() == arity
+                    }) else {
+                        continue;
+                    };
+                    let prefix = contributor.prefix.path;
+                    certain &= found.is_none_or(|other| other == leaf)
+                        && (prefix.is_empty() || self.assemblies.has_namespace(prefix))
+                        && self.assemblies.is_top_level(leaf);
+                    found = Some(leaf);
+                }
+                // Something of the project's has the path here, or which type is
+                // meant isn't known.
+                AssemblyPath::Occupied(_) | AssemblyPath::SelfModuleShadowed => certain = false,
+                AssemblyPath::AbbreviationOpaque | AssemblyPath::ContestedRooting => {
+                    return Some(false);
+                }
+                AssemblyPath::NoMatch => {}
+            }
+        }
+        found.map(|leaf| certain && !is_byref_type(self.assemblies.entity(leaf)))
     }
 
     /// The type an augmentation is proven intrinsic to, when its member
@@ -1243,7 +1393,7 @@ impl<'a> Resolver<'a> {
                     .cloned()
                     .unwrap_or_default()
             }),
-            MemberScope::Unwalked => header,
+            MemberScope::Extension | MemberScope::Unwalked => header,
         };
         match frame {
             Some(f) => {

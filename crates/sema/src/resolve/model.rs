@@ -618,6 +618,10 @@ pub struct ProjectItems {
     /// The names earlier files' type augmentations declare
     /// ([`FileContributions::extension_statics`]).
     pub(super) extension_statics: BTreeSet<String>,
+    /// How many earlier files extend a type of a name and declare none of it
+    /// ([`FileContributions::only_extended_types`]): so many of the name's
+    /// entries in [`Self::earlier_types`] aren't types.
+    pub(super) only_extended_types: HashMap<String, usize>,
     /// Whether some earlier file declares a type spelled like
     /// `StructAttribute` or `MeasureAttribute` or an abbreviation of one
     /// ([`FileContributions::declares_slot_attribute_alias`]).
@@ -1952,6 +1956,9 @@ impl ProjectItems {
         self.custom_operation_alias_declared |= contributions.declares_custom_operation_alias;
         self.extension_statics
             .extend(contributions.extension_statics.iter().cloned());
+        for name in &contributions.only_extended_types {
+            *self.only_extended_types.entry(name.clone()).or_default() += 1;
+        }
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions

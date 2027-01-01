@@ -97,6 +97,9 @@ pub(super) struct FileContributions {
     /// whatever `T`: an `open type` brings the extension members in scope for
     /// the type it opens, and which type that is the name does not prove.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The names of the types that the file extends (`type T with …`) and
+    /// doesn't declare. Each is one of the file's unplaced types too.
+    pub(super) only_extended_types: BTreeSet<String>,
     /// For a project module, what an `open` of it adds that the open's fold
     /// ([`Resolver::open_project_namespace_values`]) does not model: its
     /// `extern`s and constructible types, the `[<AutoOpen>]` children whose
