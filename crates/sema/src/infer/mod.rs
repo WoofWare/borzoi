@@ -862,9 +862,6 @@ pub enum Incomplete {
     NotInFileValue,
     /// An earlier file didn't supply the type of its top-level value.
     PrecedingValue(PrecedingGap),
-    /// The body of a member has something that F# may check in another way, or
-    /// not at all, if it has the wrong type. We don't read such a body.
-    MemberBody,
     /// We couldn't recover the F# type of a referenced member such as
     /// `List.map`.
     AssemblyValue(FunctionTyGap),

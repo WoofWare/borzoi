@@ -43,16 +43,21 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Type the parameters of `member`, if it declares no type variables and every
-    /// parameter has a written type ([`has_written_type`]). Type its body too, if
-    /// the type of the result makes no difference to anything inside it
-    /// ([`FileFacts::is_always_checked`]), because we don't know that type. An
-    /// earlier member may have used this one, and so have fixed it:
+    /// Type the parameters and the body of `member`, if it declares no type
+    /// variables and every parameter has a written type ([`has_written_type`]).
+    ///
+    /// F# may know the type of the result before it checks the body: from what is
+    /// written, or from an earlier member that used this one:
     ///
     /// ```fsharp
     /// member this.M() : int = this.Other
     /// member this.Other = "other"        // F# expects an `int` here
     /// ```
+    ///
+    /// We don't know that type. So we infer the body against an unknown one, and a
+    /// cautious inference publishes nothing from code that F# skips if it doesn't
+    /// fit ([`Self::inside`]), and no overload that F# may not choose
+    /// ([`Self::may_expect_another_type`]).
     ///
     /// We don't read constructors, nor an `override` or a `default`, whose slot
     /// may decide the types of its parameters.
@@ -73,77 +78,10 @@ impl<'a> Gen<'a> {
         }
         let mut scope = self.enter_scope();
         self.param_vars(&mut scope, &head, AnnotationCx::Plain);
-        if false && !self.facts.is_always_checked(&body) {
-            scope.mark_incomplete(Incomplete::MemberBody);
-            self.close_scope(scope, Census::Record);
-            return;
-        }
-        // F# may know more than we do about the type of the result.
+        scope.may_have_a_known_result = true;
         let _ = self.infer_expr(&mut scope, &body, Expected::Unknown).var();
         self.solve(&mut scope);
         self.close_scope(scope, Census::Record);
-    }
-}
-
-impl FileFacts<'_> {
-    /// Whether F# checks everything inside `body` in the same way, whatever type
-    /// it expects of it. If not, we publish only the types of the member's
-    /// parameters.
-    ///
-    /// F# may know the type of the result before it checks the body: from what is
-    /// written, or from an earlier member that used this one. If a lambda, a
-    /// tuple, a union case, an `if` without an `else` or a `while` can't have that
-    /// type, F# skips what is inside (#2081). And if no overload of a method
-    /// returns it, F# may name another one than we do (#2230).
-    ///
-    /// So this allows only the forms in which none of that can happen. It looks
-    /// at every expression in `body`, because a call such as `id (fun x -> …)`
-    /// hands the expected type on to its argument.
-    fn is_always_checked(&self, body: &Expr) -> bool {
-        let mut inside = body.syntax().descendants_of::<Expr>();
-        inside.all(|e| match &e {
-            Expr::Const(_) | Expr::Ident(_) | Expr::LongIdent(_) | Expr::DotGet(_) => true,
-            Expr::Paren(_) | Expr::Sequential(_) | Expr::Match(_) => true,
-            Expr::IfThenElse(e) => e.has_else(),
-            // F# may reject any other pattern, and then skips what follows.
-            Expr::LetOrUse(e) => {
-                let is_plain = !e.is_rec() && !e.is_use() && !e.is_bang();
-                let binds_a_name = |b: Binding| {
-                    matches!(b.pat(), Some(Pat::Named(_)))
-                        && !b.is_inline()
-                        && b.return_type().is_none()
-                };
-                is_plain && e.bindings().all(binds_a_name)
-            }
-            Expr::App(app) => app.is_infix() || self.is_plain_function(app.func()),
-            _ => false,
-        })
-    }
-
-    /// Whether `callee`, applied to something, is the name of a value: of this
-    /// file, of an earlier one that gave its type, or of a library's module. A
-    /// union case, an exception, a type or a member isn't.
-    fn is_plain_function(&self, callee: Option<Expr>) -> bool {
-        let name = match callee.and_then(unparenthesize) {
-            // Curried arguments, or the left side of an operator.
-            Some(Expr::App(_)) => return true,
-            Some(Expr::Ident(name)) => name.ident(),
-            _ => None,
-        };
-        let at = name.map(|name| name.fcs_range());
-        match at.and_then(|at| self.resolved.resolution_at(at)) {
-            Some(Resolution::Member { .. }) => true,
-            Some(Resolution::Item(id)) if !self.resolved.owns_item(id) => {
-                self.preceding.get(id).is_ok()
-            }
-            Some(res) => self.resolved.resolved_def(res).is_some_and(|def| {
-                matches!(
-                    def.kind,
-                    DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
-                )
-            }),
-            None => false,
-        }
     }
 }
 

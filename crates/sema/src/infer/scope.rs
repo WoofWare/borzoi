@@ -89,6 +89,9 @@ pub(super) struct Scope {
     /// Whether F# knows more than we do about the type of the expression that we
     /// are inferring ([`Gen::pattern_rhs`]).
     pub(super) is_expected_unseen: bool,
+    /// Whether F# may know the type of the binding's result before it checks the
+    /// body, when we don't ([`Gen::member_body`]).
+    pub(super) may_have_a_known_result: bool,
 }
 
 /// The variables that were made for a call. Nothing has fixed one of those
@@ -188,6 +191,7 @@ impl<'a> Gen<'a> {
             in_uncertain_code: false,
             made_for_call: None,
             is_expected_unseen: false,
+            may_have_a_known_result: false,
         }
     }
 

@@ -527,10 +527,15 @@ impl<'a> Gen<'a> {
         result
     }
 
-    /// Whether F# may know a type for `expected` that we don't, as far as a cautious
-    /// inference can tell. F# prefers an overload that returns the expected type.
+    /// Whether a cautious inference has to allow for a type that F# expects of a
+    /// method call, and that we don't know. F# prefers an overload that returns the
+    /// expected type, and names another one than we do if none does.
+    ///
+    /// This asks only inside a member. Anywhere else we assume that there is no such
+    /// type (#2230).
     pub(super) fn may_expect_another_type(&mut self, scope: &Scope, expected: Expected) -> bool {
-        self.assumption == Assumption::Cautious
+        scope.may_have_a_known_result
+            && self.assumption == Assumption::Cautious
             && matches!(self.expected_head(scope, expected), Head::Unknown)
     }
 
