@@ -764,9 +764,10 @@ impl<'src> Parser<'src> {
     }
 
     /// Parse FCS's `cType`: a path or `void`, followed by zero or more C-style
-    /// suffixes (`&`, `*`, or `[]`). The suffixes stay as direct tokens under the
-    /// `EXTERN_RET` / `EXTERN_ARG`; the differential normaliser reconstructs the
-    /// nested `SynType.App` wrappers FCS uses for these C-only spellings.
+    /// suffixes (`&`, `*`, or `[]`) and `| null`s. They stay as direct tokens
+    /// under the `EXTERN_RET` / `EXTERN_ARG`; the differential normaliser
+    /// reconstructs the nested `SynType.App` and `SynType.WithNull` wrappers FCS
+    /// uses.
     fn parse_extern_ctype(&mut self, context: &str, allow_bare_void: bool) {
         let saw_void = matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Void)), _)));
         if saw_void {
@@ -785,6 +786,16 @@ impl<'src> Parser<'src> {
                         .peek()
                         .map(|(_, span)| span.clone())
                         .unwrap_or_else(|| self.source.len()..self.source.len());
+                    // FCS's lex filter makes an `&` that touches only the token
+                    // after it (`int &x`) a prefix operator, which no type has.
+                    // Taken all the same, so that the name after it is read.
+                    if self.op_is_adjacent_prefix() {
+                        self.errors.push(ParseError {
+                            message: "unexpected prefix operator `&` in an extern's type"
+                                .to_string(),
+                            span: span.clone(),
+                        });
+                    }
                     self.bump_into(SyntaxKind::AMP_TOK);
                     suffixes.push((SyntaxKind::AMP_TOK, span));
                 }
@@ -800,6 +811,24 @@ impl<'src> Parser<'src> {
                         .unwrap_or_else(|| self.source.len()..self.source.len());
                     self.bump_into(SyntaxKind::STAR_TOK);
                     suffixes.push((SyntaxKind::STAR_TOK, span));
+                }
+                // `cType BAR_JUST_BEFORE_NULL NULL`: both must be next in both
+                // streams, so that no layout token sits between them. A bare
+                // `void` is no `cType`.
+                Some(Token::Bar)
+                    if !(saw_void && suffixes.is_empty())
+                        && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Bar)), _)))
+                        && self.filtered.tokens().kind_at(self.filtered.pos() + 1)
+                            == Some(FilteredKind::Token(TokenKind::Null))
+                        && matches!(self.nth_significant_raw_at_pos(1), Some(Token::Null)) =>
+                {
+                    let span = self
+                        .peek()
+                        .map(|(_, span)| span.clone())
+                        .unwrap_or_else(|| self.source.len()..self.source.len());
+                    self.bump_into(SyntaxKind::BAR_TOK);
+                    self.bump_into(SyntaxKind::NULL_TOK);
+                    suffixes.push((SyntaxKind::NULL_TOK, span));
                 }
                 Some(Token::LBrack) => {
                     if matches!(

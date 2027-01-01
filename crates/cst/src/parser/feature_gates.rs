@@ -150,6 +150,9 @@ fn positional_gate(kind: SyntaxKind) -> Option<PositionalGate> {
             LanguageFeature::AllowTypedLetUseAndBang,
             typed_bang_binding_span,
         ),
+        SyntaxKind::EXTERN_RET | SyntaxKind::EXTERN_ARG => {
+            positional(LanguageFeature::NullnessChecking, extern_null_span)
+        }
         SyntaxKind::YIELD_OR_RETURN_EXPR | SyntaxKind::YIELD_OR_RETURN_FROM_EXPR => positional(
             LanguageFeature::AllowTypedLetUseAndBang,
             typed_yield_or_return_span,
@@ -402,6 +405,24 @@ fn underscore_dot_pattern_span(node: &SyntaxNode) -> Option<Range<usize>> {
         && first.text() == "_"
         && dot.kind() == SyntaxKind::DOT_TOK)
         .then(|| token_span(&dot))
+}
+
+/// `byte[] | null` as an `extern`'s argument or return type, whose tokens are
+/// the node's own children: from the type's start to its last `null`.
+fn extern_null_span(node: &SyntaxNode) -> Option<Range<usize>> {
+    let null = node
+        .children_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .filter(|t| t.kind() == SyntaxKind::NULL_TOK)
+        .last()?;
+    let start = significant_children(node)
+        .find(|el| el.kind() != SyntaxKind::ATTRIBUTE_LIST)
+        .and_then(|el| match el {
+            SyntaxElement::Node(n) => significant_range(&n),
+            SyntaxElement::Token(t) => Some(token_span(&t)),
+        })?
+        .start;
+    Some(start..token_span(&null).end)
 }
 
 /// `for _ = a to b`: FCS's `idOfPat` raises its parse error at the pattern

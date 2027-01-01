@@ -10,11 +10,15 @@
 //! PR 1 covered the core grammar with **plain-path** argument types (`int`,
 //! `string`, `System.IntPtr`, a bare `byref` path, …), `void`/typed returns,
 //! `opt_access`, and leading + argument attributes. PR 2 adds the C-type
-//! modifiers (`T&`, `T*`, `T[]`, `void*`).
+//! modifiers (`T&`, `T*`, `T[]`, `void*`). A grid crosses them, and `| null`,
+//! with the places a type stands.
 
-use crate::common::assert_asts_match;
-use borzoi_cst::parser::parse;
+use crate::common::recovery::our_units;
+use crate::common::{assert_asts_match, assert_verdicts_match_on, fcs_ast_batch, par_map};
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::{FileKind, ParseOptions, parse, parse_with_options};
 use borzoi_cst::syntax::{AstNode, ExternCTypeBase, ExternCTypeSuffix, ExternDecl};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
 fn extern_return_info(src: &str) -> borzoi_cst::syntax::ExternRet {
     parse(src)
@@ -251,5 +255,240 @@ fn extern_non_ident_name_rejects() {
             "extern with a non-ident name must error (FCS does): {src:?}"
         );
         assert_eq!(p.root.text().to_string(), src, "lossless: {src:?}");
+    }
+}
+
+/// The bases of FCS's `cType`, and near misses.
+const BASES: &[&str] = &["int", "System.String", "void", "global.N.T", "T<int>", "'a"];
+
+/// What may follow one. A space before a suffix matters: FCS's lex filter takes
+/// the `&` of `null &x` for a prefix operator, and that of `null&x` and
+/// `null & x` not.
+const SUFFIXES: &[&str] = &[
+    "*", " *", "&", " &", "[]", " []", " | null", " |null", "| null", " | T", "|",
+];
+
+/// Runs of three, besides every run of up to two.
+const LONG_RUNS: &[&str] = &[
+    "*[] | null",
+    "[] | null*",
+    " | null[] | null",
+    " | null&[]",
+    "** | null",
+    "[][] | null",
+    " | null | null | null",
+];
+
+/// A line break or a comment inside a type, `%` being the line break with the
+/// indentation of the type's own column.
+const LAYOUTS: &[&str] = &[
+    "string% | null",
+    "string%  | null",
+    "string |%null",
+    "string |%  null",
+    "string (* c *) | (* c *) null",
+    "string | null % &",
+    "string | null & (* c *)",
+    "string | null &(* c *)",
+    "string | null (* c *)&",
+    "string |null // c%",
+    "string |% // c%   null",
+];
+
+/// Where a prototype has a type.
+const PLACES: &[&str] = &[
+    "extern int f(TYPE)\n",
+    "extern int f(TYPE value)\n",
+    "extern int f(TYPEvalue)\n",
+    "extern int f([<A>] TYPE value, TYPE)\n",
+    "extern TYPE f(int value)\n",
+    "extern TYPEf(int value)\n",
+    "extern TYPE private f()\n",
+    "extern int f(\n    TYPE\n    value)\n",
+    "extern int f(\n    TYPE value)\n",
+    "[<DllImport(\"x\")>] extern int f(int a, TYPE b)\n",
+    "type T = A\nextern TYPE f(TYPE a)\n",
+];
+
+/// The places of [`PLACES`] where FCS takes `string | null`: all but the one
+/// whose argument has its name on a line of its own.
+const TAKES_NULL: &[&str] = &[
+    "extern int f(TYPE)\n",
+    "extern int f(TYPE value)\n",
+    "extern int f([<A>] TYPE value, TYPE)\n",
+    "extern TYPE f(int value)\n",
+    "extern TYPE private f()\n",
+    "extern int f(\n    TYPE value)\n",
+    "[<DllImport(\"x\")>] extern int f(int a, TYPE b)\n",
+    "type T = A\nextern TYPE f(TYPE a)\n",
+];
+
+/// Every `cType` of FCS's grammar with up to two suffixes and some with three,
+/// `| null` among them, wherever an `extern` has a type, and near misses. FCS
+/// decides each, and its tree is compared where it accepts.
+#[test]
+fn an_externs_type_takes_every_run_of_suffixes() {
+    let mut types: Vec<String> = Vec::new();
+    for base in BASES {
+        types.push((*base).to_owned());
+        for a in SUFFIXES {
+            types.push(format!("{base}{a}"));
+            types.extend(SUFFIXES.iter().map(|b| format!("{base}{a}{b}")));
+        }
+        types.extend(LONG_RUNS.iter().map(|run| format!("{base}{run}")));
+    }
+    types.extend(LAYOUTS.iter().map(|l| (*l).to_owned()));
+    let mut cells = Vec::new();
+    for place in PLACES {
+        let line = place.lines().find(|l| l.contains("TYPE")).expect("a type");
+        let column = line.find("TYPE").expect("a type");
+        for ty in &types {
+            let ty = ty.replace('%', &format!("\n{}", " ".repeat(column)));
+            cells.push(format!(
+                "module M\n{}let after = 1\n",
+                place.replace("TYPE", &ty)
+            ));
+        }
+    }
+    let graded = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let parse = parse(source);
+        catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).map_err(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            message.lines().next().unwrap_or_default().to_owned()
+        })
+    });
+    let failures: Vec<&str> = graded
+        .iter()
+        .filter_map(|g| g.as_ref().err())
+        .map(String::as_str)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells differ from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+}
+
+/// FCS takes, and so must we, `string | null` in each of [`TAKES_NULL`].
+#[test]
+fn an_externs_type_takes_null_in_every_place() {
+    for place in TAKES_NULL {
+        assert!(PLACES.contains(place));
+        assert_asts_match(&format!(
+            "module M\n{}let after = 1\n",
+            place.replace("TYPE", "string | null")
+        ));
+    }
+}
+
+/// The declarations of `source`, each as its kind and its first line, and the
+/// text of each error.
+fn declarations_and_errors(source: &str) -> (Vec<String>, Vec<&str>) {
+    let parse = parse(source);
+    let declarations = our_units(&parse)
+        .into_iter()
+        .filter(|u| !u.key.scope.is_empty())
+        .map(|u| {
+            let text = source[u.key.start..].lines().next().unwrap_or_default();
+            format!("{}: {text}", u.key.kind)
+        })
+        .collect();
+    let errors = parse
+        .errors
+        .iter()
+        .map(|e| &source[e.span.clone()])
+        .collect();
+    (declarations, errors)
+}
+
+/// An `&` that FCS takes for a prefix operator is the prototype's one error. Its
+/// name, its arguments and the declaration after it are read.
+#[test]
+fn an_externs_prefix_ampersand_is_one_error() {
+    for (prototype, name, arguments) in [
+        ("extern int &f(int x)", "f", &["x"][..]),
+        ("extern int f(int &x, int y)", "f", &["x", "y"]),
+        ("extern int f(string | null &x)", "f", &["x"]),
+    ] {
+        let source = format!("module M\n{prototype}\nlet after = 1\n");
+        let (declarations, errors) = declarations_and_errors(&source);
+        assert_eq!(errors, ["&"], "{source:?}");
+        assert_eq!(
+            declarations,
+            [format!("Let: {prototype}"), "Let: let after = 1".to_owned()],
+            "{source:?}"
+        );
+        let decl = parse(&source)
+            .root
+            .descendants()
+            .find_map(ExternDecl::cast)
+            .expect("an extern");
+        let text = |t: borzoi_cst::syntax::SyntaxToken| t.text().to_owned();
+        assert_eq!(
+            decl.name().and_then(|n| n.idents().next()).map(text),
+            Some(name.to_owned())
+        );
+        let names: Vec<String> = decl.args().filter_map(|a| a.name()).map(text).collect();
+        assert_eq!(names, arguments, "{source:?}");
+    }
+}
+
+/// A prototype that is broken otherwise: what we keep after it. With its `)`
+/// missing, it takes the next declaration too.
+#[test]
+fn a_broken_prototype_leaves_what_follows_it() {
+    for (source, declarations) in [
+        (
+            "module M\nextern int f; extern int g()\n",
+            &["Let: extern int f; extern int g()", "Let: extern int g()"][..],
+        ),
+        (
+            "module M\nextern int f(int x;;\nlet after = 1\n",
+            &["Let: extern int f(int x;;", "Let: let after = 1"],
+        ),
+        (
+            "module M\nextern int f(int x\nopen System\n",
+            &["Let: extern int f(int x"],
+        ),
+    ] {
+        let (found, errors) = declarations_and_errors(source);
+        assert_eq!(found, declarations, "{source:?}");
+        assert!(!errors.is_empty(), "{source:?}");
+    }
+}
+
+/// Below F# 9 a `| null` is an error, reported over the type as it is
+/// elsewhere (`nullness_gate`).
+#[test]
+fn an_externs_null_is_gated_on_nullness_checking() {
+    let source = "extern string | null f([<A>] byte[] | null value, int)\n";
+    for (lang, spans) in [
+        (
+            LanguageVersion::V8_0,
+            &["string | null", "byte[] | null"][..],
+        ),
+        (LanguageVersion::V9_0, &[]),
+    ] {
+        let symbols = std::collections::HashSet::new();
+        let parse = parse_with_options(
+            source,
+            ParseOptions {
+                file_kind: FileKind::Impl,
+                symbols: &symbols,
+                lang,
+            },
+        );
+        let found: Vec<&str> = parse
+            .errors
+            .iter()
+            .map(|e| &source[e.span.clone()])
+            .collect();
+        assert_eq!(found, spans, "{lang}: {:?}", parse.errors);
     }
 }
