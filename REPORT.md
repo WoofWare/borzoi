@@ -1,7 +1,7 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (0769f8a8),
-on today's main (870379e6). Round 6's findings are fixed; ready for round 7. The
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (ff1c1ad3),
+on today's main (870379e6). Round 7's findings are fixed; ready for round 8. The
 pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
@@ -57,6 +57,11 @@ alone).
 > - **No right answer is lost** on the projects measured (Elmish: 520 answers
 >   before and after; AsyncSeq: none before).
 >
+> **What it costs.** A request over 32 sets does only its folds and parses more
+> than the same project with none: the install root is found once, and the
+> answer is turned into an LSP range once. A repeated request computes
+> nothing.
+>
 > **How it's checked.**
 > - Generated projects: every definition equals a server told the real symbols
 >   (`Workspace::with_assumed_symbols`) and FCS under them (`symbol_sets_fcs`).
@@ -80,7 +85,7 @@ alone).
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> has had 6 rounds. Hover over the sets is its own later step (4c in the plan).
+> has had 7 rounds. Hover over the sets is its own later step (4c in the plan).
 
 ## What it does
 
@@ -138,6 +143,51 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 7
+
+Two findings, fixed in ff1c1ad3, and the whole cost of a request now pinned.
+
+1. **The SDK found once.** `locate_file_over_symbol_sets` gives every set's
+   located file one shared `SdkRootOnce`: the install root and the dated reads
+   finding it made. The first fold that needs it fills it; every other set's
+   fold, resolution and inference alike, is handed the same value. A repeated
+   request whose folds are all cached never fills it. It's request-scoped, so
+   it can't serve a stale root across an edit to `global.json`; a workspace
+   memo for the generation could, where a test calls handlers without
+   generations.
+2. **One line index.** `fold_definition` now returns where the answer leads
+   before the LSP conversion (`Found`): a project file with a byte range, or a
+   referenced assembly's place. The sets compare those (`same_place`), and
+   only the one they agree on is converted. Unit test:
+   `one_line_index_for_any_number_of_sets` counts the indexes built
+   (`LineIndex::built_by`) in a request with 0, 1 and 5 names: 1 each time.
+   Undo check: converting each set's answer builds 2 with one name.
+
+**Everything a request does, pinned.** The new test
+`only_folds_and_parses_grow_with_the_sets` compares each request with 1, 2
+and 5 names (2, 4 and 32 sets) against the same project with none, fresh and
+repeated. The whole `Generation` must be equal except folds and parses:
+texts read, stats, directory listings, evaluations and their validation, envs
+built and checked, and hostfxr asks (1). Folds are `sets`, parses are
+`n + sets − 1`, and parse reuses are `(sets − 1)(n − 1) + 1`. The reuse is a
+memo lookup per file per set: one set reads every file as the project's own
+fold did, and each other set reads the files that name none of the undecided
+names. A repeated request folds and parses nothing. Undo check: without the
+shared root, the fresh request's generation differs and the test fails.
+
+**A third thing?** The measurement, before the fixes:
+
+| | 1 set fresh | 1 set again | 32 sets fresh | 32 sets again |
+|---|---|---|---|---|
+| hostfxr asks | 1 | 1 | **32** | 1 |
+| folds | 1 | 0 | 32 | 0 |
+| parses | 6 | 0 | 37 | 0 |
+| parse reuses | 0 | 0 | 156 | 0 |
+| texts read, stats, listings, evaluations, envs | the same in every column | | | |
+
+Apart from the asks, nothing grows but the folds and parses themselves. So
+there was no third thing.
 
 ## Codex round 6
 
@@ -528,12 +578,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 0769f8a8: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on ff1c1ad3: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 0769f8a8: the whole of `cargo test -p borzoi`,
+- Running on ff1c1ad3: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
