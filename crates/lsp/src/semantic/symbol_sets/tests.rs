@@ -531,7 +531,7 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
         });
         let mut scanned = ScannedNames::default();
         let found = tracing::subscriber::with_default(Arc::clone(&subscriber), || {
-            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch)
+            symbol_sets(&paths, &decided, false, &docs, &mut scanned, &watch)
         });
         assert!(found.is_err(), "stopped at checkpoint {at}");
         assert_eq!(
@@ -542,9 +542,23 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
     }
     let mut scanned = ScannedNames::default();
     let watch = Watch::unwatched();
-    let first = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let first = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        false,
+        &docs,
+        &mut scanned,
+        &watch,
+    ));
     assert_eq!(scanned.scanned(), paths.len() as u64);
-    let again = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let again = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        false,
+        &docs,
+        &mut scanned,
+        &watch,
+    ));
     assert_eq!(again, first);
     assert_eq!(
         scanned.scanned(),
@@ -601,12 +615,12 @@ fn a_project_without_sets_drops_none_and_looks_at_none() {
     };
     for set in every_set(&names) {
         never_superseded(sema.resolved_prefix_in(
-            &with,
-            &set,
+            &FoldKey::new(&with, &set),
             usize::MAX,
             &mut ws,
             &docs,
             &Watch::unwatched(),
+            None,
         ));
     }
     assert_eq!(verdict(&mut sema, &mut ws, &docs, &without), None);
@@ -630,6 +644,35 @@ fn a_project_without_sets_drops_none_and_looks_at_none() {
     );
 }
 
+/// Where the evaluation doubts the project's `LangVersion` (here, a value
+/// with surrounding whitespace, which the compiler is handed as it stands),
+/// no set is tried, and before any is read; the same project with a plain
+/// value is tried.
+#[test]
+fn no_set_is_tried_where_the_language_version_is_in_doubt() {
+    for (lang_version, tried) in [(" 8.0 ", false), ("8.0", true)] {
+        let tmp = TempDir::new().unwrap();
+        let proj = project(
+            tmp.path(),
+            &format!("<LangVersion>{lang_version}</LangVersion>"),
+            &[("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n")],
+        );
+        let mut ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let docs = Vfs::new();
+        let found = verdict(&mut sema, &mut ws, &docs, &proj);
+        assert_eq!(
+            matches!(found, Some(SymbolSetsVerdict::Tried { .. })),
+            tried,
+            "{lang_version:?}: {found:?}"
+        );
+        if !tried {
+            assert_eq!(found, None, "{lang_version:?}");
+            assert_eq!(sema.scanned_names.scanned(), 0, "nothing is scanned");
+        }
+    }
+}
+
 /// Twenty names typed one after another: only the last one's sets are held.
 #[test]
 fn a_renamed_symbol_drops_its_sets_folds() {
@@ -651,12 +694,12 @@ fn a_renamed_symbol_drops_its_sets_folds() {
         };
         for set in every_set(&names) {
             never_superseded(sema.resolved_prefix_in(
-                &proj,
-                &set,
+                &FoldKey::new(&proj, &set),
                 usize::MAX,
                 &mut ws,
                 &docs,
                 &Watch::unwatched(),
+                None,
             ));
         }
         let held = |keys: Vec<&FoldKey>| {
