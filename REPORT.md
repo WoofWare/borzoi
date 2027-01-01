@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `0355a22` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
+**The commit:** `f7b9956` on `claude/library-module-as-written-2476`, on top of `main` at 70531a8.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -40,6 +40,25 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 - **Only answers are taken away.** We never give the library's.
 
+## Codex's round 3 of the restart: all about the tests
+
+| finding | now |
+|---|---|
+| 1. the module's answer was taken for the leaf's | each cell has a verdict for the module, for `Leaf` and for the whole path. The manifest says for each whose F# has and whose we have |
+| 2. the two scaling shapes didn't parse | they start with a `module` header, without the prelude. `every_flat_repetition_parses_cleanly` checks every shape, on Linux too. It found that `namespace_module_lets`, which is on `main`, never parsed either, so a `namespace` header goes without the prelude now as well |
+| 3. 968 cells were doubles | the other order of the `open`s is there only where the probe opens both. `each_cell_is_a_program_of_its_own` compares the cells' programs. It found more doubles: above and below the `open`s, in a probe without any. 1,254 cells are left, and each is a program of its own |
+
+**The grid tested on broken resolvers,** each time with the product change off:
+
+| resolver | positions that the manifest shows as moved | wrong answers that it names |
+|---|---|---|
+| the change off, nothing else | 196 at the leaf, 128 at the whole path | 64 |
+| (a) the last name always declined | 50 right answers go: 25 at the leaf, 25 at the whole path | 0 |
+| (b) an answer for the name before the last alone | 221 at the module, 178 at the leaf, 25 at the whole path | 74 |
+| (c) always the library's | 221 at the leaf, 153 at the whole path | 310 |
+
+The test fails each time. I did this once, by hand, so no standing test does it.
+
 ## Codex's round 2 of the restart
 
 | finding | now |
@@ -47,7 +66,7 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 | 1. the grid didn't look at an answer over the whole path `H.Leaf.Length` | it compares that with F# as well. The manifest says whose `Length` each side has |
 | 2. the manifest's line in `.gitattributes` | added |
 
-**The cells that go on tested nothing before.** The project's `Leaf` was a string in them, and we never answer `.Length` on that, with the change or without it. Now it's a module with a `Length`, so the whole path is a value of the project's. With the product change undone, 36 of these cells fail over the whole path, and with it none does. In 50 of them we take the project's, as F# does.
+**The cells that go on tested nothing before.** The project's `Leaf` was a string in them, and we never answer `.Length` on that, with the change or without it. Now it's a module with a `Length`, so the whole path is a value of the project's.
 
 ## Codex's round 1 of the restart
 
@@ -78,11 +97,11 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 ## How we know
 
-- **`project_and_library_module_grid`** is new: 2,308 paths against F#. None is wrong, but for 15 that are #2473: there we take the library's, as `main` does.
-- **Round 6's third finding is fixed there:** `Leaf` is compared even if F# rejects what comes after it, and the error is noted by itself. Three such cells are left now that round 2 changed the project's `Leaf`, and they read `fcs=L+error ours=L`.
+- **`project_and_library_module_grid`** is new: 1,254 paths against F#. None is wrong, but for 9 cells that are #2473: there we take the library's module, as `main` does, and in 6 of them its `Leaf` too.
+- **Round 6's third finding is fixed there:** every name of a path is compared even if F# rejects a later one, and the line starts with `accepted` or `rejected`.
 - **17 programs in `other_ways_to_a_librarys_module_agree_with_fcs`.** Nine go through an abbreviation and take the project's. They're pinned under #2541, and the test fails if the list of wrong ones changes in either direction. The verdict expected eleven. The new one for `module rec` gives no answer.
 - **Every spelling that a simple model makes of a name is found** (`every_spelling_of_a_name_is_found`), and the keys take at most three times the space of the names.
-- **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 10 and 7.4 times for 8 times the input. With a lookup that reads every name, it grows 58 times and the test fails.
+- **Two shapes in `walk_cost_scaling`:** N abbreviations with N uses, and N long names that a library has too, with N uses. That test only counts on macOS. Here I counted CPU time for it by a temporary patch: the work grows 10 and 8.6 times for 8 times the input. With a lookup that reads every name, it grows 61 times and the test fails.
 - **Every moved line of the five older grid manifests** goes from an answer of `main` to none. I checked that with a script, once. No standing test does it.
 
 **Lines pinned as wrong that go:** 8 under #1355 (6 in `dotted_head_order_grid`, 2 in `global_root_grid`), 2 under #1778, and the 3 that `opened_module_head_grid` called `alias-then-open`. None is left under #1355 in `global_root_grid`, nor of the last kind, so their excuses are out.
@@ -115,6 +134,6 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before.
 
-**On 70531a8,** after round 2, which only changed a test and `.gitattributes`, I ran again: Clippy, formatting, every group of tests whose manifest moves, the table of hostile inputs and the check of the merge driver's manifests. The docs, the scaling test and the gate's `resolution` step are from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
+**On 70531a8,** after round 3, which only changed tests and their harness, I ran again: Clippy, formatting, the docs, all tests of `borzoi-oracle-harness`, this grid, the scaling shapes and the causes. Every other group whose manifest moves ran on the same base, after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
