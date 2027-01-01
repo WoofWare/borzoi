@@ -264,6 +264,18 @@ one. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.
 
+These three differences are accepted for good, so they need no fix and no issue (#1571). The program
+means the same each time, and the printing only loses a warning:
+
+- **FS3520.** A `///` comment that F# attaches to nothing, such as one between a declaration's
+  attributes and its keyword, isn't printed. The tree has no place for it.
+- **FS0046.** A name that F# reserves for future use, as in `let component = 10`, is printed in
+  double backticks.
+- **FS3886.** A list of one tuple without parentheses, `[ a, b ]`, is printed with them.
+
+Their lines stay in the manifest as `differ`, because the comparison leaves no warning out. A file that
+loses one of these warnings for another reason is still a bug.
+
 What the tree still lacks for a source generator is pinned by a second corpus:
 the files WoofWare.Myriad's generators write, at a commit `flake.nix` pins
 (`myriad-src`). `print_roundtrip::corpus` holds each to the round trip
