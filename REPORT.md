@@ -12,9 +12,12 @@ sets (step 4's rule: refused only for undecided names, the sets tried,
   whatever they are, since every assignment is one of the sets.
 - **otherwise, where every set names the same target:** the error
   `RequestFailed`, whose `data` carries the union of the uses every set found.
-  Each carried location is a use under at least one set, and no use under any
-  set is left out. So a use only some sets have, or in code one set skips,
-  makes the answer this error, never a silent omission.
+  Each carried location is a use some set's answer lists, and none any set's
+  answer lists is left out. So a use only some sets find, or in code one
+  set skips, makes the answer this error, never a silent omission. (Amended
+  in round 1: a set's own answer can leave out a use it can't tell, as the
+  filter for argument labels does in `(f) (a = 1)`, sets or not, so the
+  error promises the uses found, not every use.)
 - **otherwise, where the sets name different targets, or the cursor is on a
   directive's line or in code some set skips:** the same kind of error, with
   no uses, since there is no one target to carry uses of.
@@ -29,11 +32,9 @@ most once per set, with at most 32 sets.
 
 ## Where it stands
 
-Branch `claude/references-over-symbol-sets-1254`, one commit (60c2e971)
-straight on `origin/main` 822ce008, where step 4 merged as #2593. The
-rebase was clean. Product code: 520 lines added, 52 removed. An independent
-adversarial review ran and its findings are fixed or answered (below).
-Ready for its first Codex round.
+Branch `claude/references-over-symbol-sets-1254`, one commit (85fa871d)
+on main 822ce008 (step 4's merge). Product code: 606 lines added, 67
+removed. Codex round 1's findings are fixed; ready for round 2.
 
 Checked on 60c2e971: fmt, workspace and featureless Clippy, strict
 rustdoc, the 4 `symbol_sets_references` tests, all 53 integration and 21
@@ -87,6 +88,58 @@ Undo checks, each fails a test: only the last set's uses carried
 no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
+
+## Codex round 1 (on 0a6719c1)
+
+1. **P2: the error promised every use.** It now promises the uses found.
+   I went through every sentence the change sends a client and matched
+   each to the code:
+   - `UsesDifferBySymbols`: "Under every way it may define them this
+     position names the same symbol, but the uses found for it differ …
+     can't tell which are the build's. The N uses found under any of them
+     are in this error's data." (`Target::same`, the `differ` flag,
+     `found`.)
+   - `TargetDiffersBySymbols`: "… can't tell that this position names the
+     same symbol under every way it may define them: it names different
+     symbols, is in code or on a directive's line that some of them skip,
+     or can't be identified under some of them." Those are its four
+     routes: the target comparison, `reads` and the directive check, and a
+     set with no list. It used to say "names different symbols, or no
+     code" only.
+   - **A set's own reason was passed on when it described only that set.**
+     The first set's "no definition available" went out though the
+     other set named a symbol. Now a set's reason is the answer only where
+     every set gives the same one. Different reasons, or a list under some
+     sets and a reason under others, give `TargetDiffersBySymbols`. Tests:
+     `a_name_only_one_set_identifies_names_no_target` (declared only under
+     `NET8_0`) and `a_reason_every_set_gives_is_the_answer`. Undo: passing
+     on the first set's reason fails the first; never passing one on fails
+     the second; a list after a reason fails the first.
+   - Carrying a fold's own reason along: no fold's answer says it left a
+     use out. The label filter drops it silently (`collect_locations`,
+     here and in ordinary projects), so there is no reason to carry yet.
+     #175's reason and this one are both values (`UsesUnknown`), to be
+     joined by whichever lands second.
+   - The plan and a comment in `server.rs` made the same promise; both
+     now say what holds.
+2. **P2: the deferral sentence.** It now reads: "falling back to
+   single-file analysis: hover won't see other files in this project or
+   its referenced assemblies, and go-to-definition and find-references see
+   them only where every way the build may define the project's `#if`
+   names gives the same answer". The field is `tries_symbol_sets`, for
+   both requests.
+3. **P3: the counters.** `files_scanned`, `resolutions_scanned` and the
+   label costs are now the sums over the folds (`Tally`). These are trace
+   fields, and no test reads them, in this change or before it.
+
+Checks on 85fa871d: fmt, workspace and featureless Clippy, strict rustdoc,
+the 6 `symbol_sets_references` tests, all 55 integration tests whose names
+hold `references`, 68 unit tests (`references`, `project_deferral`).
+**Sets off:** all 6 `symbol_sets_references` tests fail. The new
+`a_reason_every_set_gives_is_the_answer` passed at first, because the
+single-file analysis gives the same kind of reason. Its cursor's file now
+reads `NET8_0`, so the fallback says `UndecidedDefines` and the test fails
+with the sets off. The full gate hasn't been rerun since d8dd4664.
 
 ## The sets switched off (on 60c2e971)
 
