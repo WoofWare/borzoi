@@ -187,8 +187,22 @@ fn fault(error: &PreprocError) -> Fault {
             DirectiveErrorKind::MissingExpression => Fault::ConditionIncomplete,
             DirectiveErrorKind::MissingSeparator => Fault::MissingCondition,
         },
-        PreprocError::Lex(LexError::UnterminatedString | LexError::UnterminatedComment)
-        | PreprocError::WarnDirectiveNotFirst { .. } => panic!("no line has one: {error:?}"),
+        // This goes by the message, so that these tests also build over a parser from
+        // before it had this error (`tools/cst-grid-base.sh`).
+        other => {
+            let message = other.diagnostic_message();
+            let kinds = [
+                ("`#if` must", DirectiveKind::If),
+                ("`#elif` must", DirectiveKind::Elif),
+                ("`#else` must", DirectiveKind::Else),
+                ("`#endif` must", DirectiveKind::EndIf),
+            ];
+            let kind = kinds.iter().find(|(start, _)| message.starts_with(start));
+            Fault::Misplaced(
+                kind.unwrap_or_else(|| panic!("no line has one: {other:?}"))
+                    .1,
+            )
+        }
     }
 }
 
@@ -200,8 +214,11 @@ const PARSER_MESSAGES: &[&str] = &[
     "Incomplete value or function definition",
     "Incomplete structured construct at or before this point",
     "The block following this 'let' is unfinished",
+    "Error in the return expression for this 'let'",
     "Unmatched '['",
     "Unexpected symbol '('",
+    "Unexpected identifier in implementation file",
+    "Unexpected string literal in implementation file",
 ];
 
 /// How a cell spells the run it holds.
@@ -556,13 +573,15 @@ const RANDOM_LINES: &[&str] = &[
     "(* #if U *)",
     "# NEXT",
     "#line NEXT \"x\"",
+    "a # NEXT",
+    "a #line NEXT \"x\"",
 ];
 
-/// Conditional directives with a mistake: extra text, or a condition that doesn't parse.
+/// Conditional directives with a mistake: extra text, a condition that doesn't parse, or
+/// other code before the directive on its line.
 ///
-/// There are none that we're known to read differently: FCS takes the condition `!` as
-/// true, and it also finds a directive after other text on its line and reads ` #elseX` in
-/// active code as one token (#1335).
+/// There are none for which we're known to have other directives or tokens: FCS takes the
+/// condition `!` as true, and it reads ` #elseX` in active code as one token (#1335).
 const RANDOM_MISTAKES: &[&str] = &[
     "#else X",
     "#endif X",
@@ -575,16 +594,56 @@ const RANDOM_MISTAKES: &[&str] = &[
     "#if //c",
     "#if U U",
     "#if @",
+    "a #endif",
+    "a #if !U",
+    "(* c *) #if U",
+    "(* c *)#else // c",
+    "a;; #endif X",
+    "#else #if U",
+    "#endif #else",
+    "#else a #if !U",
+    "a #elif U",
+    "a\t #elif (",
+    "\"\" #if(U)",
 ];
+
+/// A line that starts with an `#else` or `#endif`, and has something else after it
+/// that may be a directive too. FCS reads that one if the first is misplaced, and otherwise
+/// reports it as extra text.
+fn two_directives() -> impl Strategy<Value = String> {
+    let first = prop::sample::select(vec!["#else", "#endif"]);
+    let between = prop::sample::select(vec![
+        " ",
+        "\t",
+        "(*c*)",
+        " (* c *) ",
+        " a ",
+        " a;; (* #if U *) ",
+        " \"#endif\" ",
+        " # ",
+    ]);
+    let second = prop::sample::select(vec![
+        "#if U",
+        "#if !U // c",
+        "#if (",
+        "#elif U",
+        "#else",
+        "#else (* c *) #if !U",
+        "#endif",
+        "#endif X",
+        "# NEXT",
+        "#line NEXT \"x\"",
+        "a",
+    ]);
+    (first, between, second)
+        .prop_map(|(first, between, second)| format!("{first}{between}{second}"))
+}
 
 /// Read random runs of directives, and check that we have the same tokens, `#elif`s and
 /// verdict as FCS, and every error that it reports.
 ///
 /// A run gets the `#endif`s that it lacks. Without them nearly every run would be invalid
 /// whatever its lines mean, and we'd learn less from the verdict.
-///
-/// This leaves out a run if FCS says that a directive in it is misplaced and there's text
-/// after that directive. FCS reads the text as code, and we skip it (#1335).
 #[test]
 fn we_read_random_runs_of_directives_as_fcs_does() {
     let good = prop::sample::select(RANDOM_LINES).prop_map(|line| format!("{line}\n"));
@@ -594,6 +653,7 @@ fn we_read_random_runs_of_directives_as_fcs_does() {
         3 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\n")),
         1 => prop::sample::select(RANDOM_MISTAKES).prop_map(|line| format!("{line}\r")),
         1 => prop::sample::select(&RANDOM_LINES[..11]).prop_map(|line| format!("{line}\r")),
+        3 => two_directives().prop_map(|line| format!("{line}\n")),
     ];
     let any = prop_oneof![2 => good.clone(), 1 => bad];
     // Half of the runs have no mistake in a line, and nothing that lacks an `#if`.
@@ -628,23 +688,9 @@ fn we_read_random_runs_of_directives_as_fcs_does() {
         .collect();
     let cases: Vec<String> = cases.into_iter().collect();
     let graded = par_map(cases.len(), |i| grade(&cases[i]));
-    let has_text_after_misplaced = |source: &str, v: &Verdict| {
-        // FCS only names the first misplaced directive, so after that ours have to do.
-        let later = |error: &&PlacedFault| error.1 > v.fcs_first_failure;
-        v.fcs_errors
-            .iter()
-            .chain(v.our_errors.iter().filter(later))
-            .any(|(fault, _, end)| {
-                fault.stops_the_lexer() && !source[*end..].starts_with(['\n', '\r'])
-            })
-    };
-    let compared: Vec<_> = cases
+    let wrong: Vec<String> = cases
         .iter()
         .zip(&graded)
-        .filter(|(source, v)| !has_text_after_misplaced(source, v))
-        .collect();
-    let wrong: Vec<String> = compared
-        .iter()
         .filter_map(|(source, v)| {
             let places = |errors: &[PlacedFault]| -> BTreeSet<(usize, String)> {
                 errors
@@ -700,12 +746,6 @@ fn we_read_random_runs_of_directives_as_fcs_does() {
         cases.len(),
         wrong.join("\n")
     );
-    assert!(
-        compared.len() > cases.len() * 3 / 4,
-        "only {} of {} runs are compared",
-        compared.len(),
-        cases.len()
-    );
     let valid = graded.iter().filter(|v| !v.fcs_rejects).count();
     assert!(
         valid > cases.len() / 5,
@@ -734,6 +774,8 @@ fn we_find_the_same_declarations_as_fcs_after_a_bad_directive() {
         "let x =\n#if U\r    1\n#endif\n",
         // FCS forgets the inner `#if`, so the `#else` belongs to the outer one.
         "#if U\n#if V\n #elseif W\n#else\nlet ghost = 1\n#endif\nlet real = 2\n",
+        // FCS reads the text after a second `#else` as code, so the quotes are one string.
+        "let l = [\n#if !U\n    1\n#else\n#else \"\"\"\n\"\"\"\n#endif\n    3 ]\nlet z = 1\n",
         // The `#elif` makes FCS skip again, so `#else!` and `(*` are text.
         "#if !U\r\r\n#elif U\n#else!\n(*\n#endif\nlet real = 2\n",
         // FCS also reports the second `#else`, but it still finds the end of the list.

@@ -570,9 +570,8 @@ fn the_known_raw_claim_witnesses_parse() {
     for src in [
         // `claim_swallowed_in`, closing the `let`'s binding at the `OBLOCKEND`
         // that the `in` puts before its `JOIN_IN`. Found by `borzoi-sema`'s
-        // `spans_match_the_scan_on_generated_trees`; the mid-line `#else` lexes
-        // as `#` and `else`.
-        "[|let x = seq { #else\nin ",
+        // `spans_match_the_scan_on_generated_trees`.
+        "[|let x = seq { # else\nin ",
         "[|let x = seq { x else\nin ",
         // The same claim behind a `CtxtDo`'s `ODECLEND`, which lands at the
         // `in`'s span before the `JOIN_IN`.

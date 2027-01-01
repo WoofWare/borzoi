@@ -52,7 +52,7 @@ pub(crate) enum InterpStyle {
 /// byte-walker's escape rules and terminator.
 ///
 /// The directive driver snapshots and restores this state across lexer
-/// recreations via [`InterpDriver::snapshot_frames`] /
+/// recreations via [`InterpDriver::into_frames`] /
 /// [`InterpDriver::new_with_frames`]; the type is `pub(crate)` so it can
 /// flow through that path but its contents stay opaque to callers.
 #[derive(Debug, Clone)]
@@ -179,9 +179,9 @@ impl<'a> InterpDriver<'a> {
         (Err(LexError::UnterminatedString), bytes.len())
     }
 
-    /// Clone the current frame stack. See [`Self::new_with_frames`].
-    pub(crate) fn snapshot_frames(&self) -> Vec<Frame> {
-        self.frames.clone()
+    /// The current frame stack. See [`Self::new_with_frames`].
+    pub(crate) fn into_frames(self) -> Vec<Frame> {
+        self.frames
     }
 
     /// Restart the inner Logos lexer at `pos`. Used after the driver
