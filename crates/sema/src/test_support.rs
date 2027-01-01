@@ -5,6 +5,7 @@
 //! [`binder_completeness`] to check for declarations the resolver missed,
 //! including ones that could hide another declaration of the same name.
 
+pub use crate::assembly_env::library_names::{CanonicalPath, Found, LibraryNames, Reach, What};
 use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
 
 /// Which name the resolver found at the start of a member declaration. See
