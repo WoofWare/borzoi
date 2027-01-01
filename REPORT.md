@@ -1,6 +1,6 @@
 # #2201: a unit of measure that a library defines through another
 
-Branch `claude/derived-units-2201`, commit `ef6d49a74`, one commit on `origin/main` `780c3559c`.
+Branch `claude/derived-units-2201`, commit `80c477af0`, one commit on `origin/main` `870379e66`. This replaces `ef6d49a74`.
 
 ## In short
 
@@ -47,7 +47,8 @@ This and #1945 change the same places, so whichever goes second has conflicts; #
 The last two passed at first. I tightened the tests for them, and ran those two again.
 
 - **Reader:** over 84 F# DLLs of about 35 packages, these 46 were the only names that F# can see and we lacked, once #1945's types are read too. (That test comes with #1945.)
-- **Manifests:** only doc-comment keys moved, in `doc_id_fsharp`: 46 `miss` lines in each of nine FSharp.Core versions became hits, and `metre` in our own fixture. Two hand-run manifests there, for FsCheck and Fantomas.FCS, don't match `main` either; I left them.
+- **#2542's test:** `assembly_entities_diff` compares two attributes of each declaration with F#'s, and lists in a manifest what the reader lacks. F# calls a derived unit an abbreviation, and the test didn't know our kind for it, so it went on listing them as missing. Now it knows, and exactly these 46 lines left `assembly_open_attributes.txt`.
+- **Other manifests:** only doc-comment keys moved, in `doc_id_fsharp`: 46 `miss` lines in each of nine FSharp.Core versions became hits, and `metre` in our own fixture. Two hand-run manifests there, for FsCheck and Fantomas.FCS, don't match `main` either; I left them.
 
 ## What the subagent tried and found
 
@@ -61,20 +62,18 @@ I then replayed all of its programs, about 100,000 graded uses, on the final ver
 
 ## Checks
 
-The full round ran two rebases before the commit that I hand over, on `main` at `ee4d0671a`:
+I rebased this after I'd first handed it over, because `main`'s #2542 conflicted with it. In `fsharp_pickle_merge.rs` both change one struct, and I kept both sides. #2542's new test also needed a change (see "How I know").
 
-| Check | Result |
-|---|---|
-| `cargo fmt --check`, clippy on the workspace, featureless clippy (assembly, sema), strict rustdoc | pass |
-| Assembly tests | 595 + 501 pass |
-| Sema tests | 377 + 1,945 pass |
-| LSP tests | 1,266 + 829 pass |
-| `project-corpus-gate.sh` | all 8 steps pass, no manifest moved |
+| Check | Where | Result |
+|---|---|---|
+| `cargo fmt --check`, clippy on the workspace, featureless clippy (assembly, sema), strict rustdoc | the final commit | pass |
+| The reader's tests (`assembly_entities_diff`, `signature_attribute_grid`) | the final commit | pass |
+| Assembly tests | before that last change to one test | 595 + 503 pass |
+| Sema tests | before that last change to one test | 377 + 1,951 pass |
+| LSP tests | `6688e481` | 1,274 + 829 pass |
+| `project-corpus-gate.sh` | `ee4d0671a` | all 8 steps pass, no manifest moved |
 
-I then rebased twice more, without a conflict, so I didn't run the whole sema suite and the project check again:
-
-- On `6688e481` (four commits, about the parser, the generator and the LSP's symbol sets), these pass: the lints, this change's grid with the six other test groups nearest to it, four of the sweeps (`resolve-corpus`, `attr-resolution`, `infer-corpus-diff`, `infer-corpus-dump`), the assembly tests (595 + 501) and the LSP tests (1,274 + 829).
-- On the final commit (three more, about the generator, directives and the test harness), the lints and the grid pass.
+The LSP tests, the project check and the sweeps are left to CI on this base. `main` has since gained #2552 and #2556, two parser changes; the branch merges with them cleanly.
 
 Also:
 
