@@ -29,6 +29,9 @@ pub enum UnavailableReason {
     /// refers to. Use [`DefinitionUnavailable::in_env`] to explain what we know about
     /// the missing references.
     IncompleteAssemblies,
+    /// The name before a dot is a library's type without the name after the dot.
+    /// FSharp.Core may have the name too, and we read no FSharp.Core for the project.
+    NoFsharpCore,
     /// A referenced project has no current DLL in the standard output directory.
     /// Building it may help if it writes output there.
     ReferencesNotBuilt,
@@ -55,6 +58,9 @@ pub enum Analysis {
     WithoutReferences(DeclinedReferences),
     /// A referenced project's missing or outdated DLL might explain this failure.
     WithoutBuiltReferences,
+    /// We couldn't read a reference, which might explain this failure too. If
+    /// `not_built`, so might a referenced project's missing or outdated DLL.
+    WithoutReadReferences { not_built: bool },
     /// We checked only this file because we couldn't find a project that compiles it.
     SingleFile,
     /// The project includes this signature file, but the server currently checks
@@ -95,6 +101,18 @@ impl DefinitionUnavailable {
             {
                 Analysis::WithoutBuiltReferences
             }
+            // Under these, `IncompleteAssemblies` has its own sentence, and the
+            // other reasons stand alone.
+            (Analysis::Project, Some(ReferenceShortfall::Unread))
+                if self.reason == UnavailableReason::NoFsharpCore =>
+            {
+                Analysis::WithoutReadReferences { not_built: false }
+            }
+            (Analysis::Project, Some(ReferenceShortfall::UnreadAndNotBuilt))
+                if self.reason == UnavailableReason::NoFsharpCore =>
+            {
+                Analysis::WithoutReadReferences { not_built: true }
+            }
             (analysis, _) => analysis,
         };
         DefinitionUnavailable { reason, analysis }
@@ -107,6 +125,10 @@ impl DefinitionUnavailable {
             Analysis::Project => None,
             Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
             Analysis::WithoutBuiltReferences => Some(UNBUILT_NOTE.to_string()),
+            Analysis::WithoutReadReferences { not_built: false } => Some(UNREAD_NOTE.to_string()),
+            Analysis::WithoutReadReferences { not_built: true } => {
+                Some(format!("{UNREAD_NOTE}\n\n{UNBUILT_NOTE}"))
+            }
             Analysis::SingleFile => Some(DEGRADED_NOTE.to_string()),
             Analysis::Signature => Some(SIGNATURE_NOTE.to_string()),
         };
@@ -203,6 +225,9 @@ impl UnavailableReason {
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
             | UnavailableReason::Unresolved => true,
+            // The name after the dot may be one that the reference adds to
+            // the type, as an extension.
+            UnavailableReason::NoFsharpCore => true,
             // The analyzer recorded no resolution here, so nothing ties the
             // gap to an assembly: it covers a file's own module name, which no
             // build answers, and also a member access inference never reached
@@ -252,6 +277,14 @@ impl UnavailableReason {
                  something it hasn't read — the analyzer declines all of them rather than \
                  guess. The server log names each DLL or project in doubt, and why."
             }
+            UnavailableReason::NoFsharpCore => {
+                "The analyzer could read no `FSharp.Core` for this project. It may have a module \
+                 or a type of this name, which F# would try first. The compiler still has an \
+                 `FSharp.Core`: from a reference that the analyzer doesn't read, or the copy that \
+                 it comes with. If the project should get it from its package, check that the \
+                 package folder holds the DLL, then delete `obj/project.assets.json` and restore: \
+                 a restore alone can keep the old list of files."
+            }
             UnavailableReason::ReferencesNotBuilt => concat!(
                 no_built_output_where_looked_for!(),
                 " (usually because it hasn't been built, or not since that edit), so any name that resolves into a \
@@ -296,6 +329,15 @@ const UNBUILT_NOTE: &str = concat!(
     output_elsewhere_is_not_found!(),
     "_"
 );
+
+/// The note for a file of a project whose env lacks a reference that couldn't
+/// be read, after [`UnavailableReason::NoFsharpCore`], which says nothing of it.
+const UNREAD_NOTE: &str = "_The analyzer also hasn't read everything this project references: a \
+                           referenced DLL or project couldn't be read, or it can't be sure which \
+                           projects some project references, or what one of them contributes (this \
+                           project's own references included). One of them may be what gives this \
+                           name its meaning. The server log names each DLL or project in doubt, \
+                           and why._";
 
 /// The note for a signature file of an evaluated project: its project is
 /// fine, but the file is analysed on its own all the same.
@@ -345,6 +387,7 @@ pub fn classify(
         Some(Resolution::Deferred(DeferredReason::IncompleteAssemblies)) => {
             UnavailableReason::IncompleteAssemblies
         }
+        Some(Resolution::Deferred(DeferredReason::NoFsharpCore)) => UnavailableReason::NoFsharpCore,
         Some(Resolution::Unresolved) => UnavailableReason::Unresolved,
         // No recorded occurrence: only an *identifier* under the cursor is worth
         // explaining (a coverage gap). Whitespace / keywords / punctuation get
@@ -514,6 +557,9 @@ mod tests {
                 Some(Resolution::Deferred(DeferredReason::IncompleteAssemblies)) => {
                     Some(UnavailableReason::IncompleteAssemblies)
                 }
+                Some(Resolution::Deferred(DeferredReason::NoFsharpCore)) => {
+                    Some(UnavailableReason::NoFsharpCore)
+                }
                 Some(Resolution::Unresolved) => Some(UnavailableReason::Unresolved),
                 None => identifier_token_range(&root, byte)
                     .map(|_| UnavailableReason::UntrackedName),
@@ -662,12 +708,13 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 9] = {
+    const REASONS: [UnavailableReason; 10] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
+            UnavailableReason::NoFsharpCore,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::ReferencesUnresolved,
             UnavailableReason::OpenedOverUnread,
@@ -679,6 +726,7 @@ mod tests {
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
+            | UnavailableReason::NoFsharpCore
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::ReferencesUnresolved
             | UnavailableReason::OpenedOverUnread
@@ -707,6 +755,8 @@ mod tests {
         let analyses = [
             Analysis::Project,
             Analysis::WithoutBuiltReferences,
+            Analysis::WithoutReadReferences { not_built: false },
+            Analysis::WithoutReadReferences { not_built: true },
             Analysis::SingleFile,
             Analysis::Signature,
         ]
@@ -747,10 +797,21 @@ mod tests {
                             UnavailableReason::UnboundName
                             | UnavailableReason::QualifiedAccess
                             | UnavailableReason::ShadowableType
+                            | UnavailableReason::NoFsharpCore
                             | UnavailableReason::Unresolved,
                             Analysis::Project,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => Analysis::WithoutBuiltReferences,
+                        (
+                            UnavailableReason::NoFsharpCore,
+                            Analysis::Project,
+                            Some(ReferenceShortfall::Unread),
+                        ) => Analysis::WithoutReadReferences { not_built: false },
+                        (
+                            UnavailableReason::NoFsharpCore,
+                            Analysis::Project,
+                            Some(ReferenceShortfall::UnreadAndNotBuilt),
+                        ) => Analysis::WithoutReadReferences { not_built: true },
                         _ => analysis,
                     };
                     assert_eq!(
@@ -884,6 +945,7 @@ mod tests {
                 UnavailableReason::UnboundName
                 | UnavailableReason::QualifiedAccess
                 | UnavailableReason::ShadowableType
+                | UnavailableReason::NoFsharpCore
                 | UnavailableReason::Unresolved => {
                     assert_eq!(
                         body,
@@ -981,7 +1043,8 @@ mod tests {
     /// (`semantic::report_reference_shortfall`, and the DLL lines beside it):
     /// in a project whose references were not resolved, there is no
     /// reference to name, so no reason, under no analysis, points there, and
-    /// the note says why the references weren't resolved.
+    /// the note says why the references weren't resolved. (A reference that
+    /// couldn't be read is one of a project whose references were.)
     #[test]
     fn a_project_whose_references_were_not_resolved_is_not_pointed_at_the_log() {
         let analyses = [

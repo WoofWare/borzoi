@@ -18,6 +18,7 @@ use crate::resolve::{ActivePatternShape, DeclineCause};
 use crate::ty::TyTable;
 
 pub(crate) mod existence;
+pub(crate) mod fsharp_core_names;
 mod il_types;
 mod type_index;
 
@@ -979,6 +980,9 @@ pub struct AssemblyEnv {
     /// #150 / codex P2). The runtime env supplies every identity and skips no
     /// loadable DLL, so this stays `false` there.
     assembly_identities_incomplete: bool,
+    /// Whether the host read no FSharp.Core, though F#'s compiler has one
+    /// ([`Self::note_missing_fsharp_core`]).
+    fsharp_core_missing: bool,
     /// Every **top-level** type's handle, in interning order. Whole-environment
     /// operations use this; exact namespace/name queries use
     /// [`Self::types_by_namespace`]. Both collections keep *all* handles at a
@@ -5040,6 +5044,31 @@ impl AssemblyEnv {
     /// resolution.
     pub fn identities_incomplete(&self) -> bool {
         self.assembly_identities_incomplete
+    }
+
+    /// Call this before resolving names for a project whose references have all
+    /// been added. If none of them is FSharp.Core, the compiler still has one: a
+    /// reference that the host doesn't read, or the copy that it comes with.
+    /// Before a dot, F# looks for modules first, so `String` in `String.concat`
+    /// is FSharp.Core's. The resolver then withholds another library's
+    /// ([`DeferredReason::NoFsharpCore`](crate::DeferredReason::NoFsharpCore)).
+    pub fn note_missing_fsharp_core(&mut self) {
+        let mut named = self.assembly_identities.iter().flatten();
+        // An env built from types alone has no list of assemblies.
+        let of_types = self.assembly_identities.is_empty();
+        let mut types = self.top_level_types.iter().filter(|_| of_types);
+        self.fsharp_core_missing = !named.any(|identity| identity.name == "FSharp.Core")
+            && !types.any(|&handle| self.entity(handle).assembly.name == "FSharp.Core");
+    }
+
+    /// Whether the host didn't read an FSharp.Core, and the one that our list is
+    /// from has a type or a module with the name of the type `handle`. The
+    /// project's can be another version, and lack it.
+    pub(crate) fn may_be_fsharp_cores(&self, handle: EntityHandle) -> bool {
+        self.fsharp_core_missing
+            && fsharp_core_names::FSHARP_CORE_NAMES
+                .binary_search(&self.entity_source_name(handle))
+                .is_ok()
     }
 
     /// Record that a DLL was skipped entirely. Call this before resolving names
