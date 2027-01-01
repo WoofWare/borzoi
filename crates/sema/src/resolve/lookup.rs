@@ -7943,10 +7943,9 @@ pub(super) fn type_static_entries(
     certain: bool,
     generation: usize,
 ) -> Vec<ScopeEntry> {
-    let mut entries: Vec<ScopeEntry> = assemblies
-        .open_static_entries(handle)
-        .into_iter()
-        .map(|(name, idx)| match idx {
+    let opened = assemblies.open_static_entries(handle);
+    let mut entries: Vec<ScopeEntry> = (opened.iter())
+        .map(|&(name, idx)| match idx {
             Some(idx) if certain => ScopeEntry::opened(
                 assemblies.names(),
                 name,
@@ -7984,8 +7983,14 @@ pub(super) fn type_static_entries(
             .unwrap_or(name)
             .to_string()
     });
+    // So are the static properties that `[<CompiledName>]` renames. An instance one leaves
+    // open which property a static of its compiled name is.
+    let statics: HashSet<&str> = opened.iter().map(|(name, _)| *name).collect();
+    let renamed = (assemblies.entity(handle).renamed_properties.iter())
+        .filter(|p| p.is_static || statics.contains(p.name.as_str()))
+        .map(|p| p.name.clone());
     let dropped = Contribution {
-        values: dropped.collect(),
+        values: dropped.chain(renamed).collect(),
         ..Contribution::default()
     };
     entries.extend(contribution_marks(

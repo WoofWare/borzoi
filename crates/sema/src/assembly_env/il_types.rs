@@ -30,9 +30,11 @@
 //! which a same-module reference spells stripped), or a namespace in which
 //! some DLL dropped an undecodable type, all decline with a typed reason.
 
-use borzoi_assembly::{AssemblyIdentity, TypeRef};
+use borzoi_assembly::{AssemblyIdentity, Entity, EntityKind, TypeRef};
 
 use super::{AssemblyEnv, AssemblyKey, EntityHandle};
+use crate::hash::HashMap;
+use crate::names::{NameKey, PathKey};
 
 /// What [`AssemblyEnv::il_type_definition`] established about a type reference
 /// in compiled metadata. Only [`Self::Resolved`] identifies a declaration.
@@ -73,6 +75,24 @@ impl AssemblyEnv {
     /// `from` in the assembly containing the reference. This matters when the
     /// reference omits the assembly name.
     pub fn il_type_definition(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |_| true)
+    }
+
+    /// [`Self::il_type_definition`] of a parent of `from`. An F# abbreviation of the name
+    /// (`type B = B<int>`) isn't in the metadata, so it can't be the one that is meant.
+    pub(super) fn il_parent(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
+        self.il_type_definition_among(from, ty, |entity| {
+            entity.kind != EntityKind::Abbreviation || entity.metadata_name.is_some()
+        })
+    }
+
+    /// [`Self::il_type_definition`], if only the types of `may_be` count.
+    fn il_type_definition_among(
+        &self,
+        from: EntityHandle,
+        ty: &TypeRef,
+        may_be: fn(&Entity) -> bool,
+    ) -> IlTypeDefinition {
         let TypeRef::Named {
             assembly,
             namespace,
@@ -102,12 +122,12 @@ impl AssemblyEnv {
             },
         };
         for _ in 0..FORWARDER_FUEL {
-            let top = match self.top_level_in(key, namespace, segments[0]) {
+            let top = match self.top_level_in(key, namespace, segments[0], may_be) {
                 Ok(top) => top,
                 Err(why) => return why,
             };
             if let Some(top) = top {
-                return self.descend(top, &segments[1..]);
+                return self.descend(top, &segments[1..], may_be);
             }
             // Not declared here: a forwarder of this assembly may say where
             // the type lives now. Forwarders are keyed by the raw metadata
@@ -165,40 +185,29 @@ impl AssemblyEnv {
 
     /// The key of the sole loaded DLL with simple name `name` — see
     /// [`Self::assembly_key_for`], which also checks the token.
-    fn assembly_key_named(&self, name: &str) -> Result<AssemblyKey<'_>, IlTypeDefinition> {
+    pub(super) fn assembly_key_named(
+        &self,
+        name: &str,
+    ) -> Result<AssemblyKey<'_>, IlTypeDefinition> {
         if !self.qualified_names_read || self.qualified_names.contains(&name.to_lowercase()) {
             return Err(IlTypeDefinition::Ambiguous);
         }
-        let differs_in_case = |other: &str| {
-            other != name
-                && (other.to_lowercase() == name.to_lowercase()
-                    || other.to_uppercase() == name.to_uppercase())
+        let names = self.assembly_names();
+        let is_loaded = names.by_name.contains_key(name);
+        let others = |folded: &HashMap<String, usize>, name: String| {
+            folded
+                .get(&name)
+                .is_some_and(|&n| n > usize::from(is_loaded))
         };
-        if self
-            .assembly_identities
-            .iter()
-            .flatten()
-            .any(|a| differs_in_case(&a.name))
-            || self
-                .top_level_types
-                .iter()
-                .any(|&h| differs_in_case(&self.entity(h).assembly.name))
+        if others(&names.in_lower_case, name.to_lowercase())
+            || others(&names.in_upper_case, name.to_uppercase())
         {
             return Err(IlTypeDefinition::Ambiguous);
         }
         if let Some(key) = self.unique_assembly_key_for_name(name) {
             return Ok(key);
         }
-        let any = self
-            .assembly_identities
-            .iter()
-            .flatten()
-            .any(|a| a.name == name)
-            || self
-                .top_level_types
-                .iter()
-                .any(|&h| self.entity(h).assembly.name == name);
-        Err(if any || self.assembly_identities_incomplete {
+        Err(if is_loaded || self.assembly_identities_incomplete {
             IlTypeDefinition::Ambiguous
         } else {
             IlTypeDefinition::NotFound
@@ -212,20 +221,26 @@ impl AssemblyEnv {
         key: AssemblyKey<'_>,
         namespace: &[String],
         (bare, arity): Segment<'_>,
+        may_be: fn(&Entity) -> bool,
     ) -> Result<Option<EntityHandle>, IlTypeDefinition> {
-        let types = self.types_in_namespace(namespace);
-        if types.is_empty() {
-            return Ok(None);
-        }
+        let names = self.names();
+        let (namespace, name) = (PathKey::of(names, namespace), NameKey::of(names, bare));
+        let types = self.types_by_namespace.il_or_source_named(namespace, name);
         let named = types
             .iter()
             .copied()
-            .filter(|&h| self.assembly_key(h) == key && self.entity(h).name == bare);
+            .filter(|&h| self.assembly_key(h) == key && self.entity(h).name == bare)
+            .filter(|&h| may_be(self.entity(h)));
         bind_segment(self, named, arity)
     }
 
     /// Descend from `parent` through the nested segments `rest`.
-    fn descend(&self, parent: EntityHandle, rest: &[Segment<'_>]) -> IlTypeDefinition {
+    fn descend(
+        &self,
+        parent: EntityHandle,
+        rest: &[Segment<'_>],
+        may_be: fn(&Entity) -> bool,
+    ) -> IlTypeDefinition {
         let Some((&(bare, arity), rest)) = rest.split_first() else {
             return IlTypeDefinition::Resolved(parent);
         };
@@ -233,9 +248,9 @@ impl AssemblyEnv {
             .children(parent)
             .iter()
             .copied()
-            .filter(|&c| self.entity(c).name == bare);
+            .filter(|&c| self.entity(c).name == bare && may_be(self.entity(c)));
         match bind_segment(self, named, arity) {
-            Ok(Some(child)) => self.descend(child, rest),
+            Ok(Some(child)) => self.descend(child, rest, may_be),
             Ok(None) => IlTypeDefinition::NotFound,
             Err(why) => why,
         }
