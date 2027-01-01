@@ -1,8 +1,10 @@
 # The copied name environment, started from the libraries: report
 
-31 December 2026. Branch `claude/name-table-libraries`, one commit, on top of `claude/name-table-paths`: `5fe0c73331c960f0977ed37c20740592630d0200`. Tests only. This is your piece 3.
+**Stands on `claude/name-table-paths` (`2ede3dee0`).** Branch `claude/name-table-libraries`, one commit, `ed38f9ab8a92ee90ca1dacba70d55b6d001a038b`. Tests only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
 
-**Correction.** The first version of this report said that the stack merges cleanly with `main`. It had no conflicts, but it didn't compile: `PickleLayer::Read` had changed. The branch is now based on `main` at `648a77b90`, with three lines changed for that. Don't use the old `7a88b3f47`.
+**What the rebase changed.** #2542 landed: the reader takes `[<AutoOpen>]` and `[<RequireQualifiedAccess>]` from the signature. So one of my seven causes for a mark is gone, with my own way round it, and the tests agree with F# without them.
+
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 21 tests of the oracle, the model and the hostile inputs' table pass. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
 
 ## In short
 
@@ -23,7 +25,6 @@ How many of the 3,451 pairs of a table and a name aren't known at the start of a
 | `Abbreviation` | 20 | What an abbreviation stands for. The reader has the path; I don't follow it yet. |
 | `NotRead` | 7 | What the reader leaves out and says so. |
 | `Internal` | 0 | Whether a library shows our project its internals. FSharp.Core shows its own to nobody here. |
-| `QualifiedInSource` | 0 | Whether the signature has `[<RequireQualifiedAccess>]`, or only the code. F# goes by the signature. |
 
 The first and third are one fact. The 984 come from a single union, `AsyncReturn`, which FSharp.Core's signature hides. Leaving that mark out makes nothing wrong, and the test holds the model to that too.
 
@@ -54,7 +55,7 @@ A fresh tester, who had only the code, found seven faults: names that the model 
 | What went wrong | Now |
 |---|---|
 | `[<AutoOpen>]` in the code but not in the signature (Fantomas.FCS) | Fixed: the reader has the signature's |
-| `[<RequireQualifiedAccess>]`, the same | Marked: the reader doesn't have the signature's |
+| `[<RequireQualifiedAccess>]`, the same | Marked at first; right since #2542, as the reader has the signature's now |
 | `InternalsVisibleTo` was ignored | Marked, wherever a library has the attribute |
 | Types whose names need backticks: only generic ones are filed with them | Fixed |
 | Two functions with one `[<CompiledName>]` (FsCheck), or a literal with one | Marked: the reader gives the compiled name |
@@ -93,5 +94,5 @@ These are facts that the reader could give, and each would take marks away:
 
 1. Whether a signature hides what a type is. This is by far the most useful.
 2. Which projects a library shows its internals to.
-3. The signature's `[<RequireQualifiedAccess>]`, as it already has the signature's `[<AutoOpen>]`.
+3. (Done by #2542: the signature's `[<RequireQualifiedAccess>]`.)
 4. That a function's own name wasn't found. Two functions with one compiled name come out under that name, with nothing to say so. **The product may show that name where F# has another**; I haven't checked.
