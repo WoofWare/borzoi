@@ -44,8 +44,9 @@ included. `done` and `refuse` end the run.
 - **An answer is always one.** What the host cannot answer ends the run, and `step` is
   not called to hear of it. For any request, that is a file that the project does not declare
   for this output, or one that is longer than 64 MiB. For a syntax tree, it is also a file that is
-  not F#, one that is not UTF-8, one that does not parse, or one whose conditions ask about a
-  symbol that the project gives no value.
+  not F#, one that is not UTF-8, one with a line longer than 4,194,303 bytes, one that does not
+  parse, one whose conditions ask about a symbol that the project gives no value, or one with a
+  [directive that the host can't read](#directives-that-the-host-cant-read).
 - **A run ends.** A `need` of nothing but what has been answered is refused, and so is
   one after the 1024th call. A generator that needs many files asks for them together.
 
@@ -171,6 +172,9 @@ bytes of the input `schema`, and the file contains `{}`:
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.
 
+  The tree has the doc comments of the file's declarations
+  ([`syntax-wire.md`](syntax-wire.md#doc-comments)), and no other comments.
+
   If a file has neither a namespace nor a module declaration at its top, F# names its module
   after the file. A generator doesn't know that name, so it can't refer to what the file defines.
 
@@ -196,6 +200,31 @@ bytes of the input `schema`, and the file contains `{}`:
   large files can go over the limit [below](#a-generator-as-a-webassembly-module), even though each
   is shorter than 64 MiB. The Rust library in this repository copies each answer once, so it needs
   twice the size of all the answers.
+
+### Directives that the host can't read
+
+The host refuses to give the syntax tree of a file that has one of these directives, and the error says
+which line it is on:
+
+- `#light` or `#indent`, whatever is after it;
+- `#line 5`, or `# 5`, which means the same, unless it has a line to itself. It can have a file name, as in
+  `#line 5 "Lexer.fsl"`, and blanks around it. A comment on the same line isn't fine, and nor is a last line
+  that has no line break.
+
+The compiler's lexer skips most of these, and the host's doesn't yet, so the host's tree could be wrong. One
+in a string, a comment or a branch that conditional compilation leaves out doesn't count.
+
+The check is broad on purpose: the host only looks at what follows the `#`. So it can refuse a valid file
+that has no directive, if the name of a flexible type looks like one. Here `#line` does, and so would
+`#ⅠStore`, which starts with a Roman numeral:
+
+```fsharp
+type line = interface end
+let f (x : #line) = x
+```
+
+A later version may answer where this one refuses. The host gives the bytes of a file whatever directives it
+has.
 
 ## A generator as a WebAssembly module
 
@@ -279,7 +308,8 @@ This is not promised:
   compiler's, a later release can correct that.
 - **What a file for `Preview` can contain.** That follows the preview version of F#.
 - **That a file with newer syntax is an error.** Today it ends the run, and a later release can give the
-  file with an `Unsupported` in it.
+  file with an `Unsupported` in it. In the same way, a later release can give a file with a [directive that
+  the host can't read](#directives-that-the-host-cant-read) today.
 - **The words of an error**, and those of an `Unsupported`'s `what`.
 
 A generator that is built for a newer version isn't promised to run on an older Doggerel. Nor is

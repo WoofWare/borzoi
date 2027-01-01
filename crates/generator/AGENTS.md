@@ -41,6 +41,13 @@ parameters, and the files the project declares, with their contents.
   about a symbol that `Declared` gives no value, that ends the run, naming both. Read as undefined,
   it would give a tree that the project's compiler does not see, and what is generated from it can
   still compile.
+- **A file that we may read differently from F# is refused.** F#'s lexer skips `#light`, `#indent "on"` and a
+  `#line` after other text, and ours gives them to the parser (#1865). `src/skipped.rs` finds them. Its rule
+  is broad on purpose: it looks only at what follows the `#`. So it can refuse a valid file, such as one
+  where the name of a flexible type looks like a directive (`#line`, `#ⅠStore`). That is accepted, and an
+  unneeded refusal by this rule is not a finding. But if F#'s lexer skips a directive that ours doesn't, and
+  the rule misses it, that is a bug. When our lexer skips the directives that F#'s does, delete that file: a
+  refusal then becomes an answer, and no answer changes.
 - **Bounds.** A generator that asks only for what it has been given is refused at once,
   and one that is not finished after `MAX_ROUNDS` calls is refused then, whatever the
   last of them asks for. A request for a file longer than `MAX_INPUT_BYTES` is refused too, whether

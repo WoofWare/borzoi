@@ -79,6 +79,7 @@ pub(crate) enum Value {
     I32(i32),
     Token(SyntaxToken),
     Name(&'static str),
+    Text(String),
     Node(Child),
     Option(Option<Box<Value>>),
     List(Vec<Value>),
@@ -173,7 +174,8 @@ impl Value {
             | Value::U32(_)
             | Value::I32(_)
             | Value::Token(_)
-            | Value::Name(_) => {}
+            | Value::Name(_)
+            | Value::Text(_) => {}
         }
     }
 
@@ -185,6 +187,7 @@ impl Value {
             Value::I32(n) => write_uint(zigzag(i64::from(*n)), out),
             Value::Token(token) => write_string(token.text(), out),
             Value::Name(name) => write_string(name, out),
+            Value::Text(text) => write_string(text, out),
             Value::Node(child) => {
                 let there = written
                     .get(&child.node)
@@ -256,6 +259,12 @@ impl Answer for i32 {
 impl Answer for SyntaxToken {
     fn into_wire(self) -> Value {
         Value::Token(self)
+    }
+}
+
+impl Answer for String {
+    fn into_wire(self) -> Value {
+        Value::Text(self)
     }
 }
 

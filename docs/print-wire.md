@@ -428,7 +428,8 @@ Where two forms look alike, or a name does not say enough:
   [syntax tree](syntax-wire.md) a name has the backticks that the file gave it.
 - A `DocComment` is the `///` lines before a declaration, without the slashes and the one space
   that follows them. A `\n` separates two lines. F# reads it as XML if the first line that isn't
-  empty starts with `<`, and otherwise as plain text; the variant has to agree.
+  empty starts with `<`, and otherwise as plain text; the variant has to agree. The field `doc` of a
+  [syntax tree](syntax-wire.md#doc-comments) has the same form, so you can copy a comment.
 - `[<A>]` and `[<A()>]` are both an attribute of `List Empty`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
   `MethodApp` passes an argument list, `f (a, b)`. So `f ()`, a call given
