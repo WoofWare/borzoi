@@ -32,7 +32,7 @@ use lsp_types::{
 };
 use tempfile::TempDir;
 
-use crate::common::ensure_system_runtime_dll;
+use crate::common::{ensure_fsharp_core_dll, ensure_system_runtime_dll};
 
 /// The earlier file: a type in the namespace `{ns}`.
 fn lib_source(ns: &str) -> String {
@@ -188,17 +188,24 @@ fn shortfall(state: &mut State, root: &Path) -> Option<ReferenceShortfall> {
     )
 }
 
+/// The markup hovered at [`at_circle`]'s cursor in `uri`.
 fn hover_at(state: &mut State, uri: &Uri) -> String {
-    let mut position = at_circle();
-    position.text_document.uri = uri.clone();
+    hover_over(state, uri, at_circle().position)
+}
+
+/// The markup hovered at `position` in `uri`.
+fn hover_over(state: &mut State, uri: &Uri, position: Position) -> String {
     let hover = hover::handle(
         state,
         HoverParams {
-            text_document_position_params: position,
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position,
+            },
             work_done_progress_params: WorkDoneProgressParams::default(),
         },
     )
-    .expect("a hover at `Circle`");
+    .expect("a hover");
     match hover.contents {
         HoverContents::Markup(markup) => markup.value,
         other => panic!("expected markup, got {other:?}"),
@@ -319,5 +326,148 @@ fn a_declined_earlier_files_type_names_every_possible_source() {
             "{namespace} {references:?}"
         );
         assert_names_every_source(&hover_at(&mut state, &uri));
+    }
+}
+
+/// Names that .NET and FSharp.Core share, before a dot. F# looks for modules
+/// first there, so `String.concat` is a function of FSharp.Core's module.
+const SHARED_NAMES: &str = "module Shapes.Names
+
+open System
+
+let a (xs: string list) = String.concat \", \" xs
+let b (n: int) = Array.zeroCreate<int> n
+let c (s: string) = String.IsNullOrEmpty s
+let d (s: String) = s
+let e = String.neitherHasThis
+";
+
+/// A project that gets its FSharp.Core in a way that we don't read still has
+/// one, so a name before a dot isn't .NET's type if that type lacks the name
+/// after the dot, and hover says why (#2472). Every other name keeps its answer.
+/// Once a restore brings FSharp.Core, the same server has the answers.
+#[test]
+fn a_shared_name_before_a_dot_isnt_nets_without_fsharp_core() {
+    let root = TempDir::new().unwrap();
+    let (mut state, uri) = fixture(
+        root.path(),
+        &Spec {
+            restored: true,
+            namespace: "Shapes",
+            references: &[],
+        },
+    );
+    write(&root.path().join("Use.fs"), SHARED_NAMES);
+    state.docs.insert(uri.clone(), SHARED_NAMES.to_owned());
+    let missing = "**No definition available**\n\nThe analyzer read no `FSharp.Core`";
+    let ask = |state: &mut State, want: [&str; 5]| {
+        state.begin_generation();
+        for ((line, word), want) in [
+            (4, "String"),
+            (5, "Array"),
+            (6, "String"),
+            (7, "String"),
+            (8, "String"),
+        ]
+        .into_iter()
+        .zip(want)
+        {
+            let text = SHARED_NAMES.lines().nth(line).unwrap();
+            let position = Position {
+                line: u32::try_from(line).unwrap(),
+                character: u32::try_from(text.find(word).unwrap()).unwrap(),
+            };
+            let told = hover_over(state, &uri, position);
+            assert!(told.contains(want), "line {line}: {told}");
+        }
+        assert_eq!(shortfall(state, root.path()), None);
+        state.end_generation();
+    };
+    ask(
+        &mut state,
+        [missing, missing, "in `System`", "in `System`", missing],
+    );
+
+    let dll = "lib/net10.0/FSharp.Core.dll";
+    let package = root.path().join("pkgs/fsharp.core/1.0.0");
+    std::fs::create_dir_all(package.join("lib/net10.0")).unwrap();
+    std::fs::copy(ensure_fsharp_core_dll(), package.join(dll)).unwrap();
+    let path = root.path().join("obj/project.assets.json");
+    let text = crate::common::host_fs::read_to_string(&path).unwrap();
+    let mut assets: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let name = "FSharp.Core/1.0.0";
+    assets["targets"]["net10.0"][name] =
+        serde_json::json!({ "type": "package", "compile": { dll: {} } });
+    assets["libraries"][name] =
+        serde_json::json!({ "type": "package", "path": "fsharp.core/1.0.0" });
+    write(&path, &assets.to_string());
+    ask(
+        &mut state,
+        [
+            "in `Microsoft.FSharp.Core`",
+            "in `Microsoft.FSharp.Collections`",
+            "in `System`",
+            "in `System`",
+            "in `System`",
+        ],
+    );
+}
+
+/// With a project reference that wasn't built or read either, that may be behind
+/// the missing answer as well: it may add `String.concat` as an extension. Hover
+/// names FSharp.Core first, and then each of the two that applies (#2472).
+#[test]
+fn a_shared_name_without_fsharp_core_names_the_other_missing_references_too() {
+    let core = "The analyzer read no `FSharp.Core`";
+    let unread = "The server log names each DLL or project in doubt, and why";
+    let unbuilt = "Building the referenced projects may give this name an answer";
+    let rows: [(&[Reference], ReferenceShortfall, &[&str]); 3] = [
+        (
+            &[Reference::Unbuilt],
+            ReferenceShortfall::NotBuilt,
+            &[core, unbuilt],
+        ),
+        (
+            &[Reference::CSharp],
+            ReferenceShortfall::Unread,
+            &[core, unread],
+        ),
+        (
+            &[Reference::CSharp, Reference::Unbuilt],
+            ReferenceShortfall::UnreadAndNotBuilt,
+            &[core, unread, unbuilt],
+        ),
+    ];
+    for (references, want, named) in rows {
+        let root = TempDir::new().unwrap();
+        let (mut state, uri) = fixture(
+            root.path(),
+            &Spec {
+                restored: true,
+                namespace: "Shapes",
+                references,
+            },
+        );
+        write(&root.path().join("Use.fs"), SHARED_NAMES);
+        state.docs.insert(uri.clone(), SHARED_NAMES.to_owned());
+        state.begin_generation();
+        let line = SHARED_NAMES.lines().nth(4).unwrap();
+        let position = Position {
+            line: 4,
+            character: u32::try_from(line.find("String").unwrap()).unwrap(),
+        };
+        let told = hover_over(&mut state, &uri, position);
+        let found: Vec<(usize, &str)> = [core, unread, unbuilt]
+            .into_iter()
+            .filter_map(|cause| told.find(cause).map(|at| (at, cause)))
+            .collect();
+        let causes: Vec<&str> = found.iter().map(|(_, cause)| *cause).collect();
+        assert_eq!(causes, named, "{want:?}: {told}");
+        assert!(
+            found.is_sorted(),
+            "{want:?}: FSharp.Core comes first: {told}"
+        );
+        assert_eq!(shortfall(&mut state, root.path()), Some(want));
+        state.end_generation();
     }
 }

@@ -490,6 +490,7 @@ fn outcome_label(outcome: ItemOutcome) -> String {
                     DeferredReason::QualifiedAccess => "qualified-access",
                     DeferredReason::ShadowableType => "shadowable-type",
                     DeferredReason::IncompleteAssemblies => "incomplete-assemblies",
+                    DeferredReason::NoFsharpCore => "no-fsharp-core",
                 },
             };
             // A guard's label always carries its `@tier`, so neither a shape
