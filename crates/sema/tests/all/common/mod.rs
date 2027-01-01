@@ -3908,6 +3908,28 @@ pub fn constrained_fixture_env() -> &'static borzoi_sema::AssemblyEnv {
     })
 }
 
+/// The fold of `files`, implementation files whose caller checked that they
+/// parsed without an error, as the LSP folds such files.
+/// [`borzoi_sema::resolve_project`] is given no parse, so it takes every file
+/// for one that the parser may have recovered from, and past an `open` of a
+/// module of theirs a later file then answers fewer names.
+pub fn resolve_clean_project(
+    files: &[borzoi_cst::syntax::ImplFile],
+    env: &borzoi_sema::AssemblyEnv,
+) -> borzoi_sema::ResolvedProject {
+    use borzoi_sema::{ProjectFile, SourceFile, SyntaxRecovery};
+    let sources: Vec<SourceFile> = files.iter().cloned().map(SourceFile::Impl).collect();
+    let paths: Vec<PathBuf> = (0..files.len())
+        .map(|i| PathBuf::from(format!("File{i}.fs")))
+        .collect();
+    let project: Vec<ProjectFile> = borzoi_sema::qualified_names(&sources, &paths)
+        .into_iter()
+        .zip(sources)
+        .map(|(qnof, file)| ProjectFile::new(file, qnof, SyntaxRecovery::Reported([].into())))
+        .collect();
+    borzoi_sema::resolve_project_files(&project, env)
+}
+
 /// An env with no assemblies, shared by every case that resolves against
 /// one and then reads a definition's spelling, which is an id into the env's
 /// name table.

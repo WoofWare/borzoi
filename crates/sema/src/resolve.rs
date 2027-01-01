@@ -62,6 +62,7 @@ mod name_order;
 mod open_certify;
 mod open_name_screen;
 mod open_scope;
+mod opened_modules;
 mod output;
 mod path_set;
 mod prescan;
@@ -118,9 +119,23 @@ pub fn resolve_file(
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
 ) -> ResolvedFile {
-    let resolved = walk_file(file, preceding, assemblies, recovery, Walk::Full);
+    resolve_named_file(file, None, preceding, assemblies, recovery)
+}
+
+/// [`resolve_file`] for a file whose `name` in the project is known. F# goes by it in a file
+/// without a header ([`prescan::Prescan::in_an_unwritten_namespace`]).
+fn resolve_named_file(
+    file: &ImplFile,
+    name: Option<&QualifiedNameOfFile>,
+    preceding: &ProjectItems,
+    assemblies: &AssemblyEnv,
+    recovery: &SyntaxRecovery,
+) -> ResolvedFile {
+    let resolved = walk_file(file, name, preceding, assemblies, recovery, Walk::Full);
     #[cfg(feature = "surface-reference")]
-    surface_reference::assert_surface_walk_agrees(file, preceding, assemblies, recovery, &resolved);
+    surface_reference::assert_surface_walk_agrees(
+        file, name, preceding, assemblies, recovery, &resolved,
+    );
     resolved
 }
 
@@ -133,7 +148,18 @@ pub fn surface_file(
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
 ) -> FileSurface {
-    walk_file(file, preceding, assemblies, recovery, Walk::Surface).surface
+    surface_named_file(file, None, preceding, assemblies, recovery)
+}
+
+/// [`surface_file`] as [`resolve_named_file`] is [`resolve_file`].
+fn surface_named_file(
+    file: &ImplFile,
+    name: Option<&QualifiedNameOfFile>,
+    preceding: &ProjectItems,
+    assemblies: &AssemblyEnv,
+    recovery: &SyntaxRecovery,
+) -> FileSurface {
+    walk_file(file, name, preceding, assemblies, recovery, Walk::Surface).surface
 }
 
 /// Whether a walk descends into expressions ([`Resolver::walk`]).
@@ -149,6 +175,7 @@ enum Walk {
 /// The walk behind [`resolve_file`] and [`surface_file`].
 fn walk_file(
     file: &ImplFile,
+    name: Option<&QualifiedNameOfFile>,
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
@@ -168,7 +195,7 @@ fn walk_file(
     let _phase = tracing::info_span!("resolver_new").entered();
     let prescan = fold_phase!(
         PRESCAN_SPAN,
-        prescan::Prescan::of(file, preceding, assemblies)
+        prescan::Prescan::of(file, name, preceding, assemblies)
     );
     let mut r = Resolver::new(preceding, assemblies, &prescan, recovery, walk);
     #[cfg(feature = "otel")]
@@ -1578,7 +1605,8 @@ impl FoldOutput for ResolvedFile {
             // slot materialises.
             SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies),
             SourceFile::Impl(file) => {
-                let mut rf = resolve_file(file, state.preceding(), assemblies, &pf.recovery);
+                let (name, preceding) = (Some(&pf.qnof), state.preceding());
+                let mut rf = resolve_named_file(file, name, preceding, assemblies, &pf.recovery);
                 state.stamp(&mut rf);
                 rf
             }
@@ -1599,7 +1627,8 @@ impl FoldOutput for FileSurface {
         match &pf.file {
             SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies).surface,
             SourceFile::Impl(file) => {
-                surface_file(file, state.preceding(), assemblies, &pf.recovery)
+                let (name, preceding) = (Some(&pf.qnof), state.preceding());
+                surface_named_file(file, name, preceding, assemblies, &pf.recovery)
             }
         }
     }
@@ -1810,10 +1839,11 @@ impl FoldState {
         // implementation is checked (FCS adds the signature to the
         // environment later files read at the implementation's slot), so its
         // extension names join the union there, before the implementation's
-        // own. An unpaired signature's join at its own slot, which can only
-        // decline more.
+        // own, and so do the names that it declares. An unpaired signature's
+        // extension names join at its own slot, which can only decline more.
         if let Some((_, sig)) = slot.paired_signature {
             self.ext.absorb(&sig.extension_names());
+            self.preceding.add_signature_names(sig);
         }
         if !(kind == ItemKind::Signature && partner.is_some()) {
             self.ext.absorb(&surface.extension_names());
@@ -1945,6 +1975,7 @@ fn signature_slot(
     );
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
+    rf.surface.own_module_simple_names = prescan::nested_module_names(sig.syntax());
     // The walk resolves no attribute of a signature, so every attribute counts
     // as possibly `[<Extension>]` or `[<AutoOpen>]`. Later files see the
     // signature's declarations, so its extension names are what they read.
@@ -2305,6 +2336,7 @@ impl<'a> Resolver<'a> {
             assemblies,
             item_base: preceding.next_base(),
             recovery,
+            declarations_read_to: recovery.declarations_read_to(),
             prescan,
             scope: OpenScope::block_start(
                 implicit_open_groups(assemblies),
@@ -3105,13 +3137,13 @@ mod placed_type_index_tests {
         let file = ImplFile::cast(parsed.root).expect("impl file");
         let env = AssemblyEnv::default();
         let preceding = ProjectItems::default();
-        let full = walk_file(&file, &preceding, &env, &recovery, Walk::Full);
+        let full = walk_file(&file, None, &preceding, &env, &recovery, Walk::Full);
         let defs: Vec<DefId> = full.placed_type_defs().collect();
         assert_eq!(defs.len(), 2, "{defs:?}");
         for (index, def) in defs.into_iter().enumerate() {
             assert_eq!(full.placed_type_index(def), u32::try_from(index).ok());
         }
-        let surface = walk_file(&file, &preceding, &env, &recovery, Walk::Surface);
+        let surface = walk_file(&file, None, &preceding, &env, &recovery, Walk::Surface);
         assert_eq!(surface.placed_type_of_def, None);
     }
 }
@@ -3173,6 +3205,62 @@ mod signature_surface_tests {
                 surface.screen.auto_open_type_containers
             );
         }
+    }
+}
+
+/// What a signature declares counts among its project's names from its
+/// implementation on ([`ProjectItems::add_signature_names`]).
+#[cfg(test)]
+mod signature_name_tests {
+    use super::*;
+    use borzoi_cst::parser::{parse, parse_sig};
+    use borzoi_cst::syntax::AstNode;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_signatures_names_count_from_its_implementation_on() {
+        let signature = "namespace Own.Spaced\n\nmodule Outer =\n    val Value: int\n    \
+                         module Nested =\n        val it: int\n    \
+                         type Typed = Cased of int\n    \
+                         type System.String with\n        static member Extended: int\n    \
+                         type [<AutoOpen>] Lending =\n        static member Lent: int\n";
+        let files = [
+            ("A.fsi", signature),
+            ("Between.fs", "module Between\n"),
+            ("A.fs", "namespace Own.Spaced\n"),
+            ("After.fs", "module After\n"),
+        ];
+        let parsed = files.map(|(name, text)| {
+            if name.ends_with(".fsi") {
+                let parsed = parse_sig(text);
+                assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+                SourceFile::Sig(SigFile::cast(parsed.root).expect("sig file"))
+            } else {
+                SourceFile::Impl(ImplFile::cast(parse(text).root).expect("impl file"))
+            }
+        });
+        let names = crate::qualified_names(&parsed, &files.map(|(name, _)| PathBuf::from(name)));
+        let files = parsed.into_iter().zip(names);
+        let files: Vec<ProjectFile> = files
+            .map(|(file, name)| ProjectFile::new(file, name, SyntaxRecovery::without_inference()))
+            .collect();
+        let env = AssemblyEnv::default();
+        let surfaces = resolve_project_surfaces(&files, files.len(), &env);
+        // Whether the file at `index` has each of them.
+        let has = |index: usize| {
+            let state = surfaces.entering(&files, &signature_partners(&files), index, &env);
+            let items = state.preceding();
+            [
+                items.project_type_simple_names.contains("Typed"),
+                items.project_module_simple_names.contains("Nested"),
+                items.unlisted_container_names.contains("Spaced"),
+                items.extension_statics.contains("Extended"),
+                items.bare_names.values.contains("Value"),
+                items.bare_names.cases.contains("Cased"),
+                items.bare_names.has_auto_open_type,
+            ]
+        };
+        assert_eq!([1, 2, 3].map(has), [[false; 7], [false; 7], [true; 7]]);
     }
 }
 
@@ -3496,9 +3584,12 @@ mod export_decl_tests {
         resolve_file(&file, &ProjectItems::default(), env(), &recovery)
     }
 
-    /// Resolution never *reads* the recovery reading — it threads it through to
-    /// inference, whose annotation gate is its only consumer. So a caller that
-    /// stops at resolution gets the same answer under any reading, which is what
+    /// Resolution of a file on its own does not read the recovery reading,
+    /// but for whether to walk a type augmentation's bodies — it threads it
+    /// through to inference, whose annotation gate is its consumer. (Past an
+    /// `open` of an earlier file's module it does read it:
+    /// [`Resolver::declarations_read_through`].) So a caller that stops at
+    /// resolving one file gets the same answer under any reading, which is what
     /// licenses the LSP's resolution-only handlers to pass
     /// [`SyntaxRecovery::without_inference`] instead of buying the two extra
     /// parses [`SyntaxRecovery::of_guessed_version`] costs.

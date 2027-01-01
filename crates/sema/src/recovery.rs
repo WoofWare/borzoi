@@ -152,6 +152,20 @@ impl SyntaxRecovery {
         }
     }
 
+    /// The byte offset up to which the tree shows every module and type that the
+    /// text declares: where the parser first recovered, or past the end of any
+    /// file if it never did.
+    pub fn declarations_read_to(&self) -> TextSize {
+        match self {
+            SyntaxRecovery::Unretained => TextSize::new(0),
+            SyntaxRecovery::Reported(spans) => spans
+                .iter()
+                .map(|span| span.start())
+                .min()
+                .unwrap_or(TextSize::new(u32::MAX)),
+        }
+    }
+
     /// Did the parser read the enclosing declaration without recovery? This
     /// checks for skipped text beside the declaration too. Returns `false` if
     /// recovery information is unavailable.

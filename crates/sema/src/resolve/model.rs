@@ -17,7 +17,7 @@ use crate::assembly_env::{
 use crate::def::{Def, DefArena, DefId, DefSpace, SemanticClass, SpaceDefs};
 use crate::diagnostics::SemaDiagnostic;
 
-use super::contributors::{Contribution, FileContributions};
+use super::contributors::{BareNames, Contribution, FileContributions};
 use super::decl_path::{DeclPath, ExportName};
 use super::extension_names::{Damage, ExtensionNames, MarkerQuestion};
 use super::path_set::{Extended, PathPrefixes, PathSet};
@@ -475,8 +475,9 @@ pub struct ProjectItems {
     /// normally, while a *value* path must still defer (the extension's members
     /// join the augmented type's method groups).
     pub(super) augmentation_head_paths: PathSet,
-    /// Every earlier-file project **type**'s simple name, from each
-    /// implementation's placed and unplaced types ([`own_type_simple_names`],
+    /// Every earlier-file project **type**'s simple name, from the placed and
+    /// unplaced types of each implementation and its signature
+    /// ([`own_type_simple_names`],
     /// which equal its syntactic whole-file pre-scan's). The attribute resolution's
     /// cross-file guard (EX-3 §2(d)): a `[<Foo>]` candidate must defer when a
     /// preceding file could declare `type FooAttribute = …` — the tiered walk
@@ -618,6 +619,13 @@ pub struct ProjectItems {
     /// The names earlier files' type augmentations declare
     /// ([`FileContributions::extension_statics`]).
     pub(super) extension_statics: BTreeSet<String>,
+    /// What earlier files declare that may be in scope by its name alone
+    /// ([`FileContributions::bare_names`]).
+    pub(super) bare_names: BareNames,
+    /// Whether an earlier file's text may declare a module or a type that no
+    /// index here lists, because the parser recovered from some of it or
+    /// didn't say.
+    pub(super) damaged: bool,
     /// Whether some earlier file declares a type spelled like
     /// `StructAttribute` or `MeasureAttribute` or an abbreviation of one
     /// ([`FileContributions::declares_slot_attribute_alias`]).
@@ -746,6 +754,12 @@ pub struct ProjectItems {
     /// The implicit filename modules of earlier **unpaired headerless**
     /// implementation files (see [`Self::note_implicit_module_shadow`]).
     pub(super) implicit_module_shadows: HashSet<Vec<String>>,
+    /// Every part of the paths of earlier files' modules and namespaces that no
+    /// other index here has: of the module that a file without a header is, by the
+    /// file's name, and of what a signature declares, which its implementation may
+    /// lack. Only a lookup past an opened module asks
+    /// ([`super::opened_modules`]).
+    pub(super) unlisted_container_names: HashSet<String>,
     /// Count of items interned across all earlier files. The next file's items
     /// receive project-global [`ItemId`]s starting here, so handles are unique
     /// across the whole project and a single-file caller (`default()`, count 0)
@@ -1486,6 +1500,7 @@ impl ProjectItems {
     /// whose members *are* modelled, keep their definite open entries).
     pub(super) fn note_implicit_module_shadow(&mut self, names: &NameTable, path: Vec<String>) {
         self.nested_module_paths.insert(names, &path);
+        self.unlisted_container_names.extend(path.iter().cloned());
         self.implicit_module_shadows.insert(path);
     }
 
@@ -1852,15 +1867,21 @@ impl ProjectItems {
         paired_screen: Option<&SigScreen>,
         partner: Option<usize>,
     ) {
+        // A signature's names wait for its implementation.
+        if direct.sig_screen.is_none() {
+            self.add_names(&direct);
+        }
         let DirectContribution {
             item_count,
             placed_types,
             unplaced_types,
             unplaced_type_places,
-            own_module_simple_names,
+            // Read by `add_names`.
+            own_module_simple_names: _,
             contributions,
             declares_core_attribute_alias,
             sig_screen,
+            damaged,
         } = direct;
 
         // A paired signature file's own contribution is its screen alone
@@ -1876,21 +1897,8 @@ impl ProjectItems {
         // (this file included) can rename or impersonate the two whose
         // presence the signature derivation reads.
         self.core_attribute_alias_declared |= declares_core_attribute_alias;
+        self.damaged |= damaged;
 
-        // The attribute resolution's cross-file project-type guard
-        // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
-        // attribute name a preceding file's type could satisfy must defer,
-        // because bare cross-file project types are not otherwise indexed for
-        // the tiered walk. Fed from every type the file declares, placed or
-        // not, rather than its qualified exports — a headerless (anonymous
-        // module) file exports no type paths, yet F# still exposes its types
-        // to later files through the implicit filename module (codex on this
-        // stage). A signature adds nothing here: its types reach later files
-        // as unplaced entries, and its implementation's own names follow.
-        if sig_screen.is_none() {
-            self.project_type_simple_names
-                .extend(own_type_simple_names(placed_types.0, unplaced_types));
-        }
         // A signature screens its implementation: what a later file sees is
         // the signature's declaration, which may differ, so the
         // implementation's placements are withheld.
@@ -1939,19 +1947,11 @@ impl ProjectItems {
                 unplaced.saturating_sub(known.len()),
             ));
         }
-        // The dotted half of the same shadow, fed from the same file in the
-        // same call: the veto's soundness is that a name the project declares
-        // nowhere cannot be hiding inside an auto-open module, and that holds
-        // only while every file contributes both indices together.
-        self.project_module_simple_names
-            .extend(own_module_simple_names.iter().cloned());
         // What the file contributes through routes the walk does not model.
         self.root_contribution.merge(&contributions.root);
         self.custom_operations
             .merge(&contributions.custom_operations);
         self.custom_operation_alias_declared |= contributions.declares_custom_operation_alias;
-        self.extension_statics
-            .extend(contributions.extension_statics.iter().cloned());
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions
@@ -1966,6 +1966,47 @@ impl ProjectItems {
                 .merge(c);
         }
         self.count += u32::try_from(item_count).expect("more than u32::MAX items in one file");
+    }
+
+    /// Add the names that a signature declares, at its implementation. F# lets
+    /// later files see what a signature declares from there on, even if the
+    /// implementation lacks it.
+    pub(super) fn add_signature_names(&mut self, signature: &FileSurface) {
+        self.add_names(&signature.direct_contribution());
+    }
+
+    /// Add what a file declares, wherever that is in the file, to the project's
+    /// lists of simple names.
+    fn add_names(&mut self, file: &DirectContribution<'_>) {
+        // The attribute resolution's cross-file project-type guard
+        // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
+        // attribute name a preceding file's type could satisfy must defer,
+        // because bare cross-file project types are not otherwise indexed for
+        // the tiered walk. Fed from every type the file declares, placed or
+        // not, rather than its qualified exports — a headerless (anonymous
+        // module) file exports no type paths, yet F# still exposes its types
+        // to later files through the implicit filename module (codex on this
+        // stage).
+        self.project_type_simple_names.extend(own_type_simple_names(
+            file.placed_types.0,
+            file.unplaced_types,
+        ));
+        // The dotted half of the same shadow, fed from the same file in the
+        // same call: the veto's soundness is that a name the project declares
+        // nowhere cannot be hiding inside an auto-open module, and that holds
+        // only while every file contributes both indices together.
+        self.project_module_simple_names
+            .extend(file.own_module_simple_names.iter().cloned());
+        self.extension_statics
+            .extend(file.contributions.extension_statics.iter().cloned());
+        self.bare_names.merge(&file.contributions.bare_names);
+        // An implementation's modules and namespaces are among its exports.
+        if let Some(screen) = file.sig_screen {
+            let modules = screen.roots.iter().map(|root| &root.path);
+            let paths = modules.chain(&screen.namespaces);
+            self.unlisted_container_names
+                .extend(paths.flatten().cloned());
+        }
     }
 
     /// The container outside which the earlier-file case `id` is unusable,
@@ -4034,10 +4075,9 @@ pub struct FileSurface {
     /// What the text [`ResolvedFile::recovery`] reports damaged may declare
     /// or open (`resolve::extension_names::damage`), or `None` for a clean
     /// file. Later files read the names it may declare
-    /// ([`Self::extension_names()`]); whether it may open something is read
+    /// ([`Self::extension_names()`]), and whether it may declare a module or a
+    /// type ([`ProjectItems::damaged`]); whether it may open something is read
     /// only by the file's own gate ([`ResolvedFile::opens_unenumerated`]).
-    /// Like the reading it is
-    /// read under, resolution never consults it.
     pub(super) damage: Option<Damage>,
 }
 
@@ -4130,9 +4170,10 @@ impl FileSurface {
             sig_screen,
             // Compared by the `FoldContribution`.
             sig_exports: _,
-            // Compared by the `FoldContribution`, with `extension_names`, as
+            // Whether there is any. The names that it spells are compared by the
+            // `FoldContribution`, with `extension_names`, as
             // `self.extension_names()`.
-            damage: _,
+            damage,
         } = self;
         DirectContribution {
             item_count: exports.items.len(),
@@ -4143,6 +4184,7 @@ impl FileSurface {
             contributions,
             declares_core_attribute_alias: *declares_core_attribute_alias,
             sig_screen,
+            damaged: damage.is_some(),
         }
     }
 
@@ -4340,6 +4382,9 @@ pub(super) struct DirectContribution<'a> {
     /// implementation pairs with it. `FoldState::advance` (`resolve.rs`)
     /// passes the surface's own copy to that implementation's `extend_with`.
     sig_screen: &'a Option<Arc<SigScreen>>,
+    /// Whether the file has a [`FileSurface::damage`]: `fold_direct` ors it into
+    /// [`ProjectItems::damaged`].
+    damaged: bool,
 }
 
 impl FoldContribution<'_> {
@@ -4433,6 +4478,8 @@ fold_field_enum! {
     DeclaresCoreAttributeAlias,
     /// [`DirectContribution::sig_screen`].
     SigScreen,
+    /// [`DirectContribution::damaged`].
+    Damaged,
     /// [`FoldContribution::export_indices`].
     ExportIndices,
     /// [`FoldContribution::sig_exports`].
@@ -4461,6 +4508,7 @@ impl FoldField {
                     contributions,
                     declares_core_attribute_alias,
                     sig_screen,
+                    damaged,
                 },
             export_indices,
             sig_exports,
@@ -4480,6 +4528,7 @@ impl FoldField {
                 *declares_core_attribute_alias == direct.declares_core_attribute_alias
             }
             FoldField::SigScreen => *sig_screen == direct.sig_screen,
+            FoldField::Damaged => *damaged == direct.damaged,
             FoldField::ExportIndices => *export_indices == b.export_indices,
             FoldField::SigExports => *sig_exports == b.sig_exports,
             FoldField::ExtensionNames => *extension_names == b.extension_names,
@@ -4746,10 +4795,11 @@ impl ResolvedFile {
                 // Filled by the fold from the signature's own declarations.
                 unplaced_types: HashMap::default(),
                 unplaced_type_places: HashMap::default(),
+                // These are filled from the signature's own syntax by
+                // `signature_slot`.
                 own_module_simple_names: HashSet::default(),
                 contributions: FileContributions::default(),
                 declares_core_attribute_alias: false,
-                // Filled from the signature's own syntax by `signature_slot`.
                 extension_names: ExtensionNames::default(),
                 exports: ExportedItems::default(),
                 item_base,

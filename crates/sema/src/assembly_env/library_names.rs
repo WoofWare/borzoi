@@ -69,6 +69,11 @@ impl CanonicalPath {
         let names = path.iter().map(|name| name_key(name.as_ref()).to_string());
         CanonicalPath(names.collect())
     }
+
+    /// Its names, outermost first.
+    pub(crate) fn names(&self) -> &[String] {
+        &self.0
+    }
 }
 
 /// What a file opens, going by its text.
@@ -352,6 +357,19 @@ impl LibraryNames {
             }
         }
         Some(found)
+    }
+
+    /// The namespace, module or type `name` that is directly in `holder`.
+    pub(crate) fn holder_in(&self, holder: HolderId, name: &str) -> Option<HolderId> {
+        self.holders[holder.0].within.get(name_key(name)).copied()
+    }
+
+    /// What is directly in `holder` by `name`, whatever a file opens.
+    pub(crate) fn held_in(&self, holder: HolderId, name: &str) -> impl Iterator<Item = What> {
+        let held = self
+            .called(name)
+            .filter(move |thing| thing.holder == holder);
+        held.map(|thing| thing.what)
     }
 
     /// Everything that F# may call `name`.

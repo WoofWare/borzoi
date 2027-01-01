@@ -104,6 +104,7 @@ pub(crate) fn surface_walks(files: &[ProjectFile], assemblies: &AssemblyEnv) -> 
             super::SourceFile::Impl(file) => {
                 let mut rf = super::walk_file(
                     file,
+                    Some(&pf.qnof),
                     state.preceding(),
                     assemblies,
                     &pf.recovery,

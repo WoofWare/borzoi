@@ -2104,7 +2104,8 @@ impl<'a> Resolver<'a> {
         // `dotted_opacity` (the `open_imports_project_values` fallback sets only
         // the former), yet an opened project module with unenumerable contents can
         // still supply a shadowing type.
-        if self.scope.opacity.any() {
+        // An opened project module can supply only a name that the project declares.
+        if self.open_may_supply_type_path(names, arity) {
             return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
         }
 
@@ -2803,7 +2804,7 @@ impl<'a> Resolver<'a> {
     /// file ([`ProjectItems::project_type_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The attribute resolution's project-type
     /// guard; see [`Self::attribute_candidate`].
-    fn project_type_named(&self, name: &str) -> bool {
+    pub(super) fn project_type_named(&self, name: &str) -> bool {
         self.prescan.own_type_simple_names.contains(name)
             || self.preceding.project_type_simple_names.contains(name)
     }
@@ -2815,7 +2816,7 @@ impl<'a> Resolver<'a> {
     /// ([`ProjectItems::project_module_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The dotted head's owner; see
     /// [`Self::project_shadow_at`].
-    fn project_module_named(&self, name: &str) -> bool {
+    pub(super) fn project_module_named(&self, name: &str) -> bool {
         self.prescan.own_module_simple_names.contains(name)
             || self.preceding.project_module_simple_names.contains(name)
     }

@@ -138,6 +138,14 @@ const NAMED: &[(&str, &str, &str, Option<&str>)] = &[
          let wUri () = new Uri \"http://example.com\"\nlet iUri (x : obj) = x :? Uri\n",
         Some("System.Uri"),
     ),
+    // A constructor of a class that F# has open before the file's own namespace, and not
+    // through an `open` of the file.
+    (
+        "SealedAttribute",
+        "Value",
+        "let cSealedAttribute () = SealedAttribute ()\n",
+        None,
+    ),
     // A name that the library's head lacks: F# goes on to a union case
     // of the head's name.
     (
@@ -544,12 +552,13 @@ enum Place {
     /// In a module of the opened module that only the signature makes
     /// `[<AutoOpen>]`.
     SignedAuto,
-    /// As a file's own module, or a namespace, of the head's name, in `parent`:
-    /// one file to a head.
-    Container { namespace: bool, parent: Parent },
-    /// As the module that a file of the head's name with no header is. FCS
-    /// reports that ([`NO_HEADER`]) and reads it all the same.
-    Headerless,
+    /// Directly in the opened module, according to its signature alone. FCS reports that
+    /// ([`is_unimplemented`]), and later files read it.
+    SignedAlone,
+    /// The same in the project's fragment of a namespace.
+    SignedAloneIn(Parent),
+    /// As a [`Container`] of the head's name, in the namespace: one file to a head.
+    Container(Container, Parent),
     /// In a module at the path of the probe file's own namespace, inside an
     /// `[<AutoOpen>]` module of the root. F# opens that with the namespace.
     LentEnclosing,
@@ -564,8 +573,24 @@ enum Place {
     OpenedAfterInRec,
 }
 
-/// How FCS's error on a file with no header begins.
+/// What holds the declarations of a file.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Container {
+    /// The file's own module.
+    FilesModule,
+    Namespace,
+    /// The module that the file is by its name, because it has no header. FCS reports that
+    /// ([`NO_HEADER`]) and reads it all the same.
+    FileWithoutAHeader,
+}
+
+/// How FCS's error on a [`Container::FileWithoutAHeader`] begins.
 const NO_HEADER: &str = "Files in libraries or multiple-file applications must begin with";
+
+/// Whether `message` is FCS's error on something that only a signature declares.
+fn is_unimplemented(message: &str) -> bool {
+    message.starts_with("Module '") && message.contains("' requires a ")
+}
 
 /// How FCS's error on the `open` of [`Place::OpenedAfterInRec`] begins.
 const LATE_OPEN: &str =
@@ -574,7 +599,7 @@ const LATE_OPEN: &str =
 /// How FCS's error on a [`Kind::Spelled`] begins.
 const SPELLED: &str = "Invalid namespace, module, type or union case name";
 
-/// The namespace a [`Place::Container`] is in.
+/// The namespace a [`Place::Container`] is in, or a [`Place::SignedAloneIn`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Parent {
     /// The probe file's own.
@@ -607,26 +632,19 @@ impl Parent {
 
 impl Place {
     fn all() -> impl Iterator<Item = Place> {
-        let containers = [false, true]
-            .into_iter()
-            .flat_map(|namespace| Parent::ALL.map(|parent| Place::Container { namespace, parent }));
-        Place::IN_A_FILE
-            .into_iter()
-            .chain(containers)
-            .chain([Place::Headerless])
-            .chain(Place::UNREAD)
+        let containers = [
+            Container::FilesModule,
+            Container::Namespace,
+            Container::FileWithoutAHeader,
+        ];
+        let containers = containers.into_iter();
+        let containers = containers
+            .flat_map(|container| Parent::ALL.map(|parent| Place::Container(container, parent)));
+        Place::IN_A_FILE.into_iter().chain(containers)
     }
 
-    /// The places the walk does not know to be in scope.
-    const UNREAD: [Place; 4] = [
-        Place::LentEnclosing,
-        Place::OpenedInGlobalBlock,
-        Place::OpenedBeforeInRec,
-        Place::OpenedAfterInRec,
-    ];
-
     /// The places that hold every head's declaration in one file.
-    const IN_A_FILE: [Place; 17] = [
+    const IN_A_FILE: [Place; 25] = [
         Place::Opened,
         Place::OpenedAuto,
         Place::OpenedAutoNested,
@@ -644,6 +662,14 @@ impl Place {
         Place::SignedExposed,
         Place::SignedHidden,
         Place::SignedAuto,
+        Place::SignedAlone,
+        Place::SignedAloneIn(Parent::Enclosing),
+        Place::SignedAloneIn(Parent::Opened),
+        Place::SignedAloneIn(Parent::Root),
+        Place::LentEnclosing,
+        Place::OpenedInGlobalBlock,
+        Place::OpenedBeforeInRec,
+        Place::OpenedAfterInRec,
     ];
 
     /// Whether `kind` can be written here.
@@ -651,14 +677,15 @@ impl Place {
         match self {
             Place::Enclosing | Place::OpenedNamespace | Place::Root => kind.fits_a_namespace(),
             // The signature's side is written for these alone ([`signature_of`]).
-            Place::SignedExposed | Place::SignedHidden | Place::SignedAuto => {
+            Place::SignedExposed | Place::SignedHidden | Place::SignedAuto | Place::SignedAlone => {
                 matches!(
                     kind,
                     Kind::Module | Kind::Class | Kind::Value | Kind::BoundValue
                 )
             }
-            // Whatever is there, the walk knows nothing of it.
-            _ if Place::UNREAD.contains(&self) => {
+            Place::SignedAloneIn(_) => matches!(kind, Kind::Module | Kind::Class),
+            // The walk answers nothing where these are, whatever they hold.
+            Place::OpenedInGlobalBlock | Place::OpenedBeforeInRec | Place::OpenedAfterInRec => {
                 matches!(kind, Kind::Module | Kind::Class | Kind::Value)
             }
             // An extension or a pattern takes no accessibility there, and a
@@ -674,11 +701,8 @@ impl Place {
             ),
             // What is not in scope is held to change nothing, and a leaf that
             // is another subject's head would be a type of the project's.
-            Place::Container {
-                parent: Parent::Elsewhere,
-                ..
-            } => kind == Kind::ModuleWithoutLeaf,
-            Place::Container { .. } | Place::Headerless => {
+            Place::Container(_, Parent::Elsewhere) => kind == Kind::ModuleWithoutLeaf,
+            Place::Container(..) => {
                 matches!(kind, Kind::Module | Kind::ModuleWithoutLeaf)
             }
             _ => true,
@@ -695,14 +719,15 @@ impl Place {
     /// Its name in the manifest.
     fn label(self) -> String {
         match self {
-            Place::Container { namespace, parent } => {
-                let kind = if namespace {
-                    "ANamespace"
-                } else {
-                    "AFilesModule"
+            Place::Container(container, parent) => {
+                let container = match container {
+                    Container::FilesModule => "AFilesModule",
+                    Container::Namespace => "ANamespace",
+                    Container::FileWithoutAHeader => "AFileWithoutAHeader",
                 };
-                format!("{kind}In{parent:?}")
+                format!("{container}In{parent:?}")
             }
+            Place::SignedAloneIn(parent) => format!("SignedAloneIn{parent:?}"),
             _ => format!("{self:?}"),
         }
     }
@@ -1008,10 +1033,13 @@ impl Program {
     /// What it declares `s` as, the `i`th of the heads that it probes.
     fn at(&self, i: usize, s: &Subject) -> Kind {
         let is_declared = (s.head == "System") == (self.heads == Heads::System);
-        // FCS capitalises the name of such a module, and another head has that.
-        let is_capitalised =
-            self.place == Place::Headerless && s.head.starts_with(char::is_lowercase);
-        match is_declared && !is_capitalised {
+        // FCS capitalises such a file's name, and some file systems take it for the one of
+        // another head.
+        let is_another = matches!(
+            self.place,
+            Place::Container(Container::FileWithoutAHeader, _)
+        ) && s.head.starts_with(char::is_lowercase);
+        match is_declared && !is_another {
             true => self.turn.at(i, s),
             false => Kind::Nothing,
         }
@@ -1152,10 +1180,7 @@ fn programs(extent: Extent) -> Vec<Program> {
     for place in Place::all() {
         // F# rejects the probe file's `open System` where that shortens to a
         // namespace of its own (FS0893).
-        let rejects_the_open = Place::Container {
-            namespace: true,
-            parent: Parent::Enclosing,
-        };
+        let rejects_the_open = Place::Container(Container::Namespace, Parent::Enclosing);
         let kinds = Kind::ALL.into_iter().filter(|&kind| {
             place != rejects_the_open && place.holds(kind) && kind.declare(system).is_some()
         });
@@ -1254,8 +1279,8 @@ fn signature_of(kind: Kind, s: &Subject) -> Vec<String> {
             format!("    type {l} ="),
             format!("        new : unit -> {l}"),
         ],
+        // An attribute would stop every answer where a namespace has the type.
         Kind::Class => vec![
-            "[<Class>]".to_string(),
             format!("type {h} ="),
             format!("    new : unit -> {h}"),
             format!("    static member {l} : int"),
@@ -1338,6 +1363,13 @@ fn sources(p: &Program, subjects: &[Subject]) -> Sources {
             .map(|lines| indented(&lines, indent))
             .collect()
     };
+    // The same in a signature.
+    let exposed = |indent: &str| -> String {
+        let declared = declared.iter();
+        declared
+            .map(|(kind, s)| indented(&signature_of(*kind, s), indent))
+            .collect()
+    };
     let mut files = Vec::new();
 
     // The abbreviation makes every attribute of the project one that may be
@@ -1406,21 +1438,16 @@ fn sources(p: &Program, subjects: &[Subject]) -> Sources {
             &at(Place::OpenedPlain, &inner),
             indent,
         )),
-        Place::SignedExposed | Place::SignedHidden | Place::SignedAuto => {
+        Place::SignedExposed | Place::SignedHidden | Place::SignedAuto | Place::SignedAlone => {
             assert_eq!(indent, "", "a signed module is a file's own");
             let mut signature = "module Head.Lib\n\nval libAnchor : int\n".to_string();
-            let exposed = |indent: &str| -> String {
-                let declared = declared.iter();
-                declared
-                    .map(|(kind, s)| indented(&signature_of(*kind, s), indent))
-                    .collect()
-            };
             match p.place {
                 Place::SignedExposed => {
                     signature.push_str(&exposed(""));
                     lib.push_str(&at(Place::SignedExposed, ""));
                 }
                 Place::SignedHidden => lib.push_str(&at(Place::SignedHidden, "")),
+                Place::SignedAlone => signature.push_str(&exposed("")),
                 _ => {
                     signature
                         .push_str("\n[<AutoOpen>]\nmodule Inner =\n    val innerAnchor : int\n");
@@ -1446,27 +1473,32 @@ fn sources(p: &Program, subjects: &[Subject]) -> Sources {
         files.push(("Another.fs".to_string(), another));
     }
 
-    if let Place::Container { namespace, parent } = p.place {
+    if let Place::Container(container, parent) = p.place {
         for (i, (kind, s)) in declared.iter().enumerate() {
-            let keyword = if namespace { "namespace" } else { "module" };
-            let mut file = format!("{keyword} {}{}\n\n", parent.prefix(), s.head);
-            file.push_str(&match kind {
-                Kind::Module if namespace => format!("type {}() = class end\n", s.leaf),
-                Kind::Module => leaf_in_a_module(&s.leaf),
-                _ => format!("type Unrelated{i}() = class end\n"),
-            });
-            files.push((format!("Container{i}.fs"), file));
-        }
-    }
-
-    if p.place == Place::Headerless {
-        for (i, (kind, s)) in declared.iter().enumerate() {
+            let path = format!("{}{}", parent.prefix(), s.head);
             let contents = match kind {
+                Kind::Module if container == Container::Namespace => {
+                    format!("type {}() = class end\n", s.leaf)
+                }
                 Kind::Module => leaf_in_a_module(&s.leaf),
                 _ => format!("type Unrelated{i}() = class end\n"),
             };
-            files.push((format!("{}.fs", s.head), contents));
+            let named = format!("Container{i}.fs");
+            files.push(match container {
+                Container::FilesModule => (named, format!("module {path}\n\n{contents}")),
+                Container::Namespace => (named, format!("namespace {path}\n\n{contents}")),
+                Container::FileWithoutAHeader => (format!("{path}.fs"), contents),
+            });
         }
+    }
+    if let Place::SignedAloneIn(parent) = p.place {
+        let namespace = match parent.prefix().trim_end_matches('.') {
+            "" => "namespace global\n".to_string(),
+            path => format!("namespace {path}\n"),
+        };
+        let signature = format!("{namespace}\n{}", exposed(""));
+        files.push(("Signed.fsi".to_string(), signature));
+        files.push(("Signed.fs".to_string(), namespace));
     }
 
     let mut elsewhere =
@@ -2005,12 +2037,15 @@ fn grade(p: &Program, subjects: &[Subject], refs: &[&Path], env: &AssemblyEnv) -
         || p.rival
             .as_ref()
             .is_some_and(|rival| rival.opened == When::AfterInRec);
+    let has_no_header = matches!(p.place, Place::Container(Container::FileWithoutAHeader, _));
+    let is_signed_alone = matches!(p.place, Place::SignedAlone | Place::SignedAloneIn(_));
     for (at, message) in errors(&json) {
         let is_a_probes = at
             .as_ref()
             .is_some_and(|(name, line)| name == "Probe.fs" && probe_lines.contains(line));
         if !is_a_probes
-            && !(p.place == Place::Headerless && message.starts_with(NO_HEADER))
+            && !(has_no_header && message.starts_with(NO_HEADER))
+            && !(is_signed_alone && is_unimplemented(&message))
             && !(opens_late && message.starts_with(LATE_OPEN))
             && !(p.turn.kinds.contains(&Kind::Spelled) && message.starts_with(SPELLED))
         {
@@ -2120,8 +2155,8 @@ fn grade(p: &Program, subjects: &[Subject], refs: &[&Path], env: &AssemblyEnv) -
     }
 }
 
-/// The library that the cases of `extent` use, built: this grid's namespaces and
-/// `own_module_contest_grid`'s.
+/// The library that the cases of `extent` use, built: this grid's namespaces,
+/// `own_module_contest_grid`'s and `own_module_cases`'.
 pub(crate) fn library(extent: Extent) -> &'static Path {
     static SELECTION: OnceLock<PathBuf> = OnceLock::new();
     static ALL: OnceLock<PathBuf> = OnceLock::new();
@@ -2131,9 +2166,10 @@ pub(crate) fn library(extent: Extent) -> &'static Path {
     };
     built.get_or_init(|| {
         let source = format!(
-            "{}\n{}",
+            "{}\n{}{}",
             Rival::library(&programs(extent), &subjects()),
-            crate::own_module_contest_grid::library_source(extent)
+            crate::own_module_contest_grid::library_source(extent),
+            crate::own_module_cases::LIBRARY,
         );
         build_own_module_library(fixture, &source)
     })

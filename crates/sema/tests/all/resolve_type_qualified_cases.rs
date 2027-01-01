@@ -16,13 +16,13 @@
 //! the value), so we defer there.
 
 use crate::common::ensure_assembly_fixture_built;
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
     AssemblyEnv, DefKind, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 
 fn resolve(src: &str) -> ResolvedFile {
