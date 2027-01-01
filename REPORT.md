@@ -1,6 +1,6 @@
 # Report: #1864 and #2250, a quoted emoji is no character literal
 
-**Commit `eb40872`** on `claude/emoji-in-comment-2250`, one commit on
+**Commit `85aead6`** on `claude/emoji-in-comment-2250`, one commit on
 `origin/main` `4f38c3a`. #1864 and #2250 are the same mistake, and this fixes
 both.
 
@@ -22,8 +22,9 @@ again.
 - An attribute with such a literal in its argument (`[<A('😀')>]`) is lost, where F#
   keeps it. The declarations are kept. The same happens for `'\'` there on `main`.
   **Round 1's finding was on the test for this.** It now pins all three things for
-  each of the four files: F#'s units, ours, and the verdict. So losing `x` or `after`
-  fails it, and so does any other change.
+  each of the four files: F#'s units, ours, and the verdict. **Since round 2** it also
+  compares both `let`s with those of the same file without the attribute, shape for
+  shape. I changed a value and a name to see that it notices: it fails on each.
 - No product code uses the `(*)`s that #1864 mentions (F#'s doc-comment "grab
   points"), so there was nothing to change for them.
 
