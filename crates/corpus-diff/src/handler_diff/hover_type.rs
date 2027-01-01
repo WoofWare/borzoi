@@ -188,10 +188,11 @@ pub enum ValueLabel {
     StaticMember,
     ActivePattern,
     EnumCase,
+    RecordField,
 }
 
 impl ValueLabel {
-    const ALL: [ValueLabel; 7] = [
+    const ALL: [ValueLabel; 8] = [
         ValueLabel::Function,
         ValueLabel::Value,
         ValueLabel::Parameter,
@@ -199,6 +200,7 @@ impl ValueLabel {
         ValueLabel::StaticMember,
         ValueLabel::ActivePattern,
         ValueLabel::EnumCase,
+        ValueLabel::RecordField,
     ];
 
     /// Parse the label after the dash in a hover heading. For example,
@@ -213,6 +215,7 @@ impl ValueLabel {
             "static member" => ValueLabel::StaticMember,
             "active pattern" => ValueLabel::ActivePattern,
             "enum case" => ValueLabel::EnumCase,
+            "record field" => ValueLabel::RecordField,
             _ => return None,
         })
     }
@@ -226,6 +229,7 @@ impl ValueLabel {
             ValueLabel::StaticMember => "static-member",
             ValueLabel::ActivePattern => "active-pattern",
             ValueLabel::EnumCase => "enum-case",
+            ValueLabel::RecordField => "record-field",
         }
     }
 }

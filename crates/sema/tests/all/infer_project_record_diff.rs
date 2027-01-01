@@ -19,7 +19,8 @@
 //! parameter, a parameter annotated with a generic record's type at type
 //! variables, an earlier annotated value, a case's payload, nothing at all —
 //! the label alone, through FCS's record-label table). Every node and
-//! binder inference types in any file must be FCS's; each modelled cell FCS
+//! binder inference types in any file must be FCS's, and so must each field that
+//! it says a name refers to; each modelled cell FCS
 //! checks cleanly must commit, and nothing may commit on a line FCS rejects.
 
 use crate::common::project_grade::{Cell, Tally, assert_clean, check};
@@ -456,6 +457,10 @@ fn project_record_fields_agree_with_fcs_by_declaration_and_placement() {
         for &placement in PLACEMENTS {
             let (sources, cells) = program(record, placement);
             check(&sources, &cells, &mut tally);
+            // We only say which field it is if this file declares the record.
+            let is_own = matches!(placement, Placement::InFile | Placement::Headerless);
+            let unnamed = std::mem::take(&mut tally.unnamed);
+            assert!(!is_own || unnamed.is_empty(), "{unnamed:?} name no field");
         }
     }
     assert_eq!(
@@ -487,6 +492,98 @@ const ILL_TYPED: &[(&str, &str)] = &[
     ),
     ("type R = { A: int }\n", "let f5 (r: R) = r.A.B\n"),
 ];
+
+/// Files where a field's name could mean more than one thing. Inference must say
+/// which field it is for as many of the names as the number says, and be right
+/// about each. It says nothing where the resolver doesn't say which type the
+/// parameter has: `P.R` where another `R` is nearer, an `R` that an
+/// `open` brings after the file's own, and a recursive module.
+const AMBIGUOUS: &[(&str, usize)] = &[
+    // The same field name in several records.
+    (
+        "type R = { A: int }\ntype S = { A: string }\nlet f (r: R) = r.A\nlet g (s: S) = s.A\n",
+        2,
+    ),
+    (
+        "type S = { A: string; B: int }\ntype R = { B: string; A: int }\nlet f (r: R) = (r.A, r.B)\n",
+        2,
+    ),
+    // The record's name means another type later on.
+    (
+        "module P =\n    type R = { A: int }\n    let f (r: R) = r.A\nmodule Q =\n    type R = { A: string }\n    let g (r: R) = r.A\n    let h (r: P.R) = r.A\n",
+        2,
+    ),
+    (
+        "module P =\n    type R = { A: int }\ntype R = { A: string }\nlet f (r: R) = r.A\nopen P\nlet g (r: R) = r.A\n",
+        1,
+    ),
+    // Different numbers of type parameters.
+    (
+        "type R = { A: int }\ntype R<'a> = { A: 'a }\nlet f (r: R) = r.A\nlet g (r: R<string>) = r.A\n",
+        2,
+    ),
+    // Members beside the fields.
+    (
+        "type R =\n    { A: int }\n    member this.B = this.A\n    static member C = 1\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    (
+        "type R = { A: int }\ntype R with\n    member this.B = 1\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    // An extension with a field's name. F# prefers the field.
+    (
+        "type R = { A: int }\nmodule E =\n    type R with\n        member this.A = \"s\"\nopen E\nlet f (r: R) = r.A\n",
+        0,
+    ),
+    // Other names for the record.
+    ("type R = { A: int }\ntype T = R\nlet f (r: T) = r.A\n", 0),
+    (
+        "[<RequireQualifiedAccess>]\ntype R = { A: int }\nlet f (r: R) = r.A\n",
+        1,
+    ),
+    // Records inside each other, and names in backticks.
+    (
+        "type R = { A: int }\ntype S = { R: R; A: string }\nlet f (s: S) = (s.R.A, s.A, s.R)\n",
+        4,
+    ),
+    ("type R = { ``A b``: int }\nlet f (r: R) = r.``A b``\n", 1),
+    ("type R = { ``A``: int }\nlet f (r: R) = r.A\n", 1),
+    // Names bound to values with the names of fields.
+    (
+        "type R = { A: int }\nlet A = \"s\"\nlet f (r: R) A = (r.A, A)\n",
+        1,
+    ),
+    // Types that refer to each other, and a recursive module.
+    (
+        "type R = { S: S }\nand S = { R: R; S: int }\nlet f (r: R) = (r.S.R.S.S, r.S)\n",
+        5,
+    ),
+    (
+        "module rec P =\n    let f (r: R) = r.A\n    type R = { A: int }\n",
+        0,
+    ),
+    // A union case's field, an anonymous record and a class aren't records.
+    (
+        "type U = A of B: int\ntype C() =\n    member _.A = 1\nlet f (c: C) = c.A\nlet g (r: {| A: int |}) = r.A\n",
+        0,
+    ),
+];
+
+#[test]
+fn a_field_name_with_several_meanings_is_the_receivers_field() {
+    let mut wrong = Vec::new();
+    for (text, named) in AMBIGUOUS {
+        let mut tally = Tally::default();
+        let sources = vec![("Use.fs".to_string(), format!("module M\n{text}"))];
+        check(&sources, &[], &mut tally);
+        wrong.append(&mut tally.wrong);
+        if tally.members != *named {
+            wrong.push(format!("{} names, not {named}, in\n{text}", tally.members));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
 
 #[test]
 fn ill_typed_record_field_accesses_commit_only_what_fcs_kept() {

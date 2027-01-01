@@ -1,16 +1,20 @@
 //! Grading a multi-file program against FCS checking it as one project:
 //! every node and binder inference types in any implementation file must be
-//! FCS's (`types-project`), and each cell of the using file (the last) that
+//! FCS's (`types-project`), so must every declaration of the project that
+//! inference says a member name refers to (`uses-project`), and each cell of the using file (the last) that
 //! is obligated must commit unless FCS rejects its line.
 
 use std::path::{Path, PathBuf};
 
-use super::{GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_types_project};
+use super::{
+    FileUses, GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_project,
+    invoke_fcs_dump_types_project, parse_fcs_uses_project,
+};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_sema::{
-    AssemblyEnv, InferredProject, ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery,
-    infer_project, qualified_names, resolve_project_files,
+    AssemblyEnv, InferredProject, ProjectFile, Resolution, ResolvedProject, SourceFile,
+    SyntaxRecovery, infer_project, qualified_names, resolve_project_files,
 };
 
 /// One cell: its line in the using file, binder name, obligation and label.
@@ -68,8 +72,20 @@ pub struct Tally {
     pub committed_erroring: usize,
     pub exprs: usize,
     pub binders: usize,
+    /// How many member names inference takes to a declaration of the project.
+    pub members: usize,
+    /// The cells that commit, and have no such name on their line.
+    pub unnamed: Vec<String>,
     pub wrong: Vec<String>,
     pub missed: Vec<String>,
+}
+
+/// Whether a member name with this answer refers to a declaration of the project.
+fn is_in_project(res: &Resolution) -> bool {
+    matches!(
+        res,
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }
+    )
 }
 
 fn dump(files: &[(String, String)]) -> String {
@@ -102,6 +118,15 @@ pub fn check_with(
     let types = invoke_fcs_dump_types_project(&paths);
     let folded = fold(&root, sources, full_bcl_env(), allow_errors);
     let last = sources.len() - 1;
+    let names_a_member = (0..sources.len())
+        .filter_map(|idx| folded.inferred.file(idx))
+        .any(|file| (file.member_resolutions().values()).any(is_in_project));
+    let uses: Vec<FileUses> = if names_a_member {
+        parse_fcs_uses_project(&invoke_fcs_dump_project(&paths), &written)
+    } else {
+        Vec::new()
+    };
+    let mut named_lines = std::collections::HashSet::new();
     let mut ours_by_name = std::collections::HashMap::new();
     let mut using_errors = Vec::new();
     for (idx, (name, src)) in sources.iter().enumerate() {
@@ -141,6 +166,36 @@ pub fn check_with(
             }
         }
         let rf = folded.resolved.file(idx);
+        for (range, res) in inferred.member_resolutions() {
+            if !is_in_project(res) {
+                continue;
+            }
+            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+            let def = rf.resolved_def(*res).expect("a definition of this file");
+            let ours = (usize::from(def.range.start()), usize::from(def.range.end()));
+            // F# gives `r.N` one use, which may start at `r`.
+            let theirs: Vec<_> = uses[idx]
+                .uses
+                .iter()
+                .filter(|u| u.end == end && u.name == src[start..end])
+                .map(|u| u.decl.as_ref())
+                .collect();
+            let is_same =
+                |d: &super::DeclSite| d.file == written[idx].0 && (d.start, d.end) == ours;
+            if !theirs.is_empty() && theirs.iter().all(|d| d.is_some_and(is_same)) {
+                tally.members += 1;
+            } else {
+                tally.wrong.push(format!(
+                    "{name} member `{}` (line {}): ours at {ours:?}, FCS {theirs:?}\n{}",
+                    &src[start..end],
+                    line_of(start),
+                    dump(sources)
+                ));
+            }
+            if idx == last {
+                named_lines.insert(line_of(start));
+            }
+        }
         for (def, ty) in inferred.def_types() {
             let d = rf.def(*def);
             let key = (usize::from(d.range.start()), usize::from(d.range.end()));
@@ -177,6 +232,9 @@ pub fn check_with(
             Some(_) => {
                 tally.committed += 1;
                 tally.committed_erroring += usize::from(erroring);
+                if !named_lines.contains(line) {
+                    tally.unnamed.push(label.clone());
+                }
             }
             None if *obligated && !erroring => tally.missed.push(label.clone()),
             None => {}

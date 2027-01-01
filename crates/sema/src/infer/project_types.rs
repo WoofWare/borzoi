@@ -59,12 +59,21 @@ pub(crate) type ProjectRecords = HashMap<(TyPath, usize), ProjectRecord>;
 pub(crate) struct ProjectRecord {
     /// The record applied to its own parameters ([`TyKind::Param`]s).
     pub(super) record: Ty,
-    /// Each field inference reads, by name, over those parameters.
-    pub(super) fields: HashMap<String, Ty>,
+    /// Each field inference reads, by name.
+    pub(super) fields: HashMap<String, ProjectField>,
     /// Where a field is read, for a `private` representation or a headerless
     /// file's record (as [`ProjectCase::scope`]); such a record is never
     /// published.
     pub(super) scope: Option<TextRange>,
+}
+
+/// A field of a [`ProjectRecord`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectField {
+    /// Its type, over the record's parameters.
+    pub(super) ty: Ty,
+    /// Its definition, in the file that declares the record.
+    pub(super) def: DefId,
 }
 
 /// `records`, their types' paths translated from `from`'s table to `to`'s.
@@ -86,7 +95,10 @@ pub(crate) fn rekey_records(
                 record: ty.rekey(from, to),
                 fields: fields
                     .iter()
-                    .map(|(name, ty)| (name.clone(), ty.rekey(from, to)))
+                    .map(|(name, field)| {
+                        let ty = field.ty.rekey(from, to);
+                        (name.clone(), ProjectField { ty, ..*field })
+                    })
                     .collect(),
                 scope: *scope,
             };
@@ -508,7 +520,10 @@ impl<'a> FileFacts<'a> {
                         record: self.publish(tys, declared, &mut memo),
                         fields: fields
                             .into_iter()
-                            .map(|(name, ty)| (name, self.publish(tys, ty, &mut memo)))
+                            .map(|(name, field)| {
+                                let ty = self.publish(tys, field.ty, &mut memo);
+                                (name, ProjectField { ty, ..field })
+                            })
                             .collect(),
                         scope,
                     };
@@ -592,7 +607,7 @@ impl<'a> FileFacts<'a> {
         }
     }
 
-    /// The type of each field of the record `repr` that is read, by name,
+    /// Each field of the record `repr` that is read, by name, its type
     /// read in `cx`, which holds the record's parameters. A field with an
     /// attribute (an error-level `[<Obsolete>]` rejects its use), a label
     /// declared twice, or a type the annotation bridge declines is left out:
@@ -616,7 +631,7 @@ impl<'a> FileFacts<'a> {
         cx: AnnotationCx<'_>,
         repr: &RecordRepr,
         members: Option<&HashSet<String>>,
-    ) -> HashMap<String, Ty> {
+    ) -> HashMap<String, ProjectField> {
         let Some(members) = members else {
             return HashMap::default();
         };
@@ -645,9 +660,10 @@ impl<'a> FileFacts<'a> {
                 })
             })
             .filter_map(|f| {
-                let name = ident_text(&f.ident()?);
+                let ident = f.ident()?;
                 let ty = self.annotation_ty(tys, &f.ty()?, cx)?;
-                Some((name, ty))
+                let def = self.def_at(ident.fcs_range())?;
+                Some((ident_text(&ident), ProjectField { ty, def }))
             })
             .collect()
     }

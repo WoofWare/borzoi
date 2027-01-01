@@ -337,6 +337,7 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("undecided defines", UsesUnknown::UndecidedDefines),
         ("not analysed", UsesUnknown::NotAnalysed),
         ("possible label", UsesUnknown::PossibleLabel),
+        ("record field", UsesUnknown::RecordField),
     ]
 }
 

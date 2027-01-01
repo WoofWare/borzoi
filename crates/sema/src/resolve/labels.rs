@@ -59,13 +59,14 @@ use crate::FcsRange as _;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, NestedModuleDecl, RecordReprItem, SyntaxToken, TextRange, TypeDefn, TypeDefnRepr,
+    AstNode, NestedModuleDecl, RecordRepr, RecordReprItem, SyntaxToken, TextRange, TypeDefn,
+    TypeDefnRepr,
 };
 
 use super::contributors::RequireQualifiedAccess;
-use super::model::{FieldLabel, FieldLabelEntry};
+use super::model::{FieldLabel, FieldLabelEntry, Resolution};
 use super::state::Resolver;
-use crate::def::{DefId, id_text};
+use crate::def::{Def, DefId, DefKind, id_text};
 use crate::names::PathId;
 
 /// The public members of `System.Object`, which FCS's member lookup finds on
@@ -135,6 +136,7 @@ impl Resolver<'_> {
         let Some(TypeDefnRepr::Record(repr)) = defn.repr() else {
             return;
         };
+        self.define_record_fields(&repr);
         let certain = match self.require_qualified_access(defn.attributes()) {
             RequireQualifiedAccess::Certain => return,
             RequireQualifiedAccess::CertainlyNot => true,
@@ -185,6 +187,19 @@ impl Resolver<'_> {
                     certain: false,
                 },
             );
+        }
+    }
+
+    /// Give each field of `repr` a definition, which its name in the declaration
+    /// resolves to. Inference finds the fields that an access names, because it
+    /// knows the type before the dot.
+    fn define_record_fields(&mut self, repr: &RecordRepr) {
+        for field in repr.fields().filter_map(|f| f.ident()) {
+            let names = self.assemblies.names();
+            let def = Def::from_token(names, &field, DefKind::RecordField);
+            let range = def.range;
+            let id = self.intern(def);
+            self.record(range, Resolution::Local(id));
         }
     }
 

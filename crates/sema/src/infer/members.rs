@@ -1109,8 +1109,9 @@ impl<'a> Gen<'a> {
     /// project type `head`, where `head` is a record the project declares
     /// with a field of that name that inference reads, accessible at the
     /// access: relate the access's result to the field's type, the record's
-    /// parameters instantiated at `head`'s arguments. `false` for anything
-    /// else (a member that is not a field, a record not read).
+    /// parameters instantiated at `head`'s arguments. If this file declares the
+    /// record, also record which field the name at `use_range` is. `false` for
+    /// anything else (a member that is not a field, a record not read).
     ///
     /// FCS looks a field up by the receiver's type when it knows that type
     /// at the access. When it does not, it resolves the label through the
@@ -1128,19 +1129,21 @@ impl<'a> Gen<'a> {
         let TyKind::Project { path, args } = self.solver.tys.kind(head) else {
             return false;
         };
-        let record = self
-            .facts
-            .project_records
-            .get(&(path.clone(), args.len()))
-            .or_else(|| self.facts.preceding.record(path, args.len()));
+        let own = self.facts.project_records.get(&(path.clone(), args.len()));
+        let record = own.or_else(|| self.facts.preceding.record(path, args.len()));
         let Some(record) =
             record.filter(|r| r.scope.is_none_or(|scope| scope.contains_range(use_range)))
         else {
             return false;
         };
-        let Some(&field) = record.fields.get(name) else {
+        let Some(&ProjectField { ty: field, def }) = record.fields.get(name) else {
             return false;
         };
+        // A definition only has an identity in its own file.
+        if own.is_some() {
+            self.out
+                .member_resolution(use_range, Resolution::Local(def));
+        }
         let declared = record.record;
         let env_tys = self.facts.env.types();
         let mut fresh: HashMap<u32, TyVid> = HashMap::default();

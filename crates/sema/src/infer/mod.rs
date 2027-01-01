@@ -560,7 +560,7 @@ pub(crate) use annotations::{
 pub(crate) use builtins::is_conversion_target;
 #[cfg(feature = "test-support")]
 pub(crate) use project_types::rekey_records;
-pub(crate) use project_types::{ProjectCase, ProjectRecord, ProjectRecords};
+pub(crate) use project_types::{ProjectCase, ProjectField, ProjectRecord, ProjectRecords};
 
 /// Types and member lookups for one implementation file. Missing entries mean
 /// inference couldn't establish an answer.

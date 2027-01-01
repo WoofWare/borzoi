@@ -1179,6 +1179,7 @@ fn format_def(env: &AssemblyEnv, name: &str, kind: DefKind, ty: Option<&Ty>) -> 
         DefKind::ActivePatternCase => "active pattern case",
         DefKind::EnumCase => "enum case",
         DefKind::Member => "static member",
+        DefKind::RecordField => "record field",
         DefKind::TypeParam => "type parameter",
     };
     let name = binder_hover_name(name, kind);
