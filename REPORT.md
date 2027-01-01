@@ -646,8 +646,8 @@ so it isn't a few lines. I left it.
   falls within the stamps' two-second racy window and the other's doesn't, and
   their validation counts differ. The usual remedy here is to sleep past
   `RACY_WINDOW` after writing the fixture. I've left it alone while step 4
-  waits for the user's answer on the new design; that design drops this test
-  anyway.
+  waits for the user's answer on the new design, which drops five of the counts
+  tests (I don't know whether this is one of them).
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
   test of `borzoi`, `borzoi-cst` and `borzoi-oracle-harness`, and the `lsp`
