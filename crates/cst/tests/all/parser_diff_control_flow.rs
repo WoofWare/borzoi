@@ -2,7 +2,13 @@
 //! conditional expressions, plus `while … do …` loops (phase 10.4d). Split out
 //! of the former monolithic `parser_diff.rs`.
 
-use crate::common::{assert_asts_match, assert_asts_match_allow_errors};
+use std::io::Write;
+
+use borzoi_cst::parser::{ParseDiagnostic, parse};
+
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, fcs_all_diagnostics, fcs_ast_batch, par_map,
+};
 
 /// Phase 5.1 — `if true then 1 else 2`: the smallest valid `if`/`then`/
 /// `else` expression. Exercises the basic dispatch in `parse_pratt_expr`,
@@ -618,4 +624,147 @@ fn diff_ast_if_then_recover_missing_then_with_else() {
 #[test]
 fn diff_ast_if_then_recover_missing_then_before_elif() {
     assert_asts_match_allow_errors("let x = if a then elif b then c\nlet y = 2\n");
+}
+
+/// A `do` block ends at a line left of its first token. But if that line starts right of
+/// the `do`, the `do` itself isn't over yet, and FCS has no rule for what comes next:
+/// `do f()⏎  : unit`. Check that we accept what FCS does, for a `do` or `do!` in each
+/// place, with each kind of next line at each column.
+///
+/// If FCS has an error at the first token of such a line, we must report the missing end
+/// there, with no second error that only says that the token is unexpected. We may only
+/// report the missing end where FCS has an error.
+#[test]
+fn nothing_follows_a_do_block_before_its_end() {
+    // What's before the `do`, how far the block around it is indented, and what closes.
+    let places = [
+        ("", "", ""),
+        ("let y = ", "        ", ""),
+        ("let y =\n  ", "  ", ""),
+        ("let f () =\n  ", "  ", ""),
+        ("let y =\n  1;\n  ", "  ", ""),
+        ("let y =\n  if a then\n    ", "    ", ""),
+        ("let y =\n  match a with\n  | _ ->\n    ", "    ", ""),
+        ("let y = (\n  ", "  ", ")\n"),
+        ("let y = async {\n  ", "  ", "  }\n"),
+        ("type T() =\n  ", "  ", ""),
+        ("type T() =\n  static ", "  ", ""),
+        ("module M =\n  ", "  ", ""),
+        ("module M = begin\n  ", "  ", "end\n"),
+    ];
+    let next = [
+        "",
+        "g()",
+        "do g()",
+        ": unit",
+        "then g()",
+        "else 3",
+        "with _ -> 1",
+        ", 2",
+        "; 2",
+        "+ 2",
+        "|> g",
+        "= 3",
+        "-> 3",
+        "of 3",
+        ".M",
+        "let z = 3",
+        "open N",
+        "exception E",
+        // The layout filter takes these words and closers out of the stream.
+        "type U = int",
+        "module N = O",
+        "namespace N",
+        ")",
+        "}",
+        "]",
+        "|]",
+        "end",
+        "in y",
+        "done",
+        "elif b then 3",
+        "finally 1",
+        "and g = 3",
+        "member _.M = 3",
+    ];
+    let mut cases = Vec::new();
+    for (before, indent, close) in places {
+        // Each with the column of its block, counted from the `do`.
+        for (block, block_column) in [
+            ("do ()", 3),
+            ("do f()", 3),
+            ("do! f()", 4),
+            ("do\n      f()\n      g()", 6),
+        ] {
+            // Only FCS takes a `do!` in parentheses, and neither takes one in a class.
+            if block.starts_with("do!") && (before.ends_with("(\n  ") || before.starts_with("type"))
+            {
+                continue;
+            }
+            let block = block.replace('\n', &format!("\n{indent}"));
+            for next in next {
+                for column in 0..=4 {
+                    let gap = " ".repeat(column);
+                    for last in ["", "h()"] {
+                        let head = format!("{before}{block}\n{indent}{gap}");
+                        // The layout filter ends every block inside what these close, and
+                        // the `do` with them.
+                        let ends_all = match next {
+                            ")" | "}" => true,
+                            "with _ -> 1" => before.contains("match") || before.contains('{'),
+                            "in y" => before.contains('{'),
+                            _ => false,
+                        };
+                        // The next line here is left of a `do` that's after a `static`.
+                        let is_between = 0 < column
+                            && column < block_column
+                            && !before.ends_with("static ")
+                            && !next.is_empty()
+                            && !ends_all;
+                        cases.push((
+                            is_between.then_some(head.len()),
+                            format!("{head}{next}\n{indent}{last}\n{close}"),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let wrong: Vec<String> = par_map(cases.len(), |i| {
+        let (between, source) = &cases[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let fcs: Vec<usize> = fcs_all_diagnostics(&fcs_ast_batch(tmp.path()), source)
+            .into_iter()
+            .filter(|(_, _, severity)| severity == "Error")
+            .map(|(span, _, _)| span.start)
+            .collect();
+        let errors = &parse(source).errors;
+        let is_end =
+            |e: &&ParseDiagnostic| e.message == "expected the end of the `do` block before this";
+        let ends_are_right = errors
+            .iter()
+            .filter(is_end)
+            .all(|e| fcs.contains(&e.span.start));
+        let has_the_end = between.filter(|at| fcs.contains(at)).is_none_or(|at| {
+            let there: Vec<_> = errors.iter().filter(|e| e.span.start == at).collect();
+            there.iter().any(is_end)
+                && !there.iter().any(|e| {
+                    e.message.starts_with("unexpected token")
+                        || e.message.starts_with("unsupported token")
+                })
+        });
+        (fcs.is_empty() != errors.is_empty() || !ends_are_right || !has_the_end)
+            .then(|| format!("{source:?}: FCS's errors at {fcs:?}, ours: {errors:?}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
 }

@@ -1,6 +1,8 @@
 //! The parser's errors, kept so that no rule can count them: a rule asks
 //! only whether an error it did not expect was recorded since a mark.
 
+use std::collections::HashSet;
+
 use super::ParseError;
 
 /// Every error the productions have recorded so far, and how many of them
@@ -55,8 +57,24 @@ impl ParseErrors {
         self.list.len() - self.in_place != mark.0
     }
 
-    /// Every error, in the order recorded, once parsing is done.
-    pub(super) fn into_vec(self) -> Vec<ParseError> {
+    /// Every error, in the order recorded, once parsing is done. One that says only
+    /// that a token is unexpected is left out if another error at that token says why.
+    pub(super) fn into_vec(mut self) -> Vec<ParseError> {
+        let explained: HashSet<usize> = self
+            .list
+            .iter()
+            .filter(|e| !says_only_unexpected(e))
+            .map(|e| e.span.start)
+            .collect();
+        self.list
+            .retain(|e| !says_only_unexpected(e) || !explained.contains(&e.span.start));
         self.list
     }
+}
+
+/// Whether `error` says no more than that the parser didn't expect a token.
+fn says_only_unexpected(error: &ParseError) -> bool {
+    ["unexpected token", "unsupported token"]
+        .iter()
+        .any(|general| error.message.starts_with(general))
 }
