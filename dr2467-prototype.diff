@@ -1,0 +1,649 @@
+diff --git a/crates/sema/src/resolve.rs b/crates/sema/src/resolve.rs
+index e84c66863..1e078430e 100644
+--- a/crates/sema/src/resolve.rs
++++ b/crates/sema/src/resolve.rs
+@@ -744,7 +744,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
+ fn collect_auto_open_type_containers(
+     container: &[String],
+     decls: &[SigDecl],
+-    out: &mut Vec<Vec<String>>,
++    out: &mut Vec<(Vec<String>, bool)>,
+ ) {
+     collect_auto_open_type_containers_under(&mut container.to_vec(), decls, out);
+ }
+@@ -755,7 +755,7 @@ fn collect_auto_open_type_containers(
+ fn collect_auto_open_type_containers_under(
+     container: &mut Vec<String>,
+     decls: &[SigDecl],
+-    out: &mut Vec<Vec<String>>,
++    out: &mut Vec<(Vec<String>, bool)>,
+ ) {
+     for decl in decls {
+         match decl {
+@@ -764,13 +764,14 @@ fn collect_auto_open_type_containers_under(
+                 // skips (an accessibility modifier, a dotted name) still
+                 // publishes members if it is auto-open.
+                 if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
+-                    out.push(container.to_vec());
++                    let spelled = types.defns().any(|d| attrs_auto_open(d.attributes()));
++                    out.push((container.to_vec(), spelled));
+                 }
+             }
+             // An exception is a type too, and may carry static members.
+             SigDecl::Exception(exn) => {
+                 if may_publish_statics(exn.attributes(), exn.syntax(), false) {
+-                    out.push(container.to_vec());
++                    out.push((container.to_vec(), attrs_auto_open(exn.attributes())));
+                 }
+             }
+             SigDecl::NestedModule(nm) => {
+@@ -938,7 +939,7 @@ fn collect_sig_container_exports(
+     access_floor: Option<usize>,
+     defs: &mut DefArena,
+     exports: &mut Vec<model::SigExport>,
+-    auto_open_type_containers: &mut Vec<Vec<String>>,
++    auto_open_type_containers: &mut Vec<(Vec<String>, bool)>,
+ ) {
+     let decls: Vec<SigDecl> = decls.collect();
+     // Every container shape — a named `module M.N` header, a namespace-direct
+@@ -1260,7 +1261,7 @@ fn signature_surface(
+                             // cannot list: the namespace hides behind the
+                             // barrier, as an `[<AutoOpen>]` type's does.
+                             if types.defns().any(|defn| sig_has_unnamed_case(&defn)) {
+-                                auto_open_type_containers.push(ns.clone());
++                                auto_open_type_containers.push((ns.clone(), true));
+                             }
+                             for defn in types.defns() {
+                                 if let Some(ident) = sig_type_slot_name(&defn) {
+@@ -1316,14 +1317,14 @@ fn signature_surface(
+                                     bare_value_paths.push(path.clone());
+                                     value_paths.push(path);
+                                 }
+-                                None => auto_open_type_containers.push(ns.clone()),
++                                None => auto_open_type_containers.push((ns.clone(), true)),
+                             }
+                         }
+                         // A `val` cannot sit directly under a namespace (FCS
+                         // rejects it); if one parses, nothing here lists
+                         // the name it would bring, so the namespace is
+                         // treated as publishing names it cannot list.
+-                        SigDecl::Val(_) => auto_open_type_containers.push(ns.clone()),
++                        SigDecl::Val(_) => auto_open_type_containers.push((ns.clone(), true)),
+                         // An `open`, a directive, and a module abbreviation
+                         // (file-local) put nothing in the namespace.
+                         SigDecl::Open(_) | SigDecl::HashDirective(_) | SigDecl::ModuleAbbrev(_) => {
+@@ -1401,6 +1402,7 @@ fn signature_surface(
+     let screen = Arc::new(model::SigScreen {
+         roots,
+         names: sig_token_names(sig),
++        opened_names: sig_opened_names(sig),
+         auto_open_nested,
+         auto_open_type_containers,
+         value_paths,
+@@ -1425,6 +1427,44 @@ fn signature_surface(
+ /// ident-shaped pieces — is a sound over-approximation. Trivia (whitespace,
+ /// comments, directives, inactive code) is excluded: a name mentioned only in
+ /// a comment must not screen.
++fn sig_opened_names(sig: &SigFile) -> HashSet<String> {
++    let mut names = HashSet::default();
++    let mut previous = SyntaxKind::ERROR;
++    for token in sig
++        .syntax()
++        .descendants_with_tokens()
++        .filter_map(|el| el.into_token())
++    {
++        if token.kind().is_trivia() {
++            continue;
++        }
++        let after_paren = std::mem::replace(&mut previous, token.kind()) == SyntaxKind::LPAREN_TOK;
++        let in_type = token
++            .parent_ancestors()
++            .take_while(|n| n.kind() != SyntaxKind::TYPE_ABBREV)
++            .any(|n| Type::can_cast(n.kind()));
++        if in_type {
++            continue;
++        }
++        let text = &*id_text(&token);
++        if text != token.text() && text.starts_with("op_") && !after_paren {
++            continue;
++        }
++        names.insert(text.to_string());
++        for piece in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')) {
++            if !piece.is_empty() && piece != text {
++                names.insert(piece.to_string());
++            }
++        }
++    }
++    names
++}
++
++pub(super) fn dr_mode() -> &'static str {
++    static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    MODE.get_or_init(|| std::env::var("DR_MODE").unwrap_or_else(|_| "narrow".into()))
++}
++
+ fn sig_token_names(sig: &SigFile) -> HashSet<String> {
+     let mut names = HashSet::default();
+     for token in sig
+diff --git a/crates/sema/src/resolve/contributors.rs b/crates/sema/src/resolve/contributors.rs
+index f3e8147e5..71fb9b49b 100644
+--- a/crates/sema/src/resolve/contributors.rs
++++ b/crates/sema/src/resolve/contributors.rs
+@@ -634,7 +634,7 @@ fn push_contribution(
+     pos: u32,
+ ) {
+     if contribution.unlisted {
+-        scope.open_generation += 1;
++        scope.raise_barrier();
+     }
+     let marks = contribution_marks(names, contribution, scope.open_generation, pos);
+     lexical.module_frame().extend(marks);
+diff --git a/crates/sema/src/resolve/decls.rs b/crates/sema/src/resolve/decls.rs
+index f00059a04..7ded14b0f 100644
+--- a/crates/sema/src/resolve/decls.rs
++++ b/crates/sema/src/resolve/decls.rs
+@@ -1192,7 +1192,7 @@ impl<'a> Resolver<'a> {
+                         // a file FCS rejects (#1402).
+                         None => {
+                             self.scope.opacity.raise_value();
+-                            self.scope.open_generation += 1;
++                            self.scope.raise_barrier();
+                         }
+                     }
+                     self.scope.opacity.raise_unmodelled();
+@@ -1257,7 +1257,7 @@ impl<'a> Resolver<'a> {
+                         && !self.scope.incomplete_open_prefixes.is_empty();
+                     if vetoed_by_incomplete_prefix {
+                         self.scope.opacity.raise_value();
+-                        self.scope.open_generation += 1;
++                        self.scope.raise_barrier();
+                         self.scope.opacity.raise_unmodelled();
+                     }
+                     // **A dropped TypeDef can BE the module this open names**
+@@ -1275,7 +1275,7 @@ impl<'a> Resolver<'a> {
+                         && self.open_names_an_uncovered_dropped_path(&path, rooted, &interps);
+                     if names_uncovered_dropped_path {
+                         self.scope.opacity.raise_value();
+-                        self.scope.open_generation += 1;
++                        self.scope.raise_barrier();
+                         self.scope.opacity.raise_unmodelled();
+                     }
+                     // A module nested in a project `[<AutoOpen>]` module answers
+@@ -1285,7 +1285,7 @@ impl<'a> Resolver<'a> {
+                         !rooted && self.may_name_unlent_module(&path, &interps);
+                     if names_unlent_module {
+                         self.scope.opacity.raise_value();
+-                        self.scope.open_generation += 1;
++                        self.scope.raise_barrier();
+                         self.scope.opacity.raise_unmodelled();
+                     }
+                     let project_resolved = interps.iter().any(|i| match i {
+@@ -1393,10 +1393,10 @@ impl<'a> Resolver<'a> {
+                                 || self.assemblies.is_abbreviation(handle)
+                             {
+                                 if project_resolved {
+-                                    self.scope.open_generation += 1;
++                                    self.scope.raise_barrier();
+                                 } else {
+                                     self.scope.opacity.raise_value();
+-                                    self.scope.open_generation += 1;
++                                    self.scope.raise_barrier();
+                                 }
+                             }
+                             self.scope.opacity.raise_unmodelled();
+@@ -1436,7 +1436,7 @@ impl<'a> Resolver<'a> {
+                     if !path.is_empty() && !module_opened && self.open_imports_project_values(&path)
+                     {
+                         self.scope.opacity.raise_value();
+-                        self.scope.open_generation += 1;
++                        self.scope.raise_barrier();
+                     }
+ 
+                     // The extension-scope gate's reading of this `open` (#794): which
+@@ -1589,7 +1589,7 @@ impl<'a> Resolver<'a> {
+                             && !(project_readings_only && !project_ns);
+                         let group = self.assembly_fold_group(gp, &handles, assembly_ns_applies);
+                         if group.barrier() {
+-                            self.scope.open_generation += 1;
++                            self.scope.raise_barrier();
+                         }
+                         // The project-module half's OWN hidden-values barrier
+                         // (Q14's "may bring names we cannot enumerate" bump).
+@@ -1640,7 +1640,7 @@ impl<'a> Resolver<'a> {
+                                 .any(|path| path.starts_with(gp.as_slice()))
+                             && !self.preceding.opaque_hidden_value_module(gp);
+                         if bump_covered_by_screen {
+-                            self.scope.open_generation += 1;
++                            self.raise_open_barrier(gp);
+                         }
+                         // A group that hides names we cannot LIST needs more than the
+                         // per-head staleness veto: the hidden name could itself be a
+@@ -1809,7 +1809,7 @@ impl<'a> Resolver<'a> {
+                             // above: hidden names no screen bounds must stale
+                             // this open's own assembly entries too.
+                             if project_module_bump && !bump_covered_by_screen {
+-                                self.scope.open_generation += 1;
++                                self.scope.raise_barrier();
+                             }
+                             // An explicit `open M` brings M's own members, then
+                             // its `[<AutoOpen>]` children's, as the namespace
+diff --git a/crates/sema/src/resolve/lookup.rs b/crates/sema/src/resolve/lookup.rs
+index deea481bd..870b14213 100644
+--- a/crates/sema/src/resolve/lookup.rs
++++ b/crates/sema/src/resolve/lookup.rs
+@@ -467,7 +467,7 @@ impl<'a> Resolver<'a> {
+         };
+         let Some(cases) = cases else {
+             self.scope.opacity.raise_value();
+-            self.scope.open_generation += 1;
++            self.scope.raise_barrier();
+             return;
+         };
+         let generation = self.scope.open_generation;
+@@ -1508,7 +1508,7 @@ impl<'a> Resolver<'a> {
+         let handles = self.opened_assembly_modules(&namespace);
+         let group = self.assembly_fold_group(&namespace, &handles, true);
+         if group.barrier() {
+-            self.scope.open_generation += 1;
++            self.scope.raise_barrier();
+         }
+         if group.hides_names() {
+             self.scope.opacity.raise_dotted();
+@@ -1547,7 +1547,7 @@ impl<'a> Resolver<'a> {
+                 .any(|path| path.starts_with(namespace.as_slice()))
+             && !self.preceding.opaque_hidden_value_module(&namespace);
+         if bump_covered_by_screen {
+-            self.scope.open_generation += 1;
++            self.raise_open_barrier(&namespace);
+         }
+         // The reading's **shortening prefix**. Opening a container enters every
+         // nested module of it under its short name and then recurses into the
+@@ -1642,7 +1642,7 @@ impl<'a> Resolver<'a> {
+         // signature screen bounds must stale this fold's own assembly entries
+         // too, so they go after it.
+         if project_module_bump && !bump_covered_by_screen {
+-            self.scope.open_generation += 1;
++            self.scope.raise_barrier();
+         }
+         // A project module may hold submodules and types we do not model, so a
+         // dotted head through it stays conservative. No shortening prefix: the
+@@ -1706,7 +1706,9 @@ impl<'a> Resolver<'a> {
+         self.push_signatured_slot_marks(&namespace, open_pos);
+         let generation = self.scope.open_generation;
+         self.scope.open_generation =
+-            generation + self.lexical.replay_own_namespace_fold(generation, open_pos);
++            generation;
++        let raised = self.lexical.replay_own_namespace_fold(generation, open_pos);
++        self.scope.raise_barriers(raised);
+     }
+ 
+     /// The walk state an `open` can perturb, captured before it so
+@@ -3042,7 +3044,7 @@ impl<'a> Resolver<'a> {
+         let fragments_trusted =
+             fragments.is_empty() || self.attribute_spellings_trusted(["AutoOpen"].into_iter());
+         if !fragments_trusted {
+-            self.scope.open_generation += 1;
++            self.scope.raise_barrier();
+         }
+         // The namespace's own constructible types fold file by file too: FCS
+         // folds each file's direct tier before that file's fragments, so a type
+@@ -3104,7 +3106,7 @@ impl<'a> Resolver<'a> {
+             // pattern, an alias, an `extern`) bumps the generation before it folds,
+             // so its unenumerable name shadows (stales) everything folded earlier.
+             if self.module_has_hidden_values(&frag_path) {
+-                self.scope.open_generation += 1;
++                self.raise_open_barrier(&frag_path);
+             }
+             count +=
+                 self.open_module_values(&frag_path, open_pos, OpenedMembers::Fragment(frag_file));
+@@ -3573,7 +3575,7 @@ impl<'a> Resolver<'a> {
+                 if entry.from_open && self.scope.opacity.skips_opened_values() {
+                     return Err(Some(DeclineCause::OpaqueOpen));
+                 }
+-                if entry.generation != self.scope.open_generation {
++                if self.entry_staled(entry) {
+                     // Stale — a later residue-bearing open may shadow it, a
+                     // project case included (codex round 22): defer.
+                     return Err(Some(DeclineCause::OpenBarrierStaled));
+@@ -7795,7 +7797,7 @@ impl<'a> Resolver<'a> {
+     /// newest-first, so everything past a stale match is at least as stale.
+     pub(super) fn lookup_entry(&self, name: &str) -> Option<&ScopeEntry> {
+         self.latest_entry(name)
+-            .filter(|e| e.generation == self.scope.open_generation)
++            .filter(|e| !self.entry_staled(e))
+     }
+ 
+     /// The latest in-scope value entry for `name` **regardless of generation
+@@ -7859,7 +7861,7 @@ impl<'a> Resolver<'a> {
+         let Some(entry) = entry else {
+             return self.unfolded_implicit_surface(name);
+         };
+-        if entry.generation != self.scope.open_generation {
++        if self.entry_staled(entry) {
+             return Some(DeclineCause::OpenBarrierStaled);
+         }
+         entry.decline
+@@ -7879,9 +7881,38 @@ impl<'a> Resolver<'a> {
+     /// included) keep resolving. Hidden-name groups (residue) still need the
+     /// blanket [`dotted_opacity`](crate::resolve::open_scope::OpenOpacityState::dotted) — a name we
+     /// cannot list could be a head with no entry to go stale.
++    pub(super) fn raise_open_barrier(&mut self, path: &[String]) {
++        let of_this_file = self
++            .index
++            .modules_with_hidden_values
++            .iter()
++            .any(|hidden| hidden.starts_with(path));
++        let listed = (!of_this_file && !self.preceding.opaque_hidden_value_module(path))
++            .then(|| self.preceding.signatures_of_open(path))
++            .flatten()
++            .filter(|_| super::dr_mode() != "main");
++        match listed {
++            Some(screens) => self.scope.raise_signature_barrier(&screens),
++            None => self.scope.raise_barrier(),
++        }
++    }
++
++    /// Whether an `open` after `entry` may have hidden it.
++    fn entry_staled(&self, entry: &ScopeEntry) -> bool {
++        self.scope.hides(entry.generation, |screen| {
++            let name = self.assemblies.names().text(entry.name);
++            // An active pattern's function: its name isn't one token.
++            name.contains('|') && name.contains(char::is_alphanumeric)
++                || match super::dr_mode() {
++                    "soup" => self.preceding.sig_screens[screen].0.names.contains(name),
++                    _ => self.preceding.sig_screens[screen].0.opened_names.contains(name),
++                }
++        })
++    }
++
+     pub(super) fn head_entry_staled(&self, head: &str) -> bool {
+         self.latest_entry(head)
+-            .is_some_and(|e| e.generation != self.scope.open_generation)
++            .is_some_and(|e| self.entry_staled(e))
+     }
+ 
+     /// Whether any entry for `name` is in scope, staled or not.
+diff --git a/crates/sema/src/resolve/model.rs b/crates/sema/src/resolve/model.rs
+index 972b0b7c8..a5abdcf4c 100644
+--- a/crates/sema/src/resolve/model.rs
++++ b/crates/sema/src/resolve/model.rs
+@@ -161,6 +161,7 @@ pub(super) struct SigScreen {
+     pub(super) roots: Vec<SigRoot>,
+     /// Every name the signature could possibly expose (over-approximate).
+     pub(super) names: HashSet<String>,
++    pub(super) opened_names: HashSet<String>,
+     /// Paths of `[<AutoOpen>]` modules the signature declares directly under a
+     /// `namespace` fragment. Folded (at the paired implementation's slot) into
+     /// [`ProjectItems::auto_open_module_paths`] so a later file's `open` of
+@@ -174,7 +175,7 @@ pub(super) struct SigScreen {
+     /// [`HiddenNames::Borrowed`]. Collected from the signature because its
+     /// attribute is authoritative on its own (fsc-probed: it fires with a
+     /// bare implementation type, exactly as for modules — conclusion 6).
+-    pub(super) auto_open_type_containers: Vec<Vec<String>>,
++    pub(super) auto_open_type_containers: Vec<(Vec<String>, bool)>,
+     /// Qualified paths of **value-namespace members the signature declares
+     /// directly under a `namespace` fragment** — union/enum case names and
+     /// exception constructors (a `val` cannot sit directly under a
+@@ -743,6 +744,8 @@ pub struct ProjectItems {
+     /// to signature-slot order — so the cross-screen exemption rule ranks
+     /// by this index, never by push order.
+     pub(super) sig_screens: Vec<(Arc<SigScreen>, usize)>,
++    /// For each of them, whether its attributes are what they are spelled.
++    pub(super) sig_screen_trusted: Vec<bool>,
+     /// The implicit filename modules of earlier **unpaired headerless**
+     /// implementation files (see [`Self::note_implicit_module_shadow`]).
+     pub(super) implicit_module_shadows: HashSet<Vec<String>>,
+@@ -1531,6 +1534,25 @@ impl ProjectItems {
+         )
+     }
+ 
++    /// The signature files that write every name an `open` of `path` brings in
++    /// from modules that have one; `None` if one may bring in others.
++    pub(super) fn signatures_of_open(&self, path: &[String]) -> Option<Vec<usize>> {
++        let mut found = Vec::new();
++        for (i, (screen, _)) in self.sig_screens.iter().enumerate() {
++            let concerns = screen
++                .roots
++                .iter()
++                .any(|r| path.starts_with(&r.path) || r.path.starts_with(path));
++            if concerns {
++                if !self.sig_screen_trusted[i] {
++                    return None;
++                }
++                found.push(i);
++            }
++        }
++        (!found.is_empty()).then_some(found)
++    }
++
+     pub(super) fn sig_screened_path(&self, names: &[String]) -> bool {
+         self.screened_path(names, false)
+     }
+@@ -1876,6 +1898,10 @@ impl ProjectItems {
+         // (this file included) can rename or impersonate the two whose
+         // presence the signature derivation reads.
+         self.core_attribute_alias_declared |= declares_core_attribute_alias;
++        if let (Some(_), Some(screen)) = (partner, sig_screen) {
++            let trusted = self.trusts_attribute_spellings_of(screen);
++            self.sig_screen_trusted.push(trusted);
++        }
+ 
+         // The attribute resolution's cross-file project-type guard
+         // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
+@@ -2644,7 +2670,10 @@ impl FileExportIndices {
+             // signature text need not name, and its verdict does not depend on
+             // the implementation carrying the attribute — so the marker comes
+             // from the screen rather than the implementation's own decl.
+-            for path in &screen.auto_open_type_containers {
++            for (path, spelled) in &screen.auto_open_type_containers {
++                if !spelled && trust_attribute_spellings && super::dr_mode() != "main" {
++                    continue;
++                }
+                 push_hidden(&mut fi, DeclPath::new(names, path), HiddenNames::Borrowed);
+             }
+         } else {
+diff --git a/crates/sema/src/resolve/open_name_screen.rs b/crates/sema/src/resolve/open_name_screen.rs
+index ed60582b7..77145256e 100644
+--- a/crates/sema/src/resolve/open_name_screen.rs
++++ b/crates/sema/src/resolve/open_name_screen.rs
+@@ -172,6 +172,7 @@ mod tests {
+                         })
+                         .collect(),
+                     names: names.into_iter().collect(),
++                    opened_names: HashSet::default(),
+                     auto_open_nested: Vec::new(),
+                     auto_open_type_containers: Vec::new(),
+                     value_paths,
+@@ -244,6 +245,7 @@ mod tests {
+         SigScreen {
+             roots: Vec::new(),
+             names: HashSet::default(),
++            opened_names: HashSet::default(),
+             auto_open_nested: Vec::new(),
+             auto_open_type_containers: Vec::new(),
+             value_paths: Vec::new(),
+diff --git a/crates/sema/src/resolve/open_scope.rs b/crates/sema/src/resolve/open_scope.rs
+index 701e093ec..3992b32c0 100644
+--- a/crates/sema/src/resolve/open_scope.rs
++++ b/crates/sema/src/resolve/open_scope.rs
+@@ -122,6 +122,11 @@ pub(super) struct OpenScope {
+     /// earlier opens stay resolvable. Block-scoped (reset per top-level block,
+     /// saved/restored across nested modules) like `imports`.
+     pub(super) open_generation: usize,
++    /// The generation of the latest barrier that hides every earlier name.
++    full_barrier: usize,
++    /// Signature files opened since, each with the generation of its latest
++    /// barrier, which hides only the names written in that file.
++    signature_barriers: Vec<(usize, usize)>,
+     /// The start offset of the latest `open` (of any kind) in scope in this
+     /// top-level block: an open is scoped to its module, so leaving a nested
+     /// module restores it. The positional contest of the attribute and type
+@@ -291,6 +296,40 @@ impl<'a> PrefixRef<'a> {
+     }
+ }
+ 
++impl OpenScope {
++    pub(super) fn raise_barrier(&mut self) {
++        self.raise_barriers(1);
++    }
++
++    pub(super) fn raise_barriers(&mut self, count: usize) {
++        if count > 0 {
++            self.open_generation += count;
++            self.full_barrier = self.open_generation;
++            self.signature_barriers.clear();
++        }
++    }
++
++    pub(super) fn raise_signature_barrier(&mut self, screens: &[usize]) {
++        self.open_generation += 1;
++        self.signature_barriers.retain(|(s, _)| !screens.contains(s));
++        let at = self.open_generation;
++        self.signature_barriers.extend(screens.iter().map(|&s| (s, at)));
++    }
++
++    /// Whether a barrier raised after `generation` hides a name that
++    /// `writes` says whether signature file `s` writes.
++    pub(super) fn hides(&self, generation: usize, writes: impl Fn(usize) -> bool) -> bool {
++        if generation > self.open_generation || generation < self.full_barrier {
++            return true;
++        }
++        generation != self.open_generation
++            && self
++                .signature_barriers
++                .iter()
++                .any(|&(s, at)| at > generation && writes(s))
++    }
++}
++
+ impl OpenScope {
+     /// The scope at the start of a top-level block: only the implicit
+     /// auto-opens are in scope (`imports` and `shortening`), no explicit open
+@@ -311,6 +350,8 @@ impl OpenScope {
+             module_open_prefixes: Vec::new(),
+             assembly_open_prefixes: Vec::new(),
+             open_generation: 0,
++            full_barrier: 0,
++            signature_barriers: Vec::new(),
+             latest_open_pos: 0,
+             pattern_suppressed_case_ids: HashSet::default(),
+             opacity: OpenOpacityState::default(),
+diff --git a/crates/sema/tests/all/main.rs b/crates/sema/tests/all/main.rs
+index f3e10acc5..83ac0d1e6 100644
+--- a/crates/sema/tests/all/main.rs
++++ b/crates/sema/tests/all/main.rs
+@@ -170,6 +170,7 @@ mod resolve_types;
+ mod resolve_union_cases;
+ mod root_marker_reads;
+ mod sig_namespace_fold_diff;
++mod signature_module_open_grid;
+ mod silent_region_sweep;
+ mod static_overload_grid;
+ mod tier_order_diff;
+diff --git a/crates/sema/tests/all/walk_cost_scaling.rs b/crates/sema/tests/all/walk_cost_scaling.rs
+index 236d38b53..fba42a9da 100644
+--- a/crates/sema/tests/all/walk_cost_scaling.rs
++++ b/crates/sema/tests/all/walk_cost_scaling.rs
+@@ -841,6 +841,102 @@ fn nested_modules_resolve_in_linear_memory_in_their_depth() {
+     );
+ }
+ 
++/// The [`signature_modules_probe_child`] entry's path, for
++/// [`run_case`](stack_probe::run_case).
++const SIGNATURE_MODULES_CHILD: &str = "walk_cost_scaling::signature_modules_probe_child";
++
++/// The variable a [`signature_modules_probe_child`] reads its count from.
++const SIGNATURE_MODULES_CASE_VAR: &str = "BORZOI_SEMA_SIGNATURE_MODULES_CASE";
++
++/// A project whose signature declares `count` modules side by side, and whose
++/// program opens them all.
++fn signature_modules_project(count: usize) -> Vec<ProjectFile> {
++    let (mut signature, mut source) = (String::from("module N\n"), String::from("module N\n"));
++    let mut program = String::from("module App\n");
++    for i in 0..count {
++        signature.push_str(&format!("module M{i} =\n"));
++        source.push_str(&format!("module M{i} =\n"));
++        for name in ["first", "second", "third", "fourth"] {
++            signature.push_str(&format!("    val {name}{i}: int\n"));
++            source.push_str(&format!("    let {name}{i} = 1\n"));
++        }
++        program.push_str(&format!("open N.M{i}\n"));
++    }
++    let texts = [
++        (Kind::Sig, "/probe/N.fsi", signature),
++        (Kind::Impl, "/probe/N.fs", source),
++        (Kind::Impl, "/probe/App.fs", program),
++    ];
++    let parsed: Vec<_> = texts
++        .iter()
++        .map(|(kind, _, src)| parse_kind(*kind, src))
++        .collect();
++    let files: Vec<SourceFile> = texts
++        .iter()
++        .zip(&parsed)
++        .map(|((kind, _, _), parsed)| {
++            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
++            let root = parsed.root.clone();
++            match kind {
++                Kind::Impl => SourceFile::Impl(ImplFile::cast(root).expect("a source file")),
++                Kind::Sig => SourceFile::Sig(SigFile::cast(root).expect("a signature file")),
++            }
++        })
++        .collect();
++    let paths: Vec<PathBuf> = texts
++        .iter()
++        .map(|(_, path, _)| PathBuf::from(path))
++        .collect();
++    let names = qualified_names(&files, &paths);
++    files
++        .into_iter()
++        .zip(names)
++        .zip(&parsed)
++        .map(|((file, name), parsed)| ProjectFile::new(file, name, SyntaxRecovery::of(parsed)))
++        .collect()
++}
++
++/// Child entry: the most that resolving [`signature_modules_project`] holds.
++#[test]
++#[ignore = "child-process entry for walk_cost_scaling's signature probe"]
++fn signature_modules_probe_child() {
++    let Some(case) = stack_probe::requested_case(SIGNATURE_MODULES_CASE_VAR) else {
++        return;
++    };
++    let files = signature_modules_project(case.parse().expect("a count"));
++    let env = AssemblyEnv::default();
++    let base = alloc_limit::live_bytes();
++    alloc_limit::reset_peak();
++    let resolved = resolve_project_files(&files, &env);
++    let peak = alloc_limit::peak_bytes().saturating_sub(base);
++    drop(resolved);
++    stack_probe::report(&peak.to_string());
++}
++
++/// An `open` of one of a signature's modules hides that module's names. If it
++/// hid the whole signature's, `n` of them would write `n` times `n` marks.
++#[test]
++fn opens_of_a_signatures_modules_resolve_in_linear_memory() {
++    let peak = |count: usize| -> usize {
++        match stack_probe::run_case(
++            SIGNATURE_MODULES_CHILD,
++            SIGNATURE_MODULES_CASE_VAR,
++            &count.to_string(),
++        ) {
++            stack_probe::Outcome::Survived(facts) => facts.parse().expect("a byte count"),
++            stack_probe::Outcome::Overflowed => panic!("{count} modules overflowed the stack"),
++        }
++    };
++    let (short, long) = (60, 60 * FACTOR);
++    let (at_short, at_long) = (peak(short), peak(long));
++    let ratio = at_long as f64 / at_short as f64;
++    println!("peak {at_short} B with {short} modules -> {at_long} B with {long} ({ratio:.1}x)");
++    assert!(
++        ratio <= MAX_MEMORY_RATIO,
++        "{at_short} B with {short} modules and {at_long} B with {long} ({ratio:.1}x)"
++    );
++}
++
+ /// The most the allocations a nested shape's body costs resolution may grow
+ /// from [`MODULE_NEST`]` / `[`FACTOR`] enclosing modules to [`MODULE_NEST`].
+ /// Like the bytes a walk holds, how many allocations it makes is the same on
