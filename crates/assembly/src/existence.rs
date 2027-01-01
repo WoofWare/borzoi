@@ -39,6 +39,9 @@ pub struct ExistenceIndex {
     /// Possible extension members from both sources. If [`Self::pickle`] is
     /// [`PickleLayer::Unreadable`], this list covers only .NET metadata.
     pub extensions: Vec<ExtensionRow>,
+    /// Which assemblies may see this one's internals, and the names of what
+    /// they see that others don't ([`crate::friends`]).
+    pub friends: crate::Friends,
 }
 
 /// Which layer of the index a row comes from.

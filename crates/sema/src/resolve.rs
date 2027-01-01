@@ -444,10 +444,261 @@ fn walk_file(
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
+    decline_friend_only_names(&mut rf, file.syntax(), assemblies);
     rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
     rf.surface.damage = extension_names::damage(file.syntax(), recovery);
     rf.debug_assert_no_range_splits_a_glued_star(file.syntax());
     rf
+}
+
+/// Decline every answer for a use that may reach a declaration which a
+/// referenced assembly with an `InternalsVisibleTo` declares where only its
+/// friends see it ([`AssemblyEnv::may_reach_a_friend_only_declaration`],
+/// #2502). F# finds those declarations too, for the assembly the grant
+/// names, so it may bind such a use to one where we bind it to something
+/// everyone sees.
+///
+/// Two answers stay: a binder's own occurrence, and a use of a binder made
+/// inside an expression, which is nearer than anything an `open` brings in.
+///
+/// What isn't claimed: names the source doesn't spell (an indexer's `Item`,
+/// a constructor, a computation expression's builder methods), and a
+/// namespace that holds only friend-only declarations.
+fn decline_friend_only_names(rf: &mut ResolvedFile, root: &SyntaxNode, assemblies: &AssemblyEnv) {
+    if !assemblies.has_friend_only_names() {
+        return;
+    }
+    let scope = FriendScope::of(root);
+    let may_be_friend_only =
+        |range: TextRange| friend_only_name_at(root, range, assemblies, &scope, false);
+    let keeps = |rf: &ResolvedFile, range: TextRange, res: Resolution| match res {
+        Resolution::Deferred(_) | Resolution::Unresolved => true,
+        Resolution::Local(def) => def.space() == DefSpace::Local || rf.def(def).range == range,
+        _ => false,
+    };
+    let site = model::DeclineSite::pre_walk(model::DeclineCause::FriendOnlyName);
+    for attributes in [false, true] {
+        let map = if attributes {
+            &rf.attribute_resolutions
+        } else {
+            &rf.resolutions
+        };
+        let declined: Vec<TextRange> = map
+            .iter()
+            .filter(|&(&range, &res)| !keeps(rf, range, res) && may_be_friend_only(range))
+            .map(|(&range, _)| range)
+            .collect();
+        for range in declined {
+            let map = if attributes {
+                &mut rf.attribute_resolutions
+            } else {
+                &mut rf.resolutions
+            };
+            map.insert(
+                range,
+                Resolution::Deferred(DeferredReason::IncompleteAssemblies),
+            );
+            rf.decline_sites.entry(range).or_insert(site);
+        }
+    }
+}
+
+/// What a file has in scope for [`AssemblyEnv::may_reach_a_friend_only_declaration`]:
+/// the paths of its `open`s, as written, and of its namespaces and modules.
+/// Where in the file each is doesn't count: every `open` is taken to reach
+/// every use, which only reaches more.
+pub(crate) struct FriendScope {
+    pub(crate) opens: Vec<Vec<String>>,
+    pub(crate) enclosing: Vec<Vec<String>>,
+}
+
+impl FriendScope {
+    pub(crate) fn of(root: &SyntaxNode) -> FriendScope {
+        let idents = |node: &SyntaxNode| -> Vec<String> {
+            node.descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+                .map(|t| id_text(&t).to_string())
+                .collect()
+        };
+        let mut opens = Vec::new();
+        let mut enclosing = Vec::new();
+        for node in root.descendants() {
+            match node.kind() {
+                // The path an `open` names, without an `open type`'s
+                // arguments.
+                SyntaxKind::OPEN_DECL => opens.push(
+                    node.descendants()
+                        .find(|c| c.kind() == SyntaxKind::LONG_IDENT)
+                        .map_or_else(|| idents(&node), |long| idents(&long)),
+                ),
+                SyntaxKind::MODULE_OR_NAMESPACE | SyntaxKind::NESTED_MODULE_DECL => {
+                    if let Some(long) = node.children().find(|c| c.kind() == SyntaxKind::LONG_IDENT)
+                    {
+                        enclosing.push(idents(&long));
+                    }
+                }
+                _ => {}
+            }
+        }
+        FriendScope { opens, enclosing }
+    }
+}
+
+/// What a use is written after, for [`AssemblyEnv::may_reach_a_friend_only_declaration`].
+pub(crate) enum FriendQualifier {
+    /// A path of names (empty: none at all).
+    Path(Vec<String>),
+    /// Something that isn't a path of names, such as `f().` or `(x).`: a
+    /// value, through which only a member or a field is reached.
+    Value,
+}
+
+/// Whether the use written at `range` of the file `root` may reach a
+/// friend-only declaration from where it is, given the file's `scope`.
+///
+/// The question is asked of the whole dotted name the range is part of
+/// (read from its identifier tokens, so spaces and comments between the parts
+/// don't count), each part with the parts before it as its qualifier, and
+/// the last with its `Attribute` suffix too. Any part counts for the whole
+/// name: where a later part may be a friend-only declaration, F# may take an
+/// earlier part to be what holds it (`M.v`, where only `B.M` has the
+/// friend-only `v`, is `B.M` to F#), and where an earlier part may be a
+/// friend-only value, F# reads the rest through it.
+///
+/// `through_values` says whether a part may be a member reached through a
+/// value: true for inference's answers, which are members of values. The
+/// resolver's own answers for dotted names are path readings (a namespace, a
+/// module or a type, then what it holds; it leaves member access on a value
+/// to inference), so there a member is reached only through a qualifier
+/// naming its type, unless an earlier part may itself be a friend-only
+/// value, which that part's own question finds.
+pub(crate) fn friend_only_name_at(
+    root: &SyntaxNode,
+    range: TextRange,
+    assemblies: &AssemblyEnv,
+    scope: &FriendScope,
+    through_values: bool,
+) -> bool {
+    if !root.text_range().contains_range(range) {
+        return false;
+    }
+    let (parts, value_before) = dotted_name(root, range);
+    let Some(last) = parts.len().checked_sub(1) else {
+        return false;
+    };
+    // A name a type annotation ends with: no module is reached there.
+    let in_type = root.covering_element(range).ancestors().any(|node| {
+        matches!(
+            node.kind(),
+            SyntaxKind::LONG_IDENT_TYPE | SyntaxKind::LONG_IDENT_APP_TYPE
+        )
+    });
+    parts.iter().enumerate().any(|(i, part)| {
+        let qualifier = if value_before {
+            FriendQualifier::Value
+        } else {
+            FriendQualifier::Path(parts[..i].to_vec())
+        };
+        let ask = |name: &str| {
+            assemblies.may_reach_a_friend_only_declaration(
+                name,
+                &qualifier,
+                scope,
+                through_values,
+                in_type && i == last,
+            )
+        };
+        ask(part) || (i == last && ask(&format!("{part}Attribute")))
+    })
+}
+
+/// The dotted name the range `range` of `root` is part of: its identifiers
+/// before, within and after the range, joined by `.` with any spaces and
+/// comments between them, and whether what comes before its first `.` is
+/// something other than a name (a value, as in `f().x`). An operator, which
+/// has no identifier token, is the range's text without its parentheses.
+// Only identifier tokens' ranges are read, which FCS reports as they are;
+// the glued `(*)` is never one.
+#[allow(clippy::disallowed_methods)]
+fn dotted_name(root: &SyntaxNode, range: TextRange) -> (Vec<String>, bool) {
+    let trivia = |kind: SyntaxKind| {
+        matches!(
+            kind,
+            SyntaxKind::WHITESPACE
+                | SyntaxKind::NEWLINE
+                | SyntaxKind::BLOCK_COMMENT
+                | SyntaxKind::LINE_COMMENT
+        )
+    };
+    let within: Vec<SyntaxToken> = root
+        .covering_element(range)
+        .into_node()
+        .map(|node| {
+            node.descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| {
+                    range.contains_range(t.text_range()) && t.kind() == SyntaxKind::IDENT_TOK
+                })
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            root.covering_element(range)
+                .into_token()
+                .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+                .into_iter()
+                .collect()
+        });
+    let (Some(first), Some(last)) = (within.first().cloned(), within.last().cloned()) else {
+        let text = root.text().slice(range).to_string();
+        // `(*)`, which FCS names over its parentheses.
+        let text = text
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+            .map_or(text.as_str(), str::trim)
+            .to_string();
+        return (vec![text], false);
+    };
+    let step = |token: &SyntaxToken, back: bool| {
+        let mut next = if back {
+            token.prev_token()
+        } else {
+            token.next_token()
+        };
+        while let Some(t) = next.as_ref().filter(|t| trivia(t.kind())) {
+            next = if back { t.prev_token() } else { t.next_token() };
+        }
+        next
+    };
+    let mut before = Vec::new();
+    let mut value_before = false;
+    let mut at = first;
+    while let Some(dot) = step(&at, true).filter(|t| t.kind() == SyntaxKind::DOT_TOK) {
+        match step(&dot, true) {
+            Some(name) if name.kind() == SyntaxKind::IDENT_TOK => {
+                before.push(id_text(&name).to_string());
+                at = name;
+            }
+            _ => {
+                value_before = true;
+                break;
+            }
+        }
+    }
+    before.reverse();
+    let mut parts = before;
+    parts.extend(within.iter().map(|t| id_text(t).to_string()));
+    let mut at = last;
+    while let Some(dot) = step(&at, false).filter(|t| t.kind() == SyntaxKind::DOT_TOK) {
+        match step(&dot, false) {
+            Some(name) if name.kind() == SyntaxKind::IDENT_TOK => {
+                parts.push(id_text(&name).to_string());
+                at = name;
+            }
+            _ => break,
+        }
+    }
+    (parts, value_before)
 }
 
 /// One file in F# compilation order. A signature (`.fsi`) precedes the

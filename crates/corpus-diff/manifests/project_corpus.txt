@@ -506,6 +506,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:105
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:105:51-61 "resultExpr"	assembly-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:106:50-60 "methodName" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:106:61-65 "expr" hover-type plain	local withheld-in-file-parameter at first,middle,last
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:116:19-23 "None"	assembly-deferral incomplete-assemblies friend_only_name@pre_walk
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:118:13-24 "thenResults" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:121:27-31 "body"	assembly-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:124:100-109 "innerExpr" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
@@ -564,12 +565,15 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:27:
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:27:85-97 "idText"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:27:99-112 "idRange"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:29:19-45 "IdentsWithTrivia"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:30:21-25 "None"	assembly-deferral incomplete-assemblies friend_only_name@pre_walk
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:34:24-50 "Contains"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:34:51-63 "idText"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:35:31-36 "ident" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:35:31-43 "idText"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:35:45-50 "ident" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:35:45-58 "idRange"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:37:25-29 "None"	assembly-deferral incomplete-assemblies friend_only_name@pre_walk
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:38:16-20 "None"	assembly-deferral incomplete-assemblies friend_only_name@pre_walk
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:47:20-35 "StartLine"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:47:50-52 "(&&)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:47:67-80 "EndLine"	assembly-deferral qualified-access member_access_on_value
@@ -594,6 +598,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:71:
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:72:33-45 "KeywordRange"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:73:33-40 "Keyword"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:73:43-50 "keyword" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:78:15-19 "None"	assembly-deferral incomplete-assemblies friend_only_name@pre_walk
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:7:15-18 "FCS"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:7:19-23 "Text"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj AstWalker.fs:7:6-14 "Fantomas"	assembly-deferral unrecorded declaration_path
@@ -1317,7 +1322,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.f
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:151:17-28 "Match" handlers plain definition last	declined expected served-assembly-member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:153:20-41 "Success"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:157:35-54 "Index"	assembly-match member
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:157:57-77 "Length"	assembly-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:157:57-77 "Length"	assembly-deferral incomplete-assemblies member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:15:19-27 "ToString"	assembly-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:162:39-56 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:168:51-68 "Length"	assembly-deferral qualified-access member_access_on_value
@@ -1368,7 +1373,7 @@ Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.f
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:240:25-53 "Substring"	assembly-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:240:54-68 "EndColumn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:243:20-38 "IndexOf"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:244:33-51 "Replace"	assembly-match member
+Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:244:33-51 "Replace"	assembly-deferral incomplete-assemblies member_access_on_value
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:244:33-71 "Split"	assembly-match member
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:248:75-80 "after" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Expect/WoofWare.Expect/WoofWare.Expect.fsproj SnapshotUpdate.fs:249:48-54 "before" hover-type plain	local withheld-in-file-value at first,middle,last

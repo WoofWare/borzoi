@@ -387,6 +387,7 @@ mod tests {
                 Assemblies::Synthetic => return AssemblyEnv::from_entities(Vec::new()),
                 Assemblies::Unread => ExistenceInput::Unread,
                 Assemblies::Index(rows) => ExistenceInput::Read(ExistenceIndex {
+                    friends: Default::default(),
                     il: Self::type_defs(rows),
                     pickle: PickleLayer::Read {
                         rows: Self::pickled_entities(rows),
@@ -398,6 +399,7 @@ mod tests {
                     assert!(rows.iter().all(|row| row.layer == IndexLayer::TypeDef));
                     // An unreadable pickle contributes no rows.
                     ExistenceInput::Read(ExistenceIndex {
+                        friends: Default::default(),
                         il: Self::type_defs(rows),
                         pickle: PickleLayer::Unreadable("no signature resource".to_string()),
                         extensions: rows.iter().map(Row::extension_row).collect(),

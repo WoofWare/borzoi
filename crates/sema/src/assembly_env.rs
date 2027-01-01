@@ -999,6 +999,9 @@ pub struct AssemblyEnv {
     /// read from their raw metadata: what the extension gate's existence
     /// questions read ([`existence`]).
     existence: ExistenceSet,
+    /// [`ExistenceSet::friend_only_names`], computed the first time it is
+    /// asked for.
+    friend_only_names: std::sync::OnceLock<existence::FriendOnlyNames>,
     /// **Namespace** paths the referenced assemblies' assembly-level
     /// `[<assembly: AutoOpen("…")>]` attributes implicitly open — what drives
     /// the resolver's implicit opens (plan
@@ -5034,6 +5037,99 @@ impl AssemblyEnv {
                 .contains(namespace)
     }
 
+    /// Whether a use written as `written` (its last part the name, after the
+    /// qualifier `qualifier` if it is dotted) may reach a declaration that a
+    /// referenced assembly with an `InternalsVisibleTo` declares where only
+    /// its friends see it, from a place where `scope` is in scope. F# finds
+    /// such a declaration too, for the assembly the grant names, where we
+    /// find only what everyone sees, so an answer for the use may be wrong.
+    ///
+    /// A dotted use reaches a declaration whose qualifier path ends with what
+    /// it wrote, and, where `through_values` (the use is a member access on a
+    /// value, as inference's are), any member or field. A use after a value
+    /// that isn't a name reaches any member or field. A use without a
+    /// qualifier reaches what a module or namespace brings in which is opened
+    /// in `scope` (an `open` matching its path's end, since an `open` may be
+    /// relative), encloses the use, or is opened for every file by an
+    /// assembly-level `[<AutoOpen>]`, and what an `open type` of the type that
+    /// holds it brings in; otherwise never a member or a field. Where
+    /// `names_a_type` (the name a type annotation ends with), no module is
+    /// reached. An operator is asked by its compiled names (`+` as
+    /// `op_Addition`).
+    pub(crate) fn may_reach_a_friend_only_declaration(
+        &self,
+        written: &str,
+        qualifier: &crate::resolve::FriendQualifier,
+        scope: &crate::resolve::FriendScope,
+        through_values: bool,
+        names_a_type: bool,
+    ) -> bool {
+        let names = self
+            .friend_only_names
+            .get_or_init(|| self.existence.friend_only_names());
+        if names.is_empty() {
+            return false;
+        }
+        let bare = written
+            .strip_prefix("``")
+            .and_then(|w| w.strip_suffix("``"))
+            .unwrap_or(written);
+        let mut spellings = vec![bare.to_string()];
+        if borzoi_assembly::op_name::is_operator_spelling(bare) {
+            spellings.push(borzoi_assembly::op_name::compile_op_name(bare).into_owned());
+            spellings.push(borzoi_assembly::op_name::prefix_op_name(bare).into_owned());
+        }
+        let bases = self.existence.auto_open_bases();
+        spellings.iter().any(|name| match names.routes(name) {
+            existence::FriendOnlyRoutes::None => false,
+            existence::FriendOnlyRoutes::Any => true,
+            existence::FriendOnlyRoutes::Some(routes) => routes.iter().any(|route| {
+                if names_a_type && route.module {
+                    return false;
+                }
+                match qualifier {
+                    crate::resolve::FriendQualifier::Value => route.through_a_value,
+                    crate::resolve::FriendQualifier::Path(path) if !path.is_empty() => {
+                        route.qualifier.ends_with(path)
+                            || (route.through_a_value
+                                && (through_values || route.qualifier.is_empty()))
+                    }
+                    // `open type T` brings in T's static members and cases.
+                    crate::resolve::FriendQualifier::Path(_)
+                        if scope
+                            .opens
+                            .iter()
+                            .any(|open| !open.is_empty() && route.qualifier.ends_with(open)) =>
+                    {
+                        true
+                    }
+                    crate::resolve::FriendQualifier::Path(_) if route.through_a_value => false,
+                    crate::resolve::FriendQualifier::Path(_) => route.opened_by.iter().any(|by| {
+                        by.is_empty()
+                            || bases.iter().any(|base| base == by)
+                            || scope
+                                .opens
+                                .iter()
+                                .any(|open| !open.is_empty() && by.ends_with(open))
+                            || scope
+                                .enclosing
+                                .iter()
+                                .any(|enclosing| enclosing.starts_with(by))
+                    }),
+                }
+            }),
+        })
+    }
+
+    /// Whether some name may be one [`Self::may_reach_a_friend_only_declaration`]
+    /// answers yes for.
+    pub(crate) fn has_friend_only_names(&self) -> bool {
+        !self
+            .friend_only_names
+            .get_or_init(|| self.existence.friend_only_names())
+            .is_empty()
+    }
+
     /// Was a referenced assembly unavailable to the index? If so, it could
     /// define competing names. See
     /// [`crate::DeferredReason::IncompleteAssemblies`] for the consequences for
@@ -8100,6 +8196,7 @@ pub(crate) mod from_views_tests {
     impl EcmaView for FakeView {
         fn existence_index(&self) -> Result<borzoi_assembly::ExistenceIndex, ImportError> {
             Ok(borzoi_assembly::ExistenceIndex {
+                friends: Default::default(),
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
@@ -8255,6 +8352,7 @@ pub(crate) mod from_views_tests {
     impl EcmaView for ConfigView {
         fn existence_index(&self) -> Result<borzoi_assembly::ExistenceIndex, ImportError> {
             Ok(borzoi_assembly::ExistenceIndex {
+                friends: Default::default(),
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
@@ -9618,6 +9716,7 @@ pub(crate) mod from_views_tests {
     fn a_rootless_assembly_with_auto_opens_leaves_the_universe_unknowable() {
         let mut input = forwarder_input("Rootless", Vec::new(), Vec::new());
         input.existence = super::ExistenceInput::Read(borzoi_assembly::ExistenceIndex {
+            friends: Default::default(),
             il: Vec::new(),
             pickle: borzoi_assembly::PickleLayer::NotFSharp,
             extensions: Vec::new(),

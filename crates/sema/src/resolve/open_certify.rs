@@ -179,6 +179,7 @@ mod tests {
     /// `auto_open_bases` an assembly-level `[<AutoOpen>]` path.
     fn existence(rows: Vec<IlTypeRow>, auto_open_bases: &[Vec<String>]) -> ExistenceSet {
         let index = ExistenceIndex {
+            friends: Default::default(),
             il: rows,
             pickle: PickleLayer::NotFSharp,
             extensions: Vec::new(),

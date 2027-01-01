@@ -40,6 +40,8 @@ use tempfile::TempDir;
 mod fcs_dump_boundary;
 #[path = "project_resolution/friend_assembly.rs"]
 mod friend_assembly;
+#[path = "project_resolution/friend_names_grid.rs"]
+mod friend_names_grid;
 #[path = "project_resolution/served_compilation_diff.rs"]
 mod served_compilation_diff;
 #[path = "project_resolution/source_reference_gen.rs"]

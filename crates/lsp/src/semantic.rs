@@ -10520,6 +10520,7 @@ mod tests {
         }
         fn existence_index(&self) -> Result<borzoi_assembly::ExistenceIndex, ImportError> {
             Ok(borzoi_assembly::ExistenceIndex {
+                friends: Default::default(),
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
