@@ -95,8 +95,10 @@ impl Model {
     /// What a client would hold for `path` if it opened it now.
     fn truth(&self, path: &Path) -> Option<String> {
         let file = self.files.get(path)?;
-        let text = String::from_utf8(file.bytes.clone()).ok()?;
-        Some(crate::disk_text::without_bom(text))
+        match String::from_utf8(file.bytes.clone()) {
+            Ok(text) => Some(crate::disk_text::without_bom(text)),
+            Err(error) => crate::disk_text::with_stray_bytes(error.as_bytes()),
+        }
     }
 }
 
@@ -133,15 +135,50 @@ impl Disk for Rc<RefCell<Model>> {
 const PATHS: [&str; 3] = ["/w/A.fs", "/w/B.fs", "/w/sub/C.fs"];
 
 /// Contents, several of one size, one an earlier one behind a byte-order mark
-/// (so the same text again), one not UTF-8.
-const CONTENTS: [&[u8]; 6] = [
+/// (so the same text again), one not UTF-8, and one that has a text all the same.
+const CONTENTS: [&[u8]; 7] = [
     b"let a = 1\n",
     b"let b = 1\n",
     b"let a = 2\n",
     b"\xef\xbb\xbflet a = 1\n",
     b"x\n",
     b"\xff\xfe\n",
+    b"//\x96\n",
 ];
+
+/// Stray bytes are read in an F# source alone. A project file with them has no text, and an
+/// evaluation's read of either records that it isn't UTF-8.
+#[test]
+fn stray_bytes_are_read_in_a_source_alone() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    let vfs = Vfs::with_disk(Rc::clone(&model));
+    for (name, bytes, text) in [
+        ("/w/A.fs", b"//\x96".as_slice(), Some("//\u{fffd}")),
+        ("/w/A.FSI", b"\xef\xbb\xbf//\x96", Some("//\u{fffd}")),
+        ("/w/A.fsx", b"//\x96", Some("//\u{fffd}")),
+        ("/w/A.fsx", b"a\x96", None),
+        ("/w/A.fsproj", b"//\x96", None),
+        ("/w/A.props", b"//\x96", None),
+    ] {
+        let path = Path::new(name);
+        model.borrow_mut().write(path, bytes);
+        let uri = Uri::from_file_path(path).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the subject is what this reader makes of a file that isn't open"
+        )]
+        let read = vfs.document_text(&uri);
+        assert_eq!(read.as_deref(), text, "{name}");
+        assert_eq!(vfs.text_of(path).as_deref(), text, "{name}");
+        let recorded = borzoi_msbuild::observed::text_answer(Ok(bytes.to_vec()));
+        assert!(recorded.is_err());
+        assert_eq!(
+            vfs.disk.text_answer(path),
+            borzoi_msbuild::observed::text_digest(&recorded),
+            "{name}"
+        );
+    }
+}
 
 fn path(i: usize) -> PathBuf {
     PathBuf::from(PATHS[i])

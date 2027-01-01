@@ -881,12 +881,15 @@ pub fn text_answer(bytes: std::io::Result<Vec<u8>>) -> Result<String, Failure> {
 
 /// [`text_answer`], of bytes whose read failure is already a [`Failure`].
 fn text_of(bytes: Result<Vec<u8>, Failure>) -> Result<String, Failure> {
-    String::from_utf8(bytes?).map_err(|_| {
-        Failure::of(&std::io::Error::new(
-            ErrorKind::InvalidData,
-            "stream did not contain valid UTF-8",
-        ))
-    })
+    String::from_utf8(bytes?).map_err(|_| not_utf8())
+}
+
+/// How a text read of a file that isn't UTF-8 fails.
+pub fn not_utf8() -> Failure {
+    Failure::of(&std::io::Error::new(
+        ErrorKind::InvalidData,
+        "stream did not contain valid UTF-8",
+    ))
 }
 
 /// Convert the result of a text read to the digest or failure recorded by
