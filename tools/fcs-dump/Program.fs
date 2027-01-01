@@ -6367,16 +6367,38 @@ let private pairwiseSymbolNumbering (uses: FSharpSymbolUse[]) : FSharpSymbol -> 
             declared.Add(u.Symbol, last)
     numbersOf
 
-/// One record of `symbol-numbers-check`: a use, and the numbers
-/// [`symbolNumbering`] and [`pairwiseSymbolNumbering`] give its symbol.
+/// A numbering of every symbol `uses` names, of any kind, by F#'s own
+/// equality (`IsEffectivelySameAs`), compared pairwise: a symbol equal to
+/// none numbered before it gets the next number, and the result gives a
+/// symbol the numbers of all it equals. Quadratic, for small test projects.
+let private everySymbolNumbering (uses: FSharpSymbolUse[]) : FSharpSymbol -> int list =
+    let numbered = ResizeArray<FSharpSymbol * int>()
+    let numbersOf (s: FSharpSymbol) =
+        numbered
+        |> Seq.filter (fun (d, _) -> d.IsEffectivelySameAs s)
+        |> Seq.map snd
+        |> Seq.distinct
+        |> Seq.sort
+        |> List.ofSeq
+    for u in uses do
+        if List.isEmpty (numbersOf u.Symbol) then
+            numbered.Add(u.Symbol, numbered.Count + 1)
+    numbersOf
+
+/// One record of `symbol-numbers-check`: a use, the numbers
+/// [`symbolNumbering`] and [`pairwiseSymbolNumbering`] give its symbol, and
+/// those [`everySymbolNumbering`] gives it (`Same`).
 let private symbolNumbersCheckUse (uses: FSharpSymbolUse[]) =
     let byName = symbolNumbering uses
     let pairwise = pairwiseSymbolNumbering uses
+    let same = everySymbolNumbering uses
     fun (u: FSharpSymbolUse) ->
         {| SymbolName = u.Symbol.DisplayName
            Range = u.Range
            Numbers = byName u.Symbol
-           Pairwise = pairwise u.Symbol |}
+           Pairwise = pairwise u.Symbol
+           Same = same u.Symbol
+           IsFromDefinition = u.IsFromDefinition |}
 
 /// Normalise one symbol use to the JSON shape the sema differential consumes:
 /// the symbol's display name, the use range, whether it is the defining
@@ -11433,7 +11455,7 @@ let private usage () =
     eprintfn "  overloads <source-path>  dump the chosen overload at each call node (overload-resolution oracle)"
     eprintfn "  file-batch               resident single-file oracle: one JSON request/line {kind,path,refs,langversion?}, one compact JSON response/line"
     eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,assemblyName,inputsMayChange,symbolNumbers}, one compact {Files,Diagnostics} response/line, from the whole-project check; symbolNumbers adds each record's SymbolNumbers"
-    eprintfn "  symbol-numbers-check     read paths from stdin, check them as one project, and print each use's SymbolNumbers beside a comparison of every pair"
+    eprintfn "  symbol-numbers-check     read paths from stdin, check them as one project, and print each use's SymbolNumbers beside a comparison of every pair, and Same, every symbol numbered by F#'s equality"
     eprintfn "  uses-project-graph-batch resident project-graph oracle: one JSON request/line, {op:check,projects,check} (project refs as FSharpReference), {op:compile,project,outDir} or {op:referenced,projects,check,target}"
     eprintfn "  script-options-batch     test oracle: per path on stdin, the shared and the own-directory script resolution {ResolvedAs,Shared,Direct}"
     eprintfn "  xmldoc-batch             resident source-XML-doc oracle: one JSON request/line {paths,defines,langversion,inputsMayChange}, one compact {Files,Diagnostics} response/line, from the whole-project check"

@@ -833,3 +833,78 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     let (mut state, uri) = orphan_state(src);
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
+
+/// What the handler answers at `line`, `character` of `file`, in a project
+/// that compiles `files` in order.
+fn answer_in_project_of(
+    files: &[(&str, &str)],
+    file: usize,
+    line: u32,
+    character: u32,
+    include_declaration: bool,
+) -> Result<Vec<Location>, references::UsesUnknown> {
+    let tmp = TempDir::new().unwrap();
+    let items: String = files
+        .iter()
+        .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+        .collect();
+    write(
+        &tmp.path().join("P.fsproj"),
+        &format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
+    );
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    let mut uris = Vec::new();
+    for (name, text) in files {
+        let path = tmp.path().join(name);
+        write(&path, text);
+        let uri = Uri::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), (*text).to_string());
+        uris.push(uri);
+    }
+    references::handle(
+        &mut state,
+        params(&uris[file], line, character, include_declaration),
+    )
+}
+
+/// A later file names a value that a signature file declares through the
+/// signature, and the search doesn't follow those uses, so the list from the
+/// implementation's declaration left them out: here it was empty, though
+/// `U.fs` uses `height`. Asked at the declaration in `Q.fs` or at the use,
+/// there is no list, and the refusal names the signature; asked in `Q.fsi`
+/// there is none either. With no signature the list holds the use, and a
+/// local of the file with a signature keeps its list.
+#[test]
+fn a_value_a_signature_declares_gives_no_list() {
+    let sig = "module Q\nval height : int -> int\n";
+    let imp = "module Q\nlet height (x: int) =\n    let y = x + 1\n    y\n";
+    let user = "module U\nlet h = Q.height 3\n";
+    let files = [("Q.fsi", sig), ("Q.fs", imp), ("U.fs", user)];
+    // The analyzer doesn't track a signature's names, so it refuses there
+    // for that.
+    let in_signature = answer_in_project_of(&files, 0, 1, 5, false);
+    assert!(in_signature.is_err(), "{in_signature:?}");
+    for (file, line, character) in [(1, 1, 5), (2, 1, 11)] {
+        match answer_in_project_of(&files, file, line, character, false) {
+            Err(references::UsesUnknown::ThroughSignature { signature }) => {
+                assert!(signature.ends_with("Q.fsi"), "{signature:?}");
+            }
+            other => panic!("at file {file}: {other:?}"),
+        }
+    }
+    let local = answer_in_project_of(&files, 1, 2, 8, true).expect("a local's list");
+    assert_eq!(local.len(), 2, "{local:?}");
+    let alone =
+        answer_in_project_of(&[("Q.fs", imp), ("U.fs", user)], 0, 1, 5, false).expect("a list");
+    let starts: Vec<(bool, u32, u32)> = alone
+        .iter()
+        .map(|l| {
+            (
+                l.uri.as_str().ends_with("U.fs"),
+                l.range.start.line,
+                l.range.start.character,
+            )
+        })
+        .collect();
+    assert_eq!(starts, vec![(true, 1, 8)]);
+}
