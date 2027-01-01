@@ -1,7 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (ff1c1ad3),
-on today's main (870379e6). Round 7's findings are fixed; ready for round 8. The
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (334bf16a),
+on main at 870379e6 (main has moved since; I'll rebase with the next push).
+Round 8's findings are fixed; ready for round 9. The
 pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
@@ -57,10 +58,8 @@ alone).
 > - **No right answer is lost** on the projects measured (Elmish: 520 answers
 >   before and after; AsyncSeq: none before).
 >
-> **What it costs.** A request over 32 sets does only its folds and parses more
-> than the same project with none: the install root is found once, and the
-> answer is turned into an LSP range once. A repeated request computes
-> nothing.
+> **What it costs.** A request does its folds and parses once for each set,
+> and there are at most 32. A repeated request computes nothing.
 >
 > **How it's checked.**
 > - Generated projects: every definition equals a server told the real symbols
@@ -85,7 +84,7 @@ alone).
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> has had 7 rounds. Hover over the sets is its own later step (4c in the plan).
+> has had 8 rounds. Hover over the sets is its own later step (4c in the plan).
 
 ## What it does
 
@@ -143,6 +142,60 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 8
+
+Two findings, fixed in 334bf16a, and the table extended to the two corners.
+
+1. **Targets, not places.** `fold_definition` returns what the answer names
+   (`Found`):
+   - a project declaration, as file and byte range;
+   - a referenced member, as its env, parent and index;
+   - an entity, as its env and handle; a union case goes to its union.
+
+   The sets compare targets (`same_target`): a referenced target is the same
+   only under the same env allocation and handle. Different targets give no
+   answer, even where they'd lead to one place. Then `Found::locate` works out
+   the place once, a line index or a PDB lookup, whatever kind it is.
+2. **The request owns the install root.** `SdkRoot`, in `workspace.rs`, holds
+   each project's root and the dated reads finding it made, keyed by project.
+   - The search, `Workspace::find_dotnet_root`, is private to `workspace.rs`
+     and reached only through `SdkRoot::of`.
+   - Every fold entry point takes a `&SdkRoot`, not an option: the resolved
+     and inferred prefix folds, and the cached env's check
+     (`env_still_served`). The served paths make one per call; the sets of a
+     request share theirs.
+   - `Workspace::dotnet_root_for_project` stays for tests, behind
+     `test-support`, which `borzoi-corpus-diff` now turns on.
+   - So no fold can find a root without being handed one. The library builds,
+     lints and documents without `test-support`.
+
+**The table's two new rows** (`symbol_sets_counts`):
+- **A referenced member**, `a_referenced_member_is_looked_up_once`:
+  `System.String.IsNullOrEmpty` in the restored fixture's `System.Runtime.dll`,
+  with 0, 1 and 2 names. The generation equals the one with none, except
+  folds and parses: fresh, repeated, and after the assets file is rewritten,
+  so the cached env's resolution has moved. Undo check: looking the member up
+  in every set adds 4 env-check opens and 4 stats on a fresh request, and the
+  test fails.
+- **After a stopped request**, `a_request_after_a_stopped_one_asks_as_one_with_no_sets`:
+  the first request is stopped at each of its checkpoints in turn, stepping
+  until it finishes, with 0 names and with 5, including stops after 10 and 29
+  of 32 set folds. The next request folds every set once in total, one env is
+  built in total, and the host is asked at most twice. The project with no
+  sets asks twice too where its first request stopped after building its env:
+  once to find the root, once to check what the first request left cached.
+  With 32 sets it stays at 2, however many folds were left.
+
+**What the moved-assets request showed:** the cached env's check against a
+moved resolution runs once a request, not once a set. The first set's check
+settles the env, and the rest find it served. So even a check with its own
+root searched once there, and this undo check doesn't fail. What holds
+finding 2 is the structure: the search is reachable only through the
+request's `SdkRoot`.
+
+**The claim, softened** in the plan, the commit and the text: "a request does
+its folds and parses once for each set, and there are at most 32".
 
 ## Codex round 7
 
@@ -578,12 +631,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on ff1c1ad3: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 334bf16a: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on ff1c1ad3: the whole of `cargo test -p borzoi`,
+- Running on 334bf16a: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
