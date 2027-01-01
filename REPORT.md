@@ -54,8 +54,8 @@ an operator, and I left it.
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
 - All `cst` tests, on `0b2463e`: 5,818 passed and one failed, the older test above. It
   passes since I changed it.
-- All `cst` tests of #2254, which has this commit under it, are running on `3605cf1`. I'll
-  change this report if one fails.
+- All `cst` tests of #2254, which has this commit under it, on `3605cf1`: 5,823
+  passed, none failed.
 - The `parser-corpus-diff` sweep: passed, and no manifest moves.
 
 No subagent has looked at this one. **Left to CI:** the other sweeps, and everything that
