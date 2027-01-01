@@ -7,10 +7,13 @@
 //! `docs/ast-versioning-plan.md`.
 
 use std::collections::HashSet;
+use std::io::Write as _;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse, parse_with_options};
 use proptest::prelude::*;
+
+use crate::common::{fcs_ast_batch_at, fcs_parse_had_errors};
 
 fn parse_at(src: &str, lang: LanguageVersion) -> Parse {
     let symbols = HashSet::new();
@@ -25,7 +28,7 @@ fn parse_at(src: &str, lang: LanguageVersion) -> Parse {
 }
 
 /// The FS3350 `#elif` feature diagnostic specifically — *not* directive-syntax
-/// errors (a bare `#elif` still produces a `MissingSeparator` error, which is
+/// errors (a bare `#elif` after an active branch is a `MissingSeparator` error, which is
 /// not the feature gate and must not be counted here).
 const FEATURE_MSG: &str = "#elif preprocessor directive";
 
@@ -109,24 +112,34 @@ fn nested_inactive_elif_is_gated() {
     );
 }
 
+/// FCS only checks the language version for an `#elif` with a space after it, so a bare
+/// `#elif` never gets the version error. After an active branch, it's an error of
+/// another kind. In an inactive branch, FCS skips it as text.
 #[test]
 fn bare_elif_is_not_gated() {
-    // A bare `#elif` (no separating whitespace + body) does not match FCS's
-    // feature-checked rule — FCS treats it as whitespace and the parser reports
-    // the malformed directive. So it draws a `MissingSeparator` error but *no*
-    // feature diagnostic, at any version.
-    let src = "#if FOO\n1\n#elif\n2\n#endif\n";
-    let p = parse_at(src, LanguageVersion::V10_0);
-    assert_eq!(
-        elif_diagnostics(&p),
-        0,
-        "bare #elif must not be feature-gated"
-    );
-    // ...but the directive is still malformed, independent of the gate.
-    assert!(
-        !non_elif_errors(&p).is_empty(),
-        "expected a directive-syntax error for the bare #elif",
-    );
+    for (src, accepted) in [
+        ("#if !FOO\n1\n#elif\n2\n#endif\n", false),
+        ("#if FOO\n1\n#elif\n2\n#endif\n", true),
+    ] {
+        for lang in [LanguageVersion::V10_0, LanguageVersion::Preview] {
+            let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+            tmp.write_all(src.as_bytes()).expect("write source");
+            let json = fcs_ast_batch_at(tmp.path(), &lang.to_string());
+            assert_eq!(
+                fcs_parse_had_errors(&json),
+                !accepted,
+                "FCS, {src:?} at {lang}"
+            );
+            let p = parse_at(src, lang);
+            assert_eq!(elif_diagnostics(&p), 0, "{src:?} at {lang}: {:?}", p.errors);
+            assert_eq!(
+                p.errors.is_empty(),
+                accepted,
+                "{src:?} at {lang}: {:?}",
+                p.errors
+            );
+        }
+    }
 }
 
 #[test]
