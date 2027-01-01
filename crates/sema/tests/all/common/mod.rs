@@ -3603,6 +3603,24 @@ pub fn ensure_module_head_corpus_built() -> &'static Path {
     })
 }
 
+/// Build `tests/fixtures/library_pattern_parameters_env` once per test binary and
+/// return the path of its `.dll`.
+pub fn ensure_library_pattern_parameters_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/library_pattern_parameters_env");
+            lock_fixture_builds().dotnet_build(&project, "dotnet build the library of patterns");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("LibraryPatternParameters.dll")
+        })
+        .as_path()
+}
+
 /// Build the two libraries of `library_type_and_module_grid`
 /// (`tests/fixtures/type_and_module_env` and `type_and_module_other_env`) from
 /// `sources` once per test binary and return their `.dll` paths.

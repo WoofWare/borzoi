@@ -438,7 +438,10 @@ first, shrinking the unknown-shape residue, and only the remainder is declined.
   pickle's, not the flattened IL parameter list's — that cannot tell `f a b`
   from `f (a, b)`, which is why the projector blanks it and why an IL-derived
   arity would have been a wrong commit. Attached to the fold's `opened_case`
-  entries, so a partial recognizer splits too.
+  entries, so a partial recognizer splits too. A definition can write fewer
+  parameters than its type takes (`let (|Above|_|) (p: int) : int -> unit option
+  = …`). The names that may be the others get no answer, by a count of the
+  functions that the compiled method returns (`ActivePatternShape::unwritten`).
   **Not yet**: a recognizer reached through an `[<AutoOpen>]` module arrives by
   the auto-open path, which carries no `ap_shape`, so its arguments still
   fabricate binders.

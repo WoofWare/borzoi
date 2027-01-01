@@ -801,6 +801,7 @@ impl<'a> Resolver<'a> {
             total: !has_wildcard_case,
             single_case: ident_case_count == 1,
             arity,
+            unwritten: 0,
         };
         // The recognizer value, ranged over the `|Even|Odd|` span. Its `name` is
         // the literal source (`(|Even|Odd|)`) — only used for hover display; case
@@ -4314,12 +4315,24 @@ impl<'a> Resolver<'a> {
             self.resolve_pattern_arg_as_expr(arg);
         }
         if has_result {
-            self.resolve_pat_types(&args[param_count]);
+            self.resolve_maybe_parameter(&args[param_count], shape.unwritten > 0);
         }
-        for arg in &args[surplus_start..] {
-            self.resolve_pat_types(arg);
+        for (i, arg) in args[surplus_start..].iter().enumerate() {
+            self.resolve_maybe_parameter(arg, i < shape.unwritten);
         }
         ApArgs::Split
+    }
+
+    /// Walk an argument as a pattern. If F# may read it as a parameter instead
+    /// ([`ActivePatternShape::unwritten`]), the names in it
+    /// [decline](Self::mark_undecided_pattern), and nothing else about it changes.
+    fn resolve_maybe_parameter(&mut self, arg: &Pat, undecided: bool) {
+        if undecided && self.index.undecided_pattern_depth == 0 {
+            self.mark_undecided_pattern(arg);
+        }
+        self.index.undecided_pattern_depth += u32::from(undecided);
+        self.resolve_pat_types(arg);
+        self.index.undecided_pattern_depth -= u32::from(undecided);
     }
 
     /// Exclude the would-be binders of a *parameter* argument of an applied

@@ -654,8 +654,26 @@ fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> 
         total,
         single_case: tags.len() == 1,
         arity: None,
+        unwritten: 0,
     };
     Some((tags, shape))
+}
+
+/// How many more arguments a method's result takes: 2 for `int -> int -> bool`.
+/// It goes by the name `FSharpFunc` alone, so it can be too high, and its one use
+/// ([`ActivePatternShape::unwritten`]) only ever takes an answer away.
+fn functions_returned(mut ty: &TypeRef) -> usize {
+    let mut count = 0;
+    while let TypeRef::Named {
+        name, type_args, ..
+    } = ty
+        && name == "FSharpFunc"
+        && let [_, result] = type_args.as_slice()
+    {
+        count += 1;
+        ty = &result.ty;
+    }
+    count
 }
 
 /// Demote to [`OpenFoldTarget::Opaque`] every union case of one fold surface
@@ -1143,6 +1161,9 @@ pub struct AssemblyEnv {
     /// See [`Self::session_seed`].
     #[cfg(feature = "test-support")]
     session_vars: std::sync::Arc<[u32]>,
+    /// See [`Self::ignoring_unwritten_parameters`].
+    #[cfg(feature = "test-support")]
+    ignores_unwritten_parameters: bool,
 }
 
 /// The top-level type index key: namespace segments, simple name, and generic
@@ -4742,13 +4763,21 @@ impl AssemblyEnv {
                         // not claim, or a non-F# projection — the arity stays
                         // unknown and only the arity-free total single-case split
                         // applies, as before.
-                        let arity = idx
-                            .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
-                                _ => None,
-                            })
+                        let method = idx.and_then(|idx| match self.member_at(handle, idx) {
+                            Member::Method(m) => Some(m),
+                            _ => None,
+                        });
+                        let arity = method
+                            .and_then(|m| m.arg_group_count)
                             .and_then(|groups| groups.checked_sub(1));
-                        let shape = ActivePatternShape { arity, ..shape };
+                        let unwritten = method
+                            .filter(|_| !shape.total && self.counts_unwritten_parameters())
+                            .map_or(0, |m| functions_returned(&m.signature.return_type));
+                        let shape = ActivePatternShape {
+                            arity,
+                            unwritten,
+                            ..shape
+                        };
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the
                         // split site, where the full scope is known: a same-named
@@ -5004,6 +5033,23 @@ impl AssemblyEnv {
     /// certification of an `open` is handed.
     pub(crate) fn existence(&self) -> &ExistenceSet {
         &self.existence
+    }
+
+    /// This env, but that it takes each active pattern to have no more
+    /// parameters than its definition writes: what the answers that
+    /// [`ActivePatternShape::unwritten`] takes away are compared with.
+    #[cfg(feature = "test-support")]
+    pub fn ignoring_unwritten_parameters(mut self) -> AssemblyEnv {
+        self.ignores_unwritten_parameters = true;
+        self
+    }
+
+    fn counts_unwritten_parameters(&self) -> bool {
+        #[cfg(feature = "test-support")]
+        if self.ignores_unwritten_parameters {
+            return false;
+        }
+        true
     }
 
     /// Whether `self` and `other` hold the same existence set: what every
@@ -7982,6 +8028,7 @@ mod active_pattern_banana_tests {
             total,
             single_case,
             arity: None,
+            unwritten: 0,
         }
     }
 

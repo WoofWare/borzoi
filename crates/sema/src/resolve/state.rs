@@ -1070,6 +1070,11 @@ pub struct ActivePatternShape {
     /// (|DivBy|_|) d n = …` this is `Some(1)`. For `let (|P|_|) = …` the syntax
     /// doesn't tell us the number, so this is `None`.
     pub arity: Option<usize>,
+    /// How many parameters a partial pattern may take after those that
+    /// [`Self::arity`] counts, because of the function that it returns: one for
+    /// `let (|Above|_|) (p: int) : int -> int option = id (fun n -> …)`. Only known
+    /// for a library's pattern, and 0 for any other.
+    pub unwritten: usize,
 }
 
 /// One file's walk, its state split by how long each part lives, so a

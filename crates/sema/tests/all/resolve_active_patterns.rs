@@ -814,6 +814,7 @@ fn shape_total_multi_case_zero_arity() {
             total: true,
             single_case: false,
             arity: Some(0),
+            unwritten: 0,
         }
     );
 }
@@ -830,6 +831,7 @@ fn shape_partial_single_case_one_arity() {
             total: false,
             single_case: true,
             arity: Some(1),
+            unwritten: 0,
         }
     );
 }
@@ -846,6 +848,7 @@ fn shape_total_single_case_one_arity() {
             total: true,
             single_case: true,
             arity: Some(1),
+            unwritten: 0,
         }
     );
 }
@@ -863,6 +866,7 @@ fn shape_of_named_module_case_use_via_public_accessor() {
             total: false,
             single_case: true,
             arity: Some(1),
+            unwritten: 0,
         }
     );
 }
@@ -879,6 +883,7 @@ fn shape_partial_single_case_zero_arity() {
             total: false,
             single_case: true,
             arity: Some(0),
+            unwritten: 0,
         }
     );
 }
@@ -895,6 +900,7 @@ fn shape_partial_single_case_two_arity() {
             total: false,
             single_case: true,
             arity: Some(2),
+            unwritten: 0,
         }
     );
 }
@@ -914,6 +920,7 @@ fn shape_point_free_has_no_arity() {
             total: true,
             single_case: false,
             arity: None,
+            unwritten: 0,
         }
     );
 }
@@ -932,6 +939,7 @@ fn shape_local_function_form_recognizer() {
             total: false,
             single_case: true,
             arity: Some(1),
+            unwritten: 0,
         }
     );
 }
@@ -949,6 +957,7 @@ fn shape_local_point_free_recognizer_has_no_arity() {
             total: true,
             single_case: false,
             arity: None,
+            unwritten: 0,
         }
     );
 }
