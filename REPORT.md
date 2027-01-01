@@ -37,18 +37,36 @@ panic, and no other child that a view leaves out. In about 44,000 patterns, none
 of the kinds that the table says are never a child was one.
 - It noticed that my first version had no expression in its grid, though the
   commit said so. They are there now.
-- **`'a'B<m>>x` is now rejected, and F# accepts it.** `main` accepted it with the
-  wrong tree. `1uy<m>>x` and `f<int>>x` are rejected on `main` too: we don't
-  handle a `>>` that closes a bracket and leaves a `>`. Worth an issue.
+- `'a'B<m>>x` and `1uy<m>>x`: these were wrong here, but **they are right now that
+  #2546 is on `main`**. I merged this branch with `main` at `870379e` and compared
+  nine such files with F#: the verdicts and the trees are equal.
 - At F# 4.6 to 5.0, `'a'B<m⏎    >` with the `>` further left is wrongly
   accepted, as `1<m⏎    >` already is.
 
-It also found these on `main`, none about measures or views:
-- We reject, F# accepts: `let (struct (1 as x, y)) = 1`,
-  `member x.M (a = 1; b = 2) = 1`, `member _.M [P[]] = 1`.
-- Another tree: `let 1 & 2 & x = 1` (F# has one flat `Ands`),
-  `function 1 & x : int -> …`, `fun (C<'t>) 1 -> 1`, `x<m>:>obj`.
-- We accept, F# rejects: `f x!x` (FS1141, #1059), `#r 1uy`.
+It also found some gaps on `main` that have nothing to do with measures or views.
+I checked them again at `870379e`, and found no issue for them. My brief says not to
+open issues, so here are the texts.
+
+> **cst: three patterns that F# accepts are rejected**
+>
+> Each of these is valid F#, and we report an error:
+>
+> 1. `as` in a struct tuple: `let (struct (a as x, y)) = z`, and
+>    `match z with struct (1 as x, y) -> 1`. Without `struct` we accept it.
+> 2. A named field in a member's argument: `member x.M (a = 1) = 1` and
+>    `member x.M (a = 1; b = 2) = 1`. In `let f (a = 1; b = 2) = 1` we accept it.
+> 3. A case with an empty list right after it, in a member's argument:
+>    `member _.M [P[]] = 1`. In `let f [P[]] = 1` we accept it.
+
+> **cst: three valid files get another tree than F#'s**
+>
+> 1. `let 1 & 2 & x = 1`. F# has one `Ands` of three patterns. In a `match`,
+>    `a & b & c` is right.
+> 2. `let f = fun (C<'t>) -> 1`, a case with a type argument.
+> 3. `let y = x<m>:>obj`. With spaces, `x<m> :> obj` is right.
+
+Two more, which I didn't check again: we accept `f x!x` (FS1141, #1059) and
+`#r 1uy`, and F# rejects them.
 
 ## Checks
 
