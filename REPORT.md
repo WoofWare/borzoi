@@ -1,4 +1,31 @@
-# Report for #1346, round 7: a non-ASCII big integer on a directive's line is an error, except after `#light "on"`
+# Report for #1346: parked until 6 January. Which version, and the #2459 text
+
+The branch is unchanged at faa630a. I changed nothing and ran nothing for this note.
+
+## Which of the two I'd prefer: c861dc1
+
+**c861dc1** is the version before the directive-line rule, with the gaps on directive lines left
+as main has them for ASCII numbers. Of the two, I'd take it:
+
+- **What's left is the same as ASCII.** Every file where c861dc1 differs from F# on a directive's
+  line involves a big integer, and the ASCII `3I` differs in the same places, number for number
+  (table below). So #1346 adds no new kind of difference: it lets `٣I` read as `3I` already does,
+  and #2459 covers both.
+- **Leaving big integers out costs correct code.** Without them, big integers stay misread as
+  on main, though F# reads them as numbers. `let x = ٣I` parses with `٣I` as an identifier (a
+  wrong tree, and a name that resolves to nothing). `let f (x: #seq<int>) = 1٣I` (round 3's case)
+  is rejected as one malformed token. That's ordinary code anywhere in a file, against a corner
+  of directive lines that nobody writes. It also leaves the lexer with two ideas of a digit, one for big integers and
+  one for the rest, which #1346 exists to remove.
+- **Smaller claim to review.** c861dc1 had no finding in the literals; its one finding (round 6)
+  was a directive-line gap that `3I` has on main. The rule added since is what drew round 7's
+  findings.
+
+If you'd rather nothing new be accepted anywhere, leaving big integers out is the safe choice:
+it is main's behaviour for them (including `٣I` read as a name), and the rest of #1346 stands. But I'd name it in #1346 as left
+open, since it is a correct literal we'd still reject.
+
+## Round 7 as it stands (faa630a)
 
 Branch `claude/bmp-digits-everywhere-1346` = **faa630a**, one commit on
 `claude/numbers-after-a-directives-argument` 152bd09, which is one commit on `origin/main` 1375e0e.
