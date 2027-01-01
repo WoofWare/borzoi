@@ -2,7 +2,7 @@
 //! (`parse_const_payload`), identifiers, parenthesised expressions, quotes,
 //! `yield`/`return`, `do!`, and brace expressions (record / computation).
 
-use super::decls_type::TypeAltOperand;
+use super::decls_type::{TypeAltOperand, WithHolder};
 use super::expr::SeqBody;
 use super::*;
 
@@ -1729,7 +1729,7 @@ impl<'src> Parser<'src> {
                 // (a synthetic `OEND` with no raw `end`), never an explicit `end`
                 // keyword; pass `false` so an empty block does not try to claim
                 // one. The real-`Token::End` guard leaves the brace `OEND` anyway.
-                self.parse_with_augmentation_members(false, false);
+                self.parse_with_augmentation_members(WithHolder::ObjectExpression);
             } else if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
                 && matches!(
                     self.peek(),
@@ -1762,7 +1762,7 @@ impl<'src> Parser<'src> {
             // closers (the Stage A sibling-decl discipline).
             while self.peek_obj_expr_interface_follows() {
                 self.drain_close_virtuals_before_interface();
-                self.parse_interface_member(false);
+                self.parse_interface_member(WithHolder::ObjectExpression);
             }
             // `parse_with_augmentation_members` drains the member block's own
             // close virtuals (its `OBLOCKEND` + the `with`'s `ODECLEND`), leaving
