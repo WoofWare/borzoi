@@ -93,6 +93,28 @@ module Suffixed =
 
 type Suffixed = { S: int }
 
+// F# adds a second `Module` to the name of this one, because a type has the name.
+type LoggingModule = { Level: int }
+
+module LoggingModule =
+    let create level = { Level = level }
+
+// OpenedType.dll forwards this module here, and has an attribute that opens it in every
+// file.
+module Forwarded =
+    let moved = 1
+    type MovedType = { M: int }
+
+    module Deeper =
+        let deeper = 2
+
+// Wherever this namespace is open, so are the static members of the type.
+namespace Existence.OpenType
+
+[<AutoOpen>]
+type AutoOpened =
+    static member Lent = 1
+
 // Each kind of value that F# finds in a module, and of union case, public and
 // hidden.
 namespace Existence.Names
@@ -133,6 +155,15 @@ type HiddenCases =
 // An extension holder in the global namespace, whose member vals the pickle
 // keeps in the CCU root, renamed so that only the pickle knows its logical
 // name.
+// F# adds `Module` to the module's name, and a file opens it without that. The namespace's name
+// has one of its own, which a file must write.
+namespace Existence.EndsInModule
+
+type Tools = { Tool: int }
+
+module Tools =
+    let inTools = 1
+
 namespace global
 
 [<System.Runtime.CompilerServices.Extension>]
