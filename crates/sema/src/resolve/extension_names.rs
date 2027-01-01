@@ -300,7 +300,7 @@ const MEMBER_KEYWORDS: [&str; 10] = [
 /// ([`SyntaxRecovery::Unretained`]) shows no region, so it may declare and
 /// open anything.
 pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
-    if matches!(recovery, SyntaxRecovery::Unretained) {
+    if matches!(recovery, SyntaxRecovery::Unretained { .. }) {
         return Some(Damage {
             names: ExtensionNames::Unknowable(NamesUnknowable::Recovered),
             opens: true,
@@ -1028,7 +1028,7 @@ type T with
     /// token of the damaged regions into the name sets while it looks for a
     /// member keyword, and discards them when there is none.
     fn reference_damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
-        if matches!(recovery, SyntaxRecovery::Unretained) {
+        if matches!(recovery, SyntaxRecovery::Unretained { .. }) {
             return Some(Damage {
                 names: ExtensionNames::Unknowable(NamesUnknowable::Recovered),
                 opens: true,

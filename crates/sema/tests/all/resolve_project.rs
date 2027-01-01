@@ -207,7 +207,7 @@ fn single_file_through_the_fold_matches_resolve_file() {
         &f,
         &ProjectItems::default(),
         &AssemblyEnv::default(),
-        &SyntaxRecovery::Unretained,
+        &SyntaxRecovery::Unretained { recovered: false },
     );
     assert_eq!(
         via_project.file(0).resolutions(),

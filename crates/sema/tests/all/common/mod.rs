@@ -4402,6 +4402,9 @@ pub struct FileUses {
     /// file and whose message every file shares — empty for a file that
     /// checked cleanly.
     pub errors: Vec<Arc<str>>,
+    /// The 1-based line each of [`Self::errors`] starts on, in the same
+    /// order: 0 for one FCS reported without a range or in no file.
+    pub error_lines: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -4430,6 +4433,20 @@ struct RawProjectDiagnostic {
     severity: String,
     #[serde(rename = "Message")]
     message: String,
+    #[serde(rename = "Range", default)]
+    range: Option<RawDiagnosticRange>,
+}
+
+#[derive(Deserialize)]
+struct RawDiagnosticRange {
+    #[serde(rename = "Start")]
+    start: RawDiagnosticPos,
+}
+
+#[derive(Deserialize)]
+struct RawDiagnosticPos {
+    #[serde(rename = "Line")]
+    line: u32,
 }
 
 /// Parse the `uses-project` subcommand's JSON into per-file, byte-offset-
@@ -4504,6 +4521,13 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
             FileUses {
                 path: path.to_path_buf(),
                 uses,
+                error_lines: f
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity == "Error")
+                    .map(|d| d.range.as_ref().map_or(0, |r| r.start.line))
+                    .chain(in_no_file.iter().map(|_| 0))
+                    .collect(),
                 errors: f
                     .diagnostics
                     .into_iter()
