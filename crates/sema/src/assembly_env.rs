@@ -390,6 +390,19 @@ pub enum StaticLookup {
     /// example, overloads may require argument types. Stop here, since looking
     /// in another scope could select the wrong declaration.
     Uncertain,
+    /// The name is one of a property that `[<CompiledName>]` renames, on
+    /// this type or one that it may inherit from. F# may find nothing by it here, and
+    /// then the type isn't the one that the path means either.
+    Refused,
+}
+
+/// What [`AssemblyEnv::refuses`] looks in.
+#[derive(Debug, Clone, Default)]
+struct RenamedNames {
+    /// The names in every type's [`Entity::renamed_properties`].
+    all: HashSet<String>,
+    /// The results of [`AssemblyEnv::exact_parents`] so far.
+    parents: std::sync::Arc<std::sync::RwLock<HashMap<EntityHandle, Option<Vec<EntityHandle>>>>>,
 }
 
 /// What FCS's **in-container** expression search can read for a name ahead of
@@ -1090,6 +1103,9 @@ pub struct AssemblyEnv {
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
     implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
+    /// Lazily-built [`Self::renamed_names`]. What a type inherits from depends on the
+    /// marks, so those that it asks for reset it.
+    renamed_names: std::sync::OnceLock<RenamedNames>,
     /// Lazily-built [`Self::augmentation_member_names`]. The entities are
     /// fixed once the env is built, so it is never invalidated.
     augmentation_members: std::sync::OnceLock<AugmentationNames>,
@@ -5077,6 +5093,7 @@ impl AssemblyEnv {
     /// declaration appears unique.
     pub fn mark_referenced_assemblies_incomplete(&mut self) {
         self.assembly_identities_incomplete = true;
+        self.renamed_names = Default::default();
         // An assembly the env cannot name may declare anything.
         self.existence.mark_unknowable();
         // Chase results depend on this flag (a `CcuRef` hop declines on an
@@ -5104,6 +5121,7 @@ impl AssemblyEnv {
         }
         self.namespaces_with_dropped_types
             .insert(&self.names, &namespace);
+        self.renamed_names = Default::default();
         self.seeded_entries = self.entry_count();
         // The core library is named only over a `System` with no drop.
         self.core_library = Default::default();
@@ -6358,6 +6376,9 @@ impl AssemblyEnv {
     /// `System.Linq.Enumerable.Select`. F# extension members aren't available
     /// this way.
     pub fn static_lookup(&self, handle: EntityHandle, name: &str) -> StaticLookup {
+        if self.refuses(handle, name) {
+            return StaticLookup::Refused;
+        }
         // Use the same candidates to decide whether the name is taken and
         // which member it selects. If those checks disagree about a hidden
         // extension, we can skip the scope F# would search or choose a
@@ -6453,7 +6474,7 @@ impl AssemblyEnv {
     pub fn static_member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
         match self.static_lookup(handle, name) {
             StaticLookup::Resolved(idx) => Some(idx),
-            StaticLookup::Absent | StaticLookup::Uncertain => None,
+            StaticLookup::Absent | StaticLookup::Uncertain | StaticLookup::Refused => None,
         }
     }
 
@@ -6897,6 +6918,9 @@ impl AssemblyEnv {
         handle: EntityHandle,
         name: &str,
     ) -> Option<(EntityHandle, MemberIndex, &TypeRef)> {
+        if self.refuses(handle, name) {
+            return None;
+        }
         // The receiver's own level first — a member it declares hides any inherited
         // one, so this needs no base chain and works even when the chain is incomplete.
         // (Sound for an interface receiver too: it is a subtype of every interface it
@@ -7013,6 +7037,98 @@ impl AssemblyEnv {
             .any(|skipped| skipped.name == name)
     }
 
+    /// Whether `name` is one of a property that `[<CompiledName>]` renames on `level` itself
+    /// ([`Entity::renamed_properties`]).
+    fn renames(&self, level: EntityHandle, name: &str) -> bool {
+        let renamed = &self.entity(level).renamed_properties;
+        renamed
+            .binary_search_by(|property| property.name.as_str().cmp(name))
+            .is_ok()
+    }
+
+    /// Whether `name` is one of a property that `[<CompiledName>]` renames, on `handle` or on
+    /// a type that it may inherit from. Nothing that we know of such a name on that type is
+    /// F#'s answer, whatever members are there.
+    pub(crate) fn refuses(&self, handle: EntityHandle, name: &str) -> bool {
+        // A module inherits nothing, and its properties are values.
+        let kind = self.entity(handle).kind;
+        if kind == EntityKind::Module || !self.renamed_names().all.contains(name) {
+            return false;
+        }
+        let mut levels = vec![handle];
+        let mut seen = HashSet::from_iter([handle]);
+        while let Some(level) = levels.pop() {
+            if self.renames(level, name) {
+                return true;
+            }
+            match self.exact_parents(level) {
+                Some(parents) => levels.extend(parents.into_iter().filter(|&p| seen.insert(p))),
+                None => return true,
+            }
+        }
+        // The lookups of a member find the types that it inherits from by F# name. If those
+        // are others, what they find is theirs.
+        let chain: HashSet<EntityHandle> = match kind {
+            EntityKind::Interface => match self.interface_member_chain(handle) {
+                InterfaceChain::Complete(c) | InterfaceChain::ObjectCapped(c) => c,
+                InterfaceChain::Incomplete => return false,
+            },
+            _ => match self.base_chain(handle) {
+                BaseChain::Complete(c) | BaseChain::ObjectCapped(c) => c,
+                BaseChain::Incomplete => return false,
+            },
+        }
+        .into_iter()
+        .collect();
+        // An interface has the members of `Object`, and doesn't refer to it.
+        let is_object = |level: EntityHandle| {
+            let entity = self.entity(level);
+            entity.name == "Object" && entity.namespace == ["System"]
+        };
+        (chain.symmetric_difference(&seen)).any(|&level| !is_object(level))
+    }
+
+    /// The types that `level` directly inherits from, as its metadata refers to them
+    /// ([`Self::il_parent`]), or `None` if we can't tell exactly which one is meant.
+    ///
+    /// [`Self::resolve_base`] looks a parent up by its F# name, which can be another
+    /// type's compiled one.
+    fn exact_parents(&self, level: EntityHandle) -> Option<Vec<EntityHandle>> {
+        let cache = &self.renamed_names().parents;
+        if let Some(known) = cache.read().expect("parents cache poisoned").get(&level) {
+            return known.clone();
+        }
+        // A class doesn't inherit from its interfaces.
+        let entity = self.entity(level);
+        let references = match entity.kind {
+            EntityKind::Interface => entity.interfaces.as_slice(),
+            _ => entity.base_type.as_slice(),
+        };
+        let found = references.iter().filter_map(|reference| {
+            match self.il_parent(level, reference) {
+                IlTypeDefinition::Resolved(parent) => Some(Some(parent)),
+                // `Object` renames nothing, whichever assembly we lack it from.
+                IlTypeDefinition::NotFound if is_system_object(reference) => None,
+                _ => Some(None),
+            }
+        });
+        let parents: Option<Vec<EntityHandle>> = found.collect();
+        let mut cache = cache.write().expect("parents cache poisoned");
+        cache.insert(level, parents.clone());
+        parents
+    }
+
+    fn renamed_names(&self) -> &RenamedNames {
+        self.renamed_names.get_or_init(|| {
+            let mut out = RenamedNames::default();
+            for node in &self.nodes {
+                let renamed = &node.entity.renamed_properties;
+                out.all.extend(renamed.iter().map(|p| p.name.clone()));
+            }
+            out
+        })
+    }
+
     /// Find one public, non-generic instance method. Returns its declaring
     /// type, member index, return type and parameter count. Constructors and
     /// overload sets give `None`. To handle overloads, use
@@ -7092,6 +7208,9 @@ impl AssemblyEnv {
         name: &str,
         want_static: bool,
     ) -> Option<Vec<(EntityHandle, MemberIndex, &MethodLike)>> {
+        if self.refuses(handle, name) {
+            return None;
+        }
         // An **interface receiver** builds its group from `System.Object`'s members
         // *plus* all transitively inherited interfaces (§2.1) — a distinct walk
         // ([`Self::interface_member_chain`]) with a distinct hiding rule, so it goes
@@ -7410,6 +7529,9 @@ impl AssemblyEnv {
         handle: EntityHandle,
         name: &str,
     ) -> bool {
+        if self.refuses(handle, name) {
+            return false;
+        }
         let levels = match self.entity(handle).kind {
             EntityKind::Class | EntityKind::Struct | EntityKind::Enum | EntityKind::Delegate => {
                 match self.base_chain(handle) {
@@ -7665,6 +7787,7 @@ impl AssemblyEnv {
             .iter()
             .filter(|m| !member_is_static(m) && member_is_public(m) && member_is_readable(m))
             .map(member_name)
+            .filter(|name| !self.refuses(handle, name))
             .filter(|name| seen.insert(*name))
             .collect()
     }
@@ -8393,6 +8516,7 @@ pub(crate) mod from_views_tests {
             interfaces: vec![],
             members: vec![],
             skipped_members: vec![],
+            renamed_properties: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
             is_readonly: false,
@@ -8960,6 +9084,7 @@ pub(crate) mod from_views_tests {
                 "dropped member",
                 Entity {
                     skipped_members: vec![skipped("Hidden")],
+                    renamed_properties: vec![],
                     ..class("B", Some(object.clone()), vec![])
                 },
             ),
@@ -9002,6 +9127,7 @@ pub(crate) mod from_views_tests {
                 op_method("intrinsic", Some(N::Named("notAnExtension".to_string()))),
             ],
             skipped_members: skips,
+            renamed_properties: vec![],
             ..module_entity("Lib", &["Lib"], "Ext")
         };
         let env = AssemblyEnv::from_entities(vec![module(vec![skipped("plainFunction")])]);
@@ -9700,6 +9826,167 @@ pub(crate) mod from_views_tests {
             type_args: Vec::new(),
             segment_arities: vec![0],
         }
+    }
+
+    /// A type refuses a renamed name if it may inherit from one that renames it. It only
+    /// certainly doesn't if each parent's reference is to exactly one type that we have.
+    #[test]
+    fn a_renamed_name_is_refused_unless_every_parent_is_known() {
+        let (class, interface) = (EntityKind::Class, EntityKind::Interface);
+        let parent = |assembly: Option<&str>, name: &str, arity: usize| TypeRef::Named {
+            assembly: assembly.map(ident),
+            namespace: vec!["N".to_string()],
+            name: name.to_string(),
+            type_args: vec![],
+            segment_arities: vec![0; name.matches('/').count()]
+                .into_iter()
+                .chain([arity])
+                .collect(),
+        };
+        let ty = |kind, name: &str, parents: Vec<TypeRef>| {
+            let mut ty = module_entity("Lib", &["N"], name);
+            ty.kind = kind;
+            match kind {
+                EntityKind::Interface => ty.interfaces = parents,
+                _ => ty.base_type = parents.into_iter().next(),
+            }
+            ty
+        };
+        let renaming = |mut ty: Entity| {
+            ty.renamed_properties = vec![borzoi_assembly::RenamedProperty {
+                name: "Prop".to_string(),
+                is_static: true,
+            }];
+            ty
+        };
+        let mut outer = ty(class, "Outer", vec![]);
+        let mut inner = renaming(ty(class, "Inner", vec![]));
+        inner.namespace = vec![];
+        outer.nested_types = vec![inner];
+        // `Swapped` compiles to `Plain`, which is another type's F# name.
+        let mut swapped = renaming(ty(class, "Plain", vec![]));
+        swapped.source_name = Some("Swapped".to_string());
+        let mut plain = ty(class, "Other", vec![]);
+        plain.source_name = Some("Plain".to_string());
+        let mut implementer = ty(class, "Implementer", vec![]);
+        implementer.interfaces = vec![parent(None, "IBase", 0)];
+        // Its compiled name is the next one's F# name.
+        let mut third = ty(class, "Third", vec![]);
+        third.source_name = Some("Other".to_string());
+        third.members = vec![int_prop("Prop")];
+        // By F# names, `HeirOfFar` lacks a type that it inherits from, and `HeirOfNear` has one
+        // too many.
+        let called = |compiled: &str, name: &str, parent_name: &str| {
+            let mut ty = ty(class, compiled, vec![parent(None, parent_name, 0)]);
+            ty.source_name = Some(name.to_string());
+            ty
+        };
+        let shifted = vec![
+            called("Top", "Far", "Clean"),
+            called("Far", "Middle", "Top"),
+            called("Near", "Low", "Clean"),
+            called("Beside", "Near", "Low"),
+            ty(class, "HeirOfFar", vec![parent(None, "Far", 0)]),
+            ty(class, "HeirOfNear", vec![parent(None, "Near", 0)]),
+        ];
+        // `Plain` has `member`.
+        let env = |member: Option<Member>| {
+            let mut plain = plain.clone();
+            plain.members.extend(member);
+            let types = vec![
+                renaming(ty(class, "Base", vec![])),
+                ty(class, "Clean", vec![]),
+                ty(class, "Heir", vec![parent(None, "Base", 0)]),
+                ty(class, "HeirOfHeir", vec![parent(None, "Heir", 0)]),
+                ty(class, "HeirOfClean", vec![parent(None, "Clean", 0)]),
+                ty(
+                    class,
+                    "HeirOfCleanInLib",
+                    vec![parent(Some("Lib"), "Clean", 0)],
+                ),
+                // Something like the parent is there, and it isn't the parent.
+                ty(
+                    class,
+                    "HeirInUnread",
+                    vec![parent(Some("Unread"), "Clean", 0)],
+                ),
+                ty(class, "HeirOfGeneric", vec![parent(None, "Clean", 1)]),
+                Entity {
+                    metadata_name: None,
+                    ..ty(EntityKind::Abbreviation, "Alias", vec![])
+                },
+                Entity {
+                    metadata_name: Some("Alias`1".to_string()),
+                    ..ty(class, "Alias", vec![])
+                },
+                ty(class, "HeirBesideAlias", vec![parent(None, "Alias", 1)]),
+                ty(class, "HeirOfNested", vec![parent(None, "Outer/Inner", 0)]),
+                ty(class, "HeirOfPlain", vec![parent(None, "Plain", 0)]),
+                ty(class, "HeirOfOther", vec![parent(None, "Other", 0)]),
+                renaming(ty(interface, "IBase", vec![])),
+                ty(interface, "IClean", vec![]),
+                ty(
+                    interface,
+                    "IHeir",
+                    vec![parent(None, "IClean", 0), parent(None, "IBase", 0)],
+                ),
+                ty(interface, "IHeirOfClean", vec![parent(None, "IClean", 0)]),
+                implementer.clone(),
+                // No assembly here has `System.Object`, and it renames nothing.
+                ty(class, "OfObject", vec![system_ref("Core", "Object")]),
+                ty(class, "OfException", vec![system_ref("Core", "Exception")]),
+                outer.clone(),
+                swapped.clone(),
+                plain,
+                third.clone(),
+            ];
+            let types = types.into_iter().chain(shifted.clone()).collect();
+            let lib = manifest_input("Lib", types, Some(true), Some(vec![]));
+            AssemblyEnv::from_assemblies_with_projection_knowability(vec![lib])
+        };
+        for (of, refused) in [
+            ("Base", true),
+            ("Clean", false),
+            ("Heir", true),
+            ("HeirOfHeir", true),
+            ("HeirOfClean", false),
+            ("HeirOfCleanInLib", false),
+            ("HeirInUnread", true),
+            ("HeirOfGeneric", true),
+            ("HeirBesideAlias", false),
+            ("HeirOfNested", true),
+            ("HeirOfPlain", true),
+            ("HeirOfOther", true),
+            ("HeirOfFar", true),
+            ("HeirOfNear", true),
+            ("Other", false),
+            ("IBase", true),
+            ("IHeir", true),
+            ("IHeirOfClean", false),
+            ("Implementer", false),
+            ("OfObject", false),
+            ("OfException", true),
+        ] {
+            let env = env(None);
+            let handle = handle_of(&env, &["N"], of);
+            assert_eq!(env.refuses(handle, "Prop"), refused, "{of}.Prop");
+            assert!(!env.refuses(handle, "Other"), "{of}.Other");
+        }
+
+        // The lookups on an instance follow a chain by F# names. The heir of `Swapped` seems to
+        // have what `Plain` has.
+        let of = |env: &AssemblyEnv, name| handle_of(env, &["N"], name);
+        let with_property = env(Some(int_prop("Prop")));
+        let property = |name| with_property.instance_data_member(of(&with_property, name), "Prop");
+        assert!(property("HeirOfPlain").is_none() && property("HeirOfOther").is_none());
+        assert!(property("Plain").is_some());
+        let with_method = env(Some(op_method("Prop", None)));
+        let method = |name| with_method.instance_method_group(of(&with_method, name), "Prop");
+        assert!(method("HeirOfPlain").is_none() && method("Plain").is_some());
+        let without = env(None);
+        let pattern =
+            |name| without.pattern_lookup_in_type_finds_nothing(of(&without, name), "Prop");
+        assert!(!pattern("HeirOfPlain") && pattern("HeirOfClean"));
     }
 
     /// A binder matches culture, which a `TypeRef` does not carry: a reference

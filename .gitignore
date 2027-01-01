@@ -39,6 +39,9 @@ crates/sema/tests/fixtures/type_and_module_other_env/Generated.fs
 crates/sema/tests/fixtures/library_module_env/Generated.fs
 crates/sema/tests/fixtures/companion_env/Generated.fs
 crates/sema/tests/fixtures/static_overload_cs/Generated.cs
+crates/sema/tests/fixtures/renamed_properties_env/Generated.fs
+crates/sema/tests/fixtures/renamed_properties_env/older/Generated.fs
+crates/sema/tests/fixtures/renamed_properties_env/unread/Generated.fs
 crates/sema/tests/fixtures/static_overload_fs/Generated.fs
 crates/sema/tests/fixtures/fsharp_member_env/Generated.fs
 crates/sema/tests/fixtures/measure_env/Generated.fs
