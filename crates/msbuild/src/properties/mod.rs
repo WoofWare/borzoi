@@ -403,6 +403,8 @@ impl PropertyMap {
 pub(crate) struct Reads<'m> {
     map: &'m PropertyMap,
     joined: std::cell::RefCell<Trust>,
+    /// Whether the expression called `ToLowerInvariant`.
+    lowers: std::cell::Cell<bool>,
 }
 
 impl<'m> Reads<'m> {
@@ -410,6 +412,7 @@ impl<'m> Reads<'m> {
         Reads {
             map,
             joined: std::cell::RefCell::new(Trust::CERTAIN),
+            lowers: std::cell::Cell::new(false),
         }
     }
 
@@ -424,6 +427,31 @@ impl<'m> Reads<'m> {
         let entry = self.map.inner.get(&key.to_ascii_lowercase())?;
         self.joined.borrow_mut().join_in(&entry.trust);
         Some((entry.value.as_ref()?, entry.origin))
+    }
+
+    /// The reads of one expression, to be judged apart from the rest of the
+    /// expansion's.
+    fn of_an_expression(&self) -> Self {
+        Reads::of(self.map)
+    }
+
+    /// Join the reads that `expression` made. It may do anything with a value
+    /// that is known only as a path, such as count its letters.
+    fn join_expression(&self, expression: &str, reads: Reads<'_>) {
+        let lowers = reads.lowers.get();
+        let mut trust = reads.into_trust();
+        if trust.path_only() {
+            trust.misuse_of_a_path(expression);
+        }
+        if lowers {
+            trust.set_path_only();
+        }
+        self.joined.borrow_mut().join_in(&trust);
+    }
+
+    /// Note a call of `ToLowerInvariant` ([`Trust::path_only`]).
+    pub(crate) fn note_lowering(&self) {
+        self.lowers.set(true);
     }
 
     fn into_trust(self) -> Trust {
@@ -881,7 +909,10 @@ fn substitute_impl(
             Some(close) => {
                 let inner = &after[..close];
                 rest = &after[close + 1..];
-                match expr::evaluate(inner, props, fs_observer) {
+                let reads = props.of_an_expression();
+                let evaluated = expr::evaluate(inner, &reads, fs_observer);
+                props.join_expression(&format!("$({inner})"), reads);
+                match evaluated {
                     Ok(evaluated) => {
                         issues.extend(evaluated.issues);
                         // The evaluator hands back an `Escaped`: a function
@@ -1727,6 +1758,7 @@ mod stale_tests {
                                 unpinned: super::trust::UnpinnedOutcome::Clear,
                                 refused: super::trust::RefusedOutcome::Clear,
                                 stale: super::trust::StaleOutcome::Clear,
+                                path_only: super::trust::PathOnlyOutcome::Clear,
                             },
                         );
                         stale.remove(&name.to_ascii_lowercase());
@@ -2008,7 +2040,7 @@ mod tests {
 
     #[test]
     fn trim_start_property_function_rejects_a_chain_into_an_unsupported_call() {
-        let expr = "$(TargetFrameworkVersion.TrimStart('vV').ToLowerInvariant())";
+        let expr = "$(TargetFrameworkVersion.TrimStart('vV').ToLower())";
         let (out, issues) = substitute(expr, &map(&[("TargetFrameworkVersion", "v8.0")]));
         assert_eq!(out, expr);
         assert_eq!(

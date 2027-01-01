@@ -2811,6 +2811,10 @@ impl ParseInputs {
         let parsed = workspace
             .project(project)
             .expect("the evaluation gate above accepted this project");
+        // The compiler reads the file that the build makes, not what's on disk now.
+        if let Some(source) = parsed.sources_to_generate.first() {
+            return Err(FoldRefusal::SourceToGenerate(source.clone()));
+        }
         // Gate on `items_uncertain`, *not* `is_partial`: we only need the Compile
         // *order* to be trustworthy to fold over it. `is_partial` flips for any
         // divergence from MSBuild — including the undefined properties and skipped

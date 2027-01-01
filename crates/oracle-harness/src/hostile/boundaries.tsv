@@ -377,6 +377,7 @@ crates/msbuild/tests/all/fsproj_target_definitions_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_target_execution_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_web_sdk_compile_diff.rs	not-applicable	a closed table of web, Razor, Blazor and plain projects, crossing what Directory.Build.props adds with what the project lists or removes, evaluated by each SDK's own MSBuild; where a Remove stands among the items is the dimension, and what one names is compile_remove_diff's
 crates/msbuild/tests/all/gate_axis_agreement_grid.rs	not-applicable	a closed table of gates (literal, refused, unpinned, unmodelled) over the three axes they decide, each held to MSBuild; the refusals are the dimension, so no value is drawn from a hostile alphabet
+crates/msbuild/tests/all/generated_source_path_diff.rs	not-applicable	crosses a closed table of ways to set the intermediate folder with one of ways to name a Compile item there, evaluated by MSBuild from two start directories, and a second closed table of FsLexYacc targets, output folders and file ages, whose targets MSBuild runs; the tables are the dimension, with their own escaped, linked and renamed cases, and no input comes from outside the harness
 crates/msbuild/tests/all/glob_msbuild_diff.rs	pending	2
 crates/msbuild/tests/all/global_json_host_field_diff.rs	draws	global_json_fields=value;global_json_version=value
 crates/msbuild/tests/all/global_json_lookup_diff.rs	pending	2

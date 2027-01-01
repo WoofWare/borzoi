@@ -212,6 +212,19 @@ pub enum ItemKind {
     ProjectReference,
 }
 
+/// A file that the next build generates again, because it's missing or older
+/// than its grammar ([`ParsedProject::sources_to_generate`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceToGenerate {
+    /// The source, or the signature beside it. Either way the source is a
+    /// `Compile` item, and the build writes both.
+    pub file: PathBuf,
+    /// The grammar it is made from.
+    pub grammar: PathBuf,
+    /// Whether the file is missing, rather than out of date.
+    pub missing: bool,
+}
+
 /// What the evaluator knows about one metadata value after applying the
 /// attribute and any child elements in order. For example, a conditional
 /// write to `ReferenceOutputAssembly` can change whether the compiler
@@ -649,6 +662,11 @@ pub struct ParsedProject {
     pub compile_condition_uncertainties: Vec<CompileConditionUncertainty>,
     /// Reasons the evaluator couldn't establish the source list or its order.
     pub compile_item_uncertainties: Vec<CompileItemUncertaintyCause>,
+    /// The source files that a build would generate again before compiling them:
+    /// those that FsLex or FsYacc makes from a grammar, where the file doesn't
+    /// exist or is older than the grammar. What the compiler would read isn't on
+    /// disk yet. Empty where we don't know, as where [`Self::items_uncertain`].
+    pub sources_to_generate: Vec<SourceToGenerate>,
     /// Whether package or framework dependencies, versions or metadata may
     /// differ from MSBuild's. If this is set, don't use the lists to resolve
     /// dependencies. You can still inspect the entries the evaluator found.

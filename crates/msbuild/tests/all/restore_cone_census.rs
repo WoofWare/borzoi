@@ -727,6 +727,7 @@ fn cause(cause: &borzoi_msbuild::UntrustedCause) -> String {
         },
         Unmodelled(_) => "unmodelled text".to_owned(),
         SdkPackageInput => "an SDK package input".to_owned(),
+        PathOnly => "a path the build may respell".to_owned(),
         Unentered(_) => "content not entered".to_owned(),
         Refused { name } => format!("$({name}) refused"),
         Rejected(_) => "MSBuild rejects the project".to_owned(),

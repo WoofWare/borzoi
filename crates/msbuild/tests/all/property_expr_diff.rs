@@ -1495,12 +1495,12 @@ fn assert_calls_with_are_msbuilds(
     exact
 }
 
-/// `ToUpperInvariant` over every receiver of up to three of a letter in each
+/// `ToUpperInvariant` and `ToLowerInvariant` over every receiver of up to three of a letter in each
 /// case, a digit, punctuation and an escape. Every ASCII one commits, and one
-/// holding a letter whose upper case .NET takes from its own table (`é`), or
+/// holding a letter whose other case .NET takes from its own table (`é`), or
 /// that has none (`ß`, `ı`), is MSBuild's or declines.
 #[test]
-fn to_upper_invariant_over_every_short_receiver_is_msbuilds() {
+fn the_invariant_cases_of_every_short_receiver_are_msbuilds() {
     let calls = |pieces: &[&str]| -> Vec<(String, Vec<(String, String)>)> {
         strings_of(pieces, 3)
             .into_iter()
@@ -1509,6 +1509,9 @@ fn to_upper_invariant_over_every_short_receiver_is_msbuilds() {
                     "$(P.ToUpperInvariant())",
                     "$(P.toupperinvariant())",
                     "$(P.ToUpperInvariant().Contains('A'))",
+                    "$(P.ToLowerInvariant())",
+                    "$(P.tolowerinvariant())",
+                    "$(P.ToLowerInvariant().Contains('z'))",
                 ]
                 .map(|call| (call.to_string(), props(&[("P", &receiver)])))
             })
@@ -1516,24 +1519,20 @@ fn to_upper_invariant_over_every_short_receiver_is_msbuilds() {
     };
     let ascii = calls(&["a", "Z", "i", "1", "-", "%3b"]);
     let asked = ascii.len();
-    let exact = assert_calls_with_are_msbuilds("ToUpperInvariant, ASCII", ascii.into_iter());
+    let exact = assert_calls_with_are_msbuilds("The invariant cases, ASCII", ascii.into_iter());
     assert_eq!(exact, asked, "every ASCII receiver commits");
     assert_calls_with_are_msbuilds(
-        "ToUpperInvariant, beyond ASCII",
-        calls(&["a", "é", "ß", "ı", "ǆ", "𐐨"]).into_iter(),
+        "The invariant cases, beyond ASCII",
+        calls(&["a", "é", "É", "ß", "ẞ", "ı", "İ", "K", "ǆ", "𐐨"]).into_iter(),
     );
     // With an argument it is no method .NET has.
     assert_eq!(
         assert_calls_with_are_msbuilds(
-            "ToUpperInvariant, with an argument",
-            ["'a'", "a", "''"]
-                .map(|argument| {
-                    (
-                        format!("$(P.ToUpperInvariant({argument}))"),
-                        props(&[("P", "ab")]),
-                    )
-                })
-                .into_iter()
+            "The invariant cases, with an argument",
+            ["'a'", "a", "''"].into_iter().flat_map(|argument| {
+                ["ToUpperInvariant", "ToLowerInvariant"]
+                    .map(|method| (format!("$(P.{method}({argument}))"), props(&[("P", "ab")])))
+            })
         ),
         0
     );

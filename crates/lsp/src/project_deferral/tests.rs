@@ -13,7 +13,7 @@ use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, StructuralCompileItemUncertainty,
+    ImportFailReason, ParsedProject, SourceToGenerate, StructuralCompileItemUncertainty,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -2032,4 +2032,24 @@ fn an_inexact_reference_of_known_metadata_names_its_settings() {
         said.contains("ReferenceOutputAssembly=\"on\"") && said.contains("IncludeAssets=\";\""),
         "{said}"
     );
+}
+
+/// A Compile item that the next build generates again. What the user has to do is
+/// build, so each message says so.
+#[test]
+fn a_source_that_a_build_generates_is_explained() {
+    for (missing, why) in [(true, "doesn't exist yet"), (false, "is older than")] {
+        let refusal = FoldRefusal::SourceToGenerate(SourceToGenerate {
+            file: PathBuf::from("/w/obj/Lexer.fs"),
+            grammar: PathBuf::from("/w/Lexer.fsl"),
+            missing,
+        });
+        let parsed = certain_project();
+        let ds = deferrals(evaluated(&parsed), FoldOutcome::Refused(&refusal));
+        let message =
+            deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a refused fold is reported");
+        for part in ["/w/obj/Lexer.fs", "/w/Lexer.fsl", why, "build the project"] {
+            assert!(message.contains(part), "{part:?} in {message}");
+        }
+    }
 }

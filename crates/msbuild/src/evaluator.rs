@@ -36,8 +36,9 @@ use super::imports::normalise;
 use super::observed::{self, EntryKind, Observer, ReadCounts, ReadSet};
 use super::properties::escaping::Escaped;
 use super::properties::trust::{
-    OpacityCause, PropertyProvenance, RefusedOutcome, ResolvedProvenance, SdkPackagePropertyTaint,
-    StaleOutcome, TaintOutcome, Trust, UndefinedBecause, UnpinnedOutcome, UnpinnedRoot,
+    OpacityCause, PathOnlyOutcome, PropertyProvenance, RefusedOutcome, ResolvedProvenance,
+    SdkPackagePropertyTaint, StaleOutcome, TaintOutcome, Trust, UndefinedBecause, UnpinnedOutcome,
+    UnpinnedRoot,
 };
 use super::properties::{self, Issue, PropertyMap, Provenanced};
 use super::{
@@ -51,6 +52,7 @@ mod directory_build;
 pub(crate) mod executor;
 #[cfg(test)]
 pub(crate) use directory_build::DirectoryBuildFile;
+mod generated_sources;
 mod item_pass;
 mod item_spec;
 pub(crate) mod loader;
@@ -1168,6 +1170,8 @@ struct State<'r> {
     toolset_sorts_compile_items: bool,
     /// Surfaced on [`ParsedProject::foreign_definitions`].
     foreign_definitions: crate::ForeignDefinitions,
+    /// The project's targets that generate sources.
+    generators: generated_sources::Generators,
     /// Surfaced on [`ParsedProject::workload_definitions`].
     workload_definitions: crate::ForeignDefinitions,
     /// Surfaced on [`ParsedProject::sdk_files_imported_from_outside`].
@@ -1387,6 +1391,9 @@ struct State<'r> {
 #[derive(Debug, Clone)]
 struct EvaluatedItem {
     identity: String,
+    /// Whether the identity is written with an escape, so that a `\` in it, say,
+    /// may be part of a name (`a%5cb`). True where the walk doesn't know.
+    holds_an_escape: bool,
     /// The identity as MSBuild holds it, still escaped (`EvaluatedIncludeEscaped`):
     /// `a%2Ex` where `identity` reads `a.x`. Every expansion of the list and
     /// every metadata derivation (`%(Extension)`) starts from it, and decoding
@@ -1486,6 +1493,15 @@ struct Expansion {
     /// property that is itself unpinned. Recorded when the value is stored
     /// as a property ([`Trust::unpinned`]).
     unpinned_root: Option<UnpinnedRoot>,
+}
+
+/// What an expansion's reader does with the text. It decides whether a value that
+/// is known only as a path ([`Trust::path_only`]) will do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    /// Reads it as a path, or stores it with its trust.
+    Path,
+    Text,
 }
 
 impl Expansion {
@@ -1818,6 +1834,7 @@ impl<'r> State<'r> {
             entry_sdk_version_dir: None,
             toolset_sorts_compile_items: true,
             foreign_definitions: crate::ForeignDefinitions::default(),
+            generators: generated_sources::Generators::default(),
             workload_definitions: crate::ForeignDefinitions::default(),
             sdk_files_imported_from_outside: BTreeSet::new(),
             compile_context: false,
@@ -2118,6 +2135,7 @@ impl<'r> State<'r> {
                     // No file can rewrite a reserved name, so it never goes
                     // stale; cleared with the rest for the same reason.
                     stale: StaleOutcome::Clear,
+                    path_only: PathOnlyOutcome::Clear,
                 },
             );
             self.reserved.insert(lower.clone());
@@ -2256,6 +2274,7 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let sources_to_generate = self.sources_to_generate();
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2335,6 +2354,7 @@ impl<'r> State<'r> {
             entry_sdk_version_dir: _,
             toolset_sorts_compile_items: _,
             foreign_definitions,
+            generators: _,
             workload_definitions,
             sdk_files_imported_from_outside,
             locally_overridable,
@@ -2651,6 +2671,12 @@ impl<'r> State<'r> {
             define_constants_uncertainties,
             compile_condition_uncertainties,
             compile_item_uncertainties,
+            // Of a list we don't know, we can't say which items a build makes.
+            sources_to_generate: if items_uncertain {
+                Vec::new()
+            } else {
+                sources_to_generate
+            },
             package_references_uncertain,
             package_reference_uncertainties,
             locally_overridable_properties: locally_overridable.into_iter().collect(),
@@ -3275,6 +3301,7 @@ impl<'r> State<'r> {
                 unpinned: UnpinnedOutcome::Keep,
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Set(cause.clone()),
+                path_only: PathOnlyOutcome::Keep,
             },
         );
     }
@@ -3450,7 +3477,12 @@ impl<'r> State<'r> {
     /// The root cause behind the first unpinned property `raw` references,
     /// if any (see [`Trust::unpinned`]).
     fn unpinned_root_for_raw(&self, raw: &str) -> Option<UnpinnedRoot> {
-        self.trust_for_raw(raw).unpinned().cloned()
+        let trust = self.trust_for_raw(raw);
+        trust.unpinned().cloned().or_else(|| {
+            trust
+                .path_only()
+                .then(|| UnpinnedRoot::PathOnly(raw.into()))
+        })
     }
 
     /// The [`ParsedProject::target_name`] verdict: the output file's base
@@ -3575,9 +3607,17 @@ impl<'r> State<'r> {
         exists_dir: Option<&Path>,
         exact_undefined: &dyn Fn(&str) -> bool,
     ) -> bool {
+        let read_as_text = self.paths_read_as_text(cond);
         let unknown = |name: &str| {
-            self.trust_of(name).reference_is_untrusted()
-                || (!self.lookup.is_bound(name) && !exact_undefined(name))
+            let trust = self.trust_of(name);
+            let untrusted = if trust.is_certain_as_a_path() {
+                read_as_text
+                    .iter()
+                    .any(|read| read.eq_ignore_ascii_case(name))
+            } else {
+                trust.reference_is_untrusted()
+            };
+            untrusted || (!self.lookup.is_bound(name) && !exact_undefined(name))
         };
         if !properties::property_references(cond).any(&unknown) {
             return true;
@@ -3719,7 +3759,44 @@ impl<'r> State<'r> {
     /// residual `$(...)` literal text) so callers can take different
     /// actions for each.
     fn expand(&mut self, raw: &str, span: Range<usize>) -> Expansion {
-        self.expand_inner(raw, span, None)
+        self.expand_inner(raw, span, None, Use::Text)
+    }
+
+    /// [`Self::expand`], for the paths of Compile items. A value that is known
+    /// only as a path comes without a diagnostic, and says so in its trust.
+    fn expand_paths(&mut self, raw: &str, span: Range<usize>) -> Expansion {
+        self.expand_inner(raw, span, None, Use::Path)
+    }
+
+    /// Report that `text` takes a value that is known only as a path for
+    /// something else.
+    fn push_path_only(&mut self, text: &str, span: Range<usize>) -> UnpinnedRoot {
+        let root = UnpinnedRoot::PathOnly(text.into());
+        self.push_root(root.clone(), span);
+        root
+    }
+
+    /// The names in `cond` that are known only as paths and whose text it may
+    /// depend on ([`condition::names_read_as_text`]).
+    fn paths_read_as_text(&self, cond: &str) -> Vec<String> {
+        let paths: Vec<String> = properties::property_references(cond)
+            .filter(|name| self.trust_of(name).path_only())
+            .map(str::to_owned)
+            .collect();
+        if paths.is_empty() {
+            return paths;
+        }
+        match condition::names_read_as_text(cond) {
+            Some(names) => {
+                let names: HashSet<String> =
+                    names.iter().map(|name| name.to_ascii_lowercase()).collect();
+                paths
+                    .into_iter()
+                    .filter(|path| names.contains(&path.to_ascii_lowercase()))
+                    .collect()
+            }
+            None => paths,
+        }
     }
 
     /// Expand a property-pass value.
@@ -3734,7 +3811,13 @@ impl<'r> State<'r> {
         span: Range<usize>,
         writing_property: &str,
     ) -> Expansion {
-        self.expand_inner(raw, span, Some(writing_property))
+        // The symbols and the package flags are texts, whatever they're made of.
+        let used_as = if self.define_context || self.package_context {
+            Use::Text
+        } else {
+            Use::Path
+        };
+        self.expand_inner(raw, span, Some(writing_property), used_as)
     }
 
     fn expand_inner(
@@ -3742,6 +3825,7 @@ impl<'r> State<'r> {
         raw: &str,
         span: Range<usize>,
         writing_property: Option<&str>,
+        used_as: Use,
     ) -> Expansion {
         // FS-probing property functions are with-imports-only; the pure
         // surface documents "no filesystem access".
@@ -3835,6 +3919,20 @@ impl<'r> State<'r> {
             }
             self.push_root(root.clone(), span.clone());
             surfaced.push(root);
+        }
+        // What the scan of the names can't see: an expression that computes with
+        // a path-only value, and one that makes such a value.
+        let carried = value.trust();
+        if unpinned_root.is_none()
+            && let Some(misuse) = carried.unpinned().cloned()
+        {
+            self.push_root(misuse.clone(), span.clone());
+            unpinned_root = Some(misuse);
+        } else if used_as == Use::Text && carried.path_only() {
+            // Even beside another root: a symbol list may read itself without
+            // coming into doubt.
+            let root = self.push_path_only(raw, span.clone());
+            unpinned_root.get_or_insert(root);
         }
         self.assert_scan_holds_the_reads(
             raw,
@@ -4323,6 +4421,9 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // Neither contributes to the *static* Compile item set —
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
+            if element_name(node) == "Target" {
+                state.generators.note_target(node);
+            }
             #[cfg(any(test, feature = "test-support"))]
             if element_name(node) == "Target" {
                 state.record_target_definition(node);
@@ -4942,6 +5043,7 @@ fn walk_property_child_inner(
                     // refused no value of our own.
                     refused: RefusedOutcome::Keep,
                     stale,
+                    path_only: PathOnlyOutcome::Keep,
                 },
             );
             return;
@@ -4960,6 +5062,7 @@ fn walk_property_child_inner(
                     unpinned,
                     refused: RefusedOutcome::Keep,
                     stale: StaleOutcome::Keep,
+                    path_only: PathOnlyOutcome::Keep,
                 },
             );
             emit_unsupported_condition(node, state);
@@ -5003,6 +5106,7 @@ fn walk_property_child_inner(
                 // values that may rest on content the walk hid.
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
         );
         return;
@@ -5054,6 +5158,7 @@ fn walk_property_child_inner(
                 // later reads that rest on this name are not exact (C.2b).
                 refused: RefusedOutcome::Set,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
         );
         return;
@@ -5089,6 +5194,7 @@ fn walk_property_child_inner(
                 // later reads that rest on this name are not exact (C.2b).
                 refused: RefusedOutcome::Set,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
         );
         return;
@@ -5116,6 +5222,7 @@ fn walk_property_child_inner(
                 // later reads that rest on this name are not exact (C.2b).
                 refused: RefusedOutcome::Set,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
         );
         return;
@@ -5171,6 +5278,10 @@ fn walk_property_child_inner(
         // an enclosing group's or `<Choose>`'s that let it run. The reader is
         // a `Directory.Build.*` import point ([`directory_build`]).
         stale: StaleOutcome::after_write(stale_by, write_condition_maybe_wrong),
+        path_only: PathOnlyOutcome::after_write(
+            expansion.value.trust().path_only(),
+            write_condition_maybe_wrong,
+        ),
     };
     let (value, carried) = expansion.value.into_parts();
     state.write_property(&name, value, provenance);
@@ -5313,10 +5424,12 @@ fn evaluate_condition_with_exemptions(
     // detection (which watches the diagnostics emitted here) then treats the
     // gate accordingly.
     let mut unpinned_roots: Vec<UnpinnedRoot> = Vec::new();
-    for reference in properties::property_references(cond) {
-        let Some(root) = state.trust_of(reference).unpinned().cloned() else {
-            continue;
-        };
+    let of_a_path =
+        (!state.paths_read_as_text(cond).is_empty()).then(|| UnpinnedRoot::PathOnly(cond.into()));
+    for root in properties::property_references(cond)
+        .filter_map(|reference| state.trust_of(reference).unpinned().cloned())
+        .chain(of_a_path)
+    {
         if let Some(name) = root.undefined_name()
             && eval
                 .undefined_properties
@@ -5369,7 +5482,9 @@ fn evaluate_condition_with_exemptions(
         for root in &unpinned_roots {
             match root {
                 UnpinnedRoot::Undefined { name, .. } => undefined_names.push(name.to_string()),
-                UnpinnedRoot::UnsupportedCondition(_) => unpinned_unsupported = true,
+                UnpinnedRoot::UnsupportedCondition(_) | UnpinnedRoot::PathOnly(_) => {
+                    unpinned_unsupported = true;
+                }
             }
         }
         if !undefined_names.is_empty() {
@@ -6212,6 +6327,7 @@ fn mark_property_group_children_provenance(
                 // here, but neither did we drop one we had.
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
         );
     }

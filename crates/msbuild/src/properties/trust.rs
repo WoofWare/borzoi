@@ -5,7 +5,7 @@
 //! it doesn't know whether the file changed `Mode`. Both properties can
 //! now have stale values.
 //!
-//! [`Trust`] keeps four facts separate, since they affect different decisions.
+//! [`Trust`] keeps five facts separate, since they affect different decisions.
 //!
 //! * An unpinned value depends on an unresolved property or condition.
 //!   Reading it can produce a diagnostic where the value is used.
@@ -16,6 +16,8 @@
 //! * A stale value may have changed in part of the project we couldn't read.
 //!   Check for this when selecting `Directory.Build.*` imports, evaluating
 //!   compile items and publishing final values.
+//! * A path-only value names the file or folder that MSBuild's does, but may
+//!   spell it otherwise. Only a Compile item may use one, as a path.
 //!
 //! Each property entry records its own [`Trust`]. An expansion combines the
 //! records for every name it reads, including names with no value. Only
@@ -53,6 +55,9 @@ pub(crate) enum UnpinnedRoot {
     /// shared: one condition is the root of every name it leaves in doubt,
     /// and a copy for each would cost the condition's length per name.
     UnsupportedCondition(Arc<str>),
+    /// The text, which it holds, takes a path-only value ([`Trust::path_only`])
+    /// for something other than a path.
+    PathOnly(Arc<str>),
 }
 
 /// Why a name read while undefined might not be undefined to the real build.
@@ -97,7 +102,8 @@ impl UnpinnedRoot {
                 ..
             } => (**because).clone(),
             UnpinnedRoot::Undefined { because: None, .. }
-            | UnpinnedRoot::UnsupportedCondition(_) => UndefinedBecause::OwnRoot(self.clone()),
+            | UnpinnedRoot::UnsupportedCondition(_)
+            | UnpinnedRoot::PathOnly(_) => UndefinedBecause::OwnRoot(self.clone()),
         }
     }
 
@@ -105,7 +111,7 @@ impl UnpinnedRoot {
     pub(crate) fn undefined_name(&self) -> Option<&str> {
         match self {
             UnpinnedRoot::Undefined { name, .. } => Some(name),
-            UnpinnedRoot::UnsupportedCondition(_) => None,
+            UnpinnedRoot::UnsupportedCondition(_) | UnpinnedRoot::PathOnly(_) => None,
         }
     }
 
@@ -116,6 +122,9 @@ impl UnpinnedRoot {
             },
             UnpinnedRoot::UnsupportedCondition(condition) => DiagnosticKind::UnsupportedCondition {
                 condition: condition.to_string(),
+            },
+            UnpinnedRoot::PathOnly(text) => DiagnosticKind::PathAdjustmentUndecided {
+                value: text.to_string(),
             },
         }
     }
@@ -144,6 +153,10 @@ pub enum UntrustedCause {
     /// Borzoi couldn't evaluate part of the project, such as an import.
     /// The description identifies what it missed.
     Unentered(Arc<str>),
+    /// Borzoi knows which file or folder the value names, but not how the build
+    /// spells it. On Unix MSBuild may write a `\` as `/`, and that depends on
+    /// the directory that the build is started from.
+    PathOnly,
     /// Borzoi couldn't evaluate the assignment to `name`, so it has no
     /// value for that property.
     Refused { name: Arc<str> },
@@ -168,6 +181,7 @@ impl UntrustedCause {
                 },
             },
             UnpinnedRoot::UnsupportedCondition(text) => UntrustedCause::Unmodelled(text.clone()),
+            UnpinnedRoot::PathOnly(_) => UntrustedCause::PathOnly,
         }
     }
 
@@ -201,6 +215,7 @@ pub(crate) struct TrustShape {
     sdk_package: bool,
     refused: bool,
     stale: bool,
+    path_only: bool,
 }
 
 /// The opacity a stale value rests on, shared: one latch marks every value
@@ -208,7 +223,7 @@ pub(crate) struct TrustShape {
 /// text (a cause may carry a whole condition).
 pub(crate) type StaleCause = Arc<OpacityCause>;
 
-/// The four forward-uncertainty channels for one property name.
+/// The five forward-uncertainty channels for one property name.
 ///
 /// [`Trust::CERTAIN`] is the identity of the join ([`Trust::join_all`],
 /// [`Trust::join_in`]) and means every channel is clean — the walk's value
@@ -222,6 +237,7 @@ pub(crate) struct Trust {
     sdk_package: Option<SdkPackagePropertyTaint>,
     refused: bool,
     stale: Option<StaleCause>,
+    path_only: bool,
 }
 
 impl Trust {
@@ -232,6 +248,7 @@ impl Trust {
         sdk_package: None,
         refused: false,
         stale: None,
+        path_only: false,
     };
 
     /// [`Trust::CERTAIN`], borrowed — what a lookup that finds no entry should
@@ -275,10 +292,12 @@ impl Trust {
             sdk_package,
             refused: _,
             stale,
+            path_only,
         } = self;
         (unpinned.is_none() || stored.unpinned.is_some())
             && (sdk_package.is_none() || stored.sdk_package.is_some())
             && (stale.is_none() || stored.stale.is_some())
+            && (!path_only || stored.path_only || stored.unpinned.is_some())
     }
 
     /// The join in place (`Trust::join` is the test-only reference form),
@@ -290,6 +309,7 @@ impl Trust {
             sdk_package,
             refused,
             stale,
+            path_only,
         } = other;
         if self.unpinned.is_none() {
             self.unpinned.clone_from(unpinned);
@@ -301,6 +321,7 @@ impl Trust {
         if self.stale.is_none() {
             self.stale.clone_from(stale);
         }
+        self.path_only |= *path_only;
     }
 
     /// Nothing to declare on any channel.
@@ -316,8 +337,44 @@ impl Trust {
             sdk_package,
             refused,
             stale,
+            path_only,
         } = self;
-        unpinned.is_none() && sdk_package.is_none() && !refused && stale.is_none()
+        unpinned.is_none() && sdk_package.is_none() && !refused && stale.is_none() && !path_only
+    }
+
+    /// Whether the value names the file or folder that the real build's does:
+    /// every channel is clean but [`Self::path_only`].
+    pub(crate) fn is_certain_as_a_path(&self) -> bool {
+        let as_a_path = Trust {
+            path_only: false,
+            ..self.clone()
+        };
+        as_a_path.is_certain()
+    }
+
+    /// Whether the value is known only as a path. It names the file or folder
+    /// that the real build's does, whose text may have a `/` where the value has
+    /// a `\`, or a separator more, by the directory the build is started from
+    /// ([`super::path_fixup`]).
+    ///
+    /// The SDK composes its output folders this way, and what is composed from
+    /// one is path-only too. (The channel starts at `ToLowerInvariant`, with which
+    /// the SDK adds the framework's name to them. Its `obj\` itself is trusted as
+    /// text, the known gap of `docs/msbuild-unix-path-fixup-plan.md`.)
+    pub(crate) fn path_only(&self) -> bool {
+        self.path_only
+    }
+
+    /// Mark a value as known only as a path.
+    pub(in crate::properties) fn set_path_only(&mut self) {
+        self.path_only = true;
+    }
+
+    /// Record that `expression` computes with a path-only value, unless
+    /// something else is wrong with it already.
+    pub(in crate::properties) fn misuse_of_a_path(&mut self, expression: &str) {
+        self.unpinned
+            .get_or_insert_with(|| UnpinnedRoot::PathOnly(expression.into()));
     }
 
     #[cfg(test)]
@@ -327,12 +384,14 @@ impl Trust {
             sdk_package,
             refused,
             stale,
+            path_only,
         } = self;
         TrustShape {
             unpinned: unpinned.is_some(),
             sdk_package: sdk_package.is_some(),
             refused: *refused,
             stale: stale.is_some(),
+            path_only: *path_only,
         }
     }
 
@@ -348,11 +407,12 @@ impl Trust {
             sdk_package,
             refused: _,
             stale: _,
+            path_only,
         } = self;
         match (unpinned, sdk_package) {
             (Some(root), _) => Some(UntrustedCause::of_root(root)),
             (None, Some(_)) => Some(UntrustedCause::SdkPackageInput),
-            (None, None) => None,
+            (None, None) => path_only.then_some(UntrustedCause::PathOnly),
         }
     }
 
@@ -375,6 +435,7 @@ impl Trust {
             sdk_package: self.sdk_package.or(other.sdk_package),
             refused: self.refused || other.refused,
             stale: self.stale.or(other.stale),
+            path_only: self.path_only || other.path_only,
         }
     }
 
@@ -437,7 +498,7 @@ impl Trust {
         self.stale.as_ref()
     }
 
-    /// Whether a *reference* to this name is untrustworthy — the two channels
+    /// Whether a *reference* to this name is untrustworthy — the three channels
     /// that describe a value we hold but may have wrong.
     ///
     /// The refused channel is deliberately absent. Where it is set, the write
@@ -454,8 +515,9 @@ impl Trust {
             sdk_package,
             refused: _,
             stale: _,
+            path_only,
         } = self;
-        unpinned.is_some() || sdk_package.is_some()
+        unpinned.is_some() || sdk_package.is_some() || *path_only
     }
 
     /// Apply one write's verdict, returning the name's resulting trust.
@@ -472,6 +534,7 @@ impl Trust {
             unpinned,
             refused,
             stale,
+            path_only,
         } = provenance;
         match taint {
             TaintOutcome::Set(taint) => self.sdk_package = Some(taint),
@@ -492,6 +555,11 @@ impl Trust {
             StaleOutcome::Set(cause) => self.stale = Some(cause),
             StaleOutcome::Clear => self.stale = None,
             StaleOutcome::Keep => {}
+        }
+        match path_only {
+            PathOnlyOutcome::Set => self.path_only = true,
+            PathOnlyOutcome::Clear => self.path_only = false,
+            PathOnlyOutcome::Keep => {}
         }
         self
     }
@@ -567,8 +635,30 @@ impl StaleOutcome {
     }
 }
 
+/// What a single property write does to the path-only channel.
+pub(crate) enum PathOnlyOutcome {
+    /// The new value is known only as a path.
+    Set,
+    /// The new value's text is known, under a gate that decided.
+    Clear,
+    /// Leave the existing mark: the write may not have happened.
+    Keep,
+}
+
+impl PathOnlyOutcome {
+    /// The outcome of a write the property pass performed, of a value that is
+    /// `path_only` or not.
+    pub(crate) fn after_write(path_only: bool, write_condition_maybe_wrong: bool) -> Self {
+        match (path_only, write_condition_maybe_wrong) {
+            (true, _) => PathOnlyOutcome::Set,
+            (false, false) => PathOnlyOutcome::Clear,
+            (false, true) => PathOnlyOutcome::Keep,
+        }
+    }
+}
+
 /// The provenance verdict for a single property write: what happens to **all
-/// four** channels. Because a write must name an outcome for each, a new
+/// five** channels. Because a write must name an outcome for each, a new
 /// write path cannot update one channel and silently forget the others.
 ///
 /// A write site spells the taint outcome with the raw span it has to hand; the
@@ -580,6 +670,7 @@ pub(crate) struct PropertyProvenance<T = Range<usize>> {
     pub(crate) unpinned: UnpinnedOutcome,
     pub(crate) refused: RefusedOutcome,
     pub(crate) stale: StaleOutcome,
+    pub(crate) path_only: PathOnlyOutcome,
 }
 
 /// A [`PropertyProvenance`] whose taint payload has been resolved against the
@@ -594,6 +685,7 @@ impl<T> PropertyProvenance<T> {
             || matches!(self.unpinned, UnpinnedOutcome::Set(_))
             || matches!(self.refused, RefusedOutcome::Set)
             || matches!(self.stale, StaleOutcome::Set(_))
+            || matches!(self.path_only, PathOnlyOutcome::Set)
     }
 
     /// Resolve the taint payload, leaving the other two channels' verdicts
@@ -604,6 +696,7 @@ impl<T> PropertyProvenance<T> {
             unpinned: self.unpinned,
             refused: self.refused,
             stale: self.stale,
+            path_only: self.path_only,
         }
     }
 }
@@ -691,12 +784,14 @@ mod tests {
             proptest::option::of(taint_strategy()),
             any::<bool>(),
             proptest::option::of(opacity_strategy()),
+            any::<bool>(),
         )
-            .prop_map(|(unpinned, sdk_package, refused, stale)| Trust {
+            .prop_map(|(unpinned, sdk_package, refused, stale, path_only)| Trust {
                 unpinned,
                 sdk_package,
                 refused,
                 stale,
+                path_only,
             })
     }
 
@@ -811,16 +906,17 @@ mod tests {
         /// the decision. Pinned in both directions so that widening it — the
         /// obvious "tidy-up", and a behaviour change — cannot pass silently.
         #[test]
-        fn a_reference_is_untrusted_by_the_two_value_channels_only(a in trust_strategy()) {
+        fn a_reference_is_untrusted_by_the_three_value_channels_only(a in trust_strategy()) {
             prop_assert_eq!(
                 a.reference_is_untrusted(),
-                a.unpinned().is_some() || a.sdk_package().is_some(),
+                a.unpinned().is_some() || a.sdk_package().is_some() || a.path_only(),
             );
             let refusal_alone = Trust {
                 unpinned: None,
                 sdk_package: None,
                 refused: true,
                 stale: None,
+                path_only: false,
             };
             prop_assert!(!refusal_alone.reference_is_untrusted());
             prop_assert!(!refusal_alone.is_certain());
@@ -829,6 +925,7 @@ mod tests {
                 sdk_package: None,
                 refused: false,
                 stale: Some(Arc::new(OpacityCause::Unentered("x".into()))),
+                path_only: false,
             };
             prop_assert!(!staleness_alone.reference_is_untrusted());
             prop_assert!(staleness_alone.untrusted_cause().is_none());
@@ -837,7 +934,7 @@ mod tests {
     }
 
     /// Every channel must be reachable from a certain start, or a test suite
-    /// that only ever exercises three of four would look complete.
+    /// that only ever exercises four of five would look complete.
     #[test]
     fn each_channel_alone_defeats_certainty() {
         for provenance in [
@@ -849,24 +946,35 @@ mod tests {
                 unpinned: UnpinnedOutcome::Keep,
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
             ResolvedProvenance {
                 taint: TaintOutcome::Keep,
                 unpinned: UnpinnedOutcome::Set(UnpinnedRoot::undefined("X", None)),
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
             ResolvedProvenance {
                 taint: TaintOutcome::Keep,
                 unpinned: UnpinnedOutcome::Keep,
                 refused: RefusedOutcome::Set,
                 stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Keep,
             },
             ResolvedProvenance {
                 taint: TaintOutcome::Keep,
                 unpinned: UnpinnedOutcome::Keep,
                 refused: RefusedOutcome::Keep,
                 stale: StaleOutcome::Set(Arc::new(OpacityCause::Unentered("x".into()))),
+                path_only: PathOnlyOutcome::Keep,
+            },
+            ResolvedProvenance {
+                taint: TaintOutcome::Keep,
+                unpinned: UnpinnedOutcome::Keep,
+                refused: RefusedOutcome::Keep,
+                stale: StaleOutcome::Keep,
+                path_only: PathOnlyOutcome::Set,
             },
         ] {
             assert!(
@@ -889,6 +997,7 @@ mod tests {
             unpinned: UnpinnedOutcome::Set(UnpinnedRoot::undefined("X", None)),
             refused: RefusedOutcome::Set,
             stale: StaleOutcome::Set(Arc::new(OpacityCause::Unentered("x".into()))),
+            path_only: PathOnlyOutcome::Set,
         });
         assert_eq!(
             dirty.shape(),
@@ -897,6 +1006,7 @@ mod tests {
                 sdk_package: true,
                 refused: true,
                 stale: true,
+                path_only: true,
             }
         );
         let cleared = dirty.after(ResolvedProvenance {
@@ -904,6 +1014,7 @@ mod tests {
             unpinned: UnpinnedOutcome::Clear,
             refused: RefusedOutcome::Clear,
             stale: StaleOutcome::Clear,
+            path_only: PathOnlyOutcome::Clear,
         });
         assert_eq!(cleared, Trust::CERTAIN);
     }

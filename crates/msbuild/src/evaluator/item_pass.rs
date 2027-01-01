@@ -1277,7 +1277,20 @@ fn walk_item_child_inner(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'
     // allowed to be semicolon-delimited lists in MSBuild, so
     // `Include="$(ExtraFiles)"` may expand into multiple items even
     // though the raw attribute looks like one.
-    let expansion = state.expand(include, node.range());
+    let expansion = match kind {
+        ItemKind::Compile | ItemKind::CompileBefore | ItemKind::CompileAfter => {
+            state.expand_paths(include, node.range())
+        }
+        ItemKind::ProjectReference => state.expand(include, node.range()),
+    };
+    // Only a plain path is claimed without its text. How MSBuild matches each
+    // spelling of a wildcard or an `Exclude` isn't graded, so those decline.
+    if expansion.value.trust().path_only()
+        && (contains_glob(expansion.value.ignoring_trust().as_escaped())
+            || attribute(node, "Exclude").is_some())
+    {
+        state.push_path_only(include, node.range());
+    }
     if expansion.had_issue() {
         // Substitution failure leaves a path with empty fragments or
         // residual `$(...)`. Either way the result is corrupt; we refuse
@@ -1493,6 +1506,7 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
         match excluded.excludes(&identity, &state.entry_project_dir) {
             Some(true) => {}
             Some(false) => captured.push(EvaluatedItem {
+                holds_an_escape: identity != fragment,
                 identity,
                 #[cfg(any(test, feature = "test-support"))]
                 escaped_identity: Some(fragment.to_owned()),
@@ -1785,6 +1799,7 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
             let identity = ordered.identity.as_ref().filter(|id| !id.contains('\\'))?;
             Some(EvaluatedItem {
                 identity: identity.clone(),
+                holds_an_escape: true,
                 // The reference capture keeps its spelling in the row it reads
                 // as an item table, where it has one.
                 #[cfg(any(test, feature = "test-support"))]
@@ -3821,6 +3836,7 @@ impl EvaluatedItem {
     #[cfg(any(test, feature = "test-support"))]
     fn bare(identity: &str, escaped: Option<&str>) -> EvaluatedItem {
         EvaluatedItem {
+            holds_an_escape: escaped != Some(identity),
             identity: identity.to_owned(),
             escaped_identity: escaped.map(str::to_owned),
             metadata: HashMap::new(),
@@ -4250,6 +4266,18 @@ pub(super) fn expand_silent(raw: &str, state: &State<'_>) -> Expansion {
         if unpinned_root.is_none() {
             unpinned_root = Some(root);
         }
+    }
+    // The readers here take the value for a text, so they get none that is known
+    // only as a path, even one that no name in `raw` shows to be.
+    let carried = value.trust();
+    if unpinned_root.is_none() && (carried.unpinned().is_some() || carried.path_only()) {
+        had_undefined = true;
+        unpinned_root = Some(
+            carried
+                .unpinned()
+                .cloned()
+                .unwrap_or_else(|| UnpinnedRoot::PathOnly(raw.into())),
+        );
     }
     state.assert_scan_holds_the_reads(raw, value.trust(), unpinned_root.as_ref(), had_unsupported);
     Expansion {

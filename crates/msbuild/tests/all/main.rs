@@ -64,6 +64,7 @@ mod fsproj_target_execution_generative_diff;
 mod fsproj_target_frameworks_diff;
 mod fsproj_web_sdk_compile_diff;
 mod gate_axis_agreement_grid;
+mod generated_source_path_diff;
 mod glob_msbuild_diff;
 mod global_json_host_field_diff;
 mod global_json_lookup_diff;

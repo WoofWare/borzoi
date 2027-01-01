@@ -576,6 +576,48 @@ fn leaf_names(expr: &BoolExpr, out: &mut Vec<String>, read: fn(&str, &mut Vec<St
     }
 }
 
+/// The properties whose text `source` may depend on: every one it names, but for
+/// those it only asks whether they're empty (a plain `$(Name)` against `''`) or
+/// end with a separator (`HasTrailingSlash('$(Name)')`). `None` for a condition we
+/// can't parse, which may depend on any.
+pub(crate) fn names_read_as_text(source: &str) -> Option<Vec<String>> {
+    /// Whether `raw` is one `$(Name)` and nothing else.
+    fn is_a_name(raw: &str) -> bool {
+        raw.strip_prefix("$(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            })
+    }
+    fn walk(expr: &BoolExpr, out: &mut Vec<String>) {
+        let asks_if_set = |scalar: &ScalarExpr, other: &ScalarExpr| {
+            matches!(scalar, ScalarExpr::String(raw) | ScalarExpr::Property(raw) if is_a_name(raw))
+                && other.is_empty_string_literal()
+        };
+        match expr {
+            BoolExpr::Not(inner) => walk(inner, out),
+            BoolExpr::And(operands) | BoolExpr::Or(operands) => {
+                operands.iter().for_each(|operand| walk(operand, out));
+            }
+            BoolExpr::HasTrailingSlash(raw) if is_a_name(raw) => {}
+            BoolExpr::Compare {
+                op: CompareOp::Eq | CompareOp::Neq,
+                lhs,
+                rhs,
+            } if asks_if_set(lhs, rhs) || asks_if_set(rhs, lhs) => {}
+            leaf => leaf_names(leaf, out, explicit_references),
+        }
+    }
+    let mut names = Vec::new();
+    if let Some(expr) = parse_condition(source).ok()? {
+        walk(&expr, &mut names);
+    }
+    Some(names)
+}
+
 /// Collect every property reference with at least one *syntactic*
 /// occurrence outside a comparison against the empty literal. An
 /// operand's references count as empty-compared exactly when the other
@@ -2047,13 +2089,19 @@ fn expand_for_condition(
     // would under-report what the real build may read; a condition's trust is
     // the scan of its whole tree instead (`State::condition_trust`, Bucket B of
     // `docs/msbuild-value-carried-provenance-plan.md`).
+    //
+    // All but this: an operand that makes a path of its own is known only as a path
+    // ([`super::properties::trust::Trust::path_only`]), and here it would be
+    // read as a text.
+    let makes_a_path = value.trust().path_only()
+        && !super::properties::property_references(raw).any(|name| props.trust(name).path_only());
     let value = value.into_ignoring_trust();
     // MSBuild expands the operand left to right and throws at the first
     // expression it throws on; whatever came before, it throws or rejects.
     // So the worst issue classifies the operand: a throw, then an expression
     // we do not model (which MSBuild may throw on), then a value the Unix
     // path adjustment leaves unknown (which it does not throw on).
-    let mut worst: Option<Reject> = None;
+    let mut worst: Option<Reject> = makes_a_path.then_some(Reject::Unmodelled);
     for issue in issues {
         let reject = match issue {
             Issue::Undefined { name } => {

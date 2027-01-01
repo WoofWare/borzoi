@@ -162,6 +162,17 @@ property of the *derivation* (see the three defects below).
 
 ## Still to do
 
+### Paths that are known only as paths
+
+`$(IntermediateOutputPath)` and the SDK's other output folders are composed from
+`obj\` or `bin\`, so their texts move with the startup directory too. We
+don't trust them as text, but we do as paths: `Trust::path_only` marks such a
+value and all that's composed from it, and only a Compile item's literal
+`Include` may use one. Everything else that reads one, such as a
+condition, a wildcard or a function, declines, unless it only asks whether the
+value is empty or ends with a separator. The mark starts where the SDK adds the
+framework's name, with `ToLowerInvariant`, and so leaves out the `obj\` below.
+
 ### The provenance dimension (deferred until a stored divergent value must be exact)
 
 What remains is project text whose probe names a directory relative to the

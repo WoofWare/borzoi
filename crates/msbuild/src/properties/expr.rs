@@ -806,7 +806,8 @@ fn str_result(s: &str) -> Value {
 const MAX_REPLACED_LENGTH: usize = 64 * 1024;
 
 /// `System.String` instance members MSBuild binds: the `bool`-returning
-/// comparisons, `TrimStart`, `Split`, `ToUpperInvariant`, `Replace`, and the
+/// comparisons, `TrimStart`, `Split`, `ToUpperInvariant`,
+/// `ToLowerInvariant`, `Replace`, and the
 /// paren-less `Length`.
 fn eval_string_member(
     recv: &str,
@@ -877,13 +878,20 @@ fn eval_string_member(
         }
         return Ok(str_result(recv.trim_start_matches(|c| chars.contains(c))));
     }
-    if name.eq_ignore_ascii_case("ToUpperInvariant") {
-        // .NET upper-cases beyond ASCII by a table of its own, which Rust's
-        // full mapping is not (`ß` stays `ß`), so only ASCII commits.
+    let upper = name.eq_ignore_ascii_case("ToUpperInvariant");
+    if upper || name.eq_ignore_ascii_case("ToLowerInvariant") {
+        // .NET changes the case of a letter beyond ASCII by a table of its own,
+        // which Rust's full mapping is not (`ß` stays `ß`), so only ASCII
+        // commits.
         if !args.is_empty() || !recv.is_ascii() {
             return Err(Unsupported);
         }
-        return Ok(str_result(&recv.to_ascii_uppercase()));
+        return Ok(str_result(&if upper {
+            recv.to_ascii_uppercase()
+        } else {
+            props.note_lowering();
+            recv.to_ascii_lowercase()
+        }));
     }
     if name.eq_ignore_ascii_case("Replace") {
         let [old, new] = args else {
@@ -2898,7 +2906,7 @@ mod tests {
 
     #[test]
     fn chain_ending_in_unsupported_member_is_unsupported() {
-        // `.ToString()` of a boolean and `.ToLowerInvariant()` are not pinned,
+        // `.ToString()` of a boolean and `.ToLower()` are not pinned,
         // so the whole chain aborts.
         assert_eq!(
             ev("P.Contains('a').ToString()", &map(&[("P", "abc")])),
@@ -2906,7 +2914,7 @@ mod tests {
         );
         assert_eq!(
             ev(
-                "TargetFrameworkVersion.TrimStart('vV').ToLowerInvariant()",
+                "TargetFrameworkVersion.TrimStart('vV').ToLower()",
                 &map(&[("TargetFrameworkVersion", "v8.0")])
             ),
             None
