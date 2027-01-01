@@ -145,6 +145,7 @@ mod parser_diff_tuple_type_extensions;
 mod parser_diff_typar_expr;
 mod parser_diff_typar_intersection;
 mod parser_diff_type_app_expr;
+mod parser_diff_type_application_colon_grid;
 mod parser_diff_type_relation;
 mod parser_diff_types;
 mod parser_diff_unclosed_begin_grid;
