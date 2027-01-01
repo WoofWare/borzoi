@@ -68,6 +68,14 @@
 //! * Use field types and attributes that the generator can copy. It rejects
 //!   struct tuples and field attributes with an explicit target or argument.
 //!
+//! # Syntax from a newer version of F#
+//!
+//! A later Doggerel can give this generator a file that uses syntax newer than
+//! F# 11. That syntax is then marked as unsupported in the tree. Generation fails if
+//! a marked record's fields contain some. It also fails if a whole declaration is
+//! marked as unsupported and mentions the name `RemoveOptions`, since that
+//! declaration might be a marked record. Anywhere else it makes no difference.
+//!
 //! # Compiling the result
 //!
 //! Compile the generated file after the source. Generation can succeed even
@@ -157,6 +165,13 @@ fn generate(given: &Given) -> Result<ImplFile<V>, Stop> {
         let section = match marked {
             MarkedDeclaration::Type(defn, namespace) => generate_record_section(defn, namespace),
             MarkedDeclaration::Exception(_) => Err("is an exception, and not a record".to_owned()),
+            MarkedDeclaration::Hidden(hidden) => {
+                return Err(format!(
+                    "a declaration in the input {INPUT:?} mentions RemoveOptions, and has syntax \
+                     that F# 11 doesn't have: {}",
+                    hidden.what()
+                ));
+            }
         };
         section.map_err(|why| format!("{}, which is marked RemoveOptions, {why}", marked.name()))
     });
@@ -173,11 +188,13 @@ const IN_A_MODULE: &str = "is in a module";
 /// prevents generation.
 type RecordNamespace<'t> = Result<v11::LongIdent<'t>, &'static str>;
 
-/// A type or exception declaration with the `RemoveOptions` attribute.
+/// A type or exception declaration with the `RemoveOptions` attribute, or a
+/// declaration that might be or contain one.
 #[derive(Clone, Copy)]
 enum MarkedDeclaration<'t> {
     Type(v11::TypeDefn<'t>, RecordNamespace<'t>),
     Exception(v11::ExceptionDefnDecl<'t>),
+    Hidden(v11::Unsupported<'t>),
 }
 
 impl MarkedDeclaration<'_> {
@@ -191,6 +208,7 @@ impl MarkedDeclaration<'_> {
             MarkedDeclaration::Exception(defn) => defn
                 .union_case()
                 .and_then(|case| case.ident().map(str::to_owned)),
+            MarkedDeclaration::Hidden(_) => None,
         };
         name.unwrap_or_default()
     }
@@ -211,15 +229,29 @@ fn collect_marked_declarations<'t>(
                     .filter(|defn| has_remove_options(defn.attributes()));
                 found.extend(marked.map(|defn| MarkedDeclaration::Type(defn, namespace)));
             }
-            v11::ModuleDecl::Exception(defn) if has_remove_options(defn.attributes()) => {
-                found.push(MarkedDeclaration::Exception(defn));
+            v11::ModuleDecl::Exception(defn) => {
+                if has_remove_options(defn.attributes()) {
+                    found.push(MarkedDeclaration::Exception(defn));
+                }
             }
             v11::ModuleDecl::NestedModule(module) => {
                 // Records inside modules are unsupported. Look for marked
                 // declarations here so we can report them to the caller.
                 collect_marked_declarations(module.decls(), Err(IN_A_MODULE), found);
             }
-            _ => {}
+            v11::ModuleDecl::Unsupported(hidden) => {
+                // It can only hide the attribute if it mentions its name.
+                if hidden.identifiers().any(is_remove_options) {
+                    found.push(MarkedDeclaration::Hidden(hidden));
+                }
+            }
+            v11::ModuleDecl::Attributes(_)
+            | v11::ModuleDecl::Expr(_)
+            | v11::ModuleDecl::Extern(_)
+            | v11::ModuleDecl::HashDirective(_)
+            | v11::ModuleDecl::Let(_)
+            | v11::ModuleDecl::ModuleAbbrev(_)
+            | v11::ModuleDecl::Open(_) => {}
         }
     }
 }
@@ -230,7 +262,12 @@ fn has_remove_options<'t>(lists: impl Iterator<Item = v11::AttributeList<'t>>) -
     let mut names = lists
         .flat_map(|list| list.attributes())
         .filter_map(|attribute| attribute.type_name()?.idents().last());
-    names.any(|name| matches!(unquoted(name), "RemoveOptions" | "RemoveOptionsAttribute"))
+    names.any(is_remove_options)
+}
+
+/// Whether an attribute is `RemoveOptions` if this is the last part of its name.
+fn is_remove_options(name: &str) -> bool {
+    matches!(unquoted(name), "RemoveOptions" | "RemoveOptionsAttribute")
 }
 
 /// A field of `Short` and the information `shorten` needs to populate it.
@@ -248,8 +285,15 @@ fn generate_record_section(
     namespace: RecordNamespace<'_>,
 ) -> Result<Namespace<V>, String> {
     let namespace = namespace?;
-    let Some(v11::TypeDefnRepr::Record(record)) = defn.repr() else {
-        return Err("is not a record".to_owned());
+    let record = match defn.repr() {
+        Some(v11::TypeDefnRepr::Record(record)) => record,
+        Some(v11::TypeDefnRepr::Unsupported(hidden)) => {
+            return Err(format!(
+                "has syntax that F# 11 doesn't have: {}",
+                hidden.what()
+            ));
+        }
+        _ => return Err("is not a record".to_owned()),
     };
     if defn.typar_decls().is_some() {
         return Err("has type parameters".to_owned());

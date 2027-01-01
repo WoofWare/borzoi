@@ -595,15 +595,15 @@ write_node!(v8::UnionRepr = 156, |n| [
     n.access().into_wire(),
     list(n.cases())
 ]);
-write_node!(v8::UpcastExpr = 157, |n| [
+write_node!(v8::UpcastExpr = 158, |n| [
     n.expr().into_wire(),
     n.ty().into_wire()
 ]);
-write_node!(v8::ValDecl = 158, |n| [
+write_node!(v8::ValDecl = 159, |n| [
     list(n.attributes()),
     n.val_sig().into_wire()
 ]);
-write_node!(v8::ValField = 159, |n| [
+write_node!(v8::ValField = 160, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     n.ident().into_wire(),
@@ -611,7 +611,7 @@ write_node!(v8::ValField = 159, |n| [
     n.is_static().into_wire(),
     n.ty().into_wire()
 ]);
-write_node!(v8::ValSig = 160, |n| [
+write_node!(v8::ValSig = 161, |n| [
     n.access().into_wire(),
     n.active_pat_name().into_wire(),
     list(n.constraints()),
@@ -622,20 +622,20 @@ write_node!(v8::ValSig = 160, |n| [
     n.ty().into_wire(),
     n.typar_decls().into_wire()
 ]);
-write_node!(v8::VarType = 161, |n| [
+write_node!(v8::VarType = 162, |n| [
     n.ident().into_wire(),
     n.is_head_type().into_wire()
 ]);
-write_node!(v8::WhileBangExpr = 162, |n| [
+write_node!(v8::WhileBangExpr = 163, |n| [
     n.body().into_wire(),
     n.cond().into_wire()
 ]);
-write_node!(v8::WhileExpr = 163, |n| [
+write_node!(v8::WhileExpr = 164, |n| [
     n.body().into_wire(),
     n.cond().into_wire()
 ]);
-write_node!(v8::WildcardPat = 164, |n| [n.underscore().into_wire()]);
-write_node!(v8::YieldExpr = 165, |n| [
+write_node!(v8::WildcardPat = 165, |n| [n.underscore().into_wire()]);
+write_node!(v8::YieldExpr = 166, |n| [
     n.inner().into_wire(),
     n.is_from().into_wire(),
     n.is_yield().into_wire()

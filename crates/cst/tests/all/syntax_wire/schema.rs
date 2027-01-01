@@ -13,7 +13,7 @@ use super::{Answer, Id, Node};
 
 pub const DOCUMENT: &str = include_str!("../../../../../docs/syntax-wire.md");
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Schema {
     /// The digest a wire of this schema starts with.
     pub digest: u64,

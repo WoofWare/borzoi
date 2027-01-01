@@ -174,6 +174,12 @@ bytes of the input `schema`, and the file contains `{}`:
   If a file has neither a namespace nor a module declaration at its top, F# names its module
   after the file. A generator doesn't know that name, so it can't refer to what the file defines.
 
+  If a file uses syntax that F# of `language` doesn't have, then today that is an error, and it ends the
+  run. A later Doggerel may instead read the file as the newer version of F# that the project uses, and
+  put an [`Unsupported`](syntax-wire.md#syntax-that-the-version-doesnt-have) in place of each piece of
+  syntax that `language` doesn't have. So handle `Unsupported` now: refuse if it stands for
+  something that you need.
+
   A file is F# if its path in the project's manifest ends in `.fs` or `.fsi`, in upper or lower
   case. Asking for the syntax tree of any other file ends the run.
 - `file-bytes` asks for the contents of a declared file, such as a JSON file. `input` is a name of
@@ -255,6 +261,10 @@ Suppose that a generator was built for a released version of Doggerel. With any 
   of calls, the size of a file, and a call's memory, fuel and stack.
 - **It can ask for the same things**, including the syntax tree of a file in each version of F# that it
   could ask for before. The answers have the format that they had.
+- **It is told if it can't see part of a file.** If a file has syntax that an older version of F# or of
+  the protocol can't express, then Doggerel puts an
+  [`Unsupported`](syntax-wire.md#syntax-that-the-version-doesnt-have) there, or ends the run with an
+  error. It never leaves the syntax out without saying so.
 - **A file that it gives is still accepted.** The [rules for what a file can
   contain](print-wire.md#what-a-reader-refuses) can become more permissive, but they don't become
   stricter. There is one exception. If a rule allowed a file that never worked, because Doggerel
@@ -268,7 +278,9 @@ This is not promised:
 - **The syntax tree of a file that Doggerel read wrongly.** If it gives a different tree from the F#
   compiler's, a later release can correct that.
 - **What a file for `Preview` can contain.** That follows the preview version of F#.
-- **The words of an error.**
+- **That a file with newer syntax is an error.** Today it ends the run, and a later release can give the
+  file with an `Unsupported` in it.
+- **The words of an error**, and those of an `Unsupported`'s `what`.
 
 A generator that is built for a newer version isn't promised to run on an older Doggerel. Nor is
 any of this promised for a version of Doggerel that hasn't been released.

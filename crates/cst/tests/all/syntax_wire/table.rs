@@ -167,6 +167,7 @@ node_answers!(v4_6, TypedPat, [pat: one, ty: one]);
 node_answers!(v4_6, UnionCase, [attributes: iter, fields: iter, full_type: one, ident: one, operator_name: one]);
 node_answers!(v4_6, UnionCaseField, [ident: one, ty: one]);
 node_answers!(v4_6, UnionRepr, [access: one, cases: iter]);
+marker_answers!(v4_6, Unsupported, [identifiers: iter, what: one]);
 node_answers!(v4_6, UpcastExpr, [expr: one, ty: one]);
 node_answers!(v4_6, ValDecl, [attributes: iter, val_sig: one]);
 node_answers!(v4_6, ValField, [access: one, attributes: iter, ident: one, is_mutable: one, is_static: one, ty: one]);
@@ -232,12 +233,14 @@ enum_answers!(
         Upcast,
         While,
         Yield
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v4_6,
     Measure,
-    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var]
+    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var],
+    [Unsupported]
 );
 enum_answers!(
     v4_6,
@@ -253,7 +256,8 @@ enum_answers!(
         Member,
         MemberSig,
         ValField
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v4_6,
@@ -269,9 +273,10 @@ enum_answers!(
         NestedModule,
         Open,
         Types
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v4_6, ParsedInput, [ImplFile, SigFile]);
+enum_answers!(v4_6, ParsedInput, [ImplFile, SigFile], []);
 enum_answers!(
     v4_6,
     Pat,
@@ -295,9 +300,15 @@ enum_answers!(
         Tuple,
         Typed,
         Wildcard
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v4_6, RationalConst, [Integer, Negate, Paren, Rational]);
+enum_answers!(
+    v4_6,
+    RationalConst,
+    [Integer, Negate, Paren, Rational],
+    [Unsupported]
+);
 enum_answers!(
     v4_6,
     SigDecl,
@@ -309,7 +320,8 @@ enum_answers!(
         Open,
         Types,
         Val
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v4_6,
@@ -333,12 +345,14 @@ enum_answers!(
         StaticConstNull,
         Tuple,
         Var
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v4_6,
     TypeDefnRepr,
-    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union]
+    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union],
+    [Unsupported]
 );
 value_answers!(
     v4_6,
@@ -558,6 +572,7 @@ node_answers!(v5, TypedPat, [pat: one, ty: one]);
 node_answers!(v5, UnionCase, [attributes: iter, fields: iter, full_type: one, ident: one, operator_name: one]);
 node_answers!(v5, UnionCaseField, [ident: one, ty: one]);
 node_answers!(v5, UnionRepr, [access: one, cases: iter]);
+marker_answers!(v5, Unsupported, [identifiers: iter, what: one]);
 node_answers!(v5, UpcastExpr, [expr: one, ty: one]);
 node_answers!(v5, ValDecl, [attributes: iter, val_sig: one]);
 node_answers!(v5, ValField, [access: one, attributes: iter, ident: one, is_mutable: one, is_static: one, ty: one]);
@@ -624,12 +639,14 @@ enum_answers!(
         Upcast,
         While,
         Yield
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v5,
     Measure,
-    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var]
+    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var],
+    [Unsupported]
 );
 enum_answers!(
     v5,
@@ -645,7 +662,8 @@ enum_answers!(
         Member,
         MemberSig,
         ValField
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v5,
@@ -661,9 +679,10 @@ enum_answers!(
         NestedModule,
         Open,
         Types
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v5, ParsedInput, [ImplFile, SigFile]);
+enum_answers!(v5, ParsedInput, [ImplFile, SigFile], []);
 enum_answers!(
     v5,
     Pat,
@@ -687,9 +706,15 @@ enum_answers!(
         Tuple,
         Typed,
         Wildcard
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v5, RationalConst, [Integer, Negate, Paren, Rational]);
+enum_answers!(
+    v5,
+    RationalConst,
+    [Integer, Negate, Paren, Rational],
+    [Unsupported]
+);
 enum_answers!(
     v5,
     SigDecl,
@@ -701,7 +726,8 @@ enum_answers!(
         Open,
         Types,
         Val
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v5,
@@ -725,12 +751,14 @@ enum_answers!(
         StaticConstNull,
         Tuple,
         Var
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v5,
     TypeDefnRepr,
-    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union]
+    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union],
+    [Unsupported]
 );
 value_answers!(
     v5,
@@ -947,6 +975,7 @@ node_answers!(v8, TypedPat, [pat: one, ty: one]);
 node_answers!(v8, UnionCase, [attributes: iter, fields: iter, full_type: one, ident: one, operator_name: one]);
 node_answers!(v8, UnionCaseField, [ident: one, ty: one]);
 node_answers!(v8, UnionRepr, [access: one, cases: iter]);
+marker_answers!(v8, Unsupported, [identifiers: iter, what: one]);
 node_answers!(v8, UpcastExpr, [expr: one, ty: one]);
 node_answers!(v8, ValDecl, [attributes: iter, val_sig: one]);
 node_answers!(v8, ValField, [access: one, attributes: iter, ident: one, is_mutable: one, is_static: one, ty: one]);
@@ -1016,12 +1045,14 @@ enum_answers!(
         While,
         WhileBang,
         Yield
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v8,
     Measure,
-    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var]
+    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var],
+    [Unsupported]
 );
 enum_answers!(
     v8,
@@ -1037,7 +1068,8 @@ enum_answers!(
         Member,
         MemberSig,
         ValField
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v8,
@@ -1053,9 +1085,10 @@ enum_answers!(
         NestedModule,
         Open,
         Types
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v8, ParsedInput, [ImplFile, SigFile]);
+enum_answers!(v8, ParsedInput, [ImplFile, SigFile], []);
 enum_answers!(
     v8,
     Pat,
@@ -1079,9 +1112,15 @@ enum_answers!(
         Tuple,
         Typed,
         Wildcard
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v8, RationalConst, [Integer, Negate, Paren, Rational]);
+enum_answers!(
+    v8,
+    RationalConst,
+    [Integer, Negate, Paren, Rational],
+    [Unsupported]
+);
 enum_answers!(
     v8,
     SigDecl,
@@ -1093,7 +1132,8 @@ enum_answers!(
         Open,
         Types,
         Val
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v8,
@@ -1118,12 +1158,14 @@ enum_answers!(
         StaticConstNull,
         Tuple,
         Var
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v8,
     TypeDefnRepr,
-    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union]
+    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union],
+    [Unsupported]
 );
 value_answers!(
     v8,
@@ -1340,6 +1382,7 @@ node_answers!(v9, TypedPat, [pat: one, ty: one]);
 node_answers!(v9, UnionCase, [attributes: iter, fields: iter, full_type: one, ident: one, operator_name: one]);
 node_answers!(v9, UnionCaseField, [ident: one, ty: one]);
 node_answers!(v9, UnionRepr, [access: one, cases: iter]);
+marker_answers!(v9, Unsupported, [identifiers: iter, what: one]);
 node_answers!(v9, UpcastExpr, [expr: one, ty: one]);
 node_answers!(v9, ValDecl, [attributes: iter, val_sig: one]);
 node_answers!(v9, ValField, [access: one, attributes: iter, ident: one, is_mutable: one, is_static: one, ty: one]);
@@ -1410,12 +1453,14 @@ enum_answers!(
         While,
         WhileBang,
         Yield
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v9,
     Measure,
-    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var]
+    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var],
+    [Unsupported]
 );
 enum_answers!(
     v9,
@@ -1431,7 +1476,8 @@ enum_answers!(
         Member,
         MemberSig,
         ValField
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v9,
@@ -1447,9 +1493,10 @@ enum_answers!(
         NestedModule,
         Open,
         Types
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v9, ParsedInput, [ImplFile, SigFile]);
+enum_answers!(v9, ParsedInput, [ImplFile, SigFile], []);
 enum_answers!(
     v9,
     Pat,
@@ -1473,9 +1520,15 @@ enum_answers!(
         Tuple,
         Typed,
         Wildcard
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v9, RationalConst, [Integer, Negate, Paren, Rational]);
+enum_answers!(
+    v9,
+    RationalConst,
+    [Integer, Negate, Paren, Rational],
+    [Unsupported]
+);
 enum_answers!(
     v9,
     SigDecl,
@@ -1487,7 +1540,8 @@ enum_answers!(
         Open,
         Types,
         Val
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v9,
@@ -1513,12 +1567,14 @@ enum_answers!(
         Tuple,
         Var,
         WithNull
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v9,
     TypeDefnRepr,
-    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union]
+    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union],
+    [Unsupported]
 );
 value_answers!(
     v9,
@@ -1737,6 +1793,7 @@ node_answers!(v11, TypedPat, [pat: one, ty: one]);
 node_answers!(v11, UnionCase, [attributes: iter, fields: iter, full_type: one, ident: one, operator_name: one]);
 node_answers!(v11, UnionCaseField, [ident: one, ty: one]);
 node_answers!(v11, UnionRepr, [access: one, cases: iter]);
+marker_answers!(v11, Unsupported, [identifiers: iter, what: one]);
 node_answers!(v11, UpcastExpr, [expr: one, ty: one]);
 node_answers!(v11, ValDecl, [attributes: iter, val_sig: one]);
 node_answers!(v11, ValField, [access: one, attributes: iter, ident: one, is_mutable: one, is_static: one, ty: one]);
@@ -1807,12 +1864,14 @@ enum_answers!(
         While,
         WhileBang,
         Yield
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v11,
     Measure,
-    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var]
+    [Anon, Divide, Named, One, Paren, Power, Product, Seq, Var],
+    [Unsupported]
 );
 enum_answers!(
     v11,
@@ -1828,7 +1887,8 @@ enum_answers!(
         Member,
         MemberSig,
         ValField
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v11,
@@ -1844,9 +1904,10 @@ enum_answers!(
         NestedModule,
         Open,
         Types
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v11, ParsedInput, [ImplFile, SigFile]);
+enum_answers!(v11, ParsedInput, [ImplFile, SigFile], []);
 enum_answers!(
     v11,
     Pat,
@@ -1870,11 +1931,17 @@ enum_answers!(
         Tuple,
         Typed,
         Wildcard
-    ]
+    ],
+    [Unsupported]
 );
-enum_answers!(v11, RationalConst, [Integer, Negate, Paren, Rational]);
-enum_answers!(v11, RecordExprItem, [Field, Spread]);
-enum_answers!(v11, RecordReprItem, [Field, Spread]);
+enum_answers!(
+    v11,
+    RationalConst,
+    [Integer, Negate, Paren, Rational],
+    [Unsupported]
+);
+enum_answers!(v11, RecordExprItem, [Field, Spread], []);
+enum_answers!(v11, RecordReprItem, [Field, Spread], []);
 enum_answers!(
     v11,
     SigDecl,
@@ -1886,7 +1953,8 @@ enum_answers!(
         Open,
         Types,
         Val
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v11,
@@ -1912,12 +1980,14 @@ enum_answers!(
         Tuple,
         Var,
         WithNull
-    ]
+    ],
+    [Unsupported]
 );
 enum_answers!(
     v11,
     TypeDefnRepr,
-    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union]
+    [Abbrev, Delegate, Enum, InlineIl, ObjectModel, Record, Union],
+    [Unsupported]
 );
 value_answers!(
     v11,
