@@ -1,8 +1,47 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
 Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit
-(9a2311da), amended on your 6a28a5b7 (on main 3605cf15). Round 5's finding is
-fixed; ready for round 6.
+(7c032699), amended on 9a2311da (on main 3605cf15). Round 6's findings are
+fixed; ready for round 7.
+
+## Round 6 (on 9a2311da)
+
+1. **P2, test: `answered_over_sets` counted what the fallback can give.**
+   Now two counters, both asserted > 0: `in_another_file` (a definition in
+   another file: 2 in the 32 cases) and `in_an_undecided_file` (any answer
+   in a file reading an undecided name: 86).
+2. **P3: `reads` looked at the directive line once per set.** Definition
+   already asks about the directive once, before any set. So `reads` now
+   answers only whether an `#if` skips the code, and its doc says where the
+   directive is asked. Step 5 asks the same way, before its loop.
+
+**The sets switched off** (`symbol_sets_for` returning `None` at once),
+every test of the change run:
+
+- Fail: all 3 `symbol_sets_counts`/`states` tests, both `evicting`, the
+  generated `answers` test, `a_path_split_by_an_if…`, definition's 3 unit
+  tests, the latency scenario in `dispatch_coalescing`, and the FCS
+  differential `symbol_sets_fcs`.
+- Passed, and strengthened: `a_broken_directive_line_is_not_answered` (it
+  only said "no answer on line 4"; now it also needs the sets' answer at
+  `b` on line 3) and `a_repeated_module_is_answered_as_told` (it only said
+  "something answered"). Both now need an answer the fallback can't give:
+  the helper returns those separately (a definition in another file, or
+  any in a file reading `NET8_0`). Both fail with the sets off now.
+- Still pass, by design:
+  - `hover_explains_where_definition_tries_no_set`: its claim is about
+    files where no set is tried (the `.fsi`, a file outside the project),
+    so the sets can't move it. Its middle element (the implementation
+    file has no explanation) holds either way.
+  - The `semantic::symbol_sets` and `file_folds` unit tests: they test the
+    rule, the scan, the bound, `locate` and `fold_over` directly, not a
+    request, so they don't go through `symbol_sets_for`.
+  - `directive_lines`: it tests the function alone.
+
+Checks on 7c032699: fmt, Clippy (all targets and features, and the
+featureless lib), strict rustdoc, the 10 `symbol_sets_*` tests, the 19
+`dispatch_coalescing` tests, and 46 definition/fold/symbol-set unit
+tests.
 
 ## Round 5 (on 6a28a5b7)
 
