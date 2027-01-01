@@ -373,8 +373,9 @@ pub enum Token<'a> {
 
     // ---- char & string literals --------------------------------------------
     /// A character or byte literal, including the quotes and any `B`
-    /// suffix. An apostrophe can appear as `'\''` or `'''`.
-    #[regex(r#"'(\\[\\"'afvntbr]|[^\\\n\r\t\u{8}])'B?"#)]
+    /// suffix. An apostrophe can appear as `'\''` or `'''`. A character
+    /// above U+FFFF is two UTF-16 units, so it can't appear in one, as in F#.
+    #[regex(r#"'(\\[\\"'afvntbr]|[^\\\n\r\t\u{8}\u{10000}-\u{10FFFF}])'B?"#)]
     #[regex(r#"'\\[0-9][0-9][0-9]'B?"#)]
     #[regex(r#"'\\x[0-9A-Fa-f][0-9A-Fa-f]'B?"#)]
     #[regex(r#"'\\u[0-9A-Fa-f]{4}'B?"#)]
