@@ -1,8 +1,21 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `c43ba3ca8`, on `origin/main` `e8f93181b`.
-- **Status:** pushed, ready for Codex's eighth round. The one finding of the seventh is fixed.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `0acee0181`, on `origin/main` `f40bd010c`.
+- **Status:** pushed, ready for Codex's ninth round. The finding of the eighth isn't fixed but written down as not claimed, as the user's rule asks.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's eighth round
+
+**One project file with two names** (`Alt.fsproj` is a link to `Lib.fsproj`, App asks for `Alt`, and Mid references `Lib`). **Not claimed, and no code for it.** The code says so at `OtherBuilds`, and so do the commit message and the PR text.
+
+**I checked the symbolic link with real builds,** and it's no better than the hard link:
+
+| The project | The build has | We list |
+|---|---|---|
+| sets its own `AssemblyName` | the Release `Lib.dll` | the Debug `Lib.dll`: **wrong** |
+| doesn't | the Release `Alt.dll` and the Debug `Lib.dll` | the Debug `Lib.dll`: right, and we say that the list is incomplete |
+
+So both kinds are in the sentence. This changed only comments.
 
 ## Codex's seventh round
 
@@ -54,7 +67,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took eight rounds. That's right only if the eighth finds nothing.
+**Before you use the text below:** its last sentence says that this took nine rounds. That's right only if the ninth finds nothing.
 
 ## PR text
 
@@ -74,12 +87,12 @@ Now, if the project that you're working on asks for another build of a library, 
 - we couldn't read a reference, and it's a second one to the same library;
 - two references to one library differ in `ExcludeAssets` or the other asset lists;
 - a reference has other metadata that matters, such as `ResolveableAssembly`;
-- a reference leads to a symbolic link to the project file itself, under another name;
+- one project file has two names, through a hard link or a symbolic link to the file itself. Two names are taken for two projects, and we don't claim anything for such a file;
 - the metadata is under a condition that holds in an ordinary build and not in ours, because we evaluate with a `Configuration` and a `Platform`.
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took eight.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took nine.
 
 ## What was wrong
 
@@ -101,10 +114,10 @@ This is written beside the rule, on `other_builds` in `project_deferral.rs`. I d
 - a reference that we couldn't read, which may be a second one to the same project;
 - two references to one project that differ in `ExcludeAssets` or the other asset lists;
 - metadata outside the ten, such as `ResolveableAssembly`;
-- a symbolic link to the project file itself, under another name;
+- one project file with two names, through a hard link or a symbolic link to the file itself;
 - metadata under a condition that our own `Configuration` or `Platform` decides.
 
-The first four were wrong on `main` in real builds, and still are. The last two I know from reading the code. The parked branch has the cases.
+All but the last were wrong on `main` in real builds, and still are. The last I know from reading the code. The parked branch has the cases.
 
 ## How we know
 
@@ -140,7 +153,9 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,282 unit tests of `borzoi`, 37 of its integration tests, which are its comparisons of references with real builds, and the ignored `edge_grid_matches_msbuild` (1,208 cells).
+**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,283 unit tests of `borzoi`, and 37 of its integration tests, which are its comparisons of references with real builds.
+
+**On `c43ba3ca8`,** which differs only by comments and an older `main`: the ignored `edge_grid_matches_msbuild` (1,208 cells).
 
 **On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
