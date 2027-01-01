@@ -2672,7 +2672,19 @@ fn references_response(
     .entered();
     match references_result(answer) {
         Ok(locations) => ok_response(id, &locations),
-        Err(message) => err_response(id, lsp_server::ErrorCode::RequestFailed, message),
+        Err(message) => {
+            let mut response = err_response(id, lsp_server::ErrorCode::RequestFailed, message);
+            // The uses some of the ways the build may define the project's
+            // `#if` names have: every use the build has is among them.
+            if let (
+                Err(crate::handlers::references::UsesUnknown::UsesDifferBySymbols { found }),
+                Err(error),
+            ) = (answer, &mut response.response_result)
+            {
+                error.data = Some(serde_json::to_value(found).expect("locations serialise"));
+            }
+            response
+        }
     }
 }
 
@@ -2829,6 +2841,45 @@ mod tests {
         }
         let listed = references_response(RequestId::from(1), &Ok(Vec::new()));
         assert_eq!(listed.response_result.ok(), Some(serde_json::json!([])));
+    }
+
+    /// Where the uses differ between the symbol sets, the error carries every
+    /// use any set found in its `data`; where the target does, it carries none.
+    #[test]
+    fn a_references_error_over_symbol_sets_carries_the_uses_found() {
+        use crate::handlers::references::UsesUnknown;
+        let found: Vec<lsp_types::Location> = (0..2)
+            .map(|line| lsp_types::Location {
+                uri: "file:///P/F1.fs".parse().unwrap(),
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(line, 4),
+                    lsp_types::Position::new(line, 8),
+                ),
+            })
+            .collect();
+        let error = references_response(
+            RequestId::from(1),
+            &Err(UsesUnknown::UsesDifferBySymbols {
+                found: found.clone(),
+            }),
+        )
+        .response_result
+        .expect_err("an error");
+        assert_eq!(error.code, lsp_server::ErrorCode::RequestFailed as i32);
+        assert!(
+            error.message.contains("The 2 uses found"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.data, Some(serde_json::to_value(&found).unwrap()));
+        let error = references_response(
+            RequestId::from(1),
+            &Err(UsesUnknown::TargetDiffersBySymbols),
+        )
+        .response_result
+        .expect_err("an error");
+        assert_eq!(error.code, lsp_server::ErrorCode::RequestFailed as i32);
+        assert_eq!(error.data, None);
     }
 
     #[test]

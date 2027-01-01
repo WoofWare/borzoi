@@ -3307,6 +3307,12 @@ impl ResolvedPrefix {
 
     /// The parses for the entire project. Resolution may cover only the first few
     /// files.
+    /// Whether a transient failure left the env incomplete, so nothing
+    /// caches this fold and the next request builds it again.
+    pub(crate) fn retryable(&self) -> bool {
+        self.retryable
+    }
+
     pub fn parses(&self) -> &ProjectParses {
         &self.parses
     }
