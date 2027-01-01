@@ -385,6 +385,15 @@ struct PrevFold {
     env: Arc<AssemblyEnv>,
 }
 
+/// The env a fold is given ([`SemanticState::fold_over`]): the env, why its
+/// identity set is incomplete where it is, and whether a transient failure
+/// left it so, in which case the fold isn't cached.
+struct FoldEnvGiven {
+    env: Arc<AssemblyEnv>,
+    shortfall: Option<ReferenceShortfall>,
+    retryable: bool,
+}
+
 /// What one fold of a project is cached under: the project, and the symbol set
 /// its files are parsed under. Each cache of a project's fold (its parses, its
 /// resolution and inference, the previous fold kept for the next, and the
@@ -1917,6 +1926,38 @@ impl SemanticState {
         };
         let CachedAssemblyEnv { env, shortfall, .. } = served;
         watch.check()?;
+        Ok(Some(self.fold_over(
+            &key,
+            parses,
+            want_len,
+            FoldEnvGiven {
+                env,
+                shortfall,
+                retryable,
+            },
+            &key,
+        )))
+    }
+
+    /// Fold the first `want_len` files of `parses`, the parses of `key`,
+    /// against `given.env`, and cache the fold under `key` unless the env is
+    /// retryable. The previous fold an incremental fold starts from is
+    /// `base`'s, where it ran against the same env. This finds no SDK and no
+    /// env: it is given one, and folds over it.
+    fn fold_over(
+        &mut self,
+        key: &FoldKey,
+        parses: ProjectParses,
+        want_len: usize,
+        given: FoldEnvGiven,
+        base: &FoldKey,
+    ) -> ResolvedPrefix {
+        let FoldEnvGiven {
+            env,
+            shortfall,
+            retryable,
+        } = given;
+        let project = key.as_path();
         // The fold horizon: `.file(up_to_index)` and everything it can
         // reference (files `0..up_to_index`), nothing after. The *whole*
         // Compile list is still handed to sema — the sig ↔ impl pairing must
@@ -1941,7 +1982,7 @@ impl SemanticState {
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
             let reusable_prev = self
                 .prev_resolved
-                .get(&key)
+                .get(base)
                 .filter(|prev| Arc::ptr_eq(&prev.env, &env));
             took_incremental = reusable_prev.is_some();
             let resolve_span = tracing::info_span!(
@@ -2044,7 +2085,7 @@ impl SemanticState {
             // only added state is the folded prefix's parsed files (syntax handles).
             let keep_deeper = self
                 .prev_resolved
-                .get(&key)
+                .get(key)
                 .is_some_and(|p| p.resolved.len() > want_len && Arc::ptr_eq(&p.env, &env));
             if !keep_deeper {
                 self.prev_resolved.insert(
@@ -2060,14 +2101,14 @@ impl SemanticState {
                     },
                 );
             }
-            self.drop_env_past_name_cap(&key, &env);
+            self.drop_env_past_name_cap(key, &env);
         }
-        Ok(Some(ResolvedPrefix {
+        ResolvedPrefix {
             resolved,
             env,
             shortfall,
             parses,
-        }))
+        }
     }
 
     /// Drop every fold of `project` under a symbol set other than the served
