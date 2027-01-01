@@ -250,10 +250,13 @@ struct EntityLine<'a> {
     public: bool,
     auto_open: bool,
     extension: bool,
+    union_cases: &'a [String],
+    values: &'a [String],
 }
 
-/// The decoded rows name exactly the entities FCS's view lists, and exactly the
-/// extension members among the values that FCS reads.
+/// The decoded rows name exactly the entities FCS's view lists, each with its union
+/// cases and its values, and exactly the extension members among the values that FCS
+/// reads.
 fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
     if let Some(why) = entity_disagreement(&rows.entities, &found.entities) {
         panic!("{name}: the decoded signature is not FCS's view of it {why}");
@@ -284,6 +287,8 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: e.access == FcsAccess::Public,
             auto_open: e.auto_open,
             extension: e.extension,
+            union_cases: &e.union_cases,
+            values: &e.values,
         })
         .collect();
     let mut decoded: Vec<EntityLine<'_>> = ours
@@ -298,6 +303,8 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: r.public,
             auto_open: r.auto_open,
             extension: r.extension,
+            union_cases: &r.union_cases,
+            values: &r.values,
         })
         .collect();
     theirs.sort();
@@ -377,6 +384,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         public: true,
         auto_open: false,
         extension: false,
+        union_cases: Vec::new(),
+        values: Vec::new(),
     };
     let theirs = FcsEntity {
         namespace,
@@ -388,6 +397,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         auto_open: false,
         require_qualified_access: false,
         extension: false,
+        union_cases: Vec::new(),
+        values: Vec::new(),
     };
     (ours, theirs)
 }
