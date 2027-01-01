@@ -233,6 +233,11 @@ impl PickleJoin {
             .map(|s| &s.path)
     }
 
+    /// The compiled path of `stamp`, whether or not it matches a row, or only one.
+    pub(crate) fn compiled_path(&self, stamp: u32) -> Option<&RowPath> {
+        self.sites.get(&stamp).map(|s| &s.path)
+    }
+
     /// Does any declaration that needs a CLR type have this compiled
     /// path? The match can still be ambiguous.
     pub(crate) fn claims_row(&self, row: &RowPath) -> bool {

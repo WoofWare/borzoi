@@ -549,6 +549,7 @@ crates/sema/tests/all/project_and_library_module_grid.rs	not-applicable	a closed
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
 crates/sema/tests/all/referenced_oracle.rs	draws	referenced_change=change
+crates/sema/tests/all/renamed_properties_diff.rs	not-applicable	a closed grid of the ways to rename a property (accessors, access, order, type, owner, what shares the name), crossed with the routes to it and each use graded by FCS; every name is the grid's own and every program is one F# accepts, so no hostile name, path, value or source text reaches it
 crates/sema/tests/all/reopened_namespace_grid.rs	pending	3
 crates/sema/tests/all/resolve_case_pattern_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_diff.rs	pending	3

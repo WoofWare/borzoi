@@ -42,6 +42,7 @@ const METHOD_VIRTUAL: u32 = 0x0040;
 const METHOD_HIDE_BY_SIG: u32 = 0x0080;
 const METHOD_NEW_SLOT: u32 = 0x0100;
 const METHOD_ABSTRACT: u32 = 0x0400;
+const METHOD_SPECIAL_NAME: u32 = 0x0800;
 const METHOD_RT_SPECIAL_NAME: u32 = 0x1000;
 
 /// FieldAttributes (§II.23.1.5).
@@ -1701,6 +1702,7 @@ fn build_method(
         is_final: flags & METHOD_FINAL != 0,
         is_new_slot: flags & METHOD_NEW_SLOT != 0,
         is_hide_by_sig: flags & METHOD_HIDE_BY_SIG != 0,
+        is_special_name: flags & METHOD_SPECIAL_NAME != 0,
         is_rt_special_name: flags & METHOD_RT_SPECIAL_NAME != 0,
         generic_params,
         signature,
