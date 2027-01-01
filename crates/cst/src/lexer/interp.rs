@@ -51,8 +51,7 @@ pub(crate) enum InterpStyle {
 /// fill closes when a `}` arrives at depth 0. `style` chooses the
 /// byte-walker's escape rules and terminator.
 ///
-/// The directive driver snapshots and restores this state across lexer
-/// recreations via [`InterpDriver::snapshot_frames`] /
+/// The directive driver moves this state from one lexer to the next via [`InterpDriver::into_frames`] /
 /// [`InterpDriver::new_with_frames`]; the type is `pub(crate)` so it can
 /// flow through that path but its contents stay opaque to callers.
 #[derive(Debug, Clone)]
@@ -113,8 +112,8 @@ impl<'a> InterpDriver<'a> {
 
     /// Construct an `InterpDriver` over `source` with a pre-populated frame
     /// stack. The directive driver uses this to thread an active fill
-    /// through a `#if`/`#endif` lexer recreation: snapshot the frames
-    /// before invalidation, hand them back here on the rebuild so the
+    /// through a `#if`/`#endif` lexer recreation: take the frames of the
+    /// old one and hand them back here on the rebuild, so the
     /// closing `}` of a straddling fill is still recognised as
     /// [`InterpKind::End`] rather than a stray `RBrace`.
     ///
@@ -179,9 +178,10 @@ impl<'a> InterpDriver<'a> {
         (Err(LexError::UnterminatedString), bytes.len())
     }
 
-    /// Clone the current frame stack. See [`Self::new_with_frames`].
-    pub(crate) fn snapshot_frames(&self) -> Vec<Frame> {
-        self.frames.clone()
+    /// The frame stack where this driver stopped, for the next one. See
+    /// [`Self::new_with_frames`].
+    pub(crate) fn into_frames(self) -> Vec<Frame> {
+        self.frames
     }
 
     /// Restart the inner Logos lexer at `pos`. Used after the driver

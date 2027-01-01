@@ -639,12 +639,10 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
         // Directive name.
-        let mut light_or_indent = false;
         let mut named = false;
-        if let Some((Ok(FilteredToken::Raw(name @ (Token::Ident(_) | Token::QuotedIdent(_)))), _)) =
+        if let Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), _)) =
             self.peek()
         {
-            light_or_indent = matches!(name, Token::Ident("light" | "indent"));
             named = true;
             self.bump_into(SyntaxKind::IDENT_TOK);
         } else {
@@ -703,12 +701,9 @@ impl<'src> Parser<'src> {
         // takes (#2459), we report nothing. On a later line, layout can make
         // the number a declaration of its own, which F# accepts; F# starts a
         // new line at an LF only. A lone CR or a tab before the number F#
-        // reports itself, so we report nothing after either. F#'s lexer reads
-        // some forms of `#light` and `#indent` itself, so we report nothing
-        // after either name.
+        // reports itself, so we report nothing after either.
         if named
             && arguments == 0
-            && !light_or_indent
             && let Some((Ok(FilteredToken::Raw(tok)), span)) = self.peek()
             && fsharp_rejects_in_directive(tok)
             && !self.source[hash_span.start..span.start].contains(['\n', '\r', '\t'])

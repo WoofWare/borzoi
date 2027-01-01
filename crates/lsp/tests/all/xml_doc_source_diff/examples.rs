@@ -552,13 +552,9 @@ fn a_qualifier_of_an_attributed_member_keeps_the_types_doc() {
 }
 
 #[test]
-fn a_light_directive_inside_a_doc_block_declines() {
-    // FCS's lexer consumes `#light` without a grab point, so both lines
-    // attach; the tree holds it as tokens, so the block cannot be read whole.
+fn a_light_directive_does_not_break_the_block() {
     let src = "module M\n/// first\n#light \"on\"\n/// second\nlet x = 1\n";
-    let (fcs, verdict) = at_definition(src, "x");
-    assert_eq!(fcs, [" first", " second"]);
-    assert_eq!(verdict, Verdict::Declined(SourceDocDecline::LexerDirective));
+    assert_attached(src, "x", &[" first", " second"]);
 }
 
 #[test]
