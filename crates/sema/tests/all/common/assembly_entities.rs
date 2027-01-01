@@ -75,6 +75,11 @@ pub struct IlEntities {
     /// Whether the assembly declares FSharpInterfaceDataVersionAttribute.
     #[serde(rename = "HasFSharpMarker")]
     pub has_fsharp_marker: bool,
+    /// Whether the assembly has types in another file, declares
+    /// TypeProviderAssemblyAttribute, or has an attribute whose type cannot be named or
+    /// has a dot in its name.
+    #[serde(rename = "MayHaveUnlistedTypes")]
+    pub may_have_unlisted_types: bool,
     pub rows: Vec<IlTypeDef>,
     /// Every method that might be an extension, in method order.
     pub extension_methods: Vec<IlExtensionMethod>,
