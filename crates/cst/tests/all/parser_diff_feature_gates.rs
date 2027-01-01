@@ -561,6 +561,47 @@ fn feature_gates_on_recovered_input_match_fcs() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A `float32` literal with no dot and a non-ASCII digit (`٣f`). Its value
+/// can't be read at any language version (#1346). F# uses the same message,
+/// "Invalid floating point number", for that error and for the dotless
+/// `float32` gate below 5.0, so the gate comparison above can't tell them
+/// apart. So here we compare every diagnostic, warnings included, by span and
+/// severity, at every version. F# reports one error over each literal (not
+/// over a folded sign), and never the gate error as well.
+#[test]
+fn dotless_float32_with_a_non_ascii_digit_matches_fcs_at_every_version() {
+    let source = "module M\nlet x = \u{663}f\nlet y = 1\u{663}F\nlet z = -\u{663}f\n";
+    let tmp = source_file(source, FileKind::Impl);
+    let mut failures = Vec::new();
+    for &(lang, lang_text) in VERSIONS {
+        let json = fcs_ast_batch_at(tmp.path(), lang_text);
+        let mut fcs: Vec<(usize, usize, String)> = fcs_all_diagnostics(&json, source)
+            .into_iter()
+            .map(|(span, _, severity)| (span.start, span.end, severity))
+            .collect();
+        let parse = parse_at(source, FileKind::Impl, lang);
+        let mut ours: Vec<(usize, usize, String)> = parse
+            .errors
+            .into_iter()
+            .map(|e| (e.span.start, e.span.end, "Error".to_string()))
+            .chain(
+                parse
+                    .warnings
+                    .into_iter()
+                    .map(|w| (w.span.start, w.span.end, "Warning".to_string())),
+            )
+            .collect();
+        fcs.sort();
+        ours.sort();
+        if ours != fcs {
+            failures.push(format!(
+                "diagnostics diverge at {lang_text}\n  ours: {ours:?}\n  fcs:  {fcs:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The gates whose FCS effect is `Reshape`: `_.` in a pattern
 /// (`SingleUnderscorePattern`, FS0010 at the `.`) and `for _ = …`
 /// (`WildCardInForLoop`, FS0525 at the `_`), both 4.7. Below the feature's

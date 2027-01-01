@@ -869,12 +869,16 @@ fn expression_and_definition_types(source: &str) -> (usize, Vec<(String, String)
 /// A directive with a number F# rejects among its arguments (#2152), such as
 /// `#foo 1I`, is a syntax error, so inference publishes no type after it,
 /// neither for an expression nor for `y`, and F# publishes none either
-/// (`types` for expressions, `binder-types` for names). With an `int32`
-/// argument (`#foo 1`), which F# accepts, `y` gets its type as usual, on both
-/// sides.
+/// (`types` for expressions, `binder-types` for names). That holds with a
+/// non-ASCII digit too: `#foo ٣I`, which F# keeps as a big integer's text
+/// with no error of its own, and `#foo ٣L`, whose value F# can't read. With an
+/// `int32` argument (`#foo 1`), which F# accepts, `y` gets its type as usual,
+/// on both sides.
 #[test]
 fn no_types_after_a_directive_with_a_number_fsharp_rejects() {
-    for arg in ["1I", "1L", "1uy", "1.0", "1m", "0x1L"] {
+    for arg in [
+        "1I", "1L", "1uy", "1.0", "1m", "0x1L", "\u{663}I", "\u{663}L",
+    ] {
         let source = format!("module M\n#foo {arg}\nlet y = 1\n");
         assert!(
             !parse(&source).errors.is_empty(),
