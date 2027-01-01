@@ -933,7 +933,10 @@ mod tests {
     #[test]
     fn steps_grow_with_the_errors_not_their_square() {
         for search in [Search::Column, Search::Overlap] {
-            for line in ["x ` ", "x `\n"] {
+            // The `;` keeps the errors of one line in expressions of their own:
+            // without it, 2000 of them are one call of 1999 arguments, which is
+            // too deep for the parser, and it reports only that.
+            for line in ["x `; ", "x `\n"] {
                 let few = steps_for(search, line, 250);
                 let many = steps_for(search, line, 2000);
                 assert!(

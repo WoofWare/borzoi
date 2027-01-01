@@ -93,13 +93,14 @@ fn kind_level_trivia_agrees_with_the_rebuilt_entry() {
     for kind in every_raw_kind() {
         match kind.rebuild(REBUILD_TEXT) {
             Ok(tt) => {
-                assert_eq!(kind.trivia_syntax_kind(), raw_trivia_kind(&tt), "{kind:?}");
                 assert_eq!(kind.is_trivia(), raw_is_trivia(&tt), "{kind:?}");
                 assert_eq!(kind.is_trivia(), raw_significant(tt).is_none(), "{kind:?}");
+                assert!(!kind.is_error(), "{kind:?}");
             }
             Err(_) => {
                 assert_eq!(kind.trivia_syntax_kind(), None, "{kind:?}");
                 assert!(!kind.is_trivia(), "{kind:?}");
+                assert!(kind.is_error(), "{kind:?}");
             }
         }
     }

@@ -950,7 +950,7 @@ impl<'src> Parser<'src> {
         // operator belongs to the enclosing expression — bail so the body
         // stops at the closer and the outer Pratt loop takes the operator
         // (`( 1 ) + 2`, `{ 1 } + 2`).
-        for (res, _) in self.raw_tokens.items(self.raw_pos..) {
+        for (res, _) in self.raw_tokens.items_past_errors(self.raw_pos..) {
             match res {
                 Ok(t) if raw_is_trivia(&t) => continue,
                 Ok(TriviaToken::Lexed(Token::RParen | Token::RBrace)) => return None,
@@ -1025,7 +1025,7 @@ impl<'src> Parser<'src> {
         // Swallowed-closer gate (same as `peek_infix_continuation`): if the next
         // non-trivia raw token is a LexFilter-stripped `)` / `}`, the operator
         // belongs to the enclosing expression.
-        for (res, _) in self.raw_tokens.items(self.raw_pos..) {
+        for (res, _) in self.raw_tokens.items_past_errors(self.raw_pos..) {
             match res {
                 Ok(t) if raw_is_trivia(&t) => continue,
                 Ok(TriviaToken::Lexed(Token::RParen | Token::RBrace)) => return None,
@@ -1091,7 +1091,7 @@ impl<'src> Parser<'src> {
         };
         // Swallowed-closer-*before* gate: a closer pending at the cursor means
         // the `::` belongs to the enclosing frame.
-        for (res, _) in self.raw_tokens.items(self.raw_pos..) {
+        for (res, _) in self.raw_tokens.items_past_errors(self.raw_pos..) {
             match res {
                 Ok(t) if raw_is_trivia(&t) => continue,
                 Ok(TriviaToken::Lexed(Token::RParen | Token::RBrace)) => return None,
@@ -1153,7 +1153,7 @@ impl<'src> Parser<'src> {
         // Swallowed-closer-*before* gate: a `)` / `}` pending at the cursor means
         // the join belongs to the enclosing frame, not this (inner paren-body)
         // one.
-        for (res, _) in self.raw_tokens.items(self.raw_pos..) {
+        for (res, _) in self.raw_tokens.items_past_errors(self.raw_pos..) {
             match res {
                 Ok(t) if raw_is_trivia(&t) => continue,
                 Ok(TriviaToken::Lexed(Token::RParen | Token::RBrace)) => return None,
@@ -1219,7 +1219,7 @@ impl<'src> Parser<'src> {
     fn op_follows_opener(&self) -> bool {
         matches!(
             self.raw_tokens
-                .items(..self.raw_pos)
+                .items_past_errors(..self.raw_pos)
                 .rev()
                 .find_map(|(res, _)| match res {
                     Ok(t) if raw_is_trivia(&t) => None,

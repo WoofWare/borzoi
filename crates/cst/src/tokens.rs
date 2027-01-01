@@ -107,6 +107,14 @@ impl RawKind {
         self.trivia_syntax_kind().is_some()
     }
 
+    /// Whether an entry of this kind is a lexer error.
+    pub fn is_error(self) -> bool {
+        matches!(
+            self,
+            RawKind::UnterminatedString | RawKind::UnterminatedComment | RawKind::UnknownToken
+        )
+    }
+
     /// The kind of a stream entry. `None` for the preprocessor errors that are
     /// not entries (see [`RawKind`]).
     fn of(res: &Result<TriviaToken<'_>, PreprocError>) -> Option<RawKind> {
@@ -290,6 +298,15 @@ impl<'src> RawTokens<'src> {
             self.len()
         );
         (start..end).map(|i| self.item(i))
+    }
+
+    /// [`Self::items`] without the lexer errors: what the parser looks ahead
+    /// in.
+    pub(crate) fn items_past_errors(
+        &self,
+        range: impl RangeBounds<usize>,
+    ) -> impl DoubleEndedIterator<Item = RawItem<'src>> + '_ {
+        self.items(range).filter(|(entry, _)| entry.is_ok())
     }
 
     /// How many tokens start before `byte`: the index of the first token
@@ -561,6 +578,34 @@ impl FilteredKind {
         )
     }
 
+    /// Whether the token after one of this kind is the first of a block, or of
+    /// a line of one: after an `OBLOCKBEGIN`, an `OBLOCKSEP`, or a token after
+    /// which the filter opens a block with no `OBLOCKBEGIN` (a bracket or its
+    /// like, and an interpolated string's hole).
+    fn opens_a_line(self) -> bool {
+        matches!(
+            self,
+            FilteredKind::Virtual(Virtual::BlockBegin | Virtual::BlockSep)
+                | FilteredKind::TyparLess
+                | FilteredKind::Token(
+                    TokenKind::LParen
+                        | TokenKind::LBrack
+                        | TokenKind::LBrackBar
+                        | TokenKind::LBrace
+                        | TokenKind::LBraceBar
+                        | TokenKind::Begin
+                        | TokenKind::Sig
+                        | TokenKind::LQuote
+                        | TokenKind::LQuoteRaw
+                        | TokenKind::InterpBegin
+                        | TokenKind::InterpPart
+                        | TokenKind::InterpTripleBegin
+                        | TokenKind::InterpVerbatimBegin
+                        | TokenKind::InterpExtendedBegin
+                )
+        )
+    }
+
     /// The filtered-stream entry of this kind whose text is `text`.
     pub fn rebuild(self, text: &str) -> Result<FilteredToken<'_>, LexError> {
         self.rebuild_with(|| text)
@@ -752,6 +797,38 @@ impl<'src> FilteredTokens<'src> {
     /// Every token, as the filter emitted it, consuming the table.
     pub fn into_items(self) -> impl Iterator<Item = FilteredItem<'src>> {
         (0..self.len()).map(move |i| self.item(i))
+    }
+
+    /// The table without its lexer errors, for a parser that is to read on as
+    /// if they weren't there.
+    ///
+    /// The filter lays an error out as it does any token, and the token after
+    /// it as the one that follows: where the error starts a block or a line of
+    /// one, that token gets an `OBLOCKSEP` of its own, straight after what
+    /// opened the error's. No token would have one there, so it goes with the
+    /// error.
+    pub(crate) fn without_errors(self) -> FilteredTokens<'src> {
+        if !self.kinds.iter().any(|kind| kind.is_error()) {
+            return self;
+        }
+        let mut after_error = false;
+        // Whether the last token kept opens a block or a line of one. The
+        // start of the file does.
+        let mut opens = true;
+        let kept = (0..self.len()).filter(|&i| {
+            let kind = self.kinds[i];
+            if kind.is_error() {
+                after_error = true;
+                return false;
+            }
+            if after_error && opens && kind == FilteredKind::Virtual(Virtual::BlockSep) {
+                return false;
+            }
+            after_error = false;
+            opens = kind.opens_a_line();
+            true
+        });
+        FilteredTokens::from_items(self.source, kept.map(|i| self.item(i)))
     }
 
     /// Overwrite token `i` with a token of kind `kind` spanning `span`.

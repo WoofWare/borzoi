@@ -554,6 +554,20 @@ fn the_known_virtual_stamp_witnesses_parse() {
         // `LPAREN_TOK`. Found by `borzoi-sema`'s
         // `generated_applications_thread_the_walked_spine`.
         "let it =\n f 1<f(f)>\n",
+        // A lookahead past a character that starts no token: the character
+        // became the `MEMBER_TOK`, and the `OBLOCKSEP` after it the `VAL_TOK`
+        // (#2231).
+        "type T() =\n    `\n    member val V = 1\n",
+        // The attributed `exception` and `extern` arms of the module loop: the
+        // `OBLOCKBEGIN` after a `module` with no name became the keyword.
+        "[<assembly\nmodule exception E\n",
+        "[<assembly\nmodule extern int f()\n",
+        // A character that starts no token, first in a bracket: the
+        // `OBLOCKSEP` after it became a trait call's `HAT_TOK`.
+        "let inline f (x: 'T) = (\n`\n('T or int) : (static member A: int) ())\n",
+        // `at_trait_call_body`: the same, with the `OBLOCKSEP` after the
+        // support's own bracket.
+        "let inline f (x: 'T) = (\n`\n(\n'T or int) : (static member A: int) ())\n",
     ] {
         probe(src, &mut census);
     }
@@ -580,6 +594,10 @@ fn the_known_raw_claim_witnesses_parse() {
         // Found by the [`LAYOUT`] walk.
         "(let x = let! x = use x =  ]{ finally do! and in \n",
         "\n[|let x = { x do fun x -> in #else\n  \n",
+        // An attribute list with nothing to attach to drained the raw tokens
+        // up to the next one, and took a character that starts no token for
+        // the end of the file, so the `let` went too (#2231).
+        "type T with\n [<\n`\nlet\n",
     ] {
         probe(src, &mut census);
     }
@@ -635,20 +653,8 @@ fn fresh_seed_random_layout_phrases_parse_without_panicking() {
 /// `BORZOI_PARSER_PANIC_SEED=<seed>` (and `BORZOI_PARSER_PANIC_CASES=<n>` to
 /// change the number of sources from 30,000).
 fn fresh_seed_walk(name: &str, alphabet: &[&str]) {
-    let seed = std::env::var("BORZOI_PARSER_PANIC_SEED")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or_else(|| {
-            use std::time::{SystemTime, UNIX_EPOCH};
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("system clock after the epoch")
-                .as_nanos() as u64
-        });
-    let cases: usize = std::env::var("BORZOI_PARSER_PANIC_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(30_000);
+    let seed = fresh_seed();
+    let cases = fresh_seed_cases(30_000);
     eprintln!("parser panic sweep ({name}) seed: {seed} (cases={cases})");
 
     let mut rng = SplitMix64(seed);
@@ -665,12 +671,35 @@ fn fresh_seed_walk(name: &str, alphabet: &[&str]) {
     assert_no_failures(&format!("{name}, fresh seed {seed}"), &census);
 }
 
+/// The seed of a fresh-seed sweep: `BORZOI_PARSER_PANIC_SEED`, or a new one.
+pub(crate) fn fresh_seed() -> u64 {
+    std::env::var("BORZOI_PARSER_PANIC_SEED")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            use std::time::{SystemTime, UNIX_EPOCH};
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock after the epoch")
+                .as_nanos() as u64
+        })
+}
+
+/// How many sources a fresh-seed sweep parses: `BORZOI_PARSER_PANIC_CASES`, or
+/// `default`.
+pub(crate) fn fresh_seed_cases(default: usize) -> usize {
+    std::env::var("BORZOI_PARSER_PANIC_CASES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
 /// SplitMix64 — the same generator `borzoi-nuget`'s soak uses. Reproducible
 /// from the seed alone, which is the whole contract with the printed line.
-struct SplitMix64(u64);
+pub(crate) struct SplitMix64(pub(crate) u64);
 
 impl SplitMix64 {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

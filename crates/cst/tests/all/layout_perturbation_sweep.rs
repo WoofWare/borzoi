@@ -36,8 +36,15 @@
 //! [`the_snippets_hold_every_syntax_kind`] requires each [`SyntaxKind`] the
 //! parser emits to be in the tree of one of them.
 //!
+//! **Snippets, at random.** Some mistakes need two edits: a line break that
+//! closes a block, and a missing token after it. So a third sweep makes two to
+//! four random edits to a random snippet: it inserts one of [`GAP_FILLS`] or
+//! [`KEYWORDS`] at a gap, or deletes the text between two neighbouring gaps.
+//! It takes a new seed each run and prints it, as `parser_panic_sweep`'s
+//! fresh-seed sweeps do, and `BORZOI_PARSER_PANIC_SEED` repeats a run.
+//!
 //! `#[ignore]`d: the first walks the pinned corpus (`BORZOI_CORPUS`, set under
-//! `nix develop`), and the second is millions of parses. Run them with
+//! `nix develop`), and the others are millions of parses. Run them with
 //! `--profile gate`, which keeps the debug assertions they exist to trip.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -54,7 +61,9 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_utf8_corpus_source,
 };
-use crate::parser_panic_sweep::{Census, assert_no_failures, probe_at};
+use crate::parser_panic_sweep::{
+    Census, SplitMix64, assert_no_failures, fresh_seed, fresh_seed_cases, probe_at,
+};
 
 /// Newline insertion points per file, spread evenly over its tokens.
 const POSITIONS_PER_FILE: usize = 8;
@@ -220,9 +229,10 @@ const SNIPPET_DIRS: [&str; 2] = ["tests/all", "src/parser/tests"];
 const MAX_SNIPPET_LEN: usize = 160;
 
 /// What is inserted before a token: a line break to a column on each side of
-/// those a short snippet's contexts open, a closer LexFilter may swallow, and
-/// trivia the raw lookaheads must see through.
-const GAP_FILLS: [&str; 8] = [
+/// those a short snippet's contexts open, a closer LexFilter may swallow,
+/// trivia the raw lookaheads must see through, and a character that starts no
+/// token, on the token's line and on a line of its own at each kind of column.
+const GAP_FILLS: [&str; 14] = [
     "\n",
     "\n ",
     "\n   ",
@@ -231,6 +241,90 @@ const GAP_FILLS: [&str; 8] = [
     " ) ",
     " } ",
     " (* c *) ",
+    " ` ",
+    "\n`",
+    "\n`\n",
+    "\n`\n    ",
+    "\n    `\n",
+    "\n    `\n    ",
+];
+
+/// What a random edit may insert besides [`GAP_FILLS`]: each keyword the
+/// parser finds by looking ahead in the raw tokens, on a line of its own or
+/// straight after the token before it.
+const KEYWORDS: &[&str] = &[
+    "let ",
+    "use ",
+    "let! ",
+    "and ",
+    "and! ",
+    "in ",
+    "do ",
+    "do! ",
+    "done ",
+    "type ",
+    "module ",
+    "namespace ",
+    "open ",
+    "exception ",
+    "extern ",
+    "[<",
+    ">] ",
+    "[<A>] ",
+    "member ",
+    "val ",
+    "static ",
+    "abstract ",
+    "override ",
+    "default ",
+    "new",
+    "private ",
+    "inherit ",
+    "interface ",
+    "with ",
+    "get ",
+    "set ",
+    "end ",
+    "begin ",
+    "struct ",
+    "if ",
+    "then ",
+    "else ",
+    "elif ",
+    "match ",
+    "fun ",
+    "function ",
+    "try ",
+    "finally ",
+    "lazy ",
+    "yield ",
+    "(",
+    ")",
+    "{ ",
+    " }",
+    "{|",
+    "|}",
+    "[|",
+    "|]",
+    "(#",
+    "#",
+    "= ",
+    ": ",
+    "| ",
+    ", ",
+    "; ",
+    ".",
+    "..",
+    "'",
+    "^",
+    "?",
+    "*",
+    "_",
+    "x ",
+    "1 ",
+    "\"",
+    "$\"{",
+    "\\",
 ];
 
 /// The versions a damaged snippet is parsed at: the ends of the range, and
@@ -423,4 +517,52 @@ fn damage_at_every_gap_of_a_snippet_parses_without_panicking() {
         census.absorb(one);
     }
     assert_no_failures("snippet gaps", &census);
+}
+
+/// `snippet` after one random edit, or unchanged if it has no gap.
+fn edited(snippet: &str, rng: &mut SplitMix64) -> String {
+    let gaps = gaps(snippet);
+    let mut below = |n: usize| (rng.next() % n as u64) as usize;
+    if gaps.is_empty() {
+        return snippet.to_string();
+    }
+    let at = below(gaps.len());
+    let (before, after) = snippet.split_at(gaps[at]);
+    match below(4) {
+        0 => {
+            let end = gaps.get(at + 1).copied().unwrap_or(snippet.len());
+            format!("{before}{}", &snippet[end..])
+        }
+        1 => format!("{before}{}{after}", KEYWORDS[below(KEYWORDS.len())]),
+        2 => format!("{before}\n{}{after}", KEYWORDS[below(KEYWORDS.len())]),
+        _ => format!("{before}{}{after}", GAP_FILLS[below(GAP_FILLS.len())]),
+    }
+}
+
+#[test]
+#[ignore = "fresh-seed sweep of millions of parses; run with `--profile gate`"]
+fn fresh_seed_edits_to_a_snippet_parse_without_panicking() {
+    let snippets = snippets();
+    let seed = fresh_seed();
+    let cases = fresh_seed_cases(300_000);
+    eprintln!("snippet edits seed: {seed} (cases={cases})");
+    // Each case has a generator of its own, so the cases can run in any order.
+    const CASES_PER_JOB: usize = 1_000;
+    let censuses = par_map(cases.div_ceil(CASES_PER_JOB), |job| {
+        let mut census = Census::default();
+        for case in (job * CASES_PER_JOB..cases).take(CASES_PER_JOB) {
+            let mut rng = SplitMix64(seed.wrapping_add((case as u64).wrapping_mul(0x1_0001)));
+            let mut source = snippets[(rng.next() % snippets.len() as u64) as usize].clone();
+            for _ in 0..2 + rng.next() % 3 {
+                source = edited(&source, &mut rng);
+            }
+            probe_at(&source, snippet_settings(), &mut census);
+        }
+        census
+    });
+    let mut census = Census::default();
+    for one in censuses {
+        census.absorb(one);
+    }
+    assert_no_failures(&format!("snippet edits, fresh seed {seed}"), &census);
 }

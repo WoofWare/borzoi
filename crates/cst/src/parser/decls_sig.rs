@@ -462,8 +462,7 @@ impl<'src> Parser<'src> {
                 // Any *other* raw token abuts the header with no separating
                 // layout virtual — an indented continuation (FCS errors).
                 Some((Ok(FilteredToken::Raw(_)), _)) => false,
-                // A layout-closing virtual ends the declaration; a lex-error
-                // token is left for the caller's recovery (no second diagnostic).
+                // A layout-closing virtual ends the declaration.
                 Some((Ok(FilteredToken::Virtual(_)), _)) | Some((Err(_), _)) => true,
             };
             if !opaque_complete {

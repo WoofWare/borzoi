@@ -154,8 +154,8 @@ use classify::{
     raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
     raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
     raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,
-    raw_starts_postfix_app_head, raw_trivia_kind, token_is_folded_signed_literal,
-    token_is_int32_exponent, trivia_kind,
+    raw_starts_postfix_app_head, token_is_folded_signed_literal, token_is_int32_exponent,
+    trivia_kind,
 };
 use escapes::{
     ByteCharVerdict, MAX_BMP_CODE_UNIT, MAX_UNICODE_SCALAR, byte_string_wide_unit_count,
@@ -615,9 +615,8 @@ fn parse_tree(
     // orphan `#else`/`#elif`/`#endif`, bad chains, and `#if` unclosed at EOF —
     // are dropped from the raw stream but re-attached to `Parse::errors` below.
     // Dropping them from the raw stream is load-bearing: their bytes are already
-    // covered by another token, such as the directive's trivia token (so keeping
-    // them would double-count in the lossless drain), and a raw `Err` acts as a phantom stopper in the
-    // productions' raw lookahead (which treats any `Err` as a hard stop).
+    // covered by another token, such as the directive's trivia token, so keeping
+    // them would double-count in the lossless drain.
     // Surfacing them in the error list mirrors FCS, which treats a malformed
     // directive as a compile error. The LSP's parser-diagnostics producer dedups
     // these against its lexer producer by `PreprocError::reporting_span`, so the

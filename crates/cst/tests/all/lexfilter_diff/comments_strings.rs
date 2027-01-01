@@ -59,3 +59,19 @@ fn diff_filtered_triple_string_rhs_then_decl() {
 fn diff_filtered_verbatim_string_rhs_then_decl() {
     assert_filtered_streams_match("let s = @\"a\nb\"\nlet y = 1\n");
 }
+
+/// A character that starts no token counts as the token before the next one,
+/// so an `OBLOCKSEP` after it starts one column past it, and not one past the
+/// token before it.
+#[test]
+fn diff_filtered_layout_after_a_character_that_starts_no_token() {
+    for source in [
+        "type T() =\n    \\\n    member _.M = 1\n",
+        "type T() =\n    member _.A = 0\n    \\\n    member _.M = 1\n",
+        "let a = 0\n\\\nlet b = 1\n",
+        "let a = 0 \\\nlet b = 1\n",
+        "let f () =\n    a\n    \\\n    b\n",
+    ] {
+        assert_filtered_streams_match(source);
+    }
+}

@@ -219,7 +219,7 @@ impl<'src> Parser<'src> {
                         // own tokens.
                         let if_raw_span = self
                             .raw_tokens
-                            .items(self.raw_pos..)
+                            .items_past_errors(self.raw_pos..)
                             .find_map(|(res, s)| {
                                 matches!(res, Ok(TriviaToken::Lexed(Token::If))).then(|| s.clone())
                             })
@@ -693,15 +693,17 @@ impl<'src> Parser<'src> {
                     // the clause's `->`. Read the raw stream: a `;` inside parens
                     // (`when (a;) -> b`) is followed by the swallowed `)`, which the
                     // filtered stream does not show.
-                    let last_significant = self.raw_tokens.items(..self.raw_pos).rev().find_map(
-                        |(tok, span)| match tok {
+                    let last_significant = self
+                        .raw_tokens
+                        .items_past_errors(..self.raw_pos)
+                        .rev()
+                        .find_map(|(tok, span)| match tok {
                             Ok(TriviaToken::Lexed(t)) if trivia_kind(&t).is_none() => {
                                 Some((t.clone(), span.clone()))
                             }
                             Ok(TriviaToken::Lexed(_)) => None,
                             _ => None,
-                        },
-                    );
+                        });
                     if let Some((Token::Semi, semi)) = last_significant {
                         self.errors.push(ParseError {
                             message: "unexpected `;` at the end of a `when` guard".to_string(),

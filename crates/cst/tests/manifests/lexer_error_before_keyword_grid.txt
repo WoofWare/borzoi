@@ -1,0 +1,798 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all lexer_error_before_keyword_grid::
+\ line-before abstract-class + x	lost: Last
+\ line-before abstract-class and U = int	lost: Last
+\ line-before abstract-class exception E	lost: Last
+\ line-before abstract-class extern int f()	lost: Last f
+\ line-before abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+\ line-before abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ line-before abstract-class open System	lost: Last
+\ line-before abstract-class set v = ()	lost: Last
+\ line-before abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+\ line-before accessor + x	divergent 1/1/2 at:module[0]/Let@76
+\ line-before accessor and U = int	divergent 1/1/2 at:module[0]/Let@84
+\ line-before accessor exception E	divergent 1/1/2 at:module[0]/Let@84
+\ line-before accessor extern int f()	lost: f int
+\ line-before accessor module M = int	divergent 1/1/2 at:module[0]/Let@87
+\ line-before accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ line-before accessor open System	divergent 1/1/2 at:module[0]/Let@84
+\ line-before accessor set v = ()	divergent 1/1/2 at:module[0]/Let@83
+\ line-before accessor type U = int	divergent 1/1/2 at:module[0]/Let@85
+\ line-before attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@61
+\ line-before augmentation + x	lost: Last
+\ line-before augmentation [<A>] let x = 1	lost: Last x
+\ line-before augmentation [<A>] member val V = 1	lost: Last V
+\ line-before augmentation abstract M : int	lost: Last M int
+\ line-before augmentation abstract member M : int	lost: Last M int
+\ line-before augmentation and U = int	lost: Last
+\ line-before augmentation default _.M = 1	lost: Last M
+\ line-before augmentation do ()	lost: Last
+\ line-before augmentation exception E	lost: Last
+\ line-before augmentation extern int f()	lost: Last f int
+\ line-before augmentation inherit B()	lost: B Last
+\ line-before augmentation interface J	divergent 1/1/3 at:module[0]/Expr@28; lost: Last
+\ line-before augmentation let rec x = 1	lost: Last x
+\ line-before augmentation let x = 1	lost: Last x
+\ line-before augmentation member M : int	lost: Last M int
+\ line-before augmentation member _.M = 1	lost: Last M
+\ line-before augmentation member val V = 1	lost: Last V
+\ line-before augmentation module M = int	lost: Last
+\ line-before augmentation namespace N	divergent 1/1/3 at:module[0]/Types@0; lost: Last
+\ line-before augmentation new() = T()	lost: Last new
+\ line-before augmentation open System	lost: Last
+\ line-before augmentation override _.M = 1	lost: Last M
+\ line-before augmentation override val V = 1	lost: Last V
+\ line-before augmentation private new() = T()	lost: Last new
+\ line-before augmentation set v = ()	lost: Last
+\ line-before augmentation static abstract M : int	lost: Last M int
+\ line-before augmentation static do ()	lost: Last
+\ line-before augmentation static let x = 1	lost: Last x
+\ line-before augmentation static member M = 1	lost: Last M
+\ line-before augmentation static member val V = 1	lost: Last V
+\ line-before augmentation static val mutable F : int	lost: F Last int
+\ line-before augmentation type U = int	lost: Last
+\ line-before augmentation use x = 1	lost: Last x
+\ line-before augmentation val F : int	lost: F Last int
+\ line-before class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@27
+\ line-before class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@51
+\ line-before class-second + x	lost: Last
+\ line-before class-second and U = int	lost: Last
+\ line-before class-second exception E	lost: Last
+\ line-before class-second extern int f()	lost: Last f int
+\ line-before class-second module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+\ line-before class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ line-before class-second open System	lost: Last
+\ line-before class-second set v = ()	lost: Last
+\ line-before class-second type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+\ line-before file + x	divergent 1/1/2 at:module[0]/Expr@0,module[0]/Let@0,module[0]/Expr@12
+\ line-before file [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Attributes@12
+\ line-before file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@22
+\ line-before interface [<A>] member val V = 1	lost: Last
+\ line-before interface default _.M = 1	lost: Last
+\ line-before interface member _.M = 1	lost: Last
+\ line-before interface member val V = 1	lost: Last
+\ line-before interface namespace N	divergent 1/1/3 at:module[0]/Types@0
+\ line-before interface new() = T()	lost: Last
+\ line-before interface override _.M = 1	lost: Last
+\ line-before interface override val V = 1	lost: Last
+\ line-before interface static let x = 1	lost: Last
+\ line-before interface static member M = 1	lost: Last
+\ line-before interface static member val V = 1	lost: Last
+\ line-before nested-module [<A>] let x = 1	lost: A x
+\ line-before nested-module exception E	lost: E
+\ line-before nested-module extern int f()	lost: f int
+\ line-before nested-module interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@27
+\ line-before nested-module let rec x = 1	lost: x
+\ line-before nested-module let x = 1	lost: x
+\ line-before nested-module module M = int	lost: M int
+\ line-before nested-module open System	lost: System
+\ line-before nested-module type U = int	lost: U int
+\ line-before nested-module use x = 1	lost: x
+\ line-before object-expression [<A>] let x = 1	lost: Last
+\ line-before object-expression [<A>] member val V = 1	lost: Last
+\ line-before object-expression abstract M : int	lost: Last
+\ line-before object-expression abstract member M : int	lost: Last
+\ line-before object-expression and U = int	lost: Last
+\ line-before object-expression default _.M = 1	lost: Last
+\ line-before object-expression extern int f()	lost: Last
+\ line-before object-expression inherit B()	lost: Last
+\ line-before object-expression let rec x = 1	lost: Last
+\ line-before object-expression let x = 1	lost: Last
+\ line-before object-expression member M : int	lost: Last
+\ line-before object-expression member _.M = 1	lost: Last
+\ line-before object-expression member val V = 1	lost: Last
+\ line-before object-expression module M = int	lost: Last
+\ line-before object-expression new() = T()	lost: Last
+\ line-before object-expression override _.M = 1	lost: Last
+\ line-before object-expression override val V = 1	lost: Last
+\ line-before object-expression set v = ()	lost: Last
+\ line-before object-expression static abstract M : int	lost: Last
+\ line-before object-expression static let x = 1	lost: Last
+\ line-before object-expression static member M = 1	lost: Last
+\ line-before object-expression static member val V = 1	lost: Last
+\ line-before object-expression static val mutable F : int	lost: Last
+\ line-before object-expression type U = int	lost: Last
+\ line-before object-expression use x = 1	lost: Last
+\ line-before object-expression val F : int	lost: Last
+\ line-before open-attribute interface J	divergent 0/0/1 at:module[0]/Expr@28
+\ line-before record-members + x	lost: Last
+\ line-before record-members and U = int	lost: Last
+\ line-before record-members exception E	lost: Last
+\ line-before record-members extern int f()	divergent 2/2/3 at:module[0]/Let@31; lost: Last
+\ line-before record-members module M = int	divergent 1/1/2 at:module[0]/Let@68; lost: Last
+\ line-before record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ line-before record-members open System	lost: Last
+\ line-before record-members set v = ()	lost: Last
+\ line-before record-members type U = int	divergent 1/1/2 at:module[0]/Let@66; lost: Last
+\ own-line abstract-class + x	lost: Last
+\ own-line abstract-class and U = int	lost: Last
+\ own-line abstract-class exception E	lost: Last
+\ own-line abstract-class extern int f()	lost: Last f
+\ own-line abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@77; lost: Last
+\ own-line abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line abstract-class open System	lost: Last
+\ own-line abstract-class set v = ()	lost: Last
+\ own-line abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@75; lost: Last
+\ own-line accessor + x	divergent 1/1/2 at:module[0]/Let@76
+\ own-line accessor and U = int	divergent 1/1/2 at:module[0]/Let@84
+\ own-line accessor exception E	divergent 1/1/2 at:module[0]/Let@84
+\ own-line accessor extern int f()	lost: f int
+\ own-line accessor module M = int	divergent 1/1/2 at:module[0]/Let@87
+\ own-line accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ own-line accessor open System	divergent 1/1/2 at:module[0]/Let@84
+\ own-line accessor set v = ()	divergent 1/1/2 at:module[0]/Let@83
+\ own-line accessor type U = int	divergent 1/1/2 at:module[0]/Let@85
+\ own-line attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@65
+\ own-line augmentation + x	lost: Last
+\ own-line augmentation and U = int	lost: Last
+\ own-line augmentation exception E	lost: Last
+\ own-line augmentation extern int f()	lost: Last f int
+\ own-line augmentation module M = int	lost: Last
+\ own-line augmentation namespace N	divergent 0/0/3 at:module[0]/Types@0
+\ own-line augmentation open System	lost: Last
+\ own-line augmentation set v = ()	lost: Last
+\ own-line augmentation type U = int	lost: Last
+\ own-line class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@55
+\ own-line class-second + x	lost: Last
+\ own-line class-second and U = int	lost: Last
+\ own-line class-second exception E	lost: Last
+\ own-line class-second extern int f()	lost: Last f int
+\ own-line class-second module M = int	divergent 1/1/2 at:module[0]/Let@77; lost: Last
+\ own-line class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line class-second open System	lost: Last
+\ own-line class-second set v = ()	lost: Last
+\ own-line class-second type U = int	divergent 1/1/2 at:module[0]/Let@75; lost: Last
+\ own-line file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@22
+\ own-line interface + x	lost: Last
+\ own-line interface and U = int	lost: Last
+\ own-line interface exception E	lost: Last
+\ own-line interface extern int f()	lost: Last
+\ own-line interface member M : int	divergent 1/2/3 at:module[0]/Let@87
+\ own-line interface namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ own-line interface open System	lost: Last
+\ own-line interface set v = ()	lost: Last
+\ own-line nested-module + x	divergent 2/2/3 at:module[0]/nested@0/Expr@21
+\ own-line nested-module [<A>] let x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@21
+\ own-line nested-module exception E	divergent 2/2/3 at:module[0]/nested@0/Exception@21
+\ own-line nested-module extern int f()	divergent 2/2/3 at:module[0]/nested@0/Let@21
+\ own-line nested-module interface J	divergent 2/2/3 at:module[0]/nested@0/Expr@31
+\ own-line nested-module open System	divergent 2/2/3 at:module[0]/nested@0/Open@21
+\ own-line nested-module set v = ()	divergent 2/2/3 at:module[0]/nested@0/Expr@21
+\ own-line object-expression + x	lost: Last
+\ own-line object-expression and U = int	lost: Last
+\ own-line object-expression exception E	lost: Last
+\ own-line object-expression extern int f()	lost: Last
+\ own-line object-expression module M = int	lost: Last
+\ own-line object-expression open System	lost: Last
+\ own-line object-expression set v = ()	lost: Last
+\ own-line object-expression type U = int	lost: Last
+\ own-line open-attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@28
+\ own-line open-attribute namespace N	divergent 0/0/2 beyond-fcs:1 at:module[0]/Types@0
+\ own-line record-members + x	lost: Last
+\ own-line record-members and U = int	lost: Last
+\ own-line record-members exception E	lost: Last
+\ own-line record-members extern int f()	divergent 2/2/3 at:module[0]/Let@35; lost: Last
+\ own-line record-members module M = int	divergent 1/1/2 at:module[0]/Let@72; lost: Last
+\ own-line record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line record-members open System	lost: Last
+\ own-line record-members set v = ()	lost: Last
+\ own-line record-members type U = int	divergent 1/1/2 at:module[0]/Let@70; lost: Last
+\ own-line-left abstract-class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@52
+\ own-line-left abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@76
+\ own-line-left accessor interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@84
+\ own-line-left accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ own-line-left attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@43
+\ own-line-left attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@67
+\ own-line-left augmentation + x	lost: Last
+\ own-line-left augmentation and U = int	lost: Last
+\ own-line-left augmentation exception E	lost: Last
+\ own-line-left augmentation extern int f()	lost: Last f int
+\ own-line-left augmentation module M = int	lost: Last
+\ own-line-left augmentation namespace N	divergent 0/0/3 at:module[0]/Types@0
+\ own-line-left augmentation open System	lost: Last
+\ own-line-left augmentation set v = ()	lost: Last
+\ own-line-left augmentation type U = int	lost: Last
+\ own-line-left class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@57
+\ own-line-left class-second interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@52
+\ own-line-left class-second namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@76
+\ own-line-left file interface J	divergent 0/0/2 beyond-fcs:1 at:module[0]/Expr@24
+\ own-line-left interface interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@62
+\ own-line-left interface namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@86
+\ own-line-left nested-module + x	divergent 2/2/3 at:module[0]/nested@0/Expr@23
+\ own-line-left nested-module [<A>] let x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@23
+\ own-line-left nested-module do ()	divergent 1/1/2 at:module[0]/nested@0/Expr@23
+\ own-line-left nested-module exception E	divergent 2/2/3 at:module[0]/nested@0/Exception@23
+\ own-line-left nested-module extern int f()	divergent 2/2/3 at:module[0]/nested@0/Let@23
+\ own-line-left nested-module interface J	divergent 2/2/3 at:module[0]/nested@0/Expr@33
+\ own-line-left nested-module let rec x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@23
+\ own-line-left nested-module let x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@23
+\ own-line-left nested-module module M = int	divergent 1/1/2 at:module[0]/nested@0/ModuleAbbrev@23
+\ own-line-left nested-module new() = T()	divergent 1/1/2 at:module[0]/nested@0/Expr@23
+\ own-line-left nested-module open System	divergent 2/2/3 at:module[0]/nested@0/Open@23
+\ own-line-left nested-module set v = ()	divergent 2/2/3 at:module[0]/nested@0/Expr@23
+\ own-line-left nested-module type U = int	divergent 1/1/2 at:module[0]/nested@0/Types@23
+\ own-line-left nested-module use x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@23
+\ own-line-left object-expression and U = int	lost: Last
+\ own-line-left object-expression extern int f()	lost: Last
+\ own-line-left object-expression module M = int	lost: Last
+\ own-line-left object-expression set v = ()	lost: Last
+\ own-line-left object-expression type U = int	lost: Last
+\ own-line-left open-attribute interface J	divergent 0/0/1 at:module[0]/Expr@30
+\ own-line-left record-members interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@47
+\ own-line-left record-members namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@71
+\ own-line-right abstract-class + x	lost: Last
+\ own-line-right abstract-class and U = int	lost: Last
+\ own-line-right abstract-class exception E	lost: Last
+\ own-line-right abstract-class extern int f()	lost: Last f
+\ own-line-right abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@94; lost: Last
+\ own-line-right abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line-right abstract-class open System	lost: Last
+\ own-line-right abstract-class set v = ()	lost: Last
+\ own-line-right abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@92; lost: Last
+\ own-line-right accessor + x	divergent 1/1/2 at:module[0]/Let@93
+\ own-line-right accessor and U = int	divergent 1/1/2 at:module[0]/Let@101
+\ own-line-right accessor exception E	divergent 1/1/2 at:module[0]/Let@101
+\ own-line-right accessor extern int f()	lost: f int
+\ own-line-right accessor module M = int	divergent 1/1/2 at:module[0]/Let@104
+\ own-line-right accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ own-line-right accessor open System	divergent 1/1/2 at:module[0]/Let@101
+\ own-line-right accessor set v = ()	divergent 1/1/2 at:module[0]/Let@100
+\ own-line-right accessor type U = int	divergent 1/1/2 at:module[0]/Let@102
+\ own-line-right attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@82
+\ own-line-right augmentation + x	lost: Last
+\ own-line-right augmentation [<A>] let x = 1	lost: Last x
+\ own-line-right augmentation [<A>] member val V = 1	lost: Last V
+\ own-line-right augmentation abstract M : int	lost: Last M int
+\ own-line-right augmentation abstract member M : int	lost: Last M int
+\ own-line-right augmentation and U = int	lost: Last
+\ own-line-right augmentation default _.M = 1	lost: Last M
+\ own-line-right augmentation do ()	lost: Last
+\ own-line-right augmentation exception E	lost: Last
+\ own-line-right augmentation extern int f()	lost: Last f int
+\ own-line-right augmentation inherit B()	lost: B Last
+\ own-line-right augmentation interface J	divergent 1/1/3 at:module[0]/Expr@49; lost: Last
+\ own-line-right augmentation let rec x = 1	lost: Last x
+\ own-line-right augmentation let x = 1	lost: Last x
+\ own-line-right augmentation member M : int	lost: Last M int
+\ own-line-right augmentation member _.M = 1	lost: Last M
+\ own-line-right augmentation member val V = 1	lost: Last V
+\ own-line-right augmentation module M = int	lost: Last
+\ own-line-right augmentation namespace N	divergent 1/1/3 at:module[0]/Types@0; lost: Last
+\ own-line-right augmentation new() = T()	lost: Last new
+\ own-line-right augmentation open System	lost: Last
+\ own-line-right augmentation override _.M = 1	lost: Last M
+\ own-line-right augmentation override val V = 1	lost: Last V
+\ own-line-right augmentation private new() = T()	lost: Last new
+\ own-line-right augmentation set v = ()	lost: Last
+\ own-line-right augmentation static abstract M : int	lost: Last M int
+\ own-line-right augmentation static do ()	lost: Last
+\ own-line-right augmentation static let x = 1	lost: Last x
+\ own-line-right augmentation static member M = 1	lost: Last M
+\ own-line-right augmentation static member val V = 1	lost: Last V
+\ own-line-right augmentation static val mutable F : int	lost: F Last int
+\ own-line-right augmentation type U = int	lost: Last
+\ own-line-right augmentation use x = 1	lost: Last x
+\ own-line-right augmentation val F : int	lost: F Last int
+\ own-line-right class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@48
+\ own-line-right class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@72
+\ own-line-right class-second + x	lost: Last
+\ own-line-right class-second and U = int	lost: Last
+\ own-line-right class-second exception E	lost: Last
+\ own-line-right class-second extern int f()	lost: Last f int
+\ own-line-right class-second module M = int	divergent 1/1/2 at:module[0]/Let@94; lost: Last
+\ own-line-right class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line-right class-second open System	lost: Last
+\ own-line-right class-second set v = ()	lost: Last
+\ own-line-right class-second type U = int	divergent 1/1/2 at:module[0]/Let@92; lost: Last
+\ own-line-right file + x	divergent 1/1/2 at:module[0]/Expr@0,module[0]/Let@0,module[0]/Expr@29
+\ own-line-right file [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Attributes@29
+\ own-line-right file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@39
+\ own-line-right interface [<A>] member val V = 1	lost: Last
+\ own-line-right interface default _.M = 1	lost: Last
+\ own-line-right interface member _.M = 1	lost: Last
+\ own-line-right interface member val V = 1	lost: Last
+\ own-line-right interface namespace N	divergent 1/1/3 at:module[0]/Types@0
+\ own-line-right interface new() = T()	lost: Last
+\ own-line-right interface override _.M = 1	lost: Last
+\ own-line-right interface override val V = 1	lost: Last
+\ own-line-right interface static let x = 1	lost: Last
+\ own-line-right interface static member M = 1	lost: Last
+\ own-line-right interface static member val V = 1	lost: Last
+\ own-line-right nested-module [<A>] let x = 1	lost: A x
+\ own-line-right nested-module exception E	lost: E
+\ own-line-right nested-module extern int f()	lost: f int
+\ own-line-right nested-module interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@48
+\ own-line-right nested-module let rec x = 1	lost: x
+\ own-line-right nested-module let x = 1	lost: x
+\ own-line-right nested-module module M = int	lost: M int
+\ own-line-right nested-module open System	lost: System
+\ own-line-right nested-module type U = int	lost: U int
+\ own-line-right nested-module use x = 1	lost: x
+\ own-line-right object-expression [<A>] let x = 1	lost: Last
+\ own-line-right object-expression [<A>] member val V = 1	lost: Last
+\ own-line-right object-expression abstract M : int	lost: Last
+\ own-line-right object-expression abstract member M : int	lost: Last
+\ own-line-right object-expression and U = int	lost: Last
+\ own-line-right object-expression default _.M = 1	lost: Last
+\ own-line-right object-expression extern int f()	lost: Last
+\ own-line-right object-expression inherit B()	lost: Last
+\ own-line-right object-expression let rec x = 1	lost: Last
+\ own-line-right object-expression let x = 1	lost: Last
+\ own-line-right object-expression member M : int	lost: Last
+\ own-line-right object-expression member _.M = 1	lost: Last
+\ own-line-right object-expression member val V = 1	lost: Last
+\ own-line-right object-expression module M = int	lost: Last
+\ own-line-right object-expression new() = T()	lost: Last
+\ own-line-right object-expression override _.M = 1	lost: Last
+\ own-line-right object-expression override val V = 1	lost: Last
+\ own-line-right object-expression set v = ()	lost: Last
+\ own-line-right object-expression static abstract M : int	lost: Last
+\ own-line-right object-expression static let x = 1	lost: Last
+\ own-line-right object-expression static member M = 1	lost: Last
+\ own-line-right object-expression static member val V = 1	lost: Last
+\ own-line-right object-expression static val mutable F : int	lost: Last
+\ own-line-right object-expression type U = int	lost: Last
+\ own-line-right object-expression use x = 1	lost: Last
+\ own-line-right object-expression val F : int	lost: Last
+\ own-line-right open-attribute interface J	divergent 0/0/1 at:module[0]/Expr@45
+\ own-line-right record-members + x	lost: Last
+\ own-line-right record-members and U = int	lost: Last
+\ own-line-right record-members exception E	lost: Last
+\ own-line-right record-members extern int f()	divergent 2/2/3 at:module[0]/Let@52; lost: Last
+\ own-line-right record-members module M = int	divergent 1/1/2 at:module[0]/Let@89; lost: Last
+\ own-line-right record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ own-line-right record-members open System	lost: Last
+\ own-line-right record-members set v = ()	lost: Last
+\ own-line-right record-members type U = int	divergent 1/1/2 at:module[0]/Let@87; lost: Last
+\ same-line abstract-class + x	lost: Last
+\ same-line abstract-class and U = int	lost: Last
+\ same-line abstract-class exception E	lost: Last
+\ same-line abstract-class extern int f()	lost: Last f
+\ same-line abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+\ same-line abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ same-line abstract-class open System	lost: Last
+\ same-line abstract-class set v = ()	lost: Last
+\ same-line abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+\ same-line accessor + x	divergent 1/1/2 at:module[0]/Let@68
+\ same-line accessor and U = int	divergent 1/1/2 at:module[0]/Let@76
+\ same-line accessor exception E	divergent 1/1/2 at:module[0]/Let@76
+\ same-line accessor extern int f()	lost: f int
+\ same-line accessor module M = int	divergent 1/1/2 at:module[0]/Let@79
+\ same-line accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ same-line accessor open System	divergent 1/1/2 at:module[0]/Let@76
+\ same-line accessor set v = ()	divergent 1/1/2 at:module[0]/Let@75
+\ same-line accessor type U = int	divergent 1/1/2 at:module[0]/Let@77
+\ same-line attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@61
+\ same-line augmentation + x	lost: Last
+\ same-line augmentation and U = int	lost: Last
+\ same-line augmentation exception E	lost: Last
+\ same-line augmentation extern int f()	lost: Last f int
+\ same-line augmentation module M = int	lost: Last
+\ same-line augmentation namespace N	divergent 0/0/3 at:module[0]/Types@0
+\ same-line augmentation open System	lost: Last
+\ same-line augmentation set v = ()	lost: Last
+\ same-line augmentation type U = int	lost: Last
+\ same-line class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@51
+\ same-line class-second + x	lost: Last
+\ same-line class-second and U = int	lost: Last
+\ same-line class-second exception E	lost: Last
+\ same-line class-second extern int f()	lost: Last f int
+\ same-line class-second module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+\ same-line class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ same-line class-second open System	lost: Last
+\ same-line class-second set v = ()	lost: Last
+\ same-line class-second type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+\ same-line file + x	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@12
+\ same-line file [<A>] let x = 1	divergent 1/1/2 at:module[0]/Let@12
+\ same-line file do ()	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@12
+\ same-line file exception E	divergent 1/1/2 beyond-fcs:1 at:module[0]/Exception@12
+\ same-line file extern int f()	divergent 1/1/2 beyond-fcs:1 at:module[0]/Let@12
+\ same-line file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@22
+\ same-line file let rec x = 1	divergent 1/1/2 at:module[0]/Let@12
+\ same-line file let x = 1	divergent 1/1/2 at:module[0]/Let@12
+\ same-line file module M = int	divergent 1/1/2 beyond-fcs:1 at:module[0]/ModuleAbbrev@12
+\ same-line file new() = T()	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@12
+\ same-line file open System	divergent 1/1/2 beyond-fcs:1 at:module[0]/Open@12
+\ same-line file set v = ()	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@12
+\ same-line file type U = int	divergent 1/1/2 beyond-fcs:1 at:module[0]/Types@12
+\ same-line file use x = 1	divergent 1/1/2 at:module[0]/Let@12
+\ same-line interface + x	lost: Last
+\ same-line interface and U = int	lost: Last
+\ same-line interface exception E	lost: Last
+\ same-line interface extern int f()	lost: Last
+\ same-line interface member M : int	divergent 1/2/3 at:module[0]/Let@79
+\ same-line interface namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ same-line interface open System	lost: Last
+\ same-line interface set v = ()	lost: Last
+\ same-line nested-module + x	divergent 2/2/3 at:module[0]/nested@0/Expr@17
+\ same-line nested-module [<A>] let x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@17
+\ same-line nested-module do ()	divergent 1/1/2 at:module[0]/nested@0/Expr@17
+\ same-line nested-module exception E	divergent 2/2/3 at:module[0]/nested@0/Exception@17
+\ same-line nested-module extern int f()	divergent 2/2/3 at:module[0]/nested@0/Let@17
+\ same-line nested-module interface J	divergent 2/2/3 at:module[0]/nested@0/Expr@27
+\ same-line nested-module let rec x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@17
+\ same-line nested-module let x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@17
+\ same-line nested-module module M = int	divergent 1/1/2 at:module[0]/nested@0/ModuleAbbrev@17
+\ same-line nested-module new() = T()	divergent 1/1/2 at:module[0]/nested@0/Expr@17
+\ same-line nested-module open System	divergent 2/2/3 at:module[0]/nested@0/Open@17
+\ same-line nested-module set v = ()	divergent 2/2/3 at:module[0]/nested@0/Expr@17
+\ same-line nested-module type U = int	divergent 1/1/2 at:module[0]/nested@0/Types@17
+\ same-line nested-module use x = 1	divergent 1/1/3 at:module[0]/nested@0/Let@17
+\ same-line object-expression + x	lost: Last
+\ same-line object-expression and U = int	lost: Last
+\ same-line object-expression exception E	lost: Last
+\ same-line object-expression extern int f()	lost: Last
+\ same-line object-expression module M = int	lost: Last
+\ same-line object-expression open System	lost: Last
+\ same-line object-expression set v = ()	lost: Last
+\ same-line object-expression type U = int	lost: Last
+\ same-line open-attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@28
+\ same-line open-attribute namespace N	divergent 0/0/2 at:module[0]/Types@0
+\ same-line record-members + x	lost: Last
+\ same-line record-members and U = int	lost: Last
+\ same-line record-members exception E	lost: Last
+\ same-line record-members extern int f()	divergent 2/2/3 at:module[0]/Let@31; lost: Last
+\ same-line record-members module M = int	divergent 1/1/2 at:module[0]/Let@68; lost: Last
+\ same-line record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+\ same-line record-members open System	lost: Last
+\ same-line record-members set v = ()	lost: Last
+\ same-line record-members type U = int	divergent 1/1/2 at:module[0]/Let@66; lost: Last
+` line-before abstract-class + x	lost: Last
+` line-before abstract-class and U = int	lost: Last
+` line-before abstract-class exception E	lost: Last
+` line-before abstract-class extern int f()	lost: Last f
+` line-before abstract-class module M = int	lost: M
+` line-before abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` line-before abstract-class open System	lost: Last
+` line-before abstract-class set v = ()	lost: Last
+` line-before abstract-class type U = int	lost: U
+` line-before accessor and U = int	divergent 1/1/2 at:module[0]/Let@84
+` line-before accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+` line-before attribute [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@61
+` line-before attribute and U = int	lost: U
+` line-before attribute exception E	lost: E
+` line-before attribute extern int f()	lost: f int
+` line-before attribute namespace N	divergent 0/0/1 at:module[0]/Let@61
+` line-before attribute open System	lost: System
+` line-before augmentation interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@28
+` line-before augmentation namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@52
+` line-before class [<A>] let x = 1	lost: A x
+` line-before class exception E	lost: E
+` line-before class extern int f()	lost: f int
+` line-before class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@27
+` line-before class let rec x = 1	lost: x
+` line-before class let x = 1	lost: x
+` line-before class module M = int	lost: M int
+` line-before class namespace N	divergent 0/0/1 at:module[0]/Let@51
+` line-before class open System	lost: System
+` line-before class type U = int	lost: U int
+` line-before class use x = 1	lost: x
+` line-before class-second + x	lost: Last
+` line-before class-second and U = int	lost: Last
+` line-before class-second exception E	lost: Last
+` line-before class-second extern int f()	lost: Last f int
+` line-before class-second module M = int	lost: M int
+` line-before class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` line-before class-second open System	lost: Last
+` line-before class-second set v = ()	lost: Last
+` line-before class-second type U = int	lost: U int
+` line-before file + x	divergent 1/1/2 at:module[0]/Expr@0,module[0]/Let@0,module[0]/Expr@12
+` line-before file [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Attributes@12
+` line-before file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@22
+` line-before interface + x	lost: Last
+` line-before interface [<A>] member val V = 1	lost: Last
+` line-before interface and U = int	lost: Last
+` line-before interface default _.M = 1	lost: Last
+` line-before interface exception E	lost: Last
+` line-before interface extern int f()	lost: Last f int
+` line-before interface member _.M = 1	lost: Last
+` line-before interface member val V = 1	lost: Last
+` line-before interface module M = int	lost: Last
+` line-before interface namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` line-before interface new() = T()	lost: Last
+` line-before interface open System	lost: Last
+` line-before interface override _.M = 1	lost: Last
+` line-before interface override val V = 1	lost: Last
+` line-before interface private new() = T()	lost: Last
+` line-before interface set v = ()	lost: Last
+` line-before interface static let x = 1	lost: Last
+` line-before interface static member M = 1	lost: Last
+` line-before interface static member val V = 1	lost: Last
+` line-before interface type U = int	lost: Last
+` line-before nested-module [<A>] let x = 1	lost: A x
+` line-before nested-module exception E	lost: E
+` line-before nested-module extern int f()	lost: f int
+` line-before nested-module interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@27
+` line-before nested-module let rec x = 1	lost: x
+` line-before nested-module let x = 1	lost: x
+` line-before nested-module module M = int	lost: M int
+` line-before nested-module open System	lost: System
+` line-before nested-module type U = int	lost: U int
+` line-before nested-module use x = 1	lost: x
+` line-before open-attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@28
+` line-before record-members + x	lost: Last
+` line-before record-members and U = int	lost: Last
+` line-before record-members exception E	lost: Last
+` line-before record-members extern int f()	divergent 2/2/3 at:module[0]/Let@31; lost: Last
+` line-before record-members module M = int	divergent 1/1/2 at:module[0]/Let@68; lost: Last
+` line-before record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` line-before record-members open System	lost: Last
+` line-before record-members set v = ()	lost: Last
+` line-before record-members type U = int	divergent 1/1/2 at:module[0]/Let@66; lost: Last
+` own-line abstract-class + x	lost: Last
+` own-line abstract-class and U = int	lost: Last
+` own-line abstract-class exception E	lost: Last
+` own-line abstract-class extern int f()	lost: Last f
+` own-line abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@77; lost: Last
+` own-line abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line abstract-class open System	lost: Last
+` own-line abstract-class set v = ()	lost: Last
+` own-line abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@75; lost: Last
+` own-line accessor and U = int	divergent 1/1/2 at:module[0]/Let@84
+` own-line accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+` own-line attribute [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@65
+` own-line attribute and U = int	lost: U
+` own-line attribute exception E	lost: E
+` own-line attribute extern int f()	lost: f int
+` own-line attribute namespace N	divergent 0/0/1 at:module[0]/Let@65
+` own-line attribute open System	lost: System
+` own-line augmentation namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@56
+` own-line class [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@55
+` own-line class and U = int	lost: U
+` own-line class exception E	lost: E
+` own-line class extern int f()	lost: f int
+` own-line class namespace N	divergent 0/0/1 at:module[0]/Let@55
+` own-line class open System	lost: System
+` own-line class-second + x	lost: Last
+` own-line class-second and U = int	lost: Last
+` own-line class-second exception E	lost: Last
+` own-line class-second extern int f()	lost: Last f int
+` own-line class-second module M = int	divergent 1/1/2 at:module[0]/Let@77; lost: Last
+` own-line class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line class-second open System	lost: Last
+` own-line class-second set v = ()	lost: Last
+` own-line class-second type U = int	divergent 1/1/2 at:module[0]/Let@75; lost: Last
+` own-line file + x	divergent 2/2/4 at:module[0]/Expr@12
+` own-line file [<A>] member val V = 1	divergent 1/1/4 beyond-fcs:1 at:module[0]/Attributes@12
+` own-line file interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@22
+` own-line interface + x	lost: Last
+` own-line interface and U = int	lost: Last
+` own-line interface exception E	lost: Last
+` own-line interface extern int f()	lost: f int
+` own-line interface module M = int	lost: Last
+` own-line interface namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line interface open System	lost: Last
+` own-line interface set v = ()	lost: Last
+` own-line interface type U = int	lost: Last
+` own-line nested-module + x	divergent 2/2/4 at:module[0]/nested@0/Expr@21
+` own-line nested-module [<A>] member val V = 1	divergent 1/1/4 at:module[0]/nested@0/Attributes@21
+` own-line nested-module interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/nested@0/Expr@31
+` own-line open-attribute interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@28
+` own-line record-members + x	lost: Last
+` own-line record-members and U = int	lost: Last
+` own-line record-members exception E	lost: Last
+` own-line record-members extern int f()	divergent 2/2/3 at:module[0]/Let@35; lost: Last
+` own-line record-members module M = int	divergent 1/1/2 at:module[0]/Let@72; lost: Last
+` own-line record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line record-members open System	lost: Last
+` own-line record-members set v = ()	lost: Last
+` own-line record-members type U = int	divergent 1/1/2 at:module[0]/Let@70; lost: Last
+` own-line-left abstract-class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@52
+` own-line-left abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@76
+` own-line-left accessor interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@84
+` own-line-left accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+` own-line-left attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@43
+` own-line-left attribute namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@67
+` own-line-left augmentation namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@58
+` own-line-left class + x	lost: Last
+` own-line-left class and U = int	lost: Last
+` own-line-left class exception E	lost: Last
+` own-line-left class extern int f()	lost: Last f int
+` own-line-left class module M = int	lost: int
+` own-line-left class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line-left class open System	lost: Last
+` own-line-left class set v = ()	lost: Last
+` own-line-left class type U = int	lost: int
+` own-line-left class-second interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@52
+` own-line-left class-second namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@76
+` own-line-left file interface J	divergent 0/0/2 beyond-fcs:1 at:module[0]/Expr@24
+` own-line-left interface + x	divergent 1/1/2 at:module[0]/Let@78; lost: Last
+` own-line-left interface [<A>] let x = 1	lost: Last x
+` own-line-left interface [<A>] member val V = 1	divergent 1/1/2 at:module[0]/Let@97; lost: Last V
+` own-line-left interface abstract M : int	divergent 1/1/2 at:module[0]/Let@91; lost: Last M int
+` own-line-left interface abstract member M : int	divergent 1/1/2 at:module[0]/Let@98; lost: Last M int
+` own-line-left interface and U = int	divergent 1/1/2 at:module[0]/Let@86; lost: Last
+` own-line-left interface default _.M = 1	divergent 1/1/2 at:module[0]/Let@90; lost: Last M
+` own-line-left interface do ()	divergent 1/1/2 at:module[0]/Let@80; lost: Last
+` own-line-left interface exception E	divergent 1/1/2 at:module[0]/Let@86; lost: Last
+` own-line-left interface extern int f()	divergent 1/1/2 at:module[0]/Let@89; lost: Last f int
+` own-line-left interface inherit B()	divergent 1/1/2 at:module[0]/Let@86; lost: B Last
+` own-line-left interface interface J	divergent 1/1/2 at:module[0]/Expr@62,module[0]/Let@86; lost: Last
+` own-line-left interface let rec x = 1	lost: Last x
+` own-line-left interface let x = 1	lost: Last x
+` own-line-left interface member M : int	divergent 1/1/2 at:module[0]/Let@89; lost: Last M int
+` own-line-left interface member _.M = 1	divergent 1/1/2 at:module[0]/Let@89; lost: Last M
+` own-line-left interface member val V = 1	divergent 1/1/2 at:module[0]/Let@91; lost: Last V
+` own-line-left interface module M = int	divergent 1/1/2 at:module[0]/Let@89; lost: Last
+` own-line-left interface namespace N	divergent 1/1/3 at:module[0]/Types@0; lost: Last
+` own-line-left interface new() = T()	divergent 1/1/2 at:module[0]/Let@86; lost: Last new
+` own-line-left interface open System	divergent 1/1/2 at:module[0]/Let@86; lost: Last
+` own-line-left interface override _.M = 1	divergent 1/1/2 at:module[0]/Let@91; lost: Last M
+` own-line-left interface override val V = 1	divergent 1/1/2 at:module[0]/Let@93; lost: Last V
+` own-line-left interface private new() = T()	divergent 1/1/2 at:module[0]/Let@94; lost: Last new
+` own-line-left interface set v = ()	divergent 1/1/2 at:module[0]/Let@85; lost: Last
+` own-line-left interface static abstract M : int	divergent 1/1/2 at:module[0]/Let@98; lost: Last M int
+` own-line-left interface static do ()	divergent 1/1/2 at:module[0]/Let@87; lost: Last
+` own-line-left interface static let x = 1	divergent 1/1/2 at:module[0]/Let@91; lost: Last x
+` own-line-left interface static member M = 1	divergent 1/1/2 at:module[0]/Let@94; lost: Last M
+` own-line-left interface static member val V = 1	divergent 1/1/2 at:module[0]/Let@98; lost: Last V
+` own-line-left interface static val mutable F : int	divergent 1/1/2 at:module[0]/Let@101; lost: F Last int
+` own-line-left interface type U = int	divergent 1/1/2 at:module[0]/Let@87; lost: Last
+` own-line-left interface use x = 1	lost: Last x
+` own-line-left interface val F : int	divergent 1/1/2 at:module[0]/Let@86; lost: F Last int
+` own-line-left nested-module + x	divergent 2/2/4 at:module[0]/nested@0/Expr@23
+` own-line-left nested-module interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/nested@0/Expr@33
+` own-line-left nested-module set v = ()	divergent 2/2/4 at:module[0]/nested@0/Expr@23
+` own-line-left open-attribute interface J	divergent 0/0/1 at:module[0]/Expr@30
+` own-line-left record-members interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@47
+` own-line-left record-members namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@71
+` own-line-right abstract-class + x	lost: Last
+` own-line-right abstract-class and U = int	lost: Last
+` own-line-right abstract-class exception E	lost: Last
+` own-line-right abstract-class extern int f()	lost: Last f
+` own-line-right abstract-class module M = int	lost: M
+` own-line-right abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line-right abstract-class open System	lost: Last
+` own-line-right abstract-class set v = ()	lost: Last
+` own-line-right abstract-class type U = int	lost: U
+` own-line-right accessor and U = int	divergent 1/1/2 at:module[0]/Let@101
+` own-line-right accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+` own-line-right attribute [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@82
+` own-line-right attribute and U = int	lost: U
+` own-line-right attribute exception E	lost: E
+` own-line-right attribute extern int f()	lost: f int
+` own-line-right attribute namespace N	divergent 0/0/1 at:module[0]/Let@82
+` own-line-right attribute open System	lost: System
+` own-line-right augmentation interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@49
+` own-line-right augmentation namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@73
+` own-line-right class [<A>] let x = 1	lost: A x
+` own-line-right class exception E	lost: E
+` own-line-right class extern int f()	lost: f int
+` own-line-right class interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@48
+` own-line-right class let rec x = 1	lost: x
+` own-line-right class let x = 1	lost: x
+` own-line-right class module M = int	lost: M int
+` own-line-right class namespace N	divergent 0/0/1 at:module[0]/Let@72
+` own-line-right class open System	lost: System
+` own-line-right class type U = int	lost: U int
+` own-line-right class use x = 1	lost: x
+` own-line-right class-second + x	lost: Last
+` own-line-right class-second and U = int	lost: Last
+` own-line-right class-second exception E	lost: Last
+` own-line-right class-second extern int f()	lost: Last f int
+` own-line-right class-second module M = int	divergent 1/1/2 at:module[0]/Let@94; lost: Last
+` own-line-right class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line-right class-second open System	lost: Last
+` own-line-right class-second set v = ()	lost: Last
+` own-line-right class-second type U = int	divergent 1/1/2 at:module[0]/Let@92; lost: Last
+` own-line-right file + x	divergent 1/1/2 at:module[0]/Expr@0,module[0]/Let@0,module[0]/Expr@29
+` own-line-right file [<A>] member val V = 1	divergent 1/1/3 beyond-fcs:1 at:module[0]/Attributes@29
+` own-line-right file interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@39
+` own-line-right interface + x	lost: Last
+` own-line-right interface and U = int	lost: Last
+` own-line-right interface exception E	lost: Last
+` own-line-right interface extern int f()	lost: f int
+` own-line-right interface module M = int	lost: Last
+` own-line-right interface namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line-right interface open System	lost: Last
+` own-line-right interface set v = ()	lost: Last
+` own-line-right interface type U = int	lost: Last
+` own-line-right nested-module [<A>] let x = 1	lost: A x
+` own-line-right nested-module exception E	lost: E
+` own-line-right nested-module extern int f()	lost: f int
+` own-line-right nested-module interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@48
+` own-line-right nested-module let rec x = 1	lost: x
+` own-line-right nested-module let x = 1	lost: x
+` own-line-right nested-module module M = int	lost: M int
+` own-line-right nested-module open System	lost: System
+` own-line-right nested-module type U = int	lost: U int
+` own-line-right nested-module use x = 1	lost: x
+` own-line-right open-attribute interface J	divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@45
+` own-line-right record-members + x	lost: Last
+` own-line-right record-members and U = int	lost: Last
+` own-line-right record-members exception E	lost: Last
+` own-line-right record-members extern int f()	divergent 2/2/3 at:module[0]/Let@52; lost: Last
+` own-line-right record-members module M = int	divergent 1/1/2 at:module[0]/Let@89; lost: Last
+` own-line-right record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` own-line-right record-members open System	lost: Last
+` own-line-right record-members set v = ()	lost: Last
+` own-line-right record-members type U = int	divergent 1/1/2 at:module[0]/Let@87; lost: Last
+` same-line abstract-class + x	lost: Last
+` same-line abstract-class and U = int	lost: Last
+` same-line abstract-class exception E	lost: Last
+` same-line abstract-class extern int f()	lost: Last f
+` same-line abstract-class module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+` same-line abstract-class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line abstract-class open System	lost: Last
+` same-line abstract-class set v = ()	lost: Last
+` same-line abstract-class type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+` same-line accessor + x	divergent 1/1/2 at:module[0]/Let@68
+` same-line accessor and U = int	divergent 1/1/2 at:module[0]/Let@76
+` same-line accessor exception E	divergent 1/1/2 at:module[0]/Let@76
+` same-line accessor extern int f()	lost: f int
+` same-line accessor namespace N	divergent 0/0/2 at:module[0]/Types@0
+` same-line accessor open System	divergent 1/1/2 at:module[0]/Let@76
+` same-line attribute + x	lost: Last
+` same-line attribute and U = int	lost: Last
+` same-line attribute exception E	lost: Last
+` same-line attribute extern int f()	lost: Last f int
+` same-line attribute module M = int	lost: M int
+` same-line attribute namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line attribute open System	lost: Last
+` same-line attribute set v = ()	lost: Last set v
+` same-line attribute type U = int	lost: U int
+` same-line augmentation namespace N	divergent 0/0/2 at:module[0]/Types@0,module[0]/Let@52
+` same-line class + x	lost: Last
+` same-line class and U = int	lost: Last
+` same-line class exception E	lost: Last
+` same-line class extern int f()	lost: Last f int
+` same-line class module M = int	lost: int
+` same-line class namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line class open System	lost: Last
+` same-line class set v = ()	lost: Last
+` same-line class type U = int	lost: int
+` same-line class-second + x	lost: Last
+` same-line class-second and U = int	lost: Last
+` same-line class-second exception E	lost: Last
+` same-line class-second extern int f()	lost: Last f int
+` same-line class-second module M = int	divergent 1/1/2 at:module[0]/Let@73; lost: Last
+` same-line class-second namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line class-second open System	lost: Last
+` same-line class-second set v = ()	lost: Last
+` same-line class-second type U = int	divergent 1/1/2 at:module[0]/Let@71; lost: Last
+` same-line file + x	divergent 2/2/4 at:module[0]/Expr@12
+` same-line file interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@22
+` same-line file set v = ()	divergent 2/2/4 at:module[0]/Expr@12
+` same-line interface + x	lost: Last
+` same-line interface and U = int	lost: Last
+` same-line interface exception E	lost: Last
+` same-line interface extern int f()	lost: f int
+` same-line interface module M = int	lost: Last
+` same-line interface namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line interface open System	lost: Last
+` same-line interface set v = ()	lost: Last
+` same-line interface type U = int	lost: Last
+` same-line nested-module + x	divergent 2/2/4 at:module[0]/nested@0/Expr@17
+` same-line nested-module interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/nested@0/Expr@27
+` same-line nested-module set v = ()	divergent 2/2/4 at:module[0]/nested@0/Expr@17
+` same-line open-attribute interface J	divergent 1/1/3 beyond-fcs:1 at:module[0]/Expr@28
+` same-line record-members + x	lost: Last
+` same-line record-members and U = int	lost: Last
+` same-line record-members exception E	lost: Last
+` same-line record-members extern int f()	divergent 2/2/3 at:module[0]/Let@31; lost: Last
+` same-line record-members module M = int	divergent 1/1/2 at:module[0]/Let@68; lost: Last
+` same-line record-members namespace N	divergent 0/0/2 at:module[0]/Types@0; lost: Last
+` same-line record-members open System	lost: Last
+` same-line record-members set v = ()	lost: Last
+` same-line record-members type U = int	divergent 1/1/2 at:module[0]/Let@66; lost: Last
