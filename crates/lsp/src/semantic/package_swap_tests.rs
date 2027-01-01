@@ -76,9 +76,9 @@ pub(super) enum Kind {
     Packages,
     /// A framework package, whose DLLs the resolution lists.
     Framework,
-    /// A framework package the assets file names as a package too, so that the
-    /// build reads each of its DLLs twice. Both sides hold DLLs of the same
-    /// names.
+    /// A framework package the assets file names as a package too, so that each
+    /// of its DLLs is listed twice. The build reads it once. Both sides hold
+    /// DLLs of the same names.
     Twice,
     /// A framework package whose B holds A's DLLs, the very files by hard link,
     /// and one more: nothing but the list of them tells the sides apart.
@@ -225,8 +225,8 @@ impl Kind {
     /// How many of a package's DLLs a build reads. A pack's are read after them.
     fn reads(self) -> usize {
         match self {
-            Kind::Packages | Kind::Twice => 4,
-            Kind::Framework | Kind::Listed => 2,
+            Kind::Packages => 4,
+            Kind::Framework | Kind::Twice | Kind::Listed => 2,
         }
     }
 
@@ -1721,24 +1721,34 @@ fn served(cells: &[Cell], warm: Warm) -> Served {
             "a build recorded other than a read of what stood at each path; {warm:?} {cell}"
         );
     }
-    // A package's DLL is served in most cells of a swap, its pack's aside.
+    // How often the cache serves a DLL, in the cells of a swap. Three of the four
+    // DLLs of a cell's packages come from it, on average. A cell with one
+    // framework package has two, and rarely a chance to.
     let swapped = |cell: &Cell| !matches!(cell.op, Op::Finish(_) | Op::Longer(_));
-    let (mut served, mut packs, mut swaps) = (0, 0, 0);
+    let mut hits: BTreeMap<Kind, (usize, usize)> = BTreeMap::new();
     for (cell, outcome) in cells
         .iter()
         .zip(&outcomes)
         .filter(|(cell, _)| swapped(cell))
     {
-        served += outcome.served;
-        packs += usize::from(cell.kind == Kind::Packages);
-        swaps += 1;
+        let (cells, hits) = hits.entry(cell.kind).or_default();
+        *cells += 1;
+        *hits += outcome.served;
     }
-    println!("{warm:?}: {} cells, {served} hits in {swaps}", cells.len());
+    println!(
+        "{warm:?}: {} cells; swapped cells and hits: {hits:?}",
+        cells.len()
+    );
     if warm == Warm::Off {
         assert!(outcomes.iter().all(|outcome| outcome.served == 0));
     } else {
-        let floor = 3 * packs + swaps;
-        assert!(served > floor, "{warm:?}: {served} hits of {floor}");
+        for (kind, (cells, hits)) in hits {
+            let alive = match kind {
+                Kind::Packages => hits > 3 * cells,
+                Kind::Framework | Kind::Twice | Kind::Listed => 4 * hits > cells,
+            };
+            assert!(alive, "{warm:?} {kind:?}: {hits} hits in {cells} cells");
+        }
     }
     let mut served = Served::new();
     for (cell, outcome) in cells.iter().zip(&outcomes) {

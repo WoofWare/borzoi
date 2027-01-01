@@ -135,6 +135,10 @@ gaps: `-r:` in `OtherFlags`; the properties that those are computed from, such
 as `AssemblySearchPath_UseHintPathFromItem`, with NUnit's runner on; a task
 output that writes a property whose name is worked out during the build; and the
 package build files of an unrestored project (#1029).
+A project's reference DLLs are folded in the order that the F# compiler reads
+them in (`crates/lsp/src/compiler_order.rs`), since the later of two auto-opened
+modules hides the earlier. `reference_order_msbuild_diff` holds it to real
+builds and to what their programs print.
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

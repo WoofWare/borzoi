@@ -3428,7 +3428,8 @@ struct ReportedShortfall {
 /// project reference that could not be read, or a project, the entry itself
 /// among them, whose own reference list, or what one of its references
 /// contributes, is in doubt ([`graph_doubt_edges`]), or the entry for its
-/// `<Reference>` items ([`crate::assembly_references`]); each says why.
+/// `<Reference>` items ([`crate::assembly_references`]) or for the order of its
+/// DLLs ([`crate::compiler_order`]); each says why.
 fn report_reference_shortfall(
     (project, dotnet_root, target_framework): &(ProjectId, Option<PathBuf>, ServedTfm),
     refs: &ReferenceSet,
@@ -3743,9 +3744,9 @@ struct ReferenceEdge {
 /// one [`ReferenceEdge`] per declared project-reference edge saying what became
 /// of it.
 struct ReferenceSet {
-    /// The composed reference DLLs, in fold order (package, framework, F# refs,
-    /// C# refs) — the order matters, because [`build_env_from_dll_paths`]
-    /// assigns each assembly an id by position.
+    /// The composed reference DLLs, in the order that the compiler reads them in
+    /// ([`crate::compiler_order`]). [`build_env_from_dll_paths`] folds them so,
+    /// and assigns each assembly an id by position.
     dlls: Vec<PathBuf>,
     /// One entry per declared edge, in `fsharp` then `csharp` order.
     edges: Vec<ReferenceEdge>,
@@ -3991,7 +3992,8 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
 
 /// The composed reference-DLL set for `project`: the assets file's package +
 /// framework DLLs, the F# `<ProjectReference>` output DLLs, and the C#
-/// `<ProjectReference>` sidecar metadata DLLs, in that order. This is
+/// `<ProjectReference>` sidecar metadata DLLs, in the compiler's order
+/// ([`crate::compiler_order`]). This is
 /// **exactly** the list [`build_assembly_env`] folds into the env — split out
 /// so the reference-set differential oracle (and any debugging surface) can
 /// observe the set itself rather than the parsed env, whose per-DLL
@@ -4206,19 +4208,22 @@ fn resolve_reference_dlls(
         Ok(dlls) => (dlls, None),
         Err(why) => (Vec::new(), Some(why)),
     };
-    let doubts = usize::from(own_doubt.is_some());
-    let dlls: Vec<PathBuf> = libraries
+    let projects: HashSet<PathBuf> = ref_dlls.iter().chain(&csharp_ref_dlls).cloned().collect();
+    let mut dlls: Vec<PathBuf> = libraries
         .into_iter()
         .chain(ref_dlls)
         .chain(csharp_ref_dlls)
         .chain(own_dlls)
         .collect();
+    let order_doubt = crate::compiler_order::sort(&mut dlls, &projects, observer);
+    let own_doubts: Vec<&'static str> = own_doubt.into_iter().chain(order_doubt).collect();
+    let doubts = own_doubts.len();
 
     let edges: Vec<ReferenceEdge> = fsharp_edges
         .into_iter()
         .chain(csharp_edges)
         .chain(graph_doubt_edges(ref_targets))
-        .chain(own_doubt.map(|why| ReferenceEdge {
+        .chain(own_doubts.into_iter().map(|why| ReferenceEdge {
             project: project.to_path_buf(),
             outcome: ReferenceOutcome::Unread {
                 why,
@@ -4971,9 +4976,6 @@ fn is_fsharp_project(path: &Path) -> bool {
 /// mask agrees; where the lower comes first, or where both are kept (equal
 /// versions, differing tokens), the env serves a type of the second DLL that
 /// the compiler cannot see. Those cells are pinned there as wrong (#1530).
-/// Fixing it is not reversing the mask: the order of the list the env is built
-/// from is not the compiler's (package DLLs, then framework DLLs, then
-/// project outputs).
 ///
 /// The motivating case: a project that transitively references the legacy
 /// `System.Runtime` 4.x package restores its `ref/…/System.Runtime.dll` contract
