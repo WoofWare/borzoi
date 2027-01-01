@@ -1,11 +1,11 @@
 protocol 0x9034466f76ae7767
 print-wire 0x49672d0cc0f8847e
-syntax-wire 4.6 0xe26e15e3e32a2e6e
-syntax-wire 4.7 0xe26e15e3e32a2e6e
-syntax-wire 5.0 0xa920e5c6fee511be
-syntax-wire 6.0 0xa920e5c6fee511be
-syntax-wire 7.0 0xa920e5c6fee511be
-syntax-wire 8.0 0xfb7adf0e24a9c7d5
-syntax-wire 9.0 0xc51c41f6ad46251f
-syntax-wire 10.0 0xc51c41f6ad46251f
-syntax-wire 11.0 0x9b7e52596bce3514
+syntax-wire 4.6 0x78955e1c7a641a2c
+syntax-wire 4.7 0x78955e1c7a641a2c
+syntax-wire 5.0 0xeff2abd2cce6f6e4
+syntax-wire 6.0 0xeff2abd2cce6f6e4
+syntax-wire 7.0 0xeff2abd2cce6f6e4
+syntax-wire 8.0 0x91a00380af57ab57
+syntax-wire 9.0 0xcc3321a913f932f9
+syntax-wire 10.0 0xcc3321a913f932f9
+syntax-wire 11.0 0x92d548a4b0e7175a

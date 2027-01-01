@@ -66,6 +66,7 @@ const ANSWERED: &[&str] = &[
     "option i32",
     "option node",
     "option static-str",
+    "option string",
     "option token",
     "option value",
     "vec enum",
@@ -91,6 +92,7 @@ fn shape_kind(shape: &Shape) -> String {
         Elem::Usize => "usize",
         Elem::I32 => "i32",
         Elem::StaticStr => "static-str",
+        Elem::String => "string",
         Elem::TextRange | Elem::Tuple(_) => unreachable!("not on the wire"),
     };
     format!("{container} {elem}")
@@ -288,7 +290,7 @@ fn schema_type(shape: &Shape) -> String {
     let elem = match shape.elem() {
         Elem::Node(n) | Elem::Enum(n) => format!("&{n}"),
         Elem::Value(n) => n.clone(),
-        Elem::Token | Elem::StaticStr => "string".to_string(),
+        Elem::Token | Elem::StaticStr | Elem::String => "string".to_string(),
         Elem::Bool => "bool".to_string(),
         Elem::Usize => "u32".to_string(),
         Elem::I32 => "i32".to_string(),
@@ -369,7 +371,7 @@ fn reader_shape(s: &Surface, shape: &Shape) -> String {
         Elem::Node(n) => format!("Elem::Node(&[{}])", s.tag(n)),
         Elem::Enum(n) => format!("Elem::Node({})", enum_constant_name(n)),
         Elem::Value(n) => format!("Elem::Value({})", enum_constant_name(n)),
-        Elem::Token | Elem::StaticStr => "Elem::Text".to_string(),
+        Elem::Token | Elem::StaticStr | Elem::String => "Elem::Text".to_string(),
         Elem::Bool => "Elem::Bool".to_string(),
         Elem::Usize => "Elem::U32".to_string(),
         Elem::I32 => "Elem::I32".to_string(),
@@ -402,7 +404,7 @@ fn reader_type(s: &Surface, shape: &Shape) -> String {
         Elem::Node(n) | Elem::Enum(n) => format!("{n}<'t>"),
         Elem::Value(n) if s.borrows(n) => format!("{n}<'t>"),
         Elem::Value(n) => n.clone(),
-        Elem::Token | Elem::StaticStr => "&'t str".to_string(),
+        Elem::Token | Elem::StaticStr | Elem::String => "&'t str".to_string(),
         Elem::Bool => "bool".to_string(),
         Elem::Usize => "usize".to_string(),
         Elem::I32 => "i32".to_string(),

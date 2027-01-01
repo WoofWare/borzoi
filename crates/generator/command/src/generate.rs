@@ -235,9 +235,11 @@ fn input_location(
 ) -> Option<String> {
     let input = match refusal {
         Refusal::TooLong(input)
+        | Refusal::LineTooLong(input)
         | Refusal::NotFSharp(input)
         | Refusal::NotUtf8(input)
         | Refusal::Unassigned { input, .. }
+        | Refusal::SkippedDirective { input, .. }
         | Refusal::Unparsed { input, .. } => input,
         Refusal::Generator(_)
         | Refusal::Stopped(_)
@@ -251,11 +253,13 @@ fn input_location(
         Input::Source(path) => path.to_string(),
         Input::Output(file) => format!("{}/{file}", contents.manifest.directory()),
     };
-    let Refusal::Unparsed { errors, .. } = refusal else {
-        return Some(path);
+    let offset = match refusal {
+        Refusal::SkippedDirective { range, .. } => Some(range.start),
+        // Use the same parser error that Refusal displays.
+        Refusal::Unparsed { errors, .. } => errors.parser.first().map(|error| error.span.start),
+        _ => None,
     };
-    // Use the same parser error that Refusal displays.
-    let Some(offset) = errors.parser.first().map(|error| error.span.start) else {
+    let Some(offset) = offset else {
         return Some(path);
     };
     let before = &declared.files[input].contents[..offset];

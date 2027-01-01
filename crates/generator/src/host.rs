@@ -12,7 +12,7 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
+use crate::{Input, Language, Output, ReadError, Request, Stopped, Table, skipped_directive};
 
 /// Maximum number of calls to a generator in one [`run`]. A generator that
 /// needs several files can request them all in one call.
@@ -22,6 +22,12 @@ pub const MAX_ROUNDS: usize = 1024;
 /// syntax tree or its bytes. This leaves room for the answer in the memory of a
 /// WebAssembly generator, which has [`MAX_MEMORY`](crate::MAX_MEMORY).
 pub const MAX_INPUT_BYTES: usize = 64 << 20;
+
+/// Maximum size in bytes of a line in a file whose syntax tree a generator asks for,
+/// without its line break. F# keeps a column in 22 bits. On a longer line its columns
+/// start again from zero, so F# can lay out the code differently, and find the doc
+/// comment of another declaration.
+pub const MAX_LINE_BYTES: usize = (1 << 22) - 1;
 
 /// The conditional compilation symbol F# defines when compiling a source file.
 pub const COMPILED: &str = "COMPILED";
@@ -64,6 +70,9 @@ pub enum Refusal {
     Undeclared(String),
     /// The named input exceeds [`MAX_INPUT_BYTES`].
     TooLong(String),
+    /// The generator requested the syntax tree of the named input, which has a line that
+    /// exceeds [`MAX_LINE_BYTES`].
+    LineTooLong(String),
     /// The generator requested the syntax tree of the named input, which isn't an F# file.
     NotFSharp(String),
     /// The generator requested the syntax tree of the named input, which isn't UTF-8.
@@ -75,6 +84,16 @@ pub enum Refusal {
         input: String,
         /// The missing symbols, sorted by name.
         symbols: Vec<String>,
+    },
+    /// The generator requested the syntax tree of an input with a directive that F#'s
+    /// lexer skips and ours doesn't.
+    SkippedDirective {
+        /// The name of the input containing the directive.
+        input: String,
+        /// The `#` and the word after it, such as `#light`.
+        text: String,
+        /// The byte range of `text` in the input.
+        range: Range<usize>,
     },
     /// The host couldn't parse an input using the requested version of F#.
     Unparsed {
@@ -121,6 +140,10 @@ impl fmt::Display for Refusal {
                     "the input {input:?} is longer than {MAX_INPUT_BYTES} bytes"
                 )
             }
+            Refusal::LineTooLong(input) => write!(
+                f,
+                "the input {input:?} has a line that is longer than {MAX_LINE_BYTES} bytes"
+            ),
             Refusal::NotFSharp(input) => write!(
                 f,
                 "the generator requested the syntax tree of {input:?}, which is not an F# file"
@@ -136,6 +159,12 @@ impl fmt::Display for Refusal {
                     [symbol] => format!("{symbol} is"),
                     symbols => format!("{} are", symbols.join(", ")),
                 }
+            ),
+            Refusal::SkippedDirective { input, text, range } => write!(
+                f,
+                "the input {input:?} has the directive `{text}` at byte {}. doggerel can't read \
+                 a file with that directive yet",
+                range.start
             ),
             Refusal::Unparsed {
                 input,
@@ -246,6 +275,9 @@ impl Declared {
                 let kind = file.kind.ok_or_else(|| Refusal::NotFSharp(input.clone()))?;
                 let text = std::str::from_utf8(&file.contents)
                     .map_err(|_| Refusal::NotUtf8(input.clone()))?;
+                if text.split('\n').any(|line| line.len() > MAX_LINE_BYTES) {
+                    return Err(Refusal::LineTooLong(input.clone()));
+                }
                 let defined = self.symbols.iter().filter(|(_, defined)| **defined);
                 let mut defined: HashSet<String> = defined.map(|(name, _)| name.clone()).collect();
                 defined.insert(COMPILED.to_owned());
@@ -267,6 +299,15 @@ impl Declared {
                     return Err(Refusal::Unassigned {
                         input: input.clone(),
                         symbols: unassigned,
+                    });
+                }
+                // Ask this before whether there are errors. The directive can be why there
+                // are, and then this says more.
+                if let Some(range) = skipped_directive(&parse.root) {
+                    return Err(Refusal::SkippedDirective {
+                        input: input.clone(),
+                        text: text[range.clone()].to_owned(),
+                        range,
                     });
                 }
                 borzoi_syntax_wire::write(&parse).map_err(|error| match error {

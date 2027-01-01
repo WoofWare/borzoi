@@ -100,7 +100,7 @@ run_step() { # name
   pkg="$(package_of "$(crate_of "$1")")"
   case "$1" in
     parser-corpus) ignored --profile gate --test all parser_corpus:: ;;
-    parser-corpus-diff) ignored --test all parser_corpus_diff:: ;;
+    parser-corpus-diff) ignored_filters parser_corpus_diff:: parser_diff_doc_comments:: ;;
     feature-gates) ignored --test all parser_diff_feature_gates:: ;;
     version-dependence) ignored --profile gate --test all version_dependence_census:: ;;
     print-roundtrip) ignored --test all print_roundtrip::corpus:: ;;

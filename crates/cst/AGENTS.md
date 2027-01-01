@@ -93,6 +93,11 @@ Walk audits live in `borzoi-corpus-diff` (`tests/project_resolution/walk_audit_g
 since the feature reaches a crate's examples through its dev-dependencies and
 `borzoi-sema`'s instruction-count examples must build as the server does.
 
+`doc_comment` says which `///` comment F# attaches to a declaration. The `doc` accessors use
+it. The LSP's hover text doesn't: it has its own rules, in `crates/lsp/src/xml_doc/source.rs`.
+`tests/all/parser_diff_doc_comments.rs` holds `doc_comment` to FCS, and the corpus sweep
+(`parser_corpus_diff`) compares every doc comment in the corpus.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-cst`; the repository's root `AGENTS.md` has the pre-push gate.
