@@ -23,9 +23,9 @@ use crate::common::fcs_record::read_fcs_record;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Documented {
     /// Where the declaration's name starts, or if it has no name, its pattern or
-    /// its type. It is 0 if a `#line` may have renumbered F#'s lines.
+    /// its type.
     pub at: usize,
-    /// Where the comment starts, or 0 too.
+    /// Where the comment starts.
     pub comment_at: usize,
     /// F#'s type for the declaration.
     pub kind: &'static str,
@@ -40,10 +40,8 @@ pub struct Documented {
 pub fn fcs_docs(json: &str, source: &str) -> BTreeSet<Documented> {
     let record = read_fcs_record(json);
     let lines = LineIndex::new(source);
-    let offset = |(line, column)| match is_renumbered(source) {
-        true => 0,
-        false => lines.offset(line, column),
-    };
+    // Positions in the file as it is. F# doesn't apply a `#line` to them.
+    let offset = |(line, column)| lines.offset(line, column);
     let mut docs = BTreeSet::new();
     let mut work = vec![&record];
     while let Some(value) = work.pop() {
@@ -78,15 +76,6 @@ fn fcs_text(lines: &[Value]) -> Option<String> {
         line.strip_prefix(' ').unwrap_or(line).to_owned()
     };
     (!lines.is_empty()).then(|| lines.iter().map(line).collect::<Vec<_>>().join("\n"))
-}
-
-/// A `#line` changes the numbers of the lines after it.
-fn is_renumbered(source: &str) -> bool {
-    source
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix('#'))
-        .map(|rest| rest.strip_prefix("line").unwrap_or(rest).trim_start())
-        .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// The line and column where the part `v` of F#'s tree starts, which is where the
@@ -132,11 +121,8 @@ fn fcs_declaration(v: &Value) -> (&'static str, &Value) {
 }
 
 /// What the `doc` accessors of our tree answer.
-pub fn our_docs(parse: &Parse, source: &str) -> BTreeSet<Documented> {
-    let offset = |token: &SyntaxToken| match is_renumbered(source) {
-        true => 0,
-        false => token.text_range().start().into(),
-    };
+pub fn our_docs(parse: &Parse) -> BTreeSet<Documented> {
+    let offset = |token: &SyntaxToken| token.text_range().start().into();
     let mut docs = BTreeSet::new();
     for node in parse.root.descendants() {
         let Some((kind, name, Some(text))) = our_declaration(&node) else {
@@ -263,7 +249,7 @@ pub fn compare_docs(
     json: &str,
     source: &str,
 ) -> Result<BTreeSet<Documented>, String> {
-    let (ours, theirs) = (our_docs(parse, source), fcs_docs(json, source));
+    let (ours, theirs) = (our_docs(parse), fcs_docs(json, source));
     if ours == theirs {
         return Ok(ours);
     }

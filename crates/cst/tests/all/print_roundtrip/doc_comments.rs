@@ -309,7 +309,7 @@ fn parses_as<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Result<(), Stri
                     lang,
                 },
             );
-            let texts = our_docs(&ours, &printed).into_iter().map(|doc| doc.text);
+            let texts = our_docs(&ours).into_iter().map(|doc| doc.text);
             let given = docs.declarations.iter().filter_map(|d| d.comment.clone());
             if !texts.eq(given) {
                 return Err(failed(format!("at {lang}, `doc` answers with other texts")));

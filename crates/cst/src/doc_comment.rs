@@ -174,31 +174,35 @@ fn is_light(token: &SyntaxToken) -> bool {
         .parent_ancestors()
         .take(3)
         .find(|node| node.kind() == SyntaxKind::HASH_DIRECTIVE_DECL);
-    let Some(directive) = directive else {
+    let Some(hash) = directive.as_ref().and_then(first_token) else {
         return false;
     };
-    let tokens = directive
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token);
-    let mut words = tokens.filter(is_real);
-    let (Some(hash), Some(name)) = (words.next(), words.next()) else {
-        return false;
-    };
-    if hash.text_range().end() != name.text_range().start() {
-        return false;
+    let mut line = String::new();
+    let mut next = Some(hash.clone());
+    while let Some(t) = next.filter(|_| !line.contains('\n')) {
+        line += t.text();
+        next = t.next_token();
     }
-    match (name.text(), words.next(), words.next()) {
-        // Without an argument, it has to be the last thing on its line.
-        ("light", None, None) => {
-            let after = std::iter::successors(name.next_token(), SyntaxToken::next_token)
-                .find(|t| t.kind() != SyntaxKind::WHITESPACE && !t.text().is_empty());
-            after.is_some_and(|t| matches!(t.text(), "\n" | "\r\n"))
-        }
-        ("light" | "indent", Some(argument), None) => {
-            argument.text() == "\"on\"" && argument.text_range().start() > name.text_range().end()
-        }
-        _ => false,
+    let end = token.text_range().end() - hash.text_range().start();
+    skipped_light(&line).is_some_and(|skipped| usize::from(end) <= skipped)
+}
+
+/// How much of `line` F#'s lexer skips as a directive about light syntax. These are
+/// its rules, where a blank is a space or a tab:
+///
+/// - `#light`, any blanks, and the end of the line, which is `\n` or `\r\n`;
+/// - `#light` or `#indent`, one or more blanks, and `"on"`.
+fn skipped_light(line: &str) -> Option<usize> {
+    let after = |word| line.strip_prefix(word);
+    let light = after("#light");
+    let rest = light.or_else(|| after("#indent"))?;
+    let argument = rest.trim_start_matches([' ', '\t']);
+    let before_argument = line.len() - argument.len();
+    if argument.len() < rest.len() && argument.starts_with("\"on\"") {
+        return Some(before_argument + "\"on\"".len());
     }
+    let is_end = argument.starts_with('\n') || argument.starts_with("\r\n");
+    (light.is_some() && is_end).then_some(before_argument)
 }
 
 fn has_token(node: &SyntaxNode, kind: SyntaxKind) -> bool {

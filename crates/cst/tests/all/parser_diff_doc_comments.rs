@@ -6,6 +6,8 @@
 //! every kind of declaration, so it covers where each kind looks for its comment.
 //! [`diff_every_short_run_of_trivia`] puts every short run of comments, directives
 //! and blank lines before one declaration, so it covers which lines are then found.
+//! [`diff_every_spelling_of_light`] does that for the one directive that our tree
+//! has and F#'s lexer skips.
 //! [`diff_a_comment_above_every_line_of_the_corpus`] does the first for real files.
 //!
 //! The corpus sweep (`parser_corpus_diff`) compares the comments that its files
@@ -21,8 +23,8 @@ use tempfile::NamedTempFile;
 
 use crate::common::normalised_ast::docs::{Documented, compare_docs};
 use crate::common::{
-    collect_fsharp_corpus_files, corpus_root, fcs_ast_batch, fcs_parse_had_errors,
-    is_fcs_script_path, par_map, read_corpus_source,
+    collect_fsharp_corpus_files, corpus_root, fcs_ast_batch, fcs_ast_batch_at,
+    fcs_parse_had_errors, is_fcs_script_path, par_map, read_corpus_source,
 };
 
 /// The declarations of an implementation file: every kind, with what can be written
@@ -89,7 +91,9 @@ const SIGNATURES: &[&str] = &[
     "namespace N\ntype System.String with\n    member P : int\ntype D = delegate of int -> int\nmodule L = System.Collections\n",
 ];
 
-fn read(source: &str, kind: FileKind, is_script: bool) -> Parse {
+type Case = (String, FileKind);
+
+fn read(source: &str, kind: FileKind, is_script: bool, lang: LanguageVersion) -> Parse {
     // What F#'s parser service defines for a file.
     let symbols = [
         "EDITING",
@@ -100,28 +104,31 @@ fn read(source: &str, kind: FileKind, is_script: bool) -> Parse {
         ParseOptions {
             file_kind: kind,
             symbols: &symbols.map(str::to_owned).into(),
-            lang: LanguageVersion::Preview,
+            lang,
         },
     )
 }
 
 /// The comments of `source`, or `None` if F# refuses it, or how we differ.
-fn grade(source: &str, kind: FileKind) -> Result<Option<BTreeSet<Documented>>, String> {
+fn grade(
+    (source, kind): &Case,
+    lang: LanguageVersion,
+) -> Result<Option<BTreeSet<Documented>>, String> {
     let suffix = match kind {
         FileKind::Impl => ".fs",
         FileKind::Sig => ".fsi",
     };
     let mut file = NamedTempFile::with_suffix(suffix).expect("create tempfile");
     file.write_all(source.as_bytes()).expect("write source");
-    let json = fcs_ast_batch(file.path());
-    let parse = read(source, kind, false);
+    let json = fcs_ast_batch_at(file.path(), &lang.to_string());
+    let parse = read(source, *kind, false, lang);
     if fcs_parse_had_errors(&json) || !parse.errors.is_empty() {
         // Which files have an error is for the tests of the parser.
         return Ok(None);
     }
     compare_docs(&parse, &json, source)
         .map(Some)
-        .map_err(|why| format!("{source}{why}"))
+        .map_err(|why| format!("at {lang}:\n{source}{why}"))
 }
 
 /// The tokens of the file that have any text, other than trivia.
@@ -152,8 +159,8 @@ fn with_comments(source: &str, comments: &[(usize, &str)]) -> String {
 }
 
 /// Holds `cases` to F#, and gives the comments of each that F# takes.
-fn hold(cases: &[(String, FileKind)]) -> Vec<BTreeSet<Documented>> {
-    let graded = par_map(cases.len(), |i| grade(&cases[i].0, cases[i].1));
+fn hold(cases: &[Case], lang: LanguageVersion) -> Vec<BTreeSet<Documented>> {
+    let graded = par_map(cases.len(), |i| grade(&cases[i], lang));
     let (mut taken, mut failures) = (Vec::new(), Vec::new());
     for result in graded {
         match result {
@@ -171,30 +178,38 @@ fn hold(cases: &[(String, FileKind)]) -> Vec<BTreeSet<Documented>> {
     taken
 }
 
-#[test]
-fn diff_a_comment_in_every_gap() {
+/// Every file of the lists, with a comment in every gap between two tokens. If
+/// `in_pairs`, then also with a second one up to three gaps later.
+fn with_a_comment_in_every_gap(in_pairs: bool) -> Vec<Case> {
     let files = IMPLEMENTATIONS
         .iter()
         .map(|source| (*source, FileKind::Impl));
     let files = files.chain(SIGNATURES.iter().map(|source| (*source, FileKind::Sig)));
     let mut cases = Vec::new();
     for (source, kind) in files {
-        let parse = read(source, kind, false);
+        let parse = read(source, kind, false, LanguageVersion::MAX);
         assert!(parse.errors.is_empty(), "{source}{:?}", parse.errors);
-        assert_eq!(grade(source, kind), Ok(Some(BTreeSet::new())), "{source}");
+        let plain = grade(&(source.to_owned(), kind), LanguageVersion::MAX);
+        assert_eq!(plain, Ok(Some(BTreeSet::new())), "{source}");
         let gaps: Vec<usize> = tokens(&parse)
             .map(|token| token.text_range().start().into())
             .collect();
         for (i, &first) in gaps.iter().enumerate() {
             cases.push((with_comments(source, &[(first, "/// one")]), kind));
             // One token apart is where a declaration may have a second place to look.
-            for &second in gaps[i + 1..].iter().take(3) {
+            for &second in gaps[i + 1..].iter().take(if in_pairs { 3 } else { 0 }) {
                 let comments = [(first, "/// one"), (second, "///two")];
                 cases.push((with_comments(source, &comments), kind));
             }
         }
     }
-    let taken = hold(&cases);
+    cases
+}
+
+#[test]
+fn diff_a_comment_in_every_gap() {
+    let cases = with_a_comment_in_every_gap(true);
+    let taken = hold(&cases, LanguageVersion::MAX);
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for doc in taken.iter().flatten() {
         *kinds.entry(doc.kind).or_default() += 1;
@@ -262,11 +277,11 @@ const TRIVIA: &[&str] = &[
     "#r \"a\"",
 ];
 
-#[test]
-fn diff_every_short_run_of_trivia() {
+/// A declaration after every run of up to `longest` pieces.
+fn after_every_run_of_trivia(longest: usize) -> Vec<Case> {
     let mut runs: Vec<Vec<&str>> = vec![Vec::new()];
     let mut cases = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..longest {
         runs = runs
             .iter()
             .flat_map(|run| {
@@ -280,7 +295,26 @@ fn diff_every_short_run_of_trivia() {
             (format!("let a = 1\n{trivia}let b = 1\n"), FileKind::Impl)
         }));
     }
-    let taken = hold(&cases);
+    cases
+}
+
+/// F#'s lexer and grammar depend on the version of F#, so the versions before the
+/// last one have a smaller search of both kinds.
+#[test]
+fn diff_older_versions() {
+    let mut cases = with_a_comment_in_every_gap(false);
+    cases.extend(after_every_run_of_trivia(2));
+    for lang in ["4.6", "4.7", "5", "6", "7", "8", "9", "10", "11"] {
+        let lang = LanguageVersion::from_lang_version_text(lang).expect("a version");
+        let taken = hold(&cases, lang);
+        assert!(taken.len() * 2 > cases.len(), "{lang}: {}", taken.len());
+    }
+}
+
+#[test]
+fn diff_every_short_run_of_trivia() {
+    let cases = after_every_run_of_trivia(3);
+    let taken = hold(&cases, LanguageVersion::MAX);
     let texts: HashSet<&str> = taken.iter().flatten().map(|doc| &*doc.text).collect();
     for text in [
         "",
@@ -295,6 +329,45 @@ fn diff_every_short_run_of_trivia() {
         assert!(texts.contains(text), "no case documents with {text:?}");
     }
     assert!(taken.len() * 2 > cases.len());
+}
+
+/// Every spelling of a directive that is like one that F#'s lexer skips, between a
+/// comment and a declaration. F# skips some, and the others take the comment.
+#[test]
+fn diff_every_spelling_of_light() {
+    let mut cases = Vec::new();
+    for hash in ["#", "# "] {
+        for name in ["light", "indent", "``light``", "lights", "time"] {
+            for gap in ["", " ", " \t ", "(* c *)", " (* c *) ", " /// c\n"] {
+                for argument in [
+                    "",
+                    "\"on\"",
+                    "\"off\"",
+                    "@\"on\"",
+                    "\"\"\"on\"\"\"",
+                    "\"\\111n\"",
+                    "\"on\"B",
+                    "on",
+                    "1",
+                ] {
+                    for rest in [
+                        "", " ", "// c", " // c", " /// c", "(* c *)", " (*\n*)", " \"on\"",
+                        " \"x\"", ";;", "\r", "\r\r",
+                    ] {
+                        let line = format!("{hash}{name}{gap}{argument}{rest}");
+                        let source = format!("/// one\n{line}\n/// two\nlet x = 1\n");
+                        cases.push((source, FileKind::Impl));
+                        cases.push((format!("/// one\n{line}\nlet x = 1\n"), FileKind::Impl));
+                    }
+                }
+            }
+        }
+    }
+    let taken = hold(&cases, LanguageVersion::MAX);
+    let counts: BTreeSet<usize> = taken.iter().map(BTreeSet::len).collect();
+    assert_eq!(counts, BTreeSet::from([0, 1]));
+    let is_both = |doc: &Documented| doc.text == "one\ntwo";
+    assert!(taken.iter().flatten().any(is_both));
 }
 
 /// Every file of the corpus, with a comment above every line that starts with a
@@ -315,7 +388,7 @@ fn diff_a_comment_above_every_line_of_the_corpus() {
             FileKind::Impl
         };
         let is_script = is_fcs_script_path(path);
-        let parse = read(&source, kind, is_script);
+        let parse = read(&source, kind, is_script, LanguageVersion::MAX);
         if !parse.errors.is_empty() {
             return None;
         }
@@ -329,7 +402,7 @@ fn diff_a_comment_above_every_line_of_the_corpus() {
         }
         let comments: Vec<_> = comments.iter().map(|(at, text)| (*at, &**text)).collect();
         let source = with_comments(&source, &comments);
-        let parse = read(&source, kind, is_script);
+        let parse = read(&source, kind, is_script, LanguageVersion::MAX);
         let mut file = NamedTempFile::with_suffix(format!(".{extension}")).unwrap();
         file.write_all(source.as_bytes()).unwrap();
         let json = fcs_ast_batch(file.path());
