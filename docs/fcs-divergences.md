@@ -163,7 +163,7 @@ exists.
   from FCS, in code that both reject (#1639):
   - other operators that FCS reads as invalid prefix operators (`++p`,
     `.+p`, `??+p`, `@p`, `^^p`) get our own error and tree, not FS1208 and
-    FCS's tree;
+    FCS's tree, unless they start the upper bound of a range (`1..++p`);
   - FS1208 can be missing beside another error (`~-(f !)`), or extra under
     an outer operator whose rule FCS does not finish;
   - for `~- ?a` our span starts at the `?`, FCS's at `a`; otherwise the
