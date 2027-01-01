@@ -20,9 +20,17 @@
 //! change can only move cells towards FCS; #648 records the main families.
 //! [`every_declaration_pair_streams`] grades the same cells' lex-filter
 //! streams, where an agreeing verdict can hide a divergence.
+//!
+//! Pairs don't show what an earlier line does to a later pair, so
+//! [`every_four_lines_of_lets_and_attributes`] has every sequence of four lines
+//! from a few kinds.
 
-use crate::common::assert_parse_verdicts_match;
+use crate::common::{
+    assert_parse_verdicts_match, fcs_ast_batch, fcs_parse_had_errors, normalised_ast, par_map,
+};
+use borzoi_cst::parser::parse;
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+use std::io::Write;
 
 /// Declarations, one `(column offset, text)` per source line, the offset
 /// relative to the declaration's column. An attribute list may sit on its own
@@ -215,5 +223,72 @@ fn every_declaration_pair_streams() {
         "decl_sequence_grid_streams",
         &actual,
         &regenerate_ignored("parser_diff_decl_sequence_grid"),
+    );
+}
+
+/// Every sequence of four lines, each a `let`, a `let … in` or an attribute, at one
+/// of three columns. A line left of the one before it ends that one's block with no
+/// separator. Whether the next `let` can be a body then depends on the lines before:
+/// after `let w = 1 in`, an attribute and `let x = 1`, a `let` is a definition.
+///
+/// Every file that we don't read as FCS does is pinned in
+/// `tests/manifests/let_sequence_grid.txt`, with what is wrong, and each must be one
+/// that `main` gets wrong in the same way (`let_sequence_grid.base.txt`). So a valid
+/// file that `main` accepts with a wrong tree may not become a rejected one.
+#[test]
+fn every_four_lines_of_lets_and_attributes() {
+    use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, regenerate};
+    use borzoi_oracle_harness::manifest::Manifest;
+    const LINES: [&str; 3] = ["let x = 1", "let x = 1 in", "[<A>]"];
+    const COLUMNS: [usize; 3] = [0, 2, 4];
+    let kinds = LINES.len() * COLUMNS.len();
+    let source = |mut i: usize| {
+        let mut source = String::new();
+        for _ in 0..4 {
+            source.push_str(&" ".repeat(COLUMNS[i % COLUMNS.len()]));
+            i /= COLUMNS.len();
+            source.push_str(LINES[i % LINES.len()]);
+            i /= LINES.len();
+            source.push('\n');
+        }
+        source
+    };
+    let total = kinds.pow(4);
+    let graded = par_map(total, |i| {
+        let source = source(i);
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let fcs = fcs_ast_batch(tmp.path());
+        let ours = parse(&source);
+        let accepts = !fcs_parse_had_errors(&fcs);
+        let wrong = match (accepts, ours.errors.is_empty()) {
+            (true, false) => "FCS accepts, we reject",
+            (false, true) => "FCS rejects, we accept",
+            (true, true)
+                if normalised_ast::normalise_parse(&ours)
+                    != normalised_ast::normalise_fcs_dump(&fcs) =>
+            {
+                "another tree"
+            }
+            _ => return (accepts, None),
+        };
+        (accepts, Some(format!("{source:?} | {wrong}")))
+    });
+    let accepted = graded.iter().filter(|(accepts, _)| *accepts).count();
+    let divergent: Vec<String> = graded.into_iter().filter_map(|(_, wrong)| wrong).collect();
+    let actual = Manifest::from_entries(divergent.clone()).expect("one line per file");
+    check_manifest(
+        "let_sequence_grid",
+        &actual,
+        &regenerate("parser_diff_decl_sequence_grid::"),
+    );
+    // FCS wants the third line right of the second, which `main` doesn't know either
+    // (#2594). `main` only rejects the file for its last `let`, which is fine by itself.
+    let hidden = r#""  [<A>]\n    let x = 1\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept"#;
+    check_no_worse_than_base("let_sequence_grid", &divergent, &[hidden]);
+    // All-accept or all-reject would pass every file while testing nothing.
+    assert!(
+        accepted > 0 && accepted < total,
+        "FCS accepts {accepted} of {total} files: the grid has degenerated"
     );
 }

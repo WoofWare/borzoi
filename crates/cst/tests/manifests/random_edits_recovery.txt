@@ -613,8 +613,6 @@
 11617 | loses Exception@68, we have nothing: `exception E of int with`
 1162 | FCS accepts, we reject
 1162 | loses Let@93, we have nothing: `let y = 1`
-11626 | loses Let@57, we have Expr in anonymous: `let y = 1`
-11626 | loses Let@67, we have nothing: `let z = 3`
 11626 | loses Let@85, we have nothing: `let v = 2`
 11626 | loses NestedModule@95, we have nothing: `module A =`
 1164 | loses Exception@68, we have nothing: `exception E of int with`
@@ -1407,7 +1405,6 @@
 2868 | FCS rejects, we accept
 2874 | loses Exception@68, we have nothing: `exception E of int with`
 2878 | loses Types@49, we have nothing: `type B = int`
-2882 | loses Let@0, we have Attributes in anonymous: `[<A>] let k = 1`
 2882 | loses Types@20, we have nothing: `type T with`
 2884 | loses Exception@67, we have nothing: `exception E of int with`
 2886 | loses Let@171, we have nothing: `let k `

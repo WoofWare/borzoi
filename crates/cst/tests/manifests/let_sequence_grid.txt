@@ -1,0 +1,604 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_decl_sequence_grid::
+"    [<A>]\n    [<A>]\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n    let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    [<A>]\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n    let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1 in\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n    let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"    let x = 1\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\n    let x = 1\n  let x = 1 in\n" | FCS rejects, we accept
+"  [<A>]\n    [<A>]\n    let x = 1\n  let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n    let x = 1\n  [<A>]\n    let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  [<A>]\n  let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  [<A>]\nlet x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  let x = 1 in\n  let x = 1 in\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  let x = 1 in\n  let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  let x = 1\n  let x = 1 in\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  let x = 1\n  let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n    let x = 1\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"  [<A>]\n  [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\n    let x = 1\n  let x = 1 in\n" | FCS rejects, we accept
+"  [<A>]\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS rejects, we accept
+"  [<A>]\n  [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  [<A>]\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n    [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\n    let x = 1\n  let x = 1 in\n" | FCS rejects, we accept
+"  let x = 1 in\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS rejects, we accept
+"  let x = 1 in\n  [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1 in\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\n    let x = 1\n  let x = 1 in\n" | FCS rejects, we accept
+"  let x = 1\n  [<A>]\n    let x = 1\n  let x = 1\n" | FCS rejects, we accept
+"  let x = 1\n  [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  [<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\n[<A>]\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n    let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  let x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n  let x = 1\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\nlet x = 1\n    let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\nlet x = 1\n  let x = 1\n" | FCS accepts, we reject
+"  let x = 1\nlet x = 1\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n    [<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n    [<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\n  let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n    [<A>]\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n    [<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n    [<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\n    let x = 1\n[<A>]\n    let x = 1\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\n[<A>]\n  let x = 1\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\n[<A>]\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\nlet x = 1 in\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\nlet x = 1 in\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\nlet x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n    let x = 1\nlet x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n  [<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n  [<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n  [<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n  [<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n  [<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\n  [<A>]\n  let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n  [<A>]\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n  [<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n  [<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n  [<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\n  let x = 1\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\n  let x = 1\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\n  let x = 1\n[<A>]\n  let x = 1\n" | FCS rejects, we accept
+"[<A>]\n  let x = 1\n[<A>]\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n  let x = 1\nlet x = 1 in\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n  let x = 1\nlet x = 1 in\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n  let x = 1\nlet x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n  let x = 1\nlet x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n[<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n[<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n[<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\n[<A>]\n  let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"[<A>]\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"[<A>]\n[<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n[<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\n[<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n    [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n  [<A>]\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n  [<A>]\n  let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n  [<A>]\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n[<A>]\n    let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n[<A>]\n  let x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\n[<A>]\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\nlet x = 1\nlet x = 1 in\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1 in\nlet x = 1\nlet x = 1\n" | FCS accepts, we reject
+"[<A>]\nlet x = 1\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n    let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n    [<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"let x = 1 in\n  [<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"let x = 1 in\n  [<A>]\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n  let x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\n  let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n  [<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"let x = 1 in\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"let x = 1 in\n[<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\n  let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"let x = 1 in\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"let x = 1 in\n[<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\n[<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1 in\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1 in\nlet x = 1\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\n    let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"let x = 1\n[<A>]\n    let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"let x = 1\n[<A>]\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\n  let x = 1\n    let x = 1\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\n  let x = 1\nlet x = 1 in\n" | FCS rejects, we accept
+"let x = 1\n[<A>]\n  let x = 1\nlet x = 1\n" | FCS rejects, we accept
+"let x = 1\n[<A>]\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\nlet x = 1 in\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\n[<A>]\nlet x = 1 in\nlet x = 1\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n    [<A>]\n    let x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n    [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n    [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n  [<A>]\n  let x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n  [<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1 in\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
+"let x = 1\nlet x = 1\n[<A>]\nlet x = 1 in\n" | FCS accepts, we reject
