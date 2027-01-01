@@ -22,7 +22,7 @@ pub fn handle(state: &mut State, params: DocumentSymbolParams) -> Option<Documen
     let text = state.docs.get(&uri).cloned()?;
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(&uri, &text, FileKind::Impl)?;
-    let exports = source.outline(&SyntaxRecovery::without_inference())?;
+    let exports = source.outline(&SyntaxRecovery::without_inference(source.parse()?))?;
 
     if state.supports_hierarchical_document_symbols() {
         let outline: Vec<DocumentSymbol> = exports

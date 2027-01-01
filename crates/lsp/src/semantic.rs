@@ -5908,7 +5908,7 @@ mod tests {
                     .zip(&paths)
                     .zip(parsed)
                     .map(|(((file, qnof), path), source)| ParsedItem {
-                        file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained),
+                        file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained { recovered: false }),
                         path: path.clone(),
                         text: Arc::from(""),
                         source,
@@ -6570,9 +6570,11 @@ mod tests {
         }
 
         for floor in [LanguageVersion::MIN, LanguageVersion::V8_0] {
-            assert_eq!(
-                guess("module M\nlet f (x : System.String | null) = 1\n", floor),
-                SyntaxRecovery::Unretained,
+            assert!(
+                matches!(
+                    guess("module M\nlet f (x : System.String | null) = 1\n", floor),
+                    SyntaxRecovery::Unretained { .. }
+                ),
                 "a guessed version proves nothing about a version-gated recovery above the \
                  floor ({floor})"
             );
@@ -6589,10 +6591,10 @@ mod tests {
         // that may check there proves nothing, and one under a compiler that
         // refuses every version below F# 8 keeps it.
         let self_id = "module M\ntype T() =\n    member _.M = 1\n";
-        assert_eq!(
+        assert!(matches!(
             guess(self_id, LanguageVersion::MIN),
-            SyntaxRecovery::Unretained
-        );
+            SyntaxRecovery::Unretained { .. }
+        ));
         assert_eq!(
             guess(self_id, LanguageVersion::V8_0),
             SyntaxRecovery::Reported([].into())
@@ -6615,14 +6617,18 @@ mod tests {
             guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
             guess_at(undented, LanguageVersion::Preview, LanguageVersion::V8_0),
         );
-        assert_ne!(
-            guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
-            SyntaxRecovery::Unretained,
+        assert!(
+            !matches!(
+                guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
+                SyntaxRecovery::Unretained { .. }
+            ),
             "invariant from the floor up"
         );
-        assert_eq!(
-            guess_at(undented, LanguageVersion::V7_0, LanguageVersion::V8_0),
-            SyntaxRecovery::Unretained,
+        assert!(
+            matches!(
+                guess_at(undented, LanguageVersion::V7_0, LanguageVersion::V8_0),
+                SyntaxRecovery::Unretained { .. }
+            ),
             "a guess below the floor proves nothing about the versions above it"
         );
         // The contrast: ordinary source is version-invariant, so a guess is
