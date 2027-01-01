@@ -686,6 +686,23 @@ impl<'src> Parser<'src> {
         self.significant_raw_from(self.raw_pos, consumed)
     }
 
+    /// The bytes of the next token, or the end of the source if there's none. It may be
+    /// one that LexFilter took out of its stream, such as the `type` of the next
+    /// declaration, where [`Self::peek`] has the token after that.
+    ///
+    /// This is the place for an error that something is missing before the next token.
+    pub(super) fn next_token_span(&self) -> Range<usize> {
+        let filtered = self.peek().map(|(_, span)| span.clone());
+        let raw = self
+            .next_non_trivia_raw_at_pos_with_span()
+            .map(|(_, span)| span);
+        filtered
+            .into_iter()
+            .chain(raw)
+            .min_by_key(|span| span.start)
+            .unwrap_or(self.source.len()..self.source.len())
+    }
+
     /// Consume exactly one FCS `seps` / `seps_block` group, returning whether
     /// anything was consumed.
     ///
