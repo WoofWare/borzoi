@@ -1618,6 +1618,14 @@ pub fn assert_parse_verdicts_match(source: &str) -> bool {
     assert_verdicts_match_on(source, &json, &parse)
 }
 
+/// [`assert_parse_verdicts_match`] for a signature file.
+pub fn assert_sig_parse_verdicts_match(source: &str) -> bool {
+    let mut tmp = NamedTempFile::with_suffix(".fsi").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    assert_verdicts_match_on(source, &json, &parse_sig(source))
+}
+
 /// [`assert_parse_verdicts_match`], and where both reject, the recovered trees
 /// graded as [`recovery::assert_recovered_trees_agree`] grades them (with no
 /// floor on the units compared), from one FCS record and one parse of
