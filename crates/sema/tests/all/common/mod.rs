@@ -22,6 +22,7 @@ pub mod fold_matrix;
 pub mod fsharp_member_corpus;
 pub mod generator;
 pub mod head_corpus;
+pub mod infer_answers;
 pub mod measure_corpus;
 pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;
@@ -4006,6 +4007,9 @@ pub struct NormalisedUse {
     pub value_kind: Option<String>,
     /// Whether FCS made the value rather than the author writing it.
     pub is_compiler_generated: bool,
+    /// A member's documentation comment id ([`NormalisedProjectUse::doc_id`]). For a method, it
+    /// says which overload F# picked.
+    pub doc_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4120,6 +4124,7 @@ pub fn parse_fcs_uses(json: &str, source: &str) -> Vec<NormalisedUse> {
                 logical_name: u.logical_name,
                 value_kind: u.value.and_then(|v| v.kind),
                 is_compiler_generated: u.is_compiler_generated,
+                doc_id: u.doc_id.filter(|id| !id.is_empty()),
             }
         })
         .collect()

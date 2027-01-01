@@ -105,7 +105,7 @@ impl<'a> Gen<'a> {
 
     /// Every binder a module-level binding's head binds — the names of a
     /// value pattern, or a function's name — but not its parameters.
-    fn binding_defs(&self, binding: &Binding) -> Vec<DefId> {
+    pub(super) fn binding_defs(&self, binding: &Binding) -> Vec<DefId> {
         let Some(pat) = binding.pat() else {
             return Vec::new();
         };
@@ -129,6 +129,15 @@ impl<'a> Gen<'a> {
             defs.push(def);
         }
         defs
+    }
+
+    /// The names in `pat` whose types depend on the value that it is bound to
+    /// ([`names_typed_by_the_value`]).
+    pub(super) fn defs_typed_by_the_value(&self, pat: &Pat) -> Vec<DefId> {
+        names_typed_by_the_value(pat)
+            .iter()
+            .filter_map(|name| self.facts.def_at(name.ident()?.fcs_range()))
+            .collect()
     }
 
     /// Type one module-level `let` declaration ([`Self::let_binding`]).
@@ -178,13 +187,26 @@ impl<'a> Gen<'a> {
             // The binding's scope is entered before any of its variables is
             // allocated, and closed once it is solved.
             let mut scope = self.enter_scope();
-            let census = if let Some(ann) = binding.return_type() {
-                self.annotated_value_binding(&mut scope, &binding, &ann)
-            } else if let Some(rhs) = binding.expr() {
-                self.unannotated_binding(&mut scope, &binding, &rhs)
-            } else {
-                Census::Discard
-            };
+            // F# drops the whole function if it rejects a parameter's pattern,
+            // but keeps the types that its parameters are annotated with.
+            let is_kept =
+                !matches!(binding.pat(), Some(Pat::LongIdent(_))) || head_is_checked_past(&binding);
+            let inside = Inside::if_known(is_kept);
+            let census = self.walk_inside(&mut scope, inside, |cx, scope| {
+                if let Some(ann) = binding.return_type() {
+                    cx.annotated_value_binding(scope, &binding, &ann)
+                } else if let Some(rhs) = binding.expr() {
+                    cx.unannotated_binding(scope, &binding, &rhs)
+                } else {
+                    Census::Discard
+                }
+            });
+            if !is_kept && self.assumption == Assumption::Cautious {
+                self.differs = true;
+                let defs = self.binding_defs(&binding);
+                self.binders.drop_functions(defs);
+            }
+            self.drop_if_abandoned(&binding);
             self.close_scope(scope, census);
         }
     }
@@ -674,6 +696,9 @@ impl<'a> Gen<'a> {
                 .or_insert_with(|| self.solver.table.fresh());
         }
         scope.rigid_typars = declared.iter().map(|n| typars[n]).collect();
+        for &v in &scope.rigid_typars {
+            self.solver.table.mark_var(v, VarMark::Declared);
+        }
         Some(typars)
     }
 

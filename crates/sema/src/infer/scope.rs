@@ -79,6 +79,30 @@ pub(super) struct Scope {
     /// than `obj` ([`Gen::loosened`]). In FCS each is a subtype of that type, a
     /// constraint inference does not model.
     pub(super) bounded_flex: Vec<TyVid>,
+    /// Whether we are inside code that F# may skip ([`Gen::walk_inside`]).
+    /// [`Self::mark`] is then where that code starts, so nothing in it can fix
+    /// the type of a variable from outside it. A variable that it would have
+    /// fixed is tainted instead.
+    pub(super) in_uncertain_code: bool,
+    /// Set while we infer the first argument of a call to a named function.
+    pub(super) made_for_call: Option<MadeForCall>,
+    /// Whether F# knows more than we do about the type of the expression that we
+    /// are inferring ([`Gen::pattern_rhs`]).
+    pub(super) is_expected_unseen: bool,
+}
+
+/// The variables that were made for a call. Nothing has fixed one of those
+/// before F# comes to the call's first argument, even if the prefix has ended.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MadeForCall {
+    /// They are the variables made since this mark.
+    pub(super) from: u32,
+    /// Those made since this one come from splitting the function's own type
+    /// into that of its parameter and that of its result. The argument can fix
+    /// one of those, if it uses the function too: `p 1` does in `p (if p 1 then
+    /// …)`. The ones before belong to this use of a generic function, and nothing
+    /// else can refer to them.
+    pub(super) split: u32,
 }
 
 /// Whether a closed [`Scope`]'s census entry is recorded
@@ -144,7 +168,8 @@ impl<'a> Gen<'a> {
     /// A fresh [`Scope`] for a binding starting now: its vid mark and emission
     /// mark are taken here, so it must be entered before any of the binding's
     /// variables is allocated or any of its nodes emitted.
-    pub(super) fn enter_scope(&self) -> Scope {
+    pub(super) fn enter_scope(&mut self) -> Scope {
+        self.solver.table.start_binding();
         Scope {
             mark: self.solver.table.mark(),
             emissions: self.out.mark(),
@@ -160,6 +185,9 @@ impl<'a> Gen<'a> {
             rigid_rejected: false,
             eq_failures: 0,
             bounded_flex: Vec::new(),
+            in_uncertain_code: false,
+            made_for_call: None,
+            is_expected_unseen: false,
         }
     }
 
