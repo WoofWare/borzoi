@@ -30,6 +30,7 @@ pub mod module_head_corpus;
 pub mod module_value_corpus;
 pub mod overload_corpus;
 pub mod project_grade;
+pub mod random_projects;
 pub mod referenced;
 pub mod scope_gen;
 pub mod static_overload_corpus;

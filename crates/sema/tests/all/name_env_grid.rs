@@ -444,9 +444,9 @@ fn every_name_in_scope_is_graded_against_fcs() {
                 }
                 Ok(Answer::Commit(r)) => {
                     let names_every_use = !used.is_empty()
-                        && used
-                            .iter()
-                            .all(|u| names_exactly(&env, &proj, &paths_owned, r, &normalised(u)));
+                        && used.iter().all(|u| {
+                            names_exactly(&env, &proj, &paths_owned, 0, r, &normalised(u))
+                        });
                     if names_every_use {
                         "ok".to_string()
                     } else {
@@ -515,13 +515,14 @@ fn arity_of(u: &NormalisedProjectUse) -> Option<usize> {
         .flatten()
 }
 
-/// Whether our answer `res` names exactly FCS's record `u`: the same
+/// Whether our answer `res` in the file at `file` names exactly FCS's record `u`: the same
 /// declaration by place and full name ([`agrees`]), and, for one in an
 /// assembly, of the same kind and arity, which a full name does not say.
 pub(crate) fn names_exactly(
     env: &AssemblyEnv,
     proj: &ResolvedProject,
     paths: &[std::path::PathBuf],
+    file: usize,
     res: Resolution,
     u: &NormalisedProjectUse,
 ) -> bool {
@@ -533,14 +534,14 @@ pub(crate) fn names_exactly(
         }
         _ => true,
     };
-    same_sort && agrees(env, proj, paths, 0, res, u)
+    same_sort && agrees(env, proj, paths, file, res, u)
 }
 
 /// `u` with a full name we can compare: FCS escapes a name such as `not` in
 /// its full name (``Operators.``not`` ``), which the name itself is not, so
 /// each segment's double backticks are dropped; and where FCS gives no full
 /// name, its declaring entity's path and the name stand in.
-fn normalised(u: &NormalisedProjectUse) -> NormalisedProjectUse {
+pub(crate) fn normalised(u: &NormalisedProjectUse) -> NormalisedProjectUse {
     let full_name = match u.full_name.as_deref() {
         Some(full) if !full.is_empty() => full
             .split('.')
@@ -567,7 +568,7 @@ fn normalised(u: &NormalisedProjectUse) -> NormalisedProjectUse {
 }
 
 /// What we committed, spelt for a `wrong:` line.
-fn our_target(env: &AssemblyEnv, proj: &ResolvedProject, res: Resolution) -> String {
+pub(crate) fn our_target(env: &AssemblyEnv, proj: &ResolvedProject, res: Resolution) -> String {
     let sort = |h: EntityHandle| match env.entity(h).generic_parameters.len() {
         _ if env.is_module(h) => "module".to_string(),
         0 => "type".to_string(),

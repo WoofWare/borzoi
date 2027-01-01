@@ -192,7 +192,7 @@ fn grade(
         match ours {
             None if reading.is_none() => {}
             Some(ours @ Resolution::Entity(answer))
-                if readings.any(|u| names_exactly(env, &proj, &paths, ours, u)) =>
+                if readings.any(|u| names_exactly(env, &proj, &paths, 0, ours, u)) =>
             {
                 answered.insert((place, format!("{:?}", env.entity(answer).kind)));
             }

@@ -126,6 +126,7 @@ mod own_module_contest_grid;
 mod own_module_names_grid;
 mod project_and_library_module_grid;
 mod project_half_matrix;
+mod random_name_answers;
 mod record_label_gen_diff;
 mod referenced_oracle;
 mod reopened_namespace_grid;

@@ -1,0 +1,437 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all random_name_answers::
+000/Expression	ddd ddd ddd rdd rdd rdd rdd drd drr drr ddd drr drd
+000/Pattern	ddd ddd ddd ddd ddd ddd ddr rrr ddr ddr rrr drr drr
+001/Expression	drd rrr
+001/Pattern	rrd rrr
+002/Expression	rdd ddd ddd rdd drd ddd rdd rdd drd drd rdd rdd rdd rdd rdd rdd ddd rdd rrr rdr rdr
+002/Pattern	rdd rdd rdd rdd rrd rdd rdd rdd drd drd rdd rdd rdd rdd rdd rdd ddd rdd rrr rdd rdd
+003/Expression	rdd rdd rdr drd drd drd rrr rrr rrr rrr drr drd rdr ddd ddd
+003/Pattern	ddd ddd drd drr drr drr rrr rrr rrr rrr rrr drr rrr rrr rrr
+004/Expression	rrd rdd rdd rrd rrd rdd ddd rdd rdd rdd rdd rdd rdd rdd rdd rdd ddr ddd ddd ddd
+004/Pattern	rdd rdd rdd rrd rrd rdd rdd ddd rdd rdd rdd rdd rdd rdd rrd rdd ddr ddr ddr ddd
+005/Expression	ddd ddd ddd ddd ddd rdr rdr rdr rrr rrr rdr ddr ddd
+005/Pattern	rrr rrr ddd ddd ddd ddd ddd ddd rrr ddd rrr rdd ddd
+006/Expression	ddd ddd ddd ddd rdd ddd ddd ddd ddd ddr ddr ddd ddr rdr rdr ddr ddd ddd ddd ddr ddd ddd ddd ddd
+006/Pattern	rdd rdd ddd ddd rrr ddd rdd rdd ddd rrr rrr ddd rrr rrr rrr rrr rdd rdd rdd rdd rrr rrr ddd rdd
+007/Expression	ddd rrd drd rdd drr ddd ddd ddd ddd drr rdd rdd rdd rdd rdd rdd drd rdd rdd rdd ddd drd
+007/Pattern	rrr ddd ddd rdd rrr drr drr drr ddd drr rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd ddd rdd
+008/Expression	rdr rdd rdd rdd rrr rdd ddr rdr rdr rdr rdd rrd rrr rdd rdd rrd rrr rdd
+008/Pattern	rdd rdd rdd rdd rdr rdd ddr ddr ddr ddr ddd rrr rrr rdd ddd rdd rrr rdd
+009/Expression	rrd rdd rrd rdr rrr ddd rdd ddd rdd ddd ddd
+009/Pattern	rdd rdd rdr rdd rrr ddd rdd ddd rdd drr ddd
+010/Expression	ddd ddd drr ddr drr drr
+010/Pattern	ddd ddd rrr rrr rrr rrr
+011/Expression	rrd rrd rdr ddr rrd rrd drd rrr rrd rrd drd drd rrd
+011/Pattern	rdd rdd drr rdr rdd rdd ddd rrr rdd rrd rrd ddd ddd
+012/Expression	ddr rdr rdr rdd rdd rdr rdr rdd rdd
+012/Pattern	rdr rrr rrr rdd rdd rdd rdd rdd rdd
+013/Expression	rdd ddd ddd rdr rdd rdd rdd rdd rdd ddd ddd ddd
+013/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd
+014/Expression	ddd rdr rdr rdd rdd rdd rrr
+014/Pattern	rdd rdr rdr rdd rrr rrr rrr
+015/Expression	rdr rdr rdr ddd rdd rdr rdd rdd rdr rdd rdr rdd rdd
+015/Pattern	rdr ddr rrr ddd ddr ddr ddr ddr ddr drr ddd ddr ddr
+016/Expression	ddd ddd ddd ddd drr ddd ddd rrd rrd ddd ddd ddd ddd ddd ddd ddd rrr rrr ddd rrd rrd ddd ddd rrd
+016/Pattern	rdd rdd rdd rdd rrr ddd rrd rrd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd rrd rrd ddd ddd rrd
+017/Expression	rrr rrr rrr rrr rdd rdd ddd rdd rdd rdd rdd ddd ddd rdr ddr ddd ddd
+017/Pattern	rrr rrr rrr rrr rrr rrr rdd ddd rdd rdd rdd rdd rdd rdr rdr rdr rdr
+018/Expression	rrr rdd rrr ddd ddd rdd ddd rdd rdd rdd rdd rdd
+018/Pattern	drr drd rrr rdd ddd drr drr ddd ddd ddd ddd ddd
+019/Expression	rdd rrd rdd rdr rdd rdd ddd ddd ddd rdr ddd ddd drd rrr rdd drd ddd
+019/Pattern	rdd rdr rdd rrd rdd rdd rdd rdd rdd rdr rdd rdd rrr rrd rrd rrr rrr
+020/Expression	ddd ddd ddd ddd ddd ddd drd drd drr drd ddd ddd ddd ddr ddd ddr ddr ddd ddd ddd ddd ddd ddd ddd
+020/Pattern	rrr rrr ddd ddd ddd ddd ddr ddd ddd ddd rrr ddd ddd ddr ddr drd drd ddd ddd ddd ddd ddd ddd ddd
+021/Expression	rdd ddd ddd ddd ddd ddd rdd ddd
+021/Pattern	rdd rdr rdr rdr rdr rdd rdd ddd
+022/Expression	rdd rdd ddd rdd rdd ddd ddd
+022/Pattern	rdd rdd rdd rdd rdd rdd rdd
+023/Expression	rdr ddd rdr ddd ddd rrr
+023/Pattern	ddd ddd ddr ddd ddd rrr
+024/Expression	rdd rdd ddd ddd ddd drr ddr rdd rrr ddd ddd drd rrd ddd ddd ddd
+024/Pattern	rdd rdd rdd rdd rdd rdr rdd rdd rrr rdr ddr rrr ddd rrr rdd rdd
+025/Expression	rdd rdd rdd drr rrr rdd rdd rdr rdr ddd rdr rdd ddd ddd ddd ddd drr ddr
+025/Pattern	ddr ddd ddd rrd rrr rrr rrr rrr rrr ddd rrr rrr ddd ddd rdr rdr rrr ddd
+026/Expression	rrr rrr rrr rrr rrr rrr rrr rrd rdd ddr rrr ddd
+026/Pattern	rrr rrr rrr rrr rrr rrr rrr rrr rdd rdr rrd ddr
+027/Expression	rdd rdd ddd ddd ddd ddd ddd
+027/Pattern	rrr ddd ddd rrr rrr rrr rrr
+028/Expression	rdd rdd rdd rdd ddd rdd ddd ddd rrr ddd ddd ddd ddd ddd ddd drr drr ddd ddd
+028/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd rrr ddd ddd ddd ddd ddd ddd rrr rrr ddd ddd
+029/Expression	ddd ddd rrd ddd ddd ddd drd drd rdd rrd drd drr drr drr drr wdr
+029/Pattern	ddd ddd rrr rrr rdd rdd rrd rrd rdd rrr rrr rrr rrr rrr rrr wdr
+030/Expression	ddd ddr rrr rrr rrr rrd
+030/Pattern	ddd ddr rrr rrr rrr rrd
+031/Expression	rrd ddd ddd drd ddd ddd drr ddd ddd ddd drd drd drd ddd ddd ddd
+031/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd ddd ddd rrd drd rdd rdd rdd
+032/Expression	rdd rdr rdd rdd rdd rdd ddd rdd rdr rdd rrr rrr
+032/Pattern	rdd rdd rdd rdd rdd rdd rdd rrr rdd rdd rrr rrr
+033/Expression	rdd rdd rrd rrd rdd ddd rrr drr ddd ddd ddd rdr
+033/Pattern	ddd ddd rrr rrd rrr ddd rrr rrr ddd ddd ddd drd
+034/Expression	rdd ddd rdd rdd rdd drd rdd rrd rrd ddd drd drd ddd rdd ddd ddd ddd ddd ddd ddd ddd ddd
+034/Pattern	rdd ddd rdd rdd rdd ddd rdd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd
+035/Expression	ddd ddd ddd rdd rrd rrd ddd ddd rdd ddd
+035/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd rrd ddd
+036/Expression	drr ddd ddd rdd ddd ddd ddd ddd ddd ddd
+036/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd ddd
+037/Expression	rdd rdd rrd rrd rdd rdd drd drd ddd rdd rdd
+037/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+038/Expression	rdd rrd drd ddd ddr drd
+038/Pattern	ddd rrr ddd ddd ddr rrr
+039/Expression	rdd rdr rrr rrr rdd rrr rrd rdd rdd rdd rdd rdd rdd
+039/Pattern	rdd rdr rrr rrr rdr rrd rrd rdd rdd rdd rdd rdd rdd
+040/Expression	ddd ddd drd drr ddd ddd ddd ddd ddd ddd drd drd drd drd drr rdd ddd
+040/Pattern	ddd rrr drr ddd ddd ddd ddd ddd ddd ddd drd drd drd drd drd rrd ddd
+041/Expression	rdr drr rdr drr
+041/Pattern	rdr drr rrr drd
+042/Expression	rdd rdd rdd rdd rdd rdd ddr rdd rdd rdd rrr rrr rrr
+042/Pattern	rdd rdd rdd rdd rdd rdd rrr rdd ddd rdd rrr rrr rrr
+043/Expression	ddr ddd ddd drd drd drd drd drd drd drd drd ddr drd
+043/Pattern	ddd ddd ddd drd drd drd drd drd drd drd drd drd drd
+044/Expression	ddd rdr ddw rdr rdr rdd rrr rrr rrr
+044/Pattern	rdd rdr ddd rdd ddd rdd rrr rrr rdd
+045/Expression	ddd ddd rdd ddd ddd rdd ddd ddd ddd ddd
+045/Pattern	ddd ddd ddd ddd ddd rdd ddd ddd drd ddd
+046/Expression	rdd ddd ddd rdd rdd rdd rdd ddd rdd rdd rdd
+046/Pattern	rdd rdd rdd rdd rdd rdd rrd drd rdd rdr rdr
+047/Expression	rrr rrr rrr rrr rdd rrr rrr rrd rrr
+047/Pattern	rrr rrr rdd ddd rdd rrr rrr rrr rrr
+048/Expression	rrd ddd rdr rdd rdd rdr ddd
+048/Pattern	ddd ddd ddd ddd ddd ddd ddd
+049/Expression	rdd rdd rdd rdd rdd rrd ddr ddr ddd rdd rdd rdd rdd
+049/Pattern	rdd rdd rdd rdd rdd rrr rdr rdr rdr rdd rdd rdd rdd
+050/Expression	rdd rdd ddd ddd ddd ddd ddd drd drd rrd
+050/Pattern	ddd ddd rrr drr rrr rrr rrr drr drr drd
+051/Expression	rdd rdd rdd rdd
+051/Pattern	rdr rrr rdd rdd
+052/Expression	rrr rdd rdr rdr ddr ddr drd drd drd ddr rdr ddr rdd rdd
+052/Pattern	rrr rdd rdr ddd ddd rrd rrd rrd wrd rdd rdd rdd rdd rdd
+053/Expression	rdd rrr rdd rrr rrr rrr rdd rdd rdd ddd ddd ddr ddd ddr rdd rdd ddr wrr ddr
+053/Pattern	ddd rdr rdd rrr rrd rrd rdd ddd rrd ddd ddd drr ddd rrr rrr ddd drr ddd ddd
+054/Expression	rdd ddd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+054/Pattern	rrr drr rdd rdd ddd ddd ddd ddd rdd rdd rdd
+055/Expression	ddd ddd ddd ddd ddd ddd ddd drd ddd ddd ddd
+055/Pattern	ddd ddd ddd ddd ddd ddd drr rrd ddd ddd ddd
+056/Expression	ddd rdd rdd ddd ddd
+056/Pattern	ddd rdd rdd rdd rdd
+057/Expression	ddr ddr ddd rrd rrr rrr rdd rdd rdd rdd rdd ddr ddr ddr
+057/Pattern	rdr ddd rrr rrr rrr rdd rdd rdd rdd rdd rdd wdr wdr wdr
+058/Expression	rdd rdd rdd rdr rdr rdd ddd drr rdd ddd rdd rdd ddd rdd
+058/Pattern	ddd rrr rrr rrr rrr rrr ddd ddd ddd rrr ddd rrd ddd ddd
+059/Expression	rdd rdd rdd rdd rdd rdd rdd
+059/Pattern	rdd rdd rdd rdd rrd rdd rdd
+060/Expression	ddd ddd ddd rrr ddd ddd ddd ddd ddd ddd rrr rrr rrr ddd
+060/Pattern	ddd ddd ddd rrr ddd ddd ddd ddd ddd ddd rrr rrr rrr rdr
+061/Expression	rdd drd drd rrd rrd rrd rrd rdd rdd rdd rdd rdd rrd rrd rrd rrd rrd rrd rrd rrd rrd rrr drd rrr rrd rdd
+061/Pattern	rdd ddd rrr ddd ddd ddd rrr rdd rdd rdd rdd rdd rrd rrd rrd rrd rrd rrd rrr rrd rrd rrd rrd rrd rrd rdd
+062/Expression	rdr rdr ddd rdr rrr rdr rdd rrd rrd rrd
+062/Pattern	rdr rdr rdd rdr rdr rdr rdd rdd rdd rdd
+063/Expression	ddr rrd rrd
+063/Pattern	rdd ddd ddd
+064/Expression	ddr rdr rdd rdd rdd rdd rdd
+064/Pattern	drr rdd rdd rdd rdd rdd rdd
+065/Expression	ddd ddd ddd ddd ddd ddr ddr ddr rdr rdr
+065/Pattern	ddd ddd ddd ddd ddd ddr ddr ddr rrd ddd
+066/Expression	rdd ddd rrd rdd rdd ddd ddd rdd rdd ddd ddr ddd ddd drd rrd rrd ddd rdr ddr drr ddr
+066/Pattern	rrd ddd rdd rdd rdd rdd rdd rdd rdd rdd rrr rdd ddd rdd rdd rdd ddd rdr ddr rrr rrr
+067/Expression	rrd rdd rdd ddd ddd rdd
+067/Pattern	rdd rdd rdd ddd ddd rdd
+068/Expression	rdd rdr rdr ddr ddr ddd
+068/Pattern	ddd rrr rrr ddd ddd ddd
+069/Expression	ddd ddd rdr rdd rdd rrd rrr rrd
+069/Pattern	rdd ddd ddr rdd rdd rdd rrr rdd
+070/Expression	drd ddd ddr ddr ddr ddr ddd
+070/Pattern	ddd ddd ddr ddr rdr rdr ddd
+071/Expression	rdd rdr rdd ddd rdd drd ddd rrd rdr rdd rdd rdd ddd
+071/Pattern	rdd rrr rdd ddd rdd ddd drd ddd rrr ddr rdd rdd rdd
+072/Expression	rdd rdr ddd ddd ddd
+072/Pattern	rdd rdr ddd rdd rdd
+073/Expression	rrd ddd ddd ddd ddd rdr rdr ddd rdd rdd rdd rdd ddd rdr rdd rdd ddd
+073/Pattern	rrr rdr rdd rdd rdd ddr ddr ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd
+074/Expression	rdd rdd rdd rdd ddd ddd rdd rdd rdd rrr rdr
+074/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd rrr rrr
+075/Expression	rdd rdd ddd rdr ddr rdr drr drr rdr rdr rdr ddd rdr rdr
+075/Pattern	drr ddd ddd ddr ddr rrr rrr rrr rrr rdr rdr ddd rdr rdr
+076/Expression	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd drd drd drr rdd rdr rdr rdr rdr rdr rdr rdr
+076/Pattern	rdd rdd rdd rrr rdd rdd rdd rdd rdd rdd rdd rdd rrr ddd drd rdd rdr rdr rdr rdr rdr rdr rdd
+077/Expression	rdd rdd rdd rdd rdd rrr rdd rdd rdd rrr rrr rrr rrr drd
+077/Pattern	rrr rdd rdd rdd rdd rrr rdd rdd rrr rrr rrr rdr rdr ddr
+078/Expression	ddd ddd rrr rrr ddd ddd drr rrr rdr rrr rdr rdr rdr rdr rdr rdr rdr rrr rrd rdd rdr rrd
+078/Pattern	ddd ddd rrr rrr ddd ddd ddd rrr rrd rrd rrd ddd rrd rrd ddd ddd ddd rrr drd ddd ddr drd
+079/Expression	rdd rdd rdd rdd ddd rdd rdd
+079/Pattern	rdd rdd rdd rdd rdd rdd rdd
+080/Expression	drr ddd ddd ddr ddd drr drd drr ddr drd drd drd drd drr ddd
+080/Pattern	drr drd rrd drr ddd drd drd rrr drd ddd ddd drd drd drr ddd
+081/Expression	rdd rdd rdd rrd ddd ddd rdd rrd rrr rrr rdd rdd
+081/Pattern	rdd rdd rdd drd ddd ddd ddd ddd drr rrr rdd rdd
+082/Expression	ddr ddd ddd rdd rrr rrr ddd ddd rdd rdd
+082/Pattern	rrd ddd ddd rdd rrr rrr rdd rdd rdd rdd
+083/Expression	rdd rdd rdd rdd rdd
+083/Pattern	ddd ddd ddd ddd ddd
+084/Expression	rdd rdr rrr drd rdr rrd rrd drd drd rrd
+084/Pattern	rdd rdr rdd ddd rdr rrd rrd rrd rrd rrd
+085/Expression	rdr drr ddd
+085/Pattern	ddr ddd ddd
+086/Expression	drd rrr rrd rrd rrd rrd rrd drd rrr rdr ddd
+086/Pattern	drd rrr rrd rrd rrd rrd rrr drr rrr rdr rdd
+087/Expression	rdd rrd rdd rdd rdr rdd rdr rdd rdd rdr rdd rrr drr rrr rrr rdd ddd rdd
+087/Pattern	rdd rrd rdd rdd rdd rdd rdd rdd rrr rdd rdd rdd rrr rrr ddd rdd ddd rdd
+088/Expression	rdd ddd ddd ddd rdd rdd rdd
+088/Pattern	ddd ddd ddd ddd ddd ddd ddd
+089/Expression	rdd rdr ddd rdr rdr rdr rdd rdd
+089/Pattern	rdd rrr rrd wdd rdd rdd rdd rdd
+090/Expression	drr ddd ddd
+090/Pattern	drr ddd ddd
+091/Expression	rdd rdd rdd rdd ddd ddd rdr ddr ddr rdr rdr rdr rdd
+091/Pattern	rdd rdd rdd rrr ddd ddd rrr ddd ddd rdr rdr rdr rrr
+092/Expression	ddd ddd ddd drr rdd rdd drr rdd ddd rdd rdr rdr rdr rdd rrr rdd
+092/Pattern	rdd rdd rdd rrr rdd rdd rrr rdd ddd rdd rdr rdr rdr rrr rrr ddd
+093/Expression	rrr rrr rrr rrr rrr rrr
+093/Pattern	rrr rrr rrr rrr rrr rrr
+094/Expression	ddd rdr rdr ddd drr drr drr drr rdd rdd rrr rrr rrr rrr rdr rdd rdd rdd rdd rdd rdd rdd ddd ddr drr ddd ddd
+094/Pattern	rdd rdr rdr ddd rdr rdr rrr rrr rdd rdd rrr rrr rrr rrr rrr rdd rdd rdd rdd rdd rdd rdd rdd rdd rrr rdd ddd
+095/Expression	ddd ddd rdd rdd ddd rrd
+095/Pattern	ddd ddd rrd rrd ddd rrr
+096/Expression	ddd rdd rdd ddd ddd ddd ddd rdr ddd rdd rrd rrd rdd rdd ddd
+096/Pattern	rdr rdd rdd ddd ddd ddd ddd rrr ddd rrr rdr rdr rrr rrr ddd
+097/Expression	ddd rrd rrd drd rrr rdd rdd
+097/Pattern	rdd rrr rrr rrr rrr rrr rrd
+098/Expression	rdd rdd ddr ddd ddr ddr ddd ddd rdd rdd ddd ddd
+098/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd rdd rdd ddd ddd
+099/Expression	rrr ddd ddd rwd ddd ddd ddr ddr
+099/Pattern	rrr ddd ddd www dww dww rrr ddd
+100/Expression	drd ddd ddd ddd drd drd
+100/Pattern	drd ddd ddd ddd ddd ddd
+101/Expression	rdr rdr rrr rdd rdd rdd rdd rdd rdr rdd ddr ddd rrr
+101/Pattern	rdr rdr rrr ddr ddr rdr rdr rdd rdd ddr rdr ddd rrr
+102/Expression	rdd rdd ddd ddd rrr rdd rdd
+102/Pattern	rdd rdd rdd rdd rrr rrr rrr
+103/Expression	rdr rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+103/Pattern	ddr ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd
+104/Expression	rdd rdd rdd rdd rdd rdd ddd rrd rrr rrr ddd ddd
+104/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rrr rrr ddd ddd
+105/Expression	ddd ddd rrr ddd
+105/Pattern	ddd ddd rrr ddd
+106/Expression	rdr ddd ddd ddd ddd ddd ddd ddd ddd rdd rdd drd drr rdd rdr ddd
+106/Pattern	rdr ddr ddr rdd rdd ddd rdd rdd rdd rdd rrr rrr ddd rdd rdr rdd
+107/Expression	rdd rdd rdd
+107/Pattern	rdd rdd rdd
+108/Expression	ddd rdr rdr rrr rdr rdr rdd
+108/Pattern	ddd ddr ddr drr ddr ddr rdd
+109/Expression	rdd rdr rdr rdr rdr rdr rdd rdd rdd ddr
+109/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdr
+110/Expression	ddd ddd drd ddr ddd ddd ddd ddd ddd ddd ddd ddd rdr rdd ddd ddd rrr ddd ddd rrr rrr
+110/Pattern	ddd ddd ddd rrr ddd ddd ddd ddd ddd ddd ddd ddd rrd rrr ddd ddd rrr ddd ddd rrr rrr
+111/Expression	rdd rrr rdr rdr rdr rdr rdr rdr rdd rdd
+111/Pattern	rdd rdd rdd rdd rdd rdd ddd ddd ddd ddd
+112/Expression	rdd rdd rdd rdd rdd rdd drd ddd ddd rdd rrd rdr rdd rdd ddd ddr ddr rdr rdr rrr ddr ddr ddr rdd rdd rdd rdd rdd rdd
+112/Pattern	rdd rdd rdd rdd rdd rdd ddr ddd rdr rdd ddd rdd rdd rdd ddd rdr rdr rdr rdd rrr rdr rdr rdr rdd rdd rdd rdd rrr rdd
+113/Expression	rdd rdd rdd ddd rdd rrd rrd rrd
+113/Pattern	ddd ddd ddd ddd ddd rrr ddd ddd
+114/Expression	ddd ddd ddd rdd rdd rdr rdd rdd rdr rdr rdr rdr rdd ddr rdr rdr rdr rdr rdr rrd rrd
+114/Pattern	rdd rdd rdd rdd rdd rrr rdd rdd rdd rdd rdd rdd rdd rrd rdr rrr rdr rdr rdr rrd rrd
+115/Expression	ddd drr drr
+115/Pattern	ddd ddd ddd
+116/Expression	drd rdd ddd drd drd ddd ddd ddd drd rrd rrd ddd
+116/Pattern	rdr ddd rdd drd drd rdd rrr ddd drd drd drd drd
+117/Expression	rdr rdr rdd rdr rdr rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+117/Pattern	rrr rrr rdd rrr rrr rdd rdd rdd rdd rdd rrd rrd rrd rrd rrd
+118/Expression	rdd rdd rdr rdr rdr rdr rdd ddd rdd rdd rdd ddd ddd rdd rdd rrd rdd
+118/Pattern	ddd ddd ddd ddr ddr ddd ddd drr ddd rrr ddd ddd ddd ddd rdd rdd ddd
+119/Expression	rdd rdd rdd
+119/Pattern	rdd rdd rdd
+120/Expression	ddd rdd rrr rrr rrd ddd rrr rrr drr
+120/Pattern	ddd rdr rrr rrr rdr ddd drr drr drr
+121/Expression	rdr rdr rdr rdr rdr rdr rdr rdr rdr ddd ddd rdd rdd rdd rdr rdr ddd ddd rrr ddd ddd rrr
+121/Pattern	rdr rdr rrr rdr rdr rdr rdr rdr rdr ddd ddd ddd ddd ddd rdr rdr ddd ddd rrr ddd ddd rrr
+122/Expression	rrd rdd rrr rrd rrd
+122/Pattern	rdd rdd rrd rrd rrd
+123/Expression	rdr rdr rdr rdr ddr ddr ddr wdr wdr wdr wdr wdr wdr wdr rrr
+123/Pattern	ddd ddd ddd rrr ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd rrd
+124/Expression	rdr rrr rrr rdd rdd rdd rdd ddd ddr rdr rdd rdd ddd ddd rrd rdr rdr rdr rdr
+124/Pattern	rdd rrr rrr rdd ddd rdd rdd rdd rdr rdd ddd rdd rdd rdd rrd rrr rrr rrr rrr
+125/Expression	ddd ddd ddd ddd ddd
+125/Pattern	ddd ddd ddd ddd ddd
+126/Expression	rdd rdd rdd rdd rdd rrd rrd rrd rdd rdd ddd drr drr ddd rrd rdr rdr ddd ddd rrd ddd rrd rrd rrd drr
+126/Pattern	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd ddd ddd rdd ddd rrr rrr rrr drd drd drd ddd drd drd drd rrr
+127/Expression	rdd rdd rdd rdd rdd ddd ddd ddd ddr rdr ddr ddr ddr ddd rdd rdd ddd ddd
+127/Pattern	rdr rdr rdd rdd rdd rdd rdd ddd ddr rrr rrr rrr ddr rdd rrr rrr rdr rdr
+128/Expression	ddd ddd ddd rdd rdr rdr ddr ddr rdd
+128/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd ddd
+129/Expression	rdd rdd
+129/Pattern	rdd rrr
+130/Expression	ddr ddd drr ddd ddd rrr ddd
+130/Pattern	ddd ddd rrr ddd ddd rrr ddd
+131/Expression	rdd rdd rdd rdd
+131/Pattern	rdd rdd rdd rdd
+132/Expression	rdd rdd rrd rdd ddr ddd ddd rdd
+132/Pattern	rdd rdd rdd rdd rdr rdr rdr rdr
+133/Expression	rdd rdd rdd rdd rrr rdd rdd rrd rdd rrd
+133/Pattern	ddd ddd ddd ddd rrr rrd rrd rrr rrd drr
+134/Expression	rdr rdd rdd rdd rrd ddd ddd ddd ddd drd rdd ddd ddd ddd rdd rdd wwd rdd ddd
+134/Pattern	rdd rdd rdd rdd rrr ddd ddd ddd ddd ddd ddd ddd ddd ddd rdd rdd wwd rdd ddd
+135/Expression	ddr ddr rrr rdr rdd ddd
+135/Pattern	rdd ddd rrr rrr ddr rdr
+136/Expression	rrd rrr rrd ddd ddr rdd rdd rdd
+136/Pattern	rdr rrr rdr rdr ddr rdd rdd rdd
+137/Expression	rdd rdd ddd ddd drd drd drd drd drd drd ddd rdd rdd rdd rdr ddd rdd rdd ddd ddd drw rdr ddd rdr rrd rrd
+137/Pattern	rdd rdd rdd rdd rrd rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd ddd rdd rdd ddd ddd rdd rrr rdd ddd rrd rrd
+138/Expression	rdd rdd rdd rdr rdd rdd rdd rdd rdd ddd rdd rdd rdd rdr ddd ddd drd
+138/Pattern	ddd ddd ddd ddr ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd
+139/Expression	rdr rrr rrd rrd rrd rrd rrd
+139/Pattern	rdr rrr rrd rrd rrd rrd rrd
+140/Expression	ddd ddd rrr ddd ddd ddd rdd ddd ddd
+140/Pattern	ddd ddd rrr ddd ddd ddd rdd ddd ddd
+141/Expression	rrd rrd rrd rrd rrd drd
+141/Pattern	rrd rrd rrd rrd rrd rrd
+142/Expression	rdd rdr rdd rdd rdd rdd rrr rdd
+142/Pattern	rrr rdd rdd rdd rdd rrr rdr rdd
+143/Expression	ddd rdd rdd rrr rrr rdd rdd rrd rdd rdd rdd
+143/Pattern	ddd ddd ddd rrr ddr ddd ddd rdd ddd ddd ddd
+144/Expression	rdd rdd rdd
+144/Pattern	rdd rdd rdd
+145/Expression	drd ddd ddd drd ddd ddd rrd rdd rdr rdr rdd rdd
+145/Pattern	drd ddd ddd ddd ddd ddd ddd ddd ddd rrr ddd ddd
+146/Expression	rdd rdd rdd rdr rrr ddr rrr drr rrr rdd rdd ddd ddd ddd rrr ddd ddd ddd rdr ddd ddd
+146/Pattern	rdd rdd rrd drd drd drd drd drd drd rdd rdd rdd ddd ddd rrr rdd rdd ddd rdr ddd ddd
+147/Expression	wrw rrr rdr drr ddd rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr
+147/Pattern	wrw rdr rdr rdr ddd rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr rdr
+148/Expression	rdd rdd rdd rdd rdd rdd rdr rdd drd drd drd drd rrd rdd drd rdr rdd rdd rdd rdd ddd rrr ddd
+148/Pattern	ddd ddd ddd ddd ddd ddd rdr ddd rrd rrd rrd rrd rdd ddd drd ddd rrd rrd rrr rrd ddd rrr ddd
+149/Expression	rdd rdd rdd rdd ddd ddd ddd ddd ddd ddd ddd
+149/Pattern	rrr ddd rdd rdd ddd ddd ddd ddd ddd ddd ddd
+150/Expression	ddr ddd ddd ddd rrr rrr rwr rrr rrr rrr ddd ddd ddr ddd drd ddd ddd drd ddd rrr rrr rrr
+150/Pattern	ddr ddd ddd ddd rrr rrr rrr rrr rrr rrr ddd ddd drr ddd rdd ddd ddd drd ddd rrr rrr rrr
+151/Expression	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdr rdd rdd rdd rdd
+151/Pattern	rrr rrr rrr rrr rdd rdd rdd rdd rdd rdr rdr rrr rrr rdd
+152/Expression	rdd ddd ddd ddd ddd rdd rrd rrd rrd drd ddd rdd rdd rdr ddd
+152/Pattern	rdd rdd rdd rdd rdd rdd rrr rrr rrd rrd ddd rdd rdd rdd ddd
+153/Expression	rdd rdr ddr rdr rdd rdd rdd rdd rrr rdd ddd ddd ddd
+153/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd rrr ddd rrd ddd ddd
+154/Expression	rdd rrd
+154/Pattern	rdd rrd
+155/Expression	rdd ddd rdd ddd rrr rrr ddr ddr ddr ddr ddr
+155/Pattern	ddd ddd ddd ddd rrr rrr rrr rrr rrr rrr rrr
+156/Expression	rdd rdd rrd rdd rrd rdr rdr rdr rdd
+156/Pattern	rdd rdd rrd rdd rrd rdd rdd rdd rdd
+157/Expression	ddd ddd rrr rdd rdd rdd rrd rdd rdd rdr rdr rdd rdd rdr
+157/Pattern	drr ddd rrr rdd rdd rdd rrd rdd rdd rdd rdr rrd rrd rrr
+158/Expression	rdd rdd rrd rdd
+158/Pattern	ddd ddd rdd rdd
+159/Expression	ddd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+159/Pattern	drr rdd rrr rrr rrr rrr rrr rrr rrr rrr
+160/Expression	ddd ddd ddd ddd rrr rrr rrr drd drd
+160/Pattern	ddd ddd ddd ddd rrr rrr rrr ddd rrd
+161/Expression	rdd rrd ddd rdd ddd rdd rdd
+161/Pattern	rdd rdd ddd rdd ddd rdd rdd
+162/Expression	ddd ddd rdd rdd rdd rdd rdd rdd rdd rdd ddd rrd rrd rdd
+162/Pattern	ddd ddd rdd rdd rdd rdd rdd rdd rdd rdd ddd rdd rdd rdd
+163/Expression	rdr rdd rdd rdd
+163/Pattern	rdd rdd rdd rdd
+164/Expression	rdd rdd rdd rdd rdd rrr rdd rdd rdd ddd ddr ddr ddr ddd ddd ddd rrd ddd ddd ddd
+164/Pattern	rdd rdd rdr rdr rdr rrr rdd rdd rdr rdd rdr rdr rdr ddd ddd ddd rrd rdd ddd ddd
+165/Expression	ddd ddd rdd ddd rdd rdd rdd rdd rdd
+165/Pattern	ddd rdr rdr drr rdr rdr rdr rdr rdr
+166/Expression	rdd ddd ddr ddr rdd rdr rdd rdd rdd rdd rdd rdd
+166/Pattern	rdd rdd rrr rrr rrr rrr rdd rdd ddd rdr rdr rdd
+167/Expression	ddd rdr rdr rdr rdr rdr
+167/Pattern	ddd rdd rrr rdr rdr rdr
+168/Expression	ddd ddd rdd rdd ddd rdd rdd rrr ddd ddd ddd ddd
+168/Pattern	ddd ddd ddd ddd rrd rrd ddd rrr ddd ddd ddd ddd
+169/Expression	ddd rdr rdd rdd rdd rdd rdd rdd drd drd drd
+169/Pattern	ddd rdd rdd rdd rdd rdd rdd rdd rrr rrr rrr
+170/Expression	ddd ddd rdd ddd ddd ddd rrd ddd ddd ddd ddd ddd ddd ddd ddd ddd rdd rdd rrd ddd ddd drd
+170/Pattern	ddd ddr ddr ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd ddd rdd rdd ddr ddd ddd drd
+171/Expression	rdr rrr ddr drr drr drr
+171/Pattern	rdr rrr ddr ddr ddr ddr
+172/Expression	drd drd drd ddd drd drd ddd ddd drd ddd rdd drd rdd rdd
+172/Pattern	rrd rrd rrd rdd rdd rrd ddd ddd rdd ddd rdd rrd rrd rrd
+173/Expression	ddd rdd ddd drd drd drd drd ddd ddd
+173/Pattern	ddd drr ddd ddd drd drd ddd ddd ddd
+174/Expression	rdd rdr rdr rdd rdd rdd rrr rrr rrr rdr
+174/Pattern	rdd rdr rdr rdd rdd rrr rrr rrr rrr rdd
+175/Expression	ddd ddd ddd ddr rdr rrr ddr ddr ddr ddr ddd ddd ddd ddr
+175/Pattern	ddd ddd ddd ddr rdr rrr ddr ddr ddd ddd ddr ddr ddd ddd
+176/Expression	rrd rdd drr rdr rrd rdd rdd rdd rdd rdd rdd rdr rdd rdd rdd rdd
+176/Pattern	rrr rdd rrr rrd rdd rrr rrr ddd ddd ddd ddd rdd rdd rdd rdd rdd
+177/Expression	rdd rdd rdd rdd
+177/Pattern	rdd rdd rdd rdd
+178/Expression	rdd rdr rdr ddd ddd ddd
+178/Pattern	ddd rdr rdr ddd ddd ddd
+179/Expression	rdd ddd
+179/Pattern	rdd rdd
+180/Expression	ddr ddr ddr ddr ddr rdr ddd ddd ddd
+180/Pattern	ddd ddd ddd ddd ddd ddd ddd ddd ddd
+181/Expression	rdd rrr rrr rrr rdd rdd
+181/Pattern	rdd rrr rrr rrr rdd rdd
+182/Expression	rdr rdr ddr drd drr drd drr drr drr drr drr
+182/Pattern	rdr ddd rdr rrr rrr rrr ddd drr ddd ddd ddd
+183/Expression	rdd ddd rdd rdd
+183/Pattern	ddd ddd ddd ddd
+184/Expression	rdd rdd rdd ddd rdd rrr ddr rdr ddr ddr ddr ddd ddd ddr drr ddd drr drr rdd rrd rrr rdd
+184/Pattern	rdd rdd rdd rrd rdd rrr rrr rrr rrr rrd rrd rrd rrd rrr rrr rrr rrr rrr rdd rdd rrr rdd
+185/Expression	ddd drr ddd ddd ddd drr drr drr drr drr
+185/Pattern	ddd drr ddd ddd ddd drr drr drr drr drr
+186/Expression	ddr rdd rdd rrd rrd ddr ddr
+186/Pattern	rrr rdd rdd rdd rdd rrr rrr
+187/Expression	ddd rdd ddd rdd rdd rdd rdd rdr rdd rdd rdd
+187/Pattern	rrd rdd rdd rdd rdd rdd rdd rdr rdd rdd rdd
+188/Expression	rdd rdd rdd ddd rdd drr rdd drr drr drr drr drr rdr
+188/Pattern	rrr rrr rrr ddd rrr rrr rrr rrr rrr drr rrr rrr rrr
+189/Expression	ddd ddd ddd ddd ddd ddd ddd ddd rdd rrr rdd rdd rrd rdd drd drd drd
+189/Pattern	rdd rdd rdd rdd ddd ddd rdd rdd rdd rrr rdd rdd rrd rdd rrd rrd rrd
+190/Expression	ddd rdd drd ddd ddd rdd rrr rrr rrr rrr rrr rrr rrr rrr drd drd drd drd drd ddr
+190/Pattern	ddd ddd ddd ddd ddd ddd rrr rrr rrr rrr rrr rrr rrr rrr ddd ddd ddd ddd ddd rrr
+191/Expression	rdd rdd rdd rdd rdd rdd rdd rrd rrd rrd rdd rdd rdd
+191/Pattern	rdd rdd rdd rdd rdd rdd rdd rrd rrd rrd rdd rdd rdd
+192/Expression	rdr rdr rdr rdr rdr rdr rdr rdr ddd rdd rdd rdd rdd rdd rdd rdd
+192/Pattern	rrr rrr rrr rrr rrr rrd rdr rdr ddd rdd rdd rdd rdd rdd rdd rdd
+193/Expression	rdd rrr rrr rrr rrr ddr ddr
+193/Pattern	ddd ddd ddd ddd ddd ddd rdr
+194/Expression	rrd rdd
+194/Pattern	rrr rdd
+195/Expression	ddr ddr ddr rrr rrd rrr rrr rwd rwd rwd rwd rwd
+195/Pattern	ddd ddd ddd rrr rrr rrr rrr www www www www www
+196/Expression	rdd rdd rdd rdd rdd rrd rdd rdd rdd rdd rdd rdd rdd rdd
+196/Pattern	rdd rdd rdd rrd rrd rrd rdd rdd rdd rdd rdd rdd rdd rdd
+197/Expression	rdr drd drd drd rdd rdd rrd rrd rrd rrd rrd rrd
+197/Pattern	rdd rrd ddd ddd rdd rdd rrd rrd rrd rrd rrd rrd
+198/Expression	rdd rdd rdd rdd rdd rdd rdd rdd rdd rdd
+198/Pattern	ddd rdd rdd rdd ddd ddd rrr ddd ddd rdd
+199/Expression	rdd rdd rdr rdr rdr ddd ddr rdr
+199/Pattern	rdd rdd rdr rdr rdr ddr drr rdr
+Expression/inaccessible/declined	13
+Expression/library's constructor/declined	742
+Expression/library's constructor/right	17
+Expression/library's member/declined	14
+Expression/library's member/right	167
+Expression/library's type/declined	231
+Expression/library's unioncase/declined	46
+Expression/library's unioncase/right	582
+Expression/nothing/declined	1555
+Expression/own constructor/declined	731
+Expression/own constructor/wrong	9
+Expression/own member/declined	189
+Expression/own member/right	783
+Expression/own member/wrong	3
+Expression/own type/declined	448
+Expression/own type/right	296
+Expression/own unioncase/declined	423
+Expression/own unioncase/right	779
+Expression/own unioncase/wrong	10
+Pattern/inaccessible/declined	20
+Pattern/library's activepatterncase/declined	537
+Pattern/library's unioncase/declined	72
+Pattern/library's unioncase/right	788
+Pattern/new/declined	2541
+Pattern/own activepatterncase/declined	333
+Pattern/own activepatterncase/right	738
+Pattern/own activepatterncase/wrong	13
+Pattern/own member/declined	243
+Pattern/own type/declined	37
+Pattern/own type/right	301
+Pattern/own type/wrong	1
+Pattern/own unioncase/declined	418
+Pattern/own unioncase/right	978
+Pattern/own unioncase/wrong	18
