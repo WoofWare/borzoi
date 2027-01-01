@@ -843,6 +843,10 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
 /// [`Self::mark_referenced_assemblies_incomplete`] before resolving names.
 #[derive(Debug, Default, Clone)]
 pub struct AssemblyEnv {
+    /// Whether `open FSharp.X` leaves alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, as before #2212: a test compares
+    /// the rule's answers with these.
+    fsharp_opens_unwithheld: bool,
     nodes: Vec<EntityNode>,
     /// `namespace` → handles of its top-level `[<AutoOpen>]` modules. F# opens
     /// these into unqualified scope whenever their enclosing namespace is open
@@ -2598,6 +2602,95 @@ impl AssemblyEnv {
             self.nodes[child.index()].owning_namespace = namespace.to_vec();
             self.propagate_owning_namespace(child, namespace);
         }
+    }
+
+    /// This env with `open FSharp.X` leaving alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, for a test to compare with.
+    #[cfg(feature = "test-support")]
+    pub fn without_withheld_fsharp_opens(mut self) -> Self {
+        self.fsharp_opens_unwithheld = true;
+        self
+    }
+
+    /// Whether `open FSharp.X` declines what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change.
+    pub(crate) fn withholds_fsharp_opens(&self) -> bool {
+        !self.fsharp_opens_unwithheld
+    }
+
+    /// Every simple name an `open` of `full` brings from FSharp.Core alone,
+    /// of any kind: its types and modules (and the first name of each
+    /// namespace under it), the values, cases and pattern names its fold
+    /// lists, those of its `[<AutoOpen>]` modules, and, where `full` is a
+    /// module, the types and modules nested in it. `None` where FSharp.Core
+    /// declares nothing there.
+    pub(crate) fn fsharp_core_open_names(&self, full: &[String]) -> Option<HashSet<String>> {
+        fn bare(name: &str) -> String {
+            let bare = name.split('`').next().unwrap_or(name);
+            match bare.strip_suffix("Module") {
+                Some(stem) if !stem.is_empty() => stem.to_string(),
+                _ => bare.to_string(),
+            }
+        }
+        let mut names: HashSet<String> = HashSet::default();
+        let mut found = false;
+        let add_entity = |env: &Self, names: &mut HashSet<String>, h: EntityHandle| {
+            let e = env.entity(h);
+            names.insert(bare(e.source_name.as_deref().unwrap_or(&e.name)));
+        };
+        let mut modules: Vec<EntityHandle> = Vec::new();
+        for &h in &self.top_level_types {
+            if !self.is_public(h) || !self.is_from_fsharp_core(h) {
+                continue;
+            }
+            let e = self.entity(h);
+            if e.namespace.as_slice() == full {
+                found = true;
+                add_entity(self, &mut names, h);
+                if e.is_auto_open {
+                    modules.push(h);
+                }
+            } else if e.namespace.starts_with(full) {
+                found = true;
+                names.insert(e.namespace[full.len()].clone());
+            } else if e.namespace.len() + 1 == full.len()
+                && full.starts_with(&e.namespace)
+                && bare(e.source_name.as_deref().unwrap_or(&e.name)) == full[e.namespace.len()]
+            {
+                found = true;
+                modules.push(h);
+            }
+        }
+        for &m in &modules {
+            for &child in self.children(m) {
+                if self.is_public(child) {
+                    add_entity(self, &mut names, child);
+                }
+            }
+            let surface = self.open_fold_surface(m);
+            names.extend(surface.entries.iter().map(|e| e.name.clone()));
+            names.extend(surface.contestant_names.iter().cloned());
+        }
+        for surface in self.open_namespace_fold_surfaces(full) {
+            names.extend(surface.entries.iter().map(|e| e.name.clone()));
+            names.extend(surface.contestant_names.iter().cloned());
+        }
+        found.then_some(names)
+    }
+
+    /// Whether `handle` was read from FSharp.Core, where exactly one
+    /// referenced assembly is FSharp.Core.
+    pub(crate) fn is_from_fsharp_core(&self, handle: EntityHandle) -> bool {
+        let mut cores = self
+            .assembly_identities
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| id.as_ref().is_some_and(|id| id.name == "FSharp.Core"));
+        let (Some((core, _)), None) = (cores.next(), cores.next()) else {
+            return false;
+        };
+        u32::try_from(core)
+            .is_ok_and(|core| self.assembly_provenance(handle) == Some(AssemblyId(core)))
     }
 
     /// The per-DLL provenance of the entity `handle` — which loaded assembly it

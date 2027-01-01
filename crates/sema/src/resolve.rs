@@ -441,6 +441,7 @@ fn walk_file(
     #[cfg(feature = "otel")]
     let _phase = tracing::info_span!("resolve_finish").entered();
     let item_base = r.item_base;
+    r.withhold_short_fsharp_opens(file.syntax());
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
@@ -2300,6 +2301,7 @@ impl<'a> Resolver<'a> {
         walk: Walk,
     ) -> Self {
         Resolver {
+            short_fsharp_opens: Vec::new(),
             walk,
             preceding,
             assemblies,
@@ -2581,6 +2583,142 @@ impl<'a> Resolver<'a> {
 
     /// Close the walk: seal what it read from the assemblies, check what
     /// it recorded, and hand on its [`Output`](output::Output).
+    /// Note `open FSharp.X` (or `open global.FSharp.X`, whose `path` has
+    /// lost its marker) at `at`: it also opens FSharp.Core's
+    /// `Microsoft.FSharp.X`, which the walk doesn't read
+    /// ([`Self::withhold_short_fsharp_opens`]).
+    pub(super) fn note_short_fsharp_open(
+        &mut self,
+        path: &[String],
+        interps: &[state::OpenInterpretation],
+        at: &SyntaxNode,
+    ) {
+        if path.first().map(String::as_str) != Some("FSharp")
+            || !self.assemblies.withholds_fsharp_opens()
+        {
+            return;
+        }
+        let mut full = vec!["Microsoft".to_string()];
+        full.extend_from_slice(path);
+        let Some(names) = self.assemblies.fsharp_core_open_names(&full) else {
+            return;
+        };
+        let block_end = at
+            .ancestors()
+            .find(|a| {
+                borzoi_cst::syntax::NestedModuleDecl::can_cast(a.kind())
+                    || ModuleOrNamespace::can_cast(a.kind())
+            })
+            .map_or(at.text_range().end(), |b| b.text_range().end());
+        let readings = interps
+            .iter()
+            .map(|i| match i {
+                state::OpenInterpretation::Module(p)
+                | state::OpenInterpretation::AssemblyModule(p)
+                | state::OpenInterpretation::Reading(p) => p.clone(),
+            })
+            .collect();
+        self.short_fsharp_opens.push(state::ShortFSharpOpen {
+            range: at.text_range(),
+            block_end,
+            full,
+            readings,
+            names,
+        });
+    }
+
+    /// Take away what a short `open FSharp.X` would change. The walk reads
+    /// nothing from FSharp.Core's `Microsoft.FSharp.X`, which F# also opens,
+    /// so an answer after it whose first written name that namespace or
+    /// module brings ([`ShortFSharpOpen::names`](state::ShortFSharpOpen)) may
+    /// be the wrong one. It stands if it is FSharp.Core's declaration from
+    /// there, one the `open`'s own readings reach (which F# ranks above
+    /// FSharp.Core's), or a declaration of this file after the `open`;
+    /// otherwise it
+    /// becomes [`DeferredReason::ShadowableType`]. The `open` that counts is
+    /// the last one before the use in the use's block. Run once the walk is
+    /// over, so no answer the walk reads back changes.
+    fn withhold_short_fsharp_opens(&mut self, root: &SyntaxNode) {
+        if self.short_fsharp_opens.is_empty() {
+            return;
+        }
+        let site = model::DeclineSite::pre_walk(model::DeclineCause::OpaqueOpen);
+        let declared_after =
+            |out: &output::Output, res: Resolution, pos: borzoi_cst::syntax::TextSize| -> bool {
+                let def = match res {
+                    Resolution::Local(def) => Some(def),
+                    Resolution::Item(id) => {
+                        out.items
+                            .iter()
+                            .find(|item| item.id == id)
+                            .and_then(|item| match item.def {
+                                model::ExportDef::Own(def) => Some(def),
+                                _ => None,
+                            })
+                    }
+                    _ => None,
+                };
+                def.is_some_and(|d| out.defs[d].range.start() > pos)
+            };
+        let mut withheld: Vec<(bool, TextRange)> = Vec::new();
+        for (attribute, map) in [
+            (false, &self.out.resolutions),
+            (true, &self.out.attribute_resolutions),
+        ] {
+            for (&range, &res) in map {
+                if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
+                    continue;
+                }
+                let Some(open) = self
+                    .short_fsharp_opens
+                    .iter()
+                    .rev()
+                    .find(|o| o.range.end() <= range.start() && range.end() <= o.block_end)
+                else {
+                    continue;
+                };
+                let Some(head) = first_written_name(root, range) else {
+                    continue;
+                };
+                if !open.names.contains(&head) {
+                    continue;
+                }
+                // FSharp.Core's declaration from `Microsoft.FSharp.X`, or one
+                // the `open`'s own readings reach.
+                let from_there = |h: crate::assembly_env::EntityHandle| {
+                    let name = self.assemblies.entity_full_name(h);
+                    let under = |path: &[String]| {
+                        let prefix = path.join(".");
+                        name == prefix || name.starts_with(&format!("{prefix}."))
+                    };
+                    (self.assemblies.is_from_fsharp_core(h) && under(&open.full))
+                        || open.readings.iter().any(|p| under(p))
+                };
+                let stands = match res {
+                    Resolution::Entity(h)
+                    | Resolution::Member { parent: h, .. }
+                    | Resolution::UnionCase { union: h, .. } => from_there(h),
+                    Resolution::Local(_) | Resolution::Item(_) => {
+                        declared_after(&self.out, res, open.range.end())
+                    }
+                    _ => false,
+                };
+                if !stands {
+                    withheld.push((attribute, range));
+                }
+            }
+        }
+        for (attribute, range) in withheld {
+            let map = if attribute {
+                &mut self.out.attribute_resolutions
+            } else {
+                &mut self.out.resolutions
+            };
+            map.insert(range, Resolution::Deferred(DeferredReason::ShadowableType));
+            self.out.decline_sites.entry(range).or_insert(site);
+        }
+    }
+
     fn finish(mut self) -> output::Output {
         self.seal_assembly_readings();
         self.debug_assert_shadowable_types_are_attributed();
@@ -3700,5 +3838,24 @@ mod export_decl_tests {
         // The full path is the module header, not a namespace.
         let path = segs(&["A", "B", "C"]);
         assert!(pi.is_exact_project_module(names, crate::names::PathKey::of(names, &path)));
+    }
+}
+
+/// The first name written in the path the use at `range` belongs to: the
+/// first identifier of the long identifier around it, or the identifier at
+/// it. `None` for a path rooted at `global`, which no `open` reaches
+/// ([`split_root`](rooting::split_root)).
+fn first_written_name(root: &SyntaxNode, range: TextRange) -> Option<String> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    let Some(li) = token
+        .parent_ancestors()
+        .find_map(borzoi_cst::syntax::LongIdent::cast)
+    else {
+        return Some(id_text(&token).to_string());
+    };
+    let idents: Vec<_> = li.idents().collect();
+    match rooting::split_root(&idents) {
+        Ok((rooting::Rooting::Relative, [head, ..])) => Some(id_text(head).to_string()),
+        _ => None,
     }
 }

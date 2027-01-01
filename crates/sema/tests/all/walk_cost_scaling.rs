@@ -129,6 +129,15 @@ const FLAT_FORMS: &[Shape] = &[
         "  member _.P = 0\n",
     ),
     flat("opens", "", "open System\n", ""),
+    // Short `open`s of FSharp.Core's namespaces and of a module under one,
+    // again and again: a walk that holds each `open`'s withheld reading
+    // anew grows with their product.
+    flat(
+        "short_fsharp_opens",
+        "",
+        "open FSharp.Quotations\nopen Patterns\n",
+        "",
+    ),
     flat("records", "", "type R = { X: int }\n", ""),
     // Distinct names: a walk sets duplicate declarations aside, so identical
     // repeats never reach its per-declaration work.
