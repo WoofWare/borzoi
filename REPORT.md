@@ -1,89 +1,82 @@
-# #1852 and #1530: two referenced DLLs with one simple name (second round)
+# #1852: two referenced DLLs with one name (third round)
 
-**Two commits, one on top of the other, on `6688e4816`:**
+**Commit:** `af52e2420` on `claude/first-reference-wins-1852`, on `cf2f47fc1`. It replaces both commits of the last round, and is your claim:
 
-1. `0680ba610` on `claude/first-reference-wins-1852`, the smaller claim that you asked for. It replaces `1185aa494`.
-2. `15d0f91b9` on `claude/framework-wins-a-tie-1852`, which also settles ties.
+> If two referenced DLLs share a name and the SDK's own rules settle which one the compiler gets, use that one alone. That's the higher assembly version, then the higher file version, then the framework's. Of two copies of one file, either will do. If those rules don't settle it, everything is as on main, and the references don't count as incomplete because of it.
 
-**Rebased on 1 January** (they were `8bfcca146` and `20cd888b9`). The conflict was one place in `semantic.rs`: `main` now counts a DLL as unread if its AutoOpen attributes can't be read (#2516), so the flag beside our line is gone. Nothing in the product changed otherwise, and the second commit didn't change at all. The first also gained a row in the table of hostile inputs, for the random tests in `reference_choice/tests.rs`: it was missing, and CI would have failed on it.
+## The count that you asked for
 
-## Please merge both or neither
+**28 projects get other DLLs than on `main`. In 27, each of the 118 DLLs that changed is now what the build passes to `fsc`.** The 28th is Grpc.AspNetCore 2.85.0, which refuses F# projects, so it has no build.
 
-**With the first alone, ordinary projects lose every library name.** Where a clash isn't settled, the references count as incomplete, and then no library name is answered, `List.map` included. Ties are common:
-
-- `System.Text.Json` has assembly version 8.0.0.0 in every release of .NET 8, and so does the framework's copy. So a net8.0 project that references Giraffe loses everything.
-- `WoofWare.Myriad.Plugins` comes with copies of five other packages' DLLs, and an older build of a sixth. So does every project that uses it, on net10.0 too.
-
-`main` keeps both DLLs of a tie and carries on answering. **You ruled ties out, so I've kept them apart for you to decide.** The second commit does what the SDK's task does, and still predicts no order: the higher file version wins, then the framework's DLL. And of two copies of one file, it uses either, unless the framework may replace one of them.
-
-## How common is an unsettled clash?
-
-| Projects | Compared | With a clash | Unsettled, first commit | Unsettled, both |
+| Projects | With a clash | Other DLLs than `main` | Of those, all as `fsc` gets them | Whole list as `fsc`'s: `main` → now |
 |---|---|---|---|---|
-| our own corpus | 6 | 2 | 0 | 0 |
-| one package each: net10.0 with ASP.NET Core | 167 | 8 | 2 | 0 |
-| net8.0 | 167 | 59 | 10 | 0 |
-| net8.0 with ASP.NET Core | 167 | 65 | 12 | 0 |
-| netstandard2.0 | 112 | 2 | 0 | 0 |
+| our own corpus | 2 of 6 | 0 | | 6 → 6 |
+| one package each: net10.0 with ASP.NET Core | 8 of 167 | 2 | 2 | 162 → 163 |
+| net8.0 | 70 of 167 | 11 | 11 | 141 → 148 |
+| net8.0 with ASP.NET Core | 74 of 167 | 14 | 13, and one has no build | 145 → 157 |
+| netstandard2.0 | 30 of 165 | 1 | 1 | 121 → 122 |
+| **all** | 184 of 672 | 28 | 27 | 575 → 596 |
 
-- **I couldn't reach the other authors' repositories:** this session may read none but ours. So I made projects for 84 popular packages from nuget.org, most of the study's among them: each at its newest version and at one from halfway through its history.
-- **The 24 unsettled ones** reference Giraffe, Oxpecker, Saturn, Bolero, Fable.Remoting, FAKE, Marten, Npgsql.FSharp, Grpc.AspNetCore or WoofWare.Myriad.Plugins. All are ties.
-- **Clashes with a project:** none in our corpus. The projects I made reference no projects, so I can't say whether that's common in real code.
+- **Why 672 and not 619:** last time I left out 53 projects whose package doesn't support their framework. They're in the count of clashes here, but have no build.
+- **How I compared:** I had MSBuild run each project's build up to `fsc` without running it, and took the `-r:` arguments. 608 projects have such a list. The other 64 don't restore, or refuse F#.
+- **What changed:** in each of the 28, `main` held two or more DLLs of one name, and we now hold one. No project has two of a name left.
+- **Nothing got worse:** no project whose list was right on `main` is wrong now, and no project's references changed between complete and incomplete.
+- **The 28** reference Giraffe, Oxpecker, Saturn, Bolero, Fable.Remoting, FAKE, Marten, Npgsql.FSharp, SQLProvider, Orleans, Grpc.AspNetCore or WoofWare.Myriad.Plugins.
+- **12 lists still differ from `fsc`'s**, and did on `main`. 9 get ASP.NET Core from a package, which we can't see (below). The other 3 are System.Reactive 4.2.0, where we lack one DLL.
 
-**Are the settled ones right?** With both commits, I compared our whole reference list with the real build's for each of the 134 projects with a clash. 127 are the same. 5 differ, all from the older bug under "Worth an issue soon". 2 (Grpc.AspNetCore) have no real list, as the package refuses F# projects.
+## What settles a clash
 
-## What settles a clash (first commit)
+- **Who takes part:** DLLs of packages and of the framework, with the same file name, assembly name and key. `settled` in `crates/lsp/src/reference_choice.rs` has the rule, taken from the SDK's task.
+- **"The framework's" means a targeting pack's.** In older frameworks, which are packages themselves (`NETStandard.Library` 2.0), the SDK doesn't prefer the framework in a tie. So we leave that tie as on `main`.
+- **A targeting pack's versions come from its own list** (`FrameworkList.xml`), as the SDK reads them there and not from the DLL.
+- **What doesn't count as settled,** and so is as on `main`: a project's output is one of the DLLs; a file version can't be read where it would decide; the framework's list of packages that it replaces could decide otherwise; a loser that ties with such a package, as the SDK can then leave it in; or the project changes the SDK's rule (its own `PackageConflictOverrides`, an alias, its own copy of the SDK's target or its list of targets).
+- **`sorted_as_msbuild_does` and `load_ranks`** are gone, and nothing depends on #2480.
 
-Every DLL in it is a package's or the framework's; they agree in file name, assembly name and key; and one has a higher assembly version than each of the others. See `beats` in `crates/lsp/src/reference_choice.rs`.
+## Wrong on `main`, and still wrong
 
-- **The framework's list of packages it replaces** (`PackageOverrides.txt`) can make a lower version win. If it could cover a package, that package's DLL can't win against the framework's. Older frameworks have their lists in the SDK, which stop at version 4.4.0 of any package; a test holds that to each installed SDK.
-- **Names** are compared without case, generously: `Straße`, `STRASSE` and `strasse` count as one. A test covers every character.
-- **Every project takes part,** whatever the assets file says.
-- **Nothing is settled if the project changes the SDK's rule:** its own `PackageConflictOverrides`, an alias on a reference, its own copy of the SDK's target, or its own list of the targets to run.
+`reference_choice_msbuild_diff` pins these as "not settled, and WRONG (#1530)". None of them gives a wrong DLL in the 608 projects that have a build. They could go into one issue:
 
-`sorted_as_msbuild_does`, `load_ranks`, `InBuild` and the list of 170 names are gone, and nothing depends on #2480.
+- The framework replaces a package whose DLL has a higher version (`System.Memory` 4.9.9, in a made-up package): we use the package's, and the build uses the framework's.
+- Two packages' DLLs tie in everything, or a package's ties with `NETStandard.Library`'s: we use both, and the compiler reads one.
+- Keys or file names differ.
+- A package's DLL beside a project's output of the same version: we use both.
+- The project changes the SDK's rule.
 
-**Codex's findings:** the code that the first four were about is gone. The stale restore and `Straße` have cases of their own in the tests. For the fifth, `same_name_unification_diff` now fails on any error but a name that isn't found, from `fsc` or FCS, and if `fsc` ends abnormally.
+**Worth its own issue, as last time: a framework that comes with a package is invisible.** With only Giraffe or Serilog.AspNetCore 6.0.1, a net8.0 project gets all of ASP.NET Core; we lack its 138 DLLs, and say that the references are complete. The assets file says so, in `frameworkReferences` on the package's entry, and `enumerate_target` in `project_assets/enumerate.rs` doesn't read that.
 
 ## How I know
 
-- **`reference_choice_msbuild_diff`:** 46 real builds (48 with the second commit), none wrong. It pins which ones we answer. Where we call the references complete, it compares the whole list with the build's.
-- **`same_name_unification_diff`:** we answer where one DLL has the name, and never where two different ones do.
-- **`alias_resolve_through_diff`:** in the first commit, 366 lines moved, all in the four configurations with two DLLs of one name, and every answer there became no answer. The second brings back the two whose DLLs are copies.
-- **The second commit's random test** runs a simulation of the SDK's task over every order of the DLLs, and checks that nothing but our choice, or a copy of it, reaches the compiler. It found a hole after I first pushed this commit: two packages with copies of one DLL, one of which the framework may replace. That's fixed, and 1.8 million cases pass.
-- **Undoing it:** ten parts of the first commit, one at a time, and a test failed each time. The same for five parts of the second.
+- **`reference_choice_msbuild_diff`:** 50 real builds. Outside the clashes that aren't settled, we hold exactly what the compiler reads and what the build gives it. In those that aren't, we hold exactly the highest versions, as on `main`. It pins which are settled.
+- **A random test** runs the SDK task's algorithm, written out from its decompiled code, over every order of the DLLs and everything that we don't know of the build. Nothing but our choice, or a copy of it, may reach the compiler. 400,000 cases pass.
+- **`alias_resolve_through_diff`:** 122 lines moved, all where two of the DLLs are copies of one file. 200 answers went from none to agreeing with F#, and 4 to something that the test doesn't grade. None got worse.
+- **The other tests that I'd changed for "incomplete" are back to `main`'s.** That includes `same_name_unification_diff`, so its check that no other `fsc` error slips by isn't in this commit. It's in `0680ba610`, if you want it on its own.
+- **Undo checks:** 22 parts, one at a time, and a test failed each time. Two weren't noticed at first, and have cases of their own now.
 
-## What the subagent found
+## What a subagent found
 
-It had the first commit only. Nobody but me has tried to break the second.
+It called the SDK's real task on 420,000 random sets of DLLs, built 15 projects with real packages, and made projects of its own. **No project with real packages got a wrong DLL,** but it found three made-up ones where we took a clash for settled and it wasn't. In the first two we'd have used only the wrong DLL, where `main` also keeps the right one. All are fixed, and we now do the right thing in each, or the same as `main`:
 
-**Fixed:** aliases; the SDK's target taken out of the build; several entries on one line of `PackageOverrides.txt`; `netcoreapp2.1`, where we had lost answers that `main` gives; and a comparison in the test that looked only at the DLLs it had marked.
+- **netstandard2.0:** a package's DLL ties with `NETStandard.Library`'s. We took the framework's, and the build takes the package's.
+- **`Accessibility.dll`** in the WindowsDesktop pack says file version 4.0.0.0 of itself, and the pack's list says 10.0. It's the only such DLL in the 66 packs that it compared.
+- **netcoreapp2.1:** two packages tie, the framework replaces one, and a third beats both. The SDK then leaves in the one that it didn't replace.
 
-**Worth an issue soon, and the same on `main`: a framework that comes with a package is invisible.** A net8.0 project with only `Serilog.AspNetCore` 6.0.1 gets all of ASP.NET Core from that package. We don't see it, hold 12 older DLLs that the build doesn't use, and say that the references are complete. 10 of my 167 plain net8.0 projects have such a package, Giraffe and Saturn among them. The assets file says so, in `frameworkReferences` on the package's entry; `enumerate_target` in `project_assets/enumerate.rs` reads only the project's own.
-
-**Smaller, and also the same on `main`:**
-
-- `net48`: we hold none of the framework's DLLs, keep package DLLs that the build drops, and say that it's complete.
-- `<Reference>` with a `<HintPath>` isn't read, and we don't say so (in the first report too).
-- A target of the project's that changes the references during the build isn't seen. That's outside what we claim for any item.
+A fourth, a project that sets `PackageConflictPreferredPackages` itself, went away with the first. **Nobody but me has tried to break these fixes.**
 
 ## Checks
 
-| Check | First commit | Second |
-|---|---|---|
-| Format, workspace clippy, strict docs | Pass | Pass |
-| All of `borzoi`'s tests | 1264 library and 824 integration tests pass, on `7ffdad020` | 1266 library and 824 integration tests pass, on `066dfe007` and before the fix for that hole |
-| After the last changes and rebases: format, clippy for `borzoi`, the unit tests, `reference_choice_msbuild_diff` and `same_name_unification_diff` | Pass | Pass |
-| Rebased, on `6688e4816`: format, workspace clippy, `borzoi`'s strict docs, and `borzoi`'s unit tests | Pass (1275 tests) | Pass (1277 tests) |
-| The same: the comparisons with real builds, `fsc` and FCS (`reference_choice`, `same_name`, `alias`) | 8 pass | 8 pass |
-| The table of hostile inputs, after the new row | Pass | Pass |
-| A little earlier, on `ee4d0671a`: every integration test about references, assets and frameworks | 152 pass | 152 pass |
-| `borzoi-assembly`: tests, featureless clippy and docs | not touched | Pass |
+| Check | Result |
+|---|---|
+| Format, workspace clippy, `borzoi`'s strict docs | Pass, on this commit |
+| `borzoi`'s unit tests | 1302 pass, on this commit |
+| The comparisons with real builds, `fsc` and FCS (`reference_choice`, `same_name`, `alias`) | Pass, on this commit |
+| The table of hostile inputs | Pass, on this commit |
+| `reference_set`, `assembly_cache` and `xml_doc_inheritdoc` integration tests | Pass, just before the last rebase |
+| `borzoi-assembly`: featureless clippy, strict docs, and the tests of the code that changed | Pass, just before the last rebase |
 
-**Left to CI:** the other crates' suites, the sweeps and the whole-project gate. None of the gate's six projects has an unsettled clash, so I don't expect its manifest to move.
+**Left to CI:** the rest of `borzoi`'s integration tests, the other crates' suites, the sweeps and the whole-project gate. None of the gate's six projects gets other DLLs, so I don't expect its manifest to move.
 
-**Not checked:** macOS and Windows; several package folders; a framework that arrives through a project reference.
+**Not checked:** macOS and Windows; several package folders.
 
 ## #1028
 
-Its report follows this one, on `claude/cloud-report/1028`.
+Codex's three findings are fixed. Its report follows this one.
