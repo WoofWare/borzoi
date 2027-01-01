@@ -572,3 +572,124 @@ fn a_target_does_not_change_the_language_version() {
         );
     }
 }
+
+/// One server, across requests.
+struct Server {
+    workspace: borzoi::workspace::Workspace,
+    sema: SemanticState,
+    docs: borzoi::vfs::Vfs,
+}
+
+impl Server {
+    /// Why a new request about the project gets no answer, or `None` if it gets one.
+    fn refusal(&mut self, fsproj: &std::path::Path) -> Option<String> {
+        let now = borzoi::vfs::Nanos::of(SystemTime::now());
+        self.workspace.begin_generation(now);
+        self.docs.begin_generation(now);
+        self.sema.begin_generation();
+        let folded = self
+            .sema
+            .parses_for_project(fsproj, &mut self.workspace, &self.docs)
+            .is_some();
+        let project = ProjectId::new(fsproj);
+        let outcome = self
+            .sema
+            .fold_outcome(&project, self.workspace.evaluation_id(&project));
+        let message = deferral_message(
+            fsproj,
+            &deferrals(self.workspace.project_evaluation(fsproj), outcome),
+        );
+        self.docs.end_generation();
+        self.workspace.end_generation();
+        assert_eq!(folded, message.is_none(), "{message:?}");
+        message
+    }
+}
+
+/// A project whose `Lexer.fs` FsLex generates in `$(IntermediateOutputPath)`
+/// (#1028). We answer while that file is there
+/// and no older than its grammar, and otherwise say what to do. One server sees
+/// each change with no watch event.
+#[test]
+fn a_project_with_a_generated_lexer_folds_once_a_build_has_made_it() {
+    for (layout, properties, generated) in [
+        ("plain", "", "obj/Debug/net10.0/Lexer.fs"),
+        (
+            "artifacts",
+            "<UseArtifactsOutput>true</UseArtifactsOutput>",
+            "artifacts/obj/App/debug/Lexer.fs",
+        ),
+    ] {
+        let root = scratch_dir(&format!("sdk-fslex-{layout}"));
+        std::fs::write(
+            root.join("Directory.Build.props"),
+            format!("<Project><PropertyGroup>{properties}</PropertyGroup></Project>"),
+        )
+        .unwrap();
+        // `$(IntermediateOutputPath)` is still empty while the project's own
+        // properties are read. The target is what tells us that the project has
+        // the FsLexYacc package.
+        std::fs::write(
+            root.join("Directory.Build.targets"),
+            "<Project><PropertyGroup><FsLexOutputFolder>$(IntermediateOutputPath)\
+             </FsLexOutputFolder></PropertyGroup><Target Name=\"CallFsLex\" Inputs=\"@(FsLex)\" \
+             Outputs=\"@(FsLex->'$(FsLexOutputFolder)%(Filename).fs')\" \
+             Condition=\"'@(FsLex)'!=''\" BeforeTargets=\"CoreCompile\" /></Project>",
+        )
+        .unwrap();
+        let fsproj = root.join("App.fsproj");
+        std::fs::write(
+            &fsproj,
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0\
+             </TargetFramework></PropertyGroup><ItemGroup><FsLex Include=\"Lexer.fsl\" />\
+             <Compile Include=\"$(IntermediateOutputPath)Lexer.fs\" />\
+             <Compile Include=\"Main.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        std::fs::write(root.join("Main.fs"), "module Main\nlet x = Lexer.token\n").unwrap();
+        let grammar = root.join("Lexer.fsl");
+        std::fs::write(&grammar, "rule token = parse eof { 0 }\n").unwrap();
+        let generated = root.join(generated);
+        let write_at = |path: &std::path::Path, text: &str, seconds: u64| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+            let time = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + seconds);
+            crate::common::host_fs::set_modified(path, time).unwrap();
+        };
+        let mut server = Server {
+            workspace: crate::common::workspace(SdkDiscoveryEnv::from_process_env()),
+            sema: SemanticState::new(),
+            docs: borzoi::vfs::Vfs::new(),
+        };
+
+        let missing = server.refusal(&fsproj).expect("nothing has made Lexer.fs");
+        for part in [
+            "Lexer.fs",
+            "Lexer.fsl",
+            "doesn't exist yet",
+            "build the project",
+        ] {
+            assert!(missing.contains(part), "{layout}: {part:?} in {missing}");
+        }
+
+        write_at(&grammar, "rule token = parse eof { 0 }\n", 10);
+        write_at(&generated, "module Lexer\nlet token = 0\n", 20);
+        assert_eq!(server.refusal(&fsproj), None, "{layout}: built");
+
+        write_at(&grammar, "rule token = parse eof { 1 }\n", 30);
+        let stale = server.refusal(&fsproj).expect("the grammar is newer");
+        for part in [
+            "Lexer.fs",
+            "Lexer.fsl",
+            "is older than",
+            "build the project",
+        ] {
+            assert!(stale.contains(part), "{layout}: {part:?} in {stale}");
+        }
+
+        write_at(&generated, "module Lexer\nlet token = 1\n", 40);
+        assert_eq!(server.refusal(&fsproj), None, "{layout}: rebuilt");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

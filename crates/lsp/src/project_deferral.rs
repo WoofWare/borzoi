@@ -12,7 +12,7 @@ use borzoi_msbuild::{
     AnyNameAdded, BuildAddedSymbols, CompileConditionReason, CompileConditionUncertainty,
     CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
+    ImportFailReason, ParsedProject, RejectionCause, ResolvedItem, SourceToGenerate,
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
 use borzoi_verdict::Verdict;
@@ -502,6 +502,9 @@ pub enum FoldRefusal {
     /// is order-sensitive, so a silent gap can bind a later reference to the
     /// wrong entity — a *wrong* answer, not merely a missing one.
     UnreadableCompileItem { file: PathBuf },
+    /// The next build generates a Compile item again before compiling it, so
+    /// what the compiler will read isn't on disk.
+    SourceToGenerate(SourceToGenerate),
     /// The CST parser panicked on a Compile item.
     ParserPanic { file: PathBuf },
     /// A Compile item parses to a differently *shaped* tree either side of the
@@ -557,6 +560,25 @@ impl FoldRefusal {
                 "the Compile item {} can't be read from the editor or from disk",
                 file.display()
             )),
+            FoldRefusal::SourceToGenerate(SourceToGenerate {
+                file,
+                grammar,
+                missing,
+            }) => Some(if *missing {
+                format!(
+                    "a build generates {} from {}, and it doesn't exist yet: \
+                     build the project to make it",
+                    file.display(),
+                    grammar.display()
+                )
+            } else {
+                format!(
+                    "{} is older than {}, which a build generates it from: \
+                     build the project to bring it up to date",
+                    file.display(),
+                    grammar.display()
+                )
+            }),
             FoldRefusal::ParserPanic { file } => Some(format!(
                 "parsing the Compile item {} hit a bug in borzoi's parser",
                 file.display()
@@ -661,6 +683,9 @@ pub(crate) fn untrusted_cause_phrase(cause: &UntrustedCause) -> String {
         UntrustedCause::Unentered(what) => format!("content I couldn't read: {what}"),
         UntrustedCause::Refused { name } => {
             format!("`$({name})`, which the project sets to a value I can't compute")
+        }
+        UntrustedCause::PathOnly => {
+            "a path that the build may spell with `\\` or `/`, by where it's started".to_string()
         }
         UntrustedCause::Rejected(rejection) => render_rejection_cause(&rejection.cause),
     }

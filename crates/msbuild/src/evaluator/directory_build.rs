@@ -107,8 +107,8 @@ use super::dotnet_io;
 use super::observed;
 use super::properties;
 use super::properties::trust::{
-    OpacityCause, PropertyProvenance, RefusedOutcome, StaleOutcome, TaintOutcome, UnpinnedOutcome,
-    UnpinnedRoot,
+    OpacityCause, PathOnlyOutcome, PropertyProvenance, RefusedOutcome, StaleOutcome, TaintOutcome,
+    UnpinnedOutcome, UnpinnedRoot,
 };
 use super::{
     CurrentFile, State, StructuralCompileItemUncertainty, canonicalise_or_normalise,
@@ -680,6 +680,7 @@ fn unpin(name: &str, root: &UnpinnedRoot, state: &mut State<'_>) {
             unpinned: UnpinnedOutcome::Set(root.clone()),
             refused: RefusedOutcome::Keep,
             stale: StaleOutcome::Keep,
+            path_only: PathOnlyOutcome::Keep,
         },
     );
 }

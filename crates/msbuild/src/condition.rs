@@ -576,6 +576,54 @@ fn leaf_names(expr: &BoolExpr, out: &mut Vec<String>, read: fn(&str, &mut Vec<St
     }
 }
 
+/// Whether all that `source` asks of the property `name` is whether it's empty
+/// (`'$(X)' == ''`, alone or among other names) or ends with a separator
+/// (`HasTrailingSlash('$(X)')`). How the value spells its separators then
+/// doesn't matter. False for a condition we can't parse.
+pub(crate) fn asks_only_if_set_or_slashed(source: &str, name: &str) -> bool {
+    /// Whether every `$(…)` in `raw` is a plain name, not an expression.
+    fn plain(raw: &str) -> bool {
+        raw.split("$(").skip(1).all(|after| {
+            after.split_once(')').is_some_and(|(name, _)| {
+                name.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            })
+        })
+    }
+    fn reads(raw: &str, name: &str) -> bool {
+        super::properties::property_references(raw).any(|read| read.eq_ignore_ascii_case(name))
+    }
+    fn walk(expr: &BoolExpr, name: &str) -> bool {
+        let scalar = |scalar: &ScalarExpr, other_is_empty: bool| match scalar {
+            ScalarExpr::Bare(_) => true,
+            ScalarExpr::String(raw) | ScalarExpr::Property(raw) => {
+                !reads(raw, name) || (other_is_empty && plain(raw))
+            }
+            ScalarExpr::SystemVersionPart { arg, .. } => !reads(arg, name),
+        };
+        match expr {
+            BoolExpr::True | BoolExpr::False => true,
+            BoolExpr::Not(inner) => walk(inner, name),
+            BoolExpr::And(operands) | BoolExpr::Or(operands) => {
+                operands.iter().all(|operand| walk(operand, name))
+            }
+            BoolExpr::HasTrailingSlash(raw) => !reads(raw, name) || plain(raw),
+            BoolExpr::Exists(raw) | BoolExpr::MsbuildVersionFunction(raw) => !reads(raw, name),
+            BoolExpr::CoerceBool(value) => scalar(value, false),
+            BoolExpr::Compare { op, lhs, rhs } => {
+                let equality = matches!(op, CompareOp::Eq | CompareOp::Neq);
+                scalar(lhs, equality && rhs.is_empty_string_literal())
+                    && scalar(rhs, equality && lhs.is_empty_string_literal())
+            }
+        }
+    }
+    match parse_condition(source) {
+        Ok(Some(expr)) => walk(&expr, name),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
 /// Collect every property reference with at least one *syntactic*
 /// occurrence outside a comparison against the empty literal. An
 /// operand's references count as empty-compared exactly when the other
