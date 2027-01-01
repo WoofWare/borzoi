@@ -328,6 +328,19 @@ enum ReferencesClass {
     RefusedOtherwise,
 }
 
+/// The name a manifest line gives [`UsesUnknown::ThroughSignature`], whose
+/// message names a file, and whether `message` is one.
+fn through_a_signature(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::ThroughSignature {
+        signature: std::path::PathBuf::from("/F.fsi"),
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("/F.fsi")
+        .expect("the message names the signature file");
+    (message.starts_with(before) && message.ends_with(after)).then_some("through a signature")
+}
+
 /// The handler's own reasons, beside hover's, by the name a manifest line
 /// gives them.
 fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
@@ -371,9 +384,9 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
-                                ReferencesClass::Refused(name)
-                            })
+                            .map(|(name, _)| name)
+                            .or_else(|| through_a_signature(&message))
+                            .map_or(ReferencesClass::RefusedOtherwise, ReferencesClass::Refused)
                     }
                 }
             }

@@ -10,6 +10,9 @@ G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:104:38-41 "k1"	p
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:104:38-41 "k1" handlers plain hover first	declined expected declined-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:104:59-62 "k2"	project-deferral unrecorded type_parameter
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:104:59-62 "k2" handlers plain hover first	declined expected declined-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:105:13-22 "believeMe" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:105:13-22 "believeMe" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:105:13-22 "believeMe" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:105:13-22 "believeMe" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:107:40-42 "k"	project-deferral unrecorded type_parameter
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:110:138-141 "Map" handlers plain definition first	declined expected served-assembly
@@ -17,11 +20,23 @@ G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:110:138-141 "Map
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:110:138-141 "Map" handlers plain definition middle	declined expected served-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:110:41-44 "k1"	project-deferral unrecorded type_parameter
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:110:62-65 "k2"	project-deferral unrecorded type_parameter
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:128:13-22 "believeMe" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:128:13-22 "believeMe" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:128:13-22 "believeMe" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:128:13-22 "believeMe" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:132:13-22 "believeMe" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:132:13-22 "believeMe" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:132:13-22 "believeMe" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:132:13-22 "believeMe" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:137:23-26 "prf" hover-type plain	local withheld-in-file-parameter at first,middle,last
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:150:13-22 "believeMe" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:150:13-22 "believeMe" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:150:13-22 "believeMe" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:150:13-22 "believeMe" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:166:23-26 "prf" hover-type plain	local withheld-in-file-parameter at first,middle,last
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:16:34-37 "Teq" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:16:34-37 "Teq" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:16:34-37 "Teq" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:172:22-28 "fstPrf" hover-type plain	local withheld-in-file-parameter at first,middle,last
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:175:53-58 "Async" handlers plain definition first	declined expected served-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:175:53-58 "Async" handlers plain definition last	declined expected served-assembly
@@ -36,9 +51,18 @@ G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:55-61 "Strin
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:55-61 "String" handlers perturbed definition last	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:55-61 "String" handlers perturbed definition middle	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:55-68 "length" handlers perturbed definition last	declined expected fresh-assembly
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:184:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:43-44 "(+)" handlers perturbed definition first	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:43-44 "(+)" handlers perturbed definition last	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:43-44 "(+)" handlers perturbed definition middle	declined expected fresh-assembly
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:57-61 "List" handlers perturbed definition first	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:57-61 "List" handlers perturbed definition last	declined expected fresh-assembly
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:185:57-61 "List" handlers perturbed definition middle	declined expected fresh-assembly
@@ -61,6 +85,9 @@ G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:32:90-92 "c"	pro
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:35:30-32 "ba" hover-type plain	local withheld-in-file-parameter at first,middle,last
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:38:15-25 "_arg1"	compiler-generated
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:46:19-29 "_arg1"	compiler-generated
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:50:16-19 "Teq" handlers plain references first	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:50:16-19 "Teq" handlers plain references last	declined expected served-project
+G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:50:16-19 "Teq" handlers plain references middle	declined expected served-project
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:50:16-26 "_arg1"	compiler-generated
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:69:7-29 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 G-Research/TypeEquality/TypeEquality/TypeEquality.fsproj Teq.fs:84:43-48 "array" handlers plain definition first	declined expected served-assembly
@@ -1499,9 +1526,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj A
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:155:12-16 "Node"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:158:12-24 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:158:28-41 "Height"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:159:13-25 "addUnlessMem" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:159:13-25 "addUnlessMem" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:159:13-25 "addUnlessMem" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:159:13-25 "addUnlessMem" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:15:13-22 "NodeCrate"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:15:23-29 "AsList"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:13-22 "setHeight" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:13-22 "setHeight" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:13-22 "setHeight" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:13-22 "setHeight" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:33-38 "child" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:163:33-45 "Height"	project-deferral qualified-access member_access_on_value
@@ -1512,6 +1545,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj A
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:178:31-37 "parent" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:178:31-44 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:178:9-27 "HeightLowerBound"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:179:9-32 "ensureHeightRequirement" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:179:9-32 "ensureHeightRequirement" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:179:9-32 "ensureHeightRequirement" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:179:9-32 "ensureHeightRequirement" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:184:15-23 "Length"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:185:43-44 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
@@ -1522,6 +1558,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj A
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:193:38-57 "Value"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:193:44-51 "Parent0"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:196:38-42 "Eval"	project-deferral unrecorded member_definition_name
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:197:33-56 "ensureHeightRequirement" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:197:33-56 "ensureHeightRequirement" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:197:33-56 "ensureHeightRequirement" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:197:33-56 "ensureHeightRequirement" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:199:56-72 "NumParents"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:19:46-55 "NodeCrate"	project-deferral qualified-access qualifier
@@ -1565,6 +1604,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj A
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:248:16-36 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:248:40-61 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:24:24-33 "NodeCrate"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:254:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:254:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:254:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:255:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:27:24-33 "NodeCrate"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:28:50-59 "NodeCrate"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj AdjustHeightsHeap.fs:39:13-14 "r" hover-type plain	local withheld-in-file-value at first,middle,last
@@ -1698,6 +1746,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj A
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:17:19-33 "ValueOpt"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:24:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:24:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:24:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:25:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:3:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:5:32-34 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ArrayFold.fs:5:32-34 "a" handlers plain hover first	declined expected declined-project
@@ -1864,6 +1921,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj B
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:87:20-30 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:88:20-28 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:8:11-15 "Kind"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:94:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:94:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:94:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fs:95:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fsi	compared records=51 definitions=6
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fsi handlers perturbed	selected=0
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Bind.fsi handlers plain	selected=6
@@ -1938,6 +2004,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj C
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:16:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:22:34-47 "Always" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:23:27-29 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:23:81-82 "a" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:25:27-29 "a"	project-deferral unrecorded type_parameter
@@ -1947,12 +2014,23 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj C
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:27:31-35 "Type"	project-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:27:31-48 "arePhysEqual"	project-deferral qualified-access project_path_shadow@enclosing_namespace
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:27:53-61 "newValue" hover-type plain	local withheld-in-file-parameter at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:28:11-23 "Never" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:29:11-24 "Always" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:31:29-30 "f" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:34:25-31 "Cutoff"	project-deferral unbound-name unexplained
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:34:25-35 "Cutoff"	ambiguous-oracle-range
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:34:25-45 "PhysEqual"	project-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:3:16-28 "NoComparisonAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:3:3-13 "NoEqualityAttribute"	assembly-match attribute	shadowed-constructor
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:48:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:48:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:48:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fs:49:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fsi	compared records=98 definitions=19
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fsi handlers perturbed	selected=0
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Cutoff.fsi handlers plain	selected=13
@@ -2049,6 +2127,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj D
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:23:13-18 "Label"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:24:13-23 "Attributes"	project-deferral unrecorded field_label
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:26:12-27 "Dot" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:32:34-37 "dot" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:36:35-46 "Label"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:36:47-57 "Label"	project-deferral qualified-access member_access_on_value
@@ -2080,6 +2159,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj D
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:85:30-38 "KeyValue"	assembly-deferral unrecorded unexplained
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:85:30-45 "_arg1"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:88:64-69 "label" hover-type plain	local withheld-in-file-value at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:93:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:93:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:93:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fs:94:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi	compared records=60 definitions=19
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi handlers perturbed	selected=0
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi handlers plain	selected=6
@@ -2120,6 +2208,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:103:22-26 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:104:24-41 "IsNone"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:104:29-34 "Index"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:17-45 "makeSpaceForChildIfNecessary" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:17-45 "makeSpaceForChildIfNecessary" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:17-45 "makeSpaceForChildIfNecessary" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:17-45 "makeSpaceForChildIfNecessary" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:106:37-50 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:107:17-27 "Index"	project-deferral qualified-access member_access_on_value
@@ -2190,6 +2281,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:171:33-34 "i" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:171:36-41 "Value"	assembly-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:171:67-75 "FakeUnit"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:173:13-43 "Ok" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:176:9-32 "OnObservabilityChange"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:179:13-35 "WillFireAllCallbacks"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:183:13-33 "NumInvalidChildren"	project-deferral qualified-access member_access_on_value
@@ -2208,6 +2300,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:19:10-22:11 "_arg1"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:204:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:204:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:204:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:205:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:20:14-20 "Expert"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:20:21-29 "Children"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:21:14-25 "NumChildren"	project-deferral unrecorded field_label
@@ -2250,6 +2351,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:78:31-33 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:79:12-24 "ForceStale"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:82:13-25 "ForceStale"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:83:13-27 "Ok" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:86:33-53 "NumInvalidChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:86:9-29 "NumInvalidChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:89:33-53 "NumInvalidChildren"	project-deferral qualified-access member_access_on_value
@@ -2360,10 +2462,22 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:37:87-89 "b"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:38:15-21 "Expert"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:38:9-14 "State"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:27-38 "Expert1Node" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:27-38 "Expert1Node" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:27-38 "Expert1Node" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:27-40 "_arg2"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:43-62 "_arg1"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:73-78 "State"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:40:79-85 "Expert"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:45:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:45:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:45:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:46:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:5:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:7:46-48 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert1.fs:9:13-18 "Child"	project-deferral unrecorded field_label
@@ -2512,8 +2626,20 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:178:30-39 "NodeCrate"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:17:7-29 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:183:30-35 "State"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:188:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:188:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:188:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:189:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:24:15-29 "Compare" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:24:15-29 "Compare" handlers plain references middle	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:26:15-23 "F" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:28:27-35 "WoofWare"	project-deferral unrecorded qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:28:27-54 "Cutoff"	project-deferral unrecorded project_type_path_shadow@root
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:28:36-47 "Incremental"	project-deferral unrecorded qualifier
@@ -2566,7 +2692,13 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:4:6-14 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:53:28-34 "TimeNs"	assembly-deferral shadowable-type alias_target_unchaseable@explicit_open x2
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:60:7-29 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:67:15-33 "BindLhsChange" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:67:15-33 "BindLhsChange" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:6:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:74:15-27 "Invalid" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:74:15-27 "Invalid" handlers plain references middle	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:75:15-33 "JoinLhsChange" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:75:15-33 "JoinLhsChange" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:85:25-33 "WoofWare"	project-deferral unrecorded qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:85:25-50 "Kind"	project-deferral unrecorded project_type_path_shadow@root
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:85:34-45 "Incremental"	project-deferral unrecorded qualifier
@@ -2895,6 +3027,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj I
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:281:45-49 "Node"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:283:21-29 "SaveDot'"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:284:13-22 "NodeToDot"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:284:13-32 "renderDot" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:284:13-32 "renderDot" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:284:47-62 "renderBindEdges" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:284:75-80 "State"	project-deferral qualified-access qualifier
@@ -2977,6 +3110,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj I
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:357:25-30 "state" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:357:9-24 "IncrementalImpl"	project-deferral unbound-name unexplained
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:35:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:362:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:362:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:362:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:363:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:3:15-26 "TimingWheel"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:3:6-14 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:42:32-34 "a"	project-deferral unrecorded type_parameter
@@ -2985,6 +3127,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj I
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:44:32-42 "_arg1"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:44:67-72 "State"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:44:91-98 "Value"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:45:27-35 "Observer" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:45:27-35 "Observer" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:45:27-35 "Observer" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:45:27-37 "_arg1"	compiler-generated
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:45:62-71 "Observer'"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Incremental.fs:47:24-34 "_arg1"	compiler-generated
@@ -3773,6 +3918,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj I
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:18:60-78 "IncrementalBuilder"	project-deferral unbound-name unexplained
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:23:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:23:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:23:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:24:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:3:3-9 "SealedAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:4:33-44 "Incremental"	project-deferral shadowable-type earlier_type_name_reused@pre_walk
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj IncrementalBuilder.fs:6:47-58 "Return"	project-deferral qualified-access member_access_on_value
@@ -3841,6 +3995,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj I
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:114:22-26 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:114:31-38 "State"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:117:45-52 "Apply"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:122:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:122:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:122:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:123:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:12:12-19 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:13:12-20 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj InternalObserver.fs:17:22-26 "Eval"	project-deferral unrecorded member_definition_name
@@ -4336,6 +4499,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj K
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:243:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:245:26-30 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:246:21-25 "Bind"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:246:21-35 "invariant" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:246:21-35 "invariant" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:246:21-35 "invariant" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:246:58-66 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:248:16-26 "Apply"	project-deferral qualified-access member_access_on_value
@@ -4344,6 +4509,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj K
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:250:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:252:26-30 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:253:21-25 "Bind"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:253:21-35 "invariant" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:253:21-35 "invariant" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:253:21-35 "invariant" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:253:55-63 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:255:16-26 "Apply"	project-deferral qualified-access member_access_on_value
@@ -4394,6 +4561,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj K
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:288:16-24 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:289:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:289:27-30 "Var"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:294:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:294:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:294:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:295:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:31:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:32:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Kind.fs:33:11-15 "Kind"	project-deferral qualified-access qualifier
@@ -4757,6 +4933,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:303:12-23 "NodeHelpers"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:16-24 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:28-33 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:28-40 "height" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:28-40 "height" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:28-40 "height" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:304:41-52 "CreatedIn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:30:45-52 "Apply"	project-deferral qualified-access member_access_on_value
@@ -4788,6 +4966,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:352:22-30 "ValueOpt"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:355:13-23 "ValueOpt"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:13-17 "Kind"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:13-27 "invariant" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:13-27 "invariant" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:13-27 "invariant" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:28-32 "invA" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:358:33-39 "Kind"	project-deferral qualified-access member_access_on_value
@@ -4805,6 +4985,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:367:13-29 "StabilizationNum"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:367:40-51 "ChangedAt"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:369:16-32 "StabilizationNum"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:369:16-39 "isSome" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:369:16-39 "isSome" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:369:40-41 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:369:40-54 "RecomputedAt"	project-deferral qualified-access member_access_on_value
@@ -4834,6 +5015,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:393:36-43 "Parent0"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:396:25-36 "CreatedIn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:396:9-14 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:396:9-24 "invariant" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:396:9-24 "invariant" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:396:9-24 "invariant" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:398:12-17 "Scope"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:398:24-35 "CreatedIn"	project-deferral qualified-access member_access_on_value
@@ -5089,6 +5272,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:6:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:700:31-53 "StackTrace" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:705:9-14 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:705:9-22 "addNode" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:705:9-22 "addNode" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:705:9-22 "addNode" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:709:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Node.fs:70:29-40 "DotUserInfo"	project-deferral qualified-access qualifier
@@ -5270,8 +5455,10 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:25-36 "DotUserInfo"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:60-77 "toDot" handlers perturbed references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:60-77 "toDot" hover-type perturbed	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:62-73 "DotUserInfo"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:62-79 "toDot" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:62-79 "toDot" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:78-82 "info" hover-type perturbed	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:20:80-84 "info" hover-type plain	local withheld-in-file-value at first,middle,last
@@ -5304,6 +5491,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj N
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:61:26-38 "StreamWriter"	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:62:39-51 "Write"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:62:52-54 "ts" hover-type plain	local withheld-in-file-parameter at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:67:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:67:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:67:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:68:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:6:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:9:30-41 "ForAnalyzer"	project-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj NodeToDot.fs:9:30-55 "toString"	project-deferral qualified-access signature_screened@enclosing_namespace
@@ -5331,6 +5527,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj O
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs handlers plain	selected=5
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:11:43-50 "Value"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:11:9-25 "InternalObserver"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:16:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:16:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:16:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:17:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:3:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
@@ -5343,6 +5548,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj O
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:7:49-65 "InternalObserver"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:7:80-87 "Value"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:8:45-61 "InternalObserver"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:8:45-71 "incrState" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:8:45-71 "incrState" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fs:8:72-79 "Value"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Observer.fsi	compared records=38 definitions=6
@@ -5398,6 +5604,21 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj O
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:48:12-23 "CreatedAt"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:49:19-39 "PreviousUpdateKind"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:49:41-51 "nodeUpdate" hover-type plain	local withheld-in-file-parameter at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:57:45-65 "Necessary" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:61:54-84 "Unnecessary" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:67:69-91 "Unnecessary" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:67:69-91 "Unnecessary" handlers plain references middle	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:68:15-41 "Changed" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:68:44-62 "Changed" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:74:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:74:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:74:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fs:75:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fsi	compared records=35 definitions=11
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fsi handlers perturbed	selected=0
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj OnUpdateHandler.fsi handlers plain	selected=3
@@ -5447,6 +5668,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:21:45-52 "Exn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:24:13-22 "Backtrace"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:24:9-28 "Throw"	assembly-match member
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:30:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:30:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:30:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:31:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:4:13-20 "Runtime"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RaisedException.fs:4:21-38 "ExceptionServices"	assembly-deferral unrecorded declaration_path
@@ -5520,6 +5750,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:161:53-57 "Node"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:165:12-17 "Debug"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:166:21-32 "Height"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:166:36-52 "maxHeightAllowed" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:166:36-52 "maxHeightAllowed" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:166:36-52 "maxHeightAllowed" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:168:22-33 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:170:21-39 "HeightLowerBound"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:171:13-31 "HeightLowerBound"	project-deferral qualified-access member_access_on_value
@@ -5533,6 +5766,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:179:53-55 "(||)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:179:56-60 "Node"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:183:18-22 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:183:9-15 "unlink" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:183:9-15 "unlink" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:183:9-15 "unlink" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:183:9-15 "unlink" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:184:9-13 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:184:9-33 "NextInRecomputeHeap"	project-deferral qualified-access member_access_on_value
@@ -5581,6 +5817,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:238:9-17 "Length"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:20-36 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:25-30 "Value"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:37-56 "reduceRecomputeHeap" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:37-56 "reduceRecomputeHeap" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:37-56 "reduceRecomputeHeap" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:240:37-56 "reduceRecomputeHeap" hover-type plain	in-file-value withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:242:26-44 "HeightLowerBound"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:242:9-24 "NodesByHeight"	project-deferral qualified-access member_access_on_value
@@ -5594,6 +5833,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:249:9-13 "node" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:249:9-25 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:251:9-19 "Value"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:256:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:256:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:256:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:257:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:28:33-42 "NodeCrate"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:33:16-24 "Length"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:37:16-34 "HeightLowerBound"	project-deferral qualified-access member_access_on_value
@@ -5619,6 +5867,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:6:18-27 "NodeCrate"	project-deferral unrecorded qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:6:18-34 "AsList"	project-deferral unrecorded project_auto_open_shadow@enclosing_namespace
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:70:19-34 "NodesByHeight"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:71:19-38 "createNodesByHeight" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:71:19-38 "createNodesByHeight" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:71:19-38 "createNodesByHeight" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:71:19-38 "createNodesByHeight" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:72:20-23 "src" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj RecomputeHeap.fs:72:37-47 "Length"	assembly-deferral qualified-access member_access_on_value
@@ -5691,6 +5942,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj R
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:3:6-14 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:40:28-33 "Debug"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:45:15-26 "Expert1Node"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:50:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:50:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:50:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:51:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:5:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:8:44-46 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ReduceBalanced.fs:8:60-62 "a"	project-deferral unrecorded type_parameter
@@ -5777,6 +6037,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:67:16-24 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:69:43-52 "Equals"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:6:15-20 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:74:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:74:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:74:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fs:75:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fsi	compared records=34 definitions=9
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fsi handlers perturbed	selected=0
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Scope.fsi handlers plain	selected=9
@@ -5942,11 +6211,18 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:11:17-21 "Node"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:120:28-38 "extraAttrs" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:124:29-40 "DotUserInfo"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:124:29-47 "append" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:124:29-47 "append" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:12:16-22 "NodeId"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:131:42-53 "DotUserInfo"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:131:9-20 "DotUserInfo"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:14-22 "nodeName" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:14-22 "nodeName" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:14-22 "nodeName" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:14-22 "nodeName" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:34-42 "nodeName" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:34-42 "nodeName" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:34-42 "nodeName" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:137:34-42 "nodeName" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:139:28-32 "Node"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:141:12-15 "Seq"	assembly-deferral unbound-name qualifier
@@ -6059,6 +6335,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:246:37-46 "bindEdges" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:246:51-54 "Seq"	assembly-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:246:51-58 "map"	assembly-deferral qualified-access project_path_shadow@explicit_open
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:254:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:254:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:254:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:57-61 "List" handlers perturbed definition first	declined expected fresh-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:57-61 "List" handlers perturbed definition last	declined expected fresh-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:255:57-61 "List" handlers perturbed definition middle	declined expected fresh-assembly
@@ -6211,6 +6496,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:19:19-23 "stab"	project-deferral unrecorded measure
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:1:20-31 "Incremental"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:25:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:25:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:25:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:26:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:3:3-10 "MeasureAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:6:25-28 "int"	ambiguous-oracle-range x4
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StabilizationNum.fs:8:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
@@ -6387,6 +6681,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:110:54-83 "percentageOfNodesByNumParents" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1110:25-47 "Child"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1111:41-46 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1111:41-53 "height" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1111:41-53 "height" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1111:41-53 "height" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1111:54-68 "CreatedIn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1113:13-29 "StepFunctionNode"	project-deferral qualified-access qualifier
@@ -6485,12 +6781,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1198:32-67 "IsDisallowed"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1198:49-54 "State"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:119:13-28 "RaisedException"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:119:13-47 "reraiseWithMessage" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:119:13-47 "reraiseWithMessage" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:119:13-47 "reraiseWithMessage" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1200:21-37 "internalObserver" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1200:21-43 "State"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1200:47-68 "InternalObserverState"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1203:34-38 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1204:32-48 "InternalObserver"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1204:32-53 "same" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1204:32-53 "same" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1205:33-47 "AllObservers"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1205:51-77 "NextInAll"	project-deferral qualified-access member_access_on_value
@@ -6661,6 +6960,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1372:27-29 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1372:41-43 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1373:17-20 "Var"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1373:17-30 "incrState" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1373:17-30 "incrState" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1373:17-30 "incrState" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1375:15-23 "Status"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1376:11-17 "Status"	project-deferral qualified-access qualifier
@@ -7286,9 +7587,11 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2068:17-49 "BindLhsChangeShouldInvalidateRhs"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2069:17-33 "StabilizationNum"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2069:36-52 "StabilizationNum"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2069:36-57 "zero" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2069:36-57 "zero" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2070:17-29 "CurrentScope"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2070:32-37 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2070:32-41 "top" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2070:32-41 "top" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2071:17-34 "AdjustHeightsHeap"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:2072:17-30 "RecomputeHeap"	project-deferral unrecorded field_label
@@ -7580,6 +7883,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:389:42-63 "NumNodesInvalidated"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:38:32-50 "StabilizationNum"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:38:9-25 "StabilizationNum"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:38:9-31 "toInt" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:38:9-31 "toInt" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:391:20-31 "NodeHelpers"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:399:21-32 "Height"	project-deferral qualified-access member_access_on_value
@@ -7633,6 +7937,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:437:17-32 "ofUnit" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:43:44-63 "AdjustHeightsHeap"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:43:9-26 "AdjustHeightsHeap"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:43:9-43 "maxHeightAllowed" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:43:9-43 "maxHeightAllowed" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:440:11-17 "StructAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:442:22-26 "Eval"	project-deferral unrecorded member_definition_name
@@ -7642,6 +7947,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:468:17-25 "NewScope"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:46:41-60 "AdjustHeightsHeap"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:46:9-26 "AdjustHeightsHeap"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:46:9-40 "maxHeightSeen" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:46:9-40 "maxHeightSeen" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:472:25-29 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:473:28-57 "NextNodeInSameScope"	project-deferral qualified-access member_access_on_value
@@ -7786,6 +8092,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:675:62-64 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:675:68-70 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:676:17-22 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:676:17-30 "isValid" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:676:17-30 "isValid" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:676:17-30 "isValid" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:679:9-21 "runWithScope" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:67:20-29 "Apply"	project-deferral qualified-access member_access_on_value
@@ -7832,6 +8140,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:758:19-23 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:760:34-38 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:761:29-47 "UnorderedArrayFold"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:761:29-60 "childChanged" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:761:29-60 "childChanged" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:764:33-65 "MyChildIndexInParentAtIndex"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:767:32-40 "FakeUnit"	project-deferral qualified-access qualifier
@@ -7860,10 +8169,13 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:808:19-23 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:809:38-70 "MyChildIndexInParentAtIndex"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:810:21-27 "Expert"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:810:21-43 "runEdgeCallback" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:810:21-43 "runEdgeCallback" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:810:21-43 "runEdgeCallback" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:811:19-23 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:813:34-38 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:814:29-47 "UnorderedArrayFold"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:814:29-60 "childChanged" handlers plain references last	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:814:29-60 "childChanged" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:817:33-65 "MyChildIndexInParentAtIndex"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:820:32-40 "FakeUnit"	project-deferral qualified-access qualifier
@@ -7909,6 +8221,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:27-31 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:50-61 "Height"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:64-69 "Scope"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:64-76 "height" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:64-76 "height" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:64-76 "height" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:850:77-93 "CreatedIn"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:851:27-31 "Kind"	project-deferral qualified-access qualifier
@@ -8059,6 +8373,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:40:58-64 "TimeNs"	assembly-deferral shadowable-type alias_target_unchaseable@explicit_open
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:42:13-17 "Init"	project-deferral unrecorded field_label
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:43:13-18 "Steps"	project-deferral unrecorded field_label
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:49:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:49:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:49:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:50:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:5:16-28 "NoComparisonAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:5:3-13 "NoEqualityAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunction.fs:9:18-24 "TimeNs"	assembly-deferral shadowable-type alias_target_unchaseable@explicit_open x2
@@ -8135,8 +8458,17 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:40:21-29 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:42:16-24 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:43:16-24 "FakeUnit"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:49:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:49:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:49:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:4:15-26 "TimingWheel"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:4:6-14 "WoofWare"	project-deferral unrecorded declaration_path
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:50:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:6:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:8:41-43 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj StepFunctionNode.fs:8:69-71 "b"	project-deferral unrecorded type_parameter
@@ -8381,6 +8713,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj U
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:123:16-48 "NumChangesSinceLastFullCompute"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:123:51-77 "FullComputeEveryNChanges"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:126:12-38 "FullComputeEveryNChanges"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:132:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:132:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:132:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:133:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:16:97-100 "old" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:18:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
@@ -8455,6 +8796,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj U
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:84:18-50 "NumChangesSinceLastFullCompute"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:84:53-54 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:84:53-79 "FullComputeEveryNChanges"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:85:17-33 "forceFullCompute" handlers plain references first	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:85:17-33 "forceFullCompute" handlers plain references last	declined expected served-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:85:17-33 "forceFullCompute" handlers plain references middle	declined expected served-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:85:17-33 "forceFullCompute" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:88:15-16 "f" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj UnorderedArrayFold.fs:88:15-26 "Kind"	project-deferral qualified-access member_access_on_value
@@ -8551,6 +8895,15 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj V
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:23:11-15 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:24:21-25 "Type"	project-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:24:21-40 "referenceEqual"	project-deferral qualified-access project_path_shadow@enclosing_namespace
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:31:69-78 "``café🦀``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:31:69-78 "``café🦀``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:31:69-78 "``café🦀``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:30-40 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:30-40 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:30-40 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:45-55 "``naïve𝔸``" handlers perturbed references first	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:45-55 "``naïve𝔸``" handlers perturbed references last	declined expected fresh-project
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:32:45-55 "``naïve𝔸``" handlers perturbed references middle	declined expected fresh-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:3:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:4:29-59 "CompilationRepresentationFlags"	assembly-deferral unrecorded attribute_argument
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fs:4:29-72 "ModuleSuffix"	assembly-deferral unrecorded attribute_argument
