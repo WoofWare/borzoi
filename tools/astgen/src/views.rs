@@ -33,6 +33,11 @@ pub struct View {
     /// and gets a variant with the same name. For example, list individual
     /// pattern types such as `NamedPat` and `TuplePat` here.
     pub children: &'static [&'static str],
+    /// Node types that `children` leaves out because the parser never puts
+    /// them directly under this parent. If `children` lists one variant of a
+    /// dispatch enum such as `Pat`, then every other variant must be in
+    /// `children` or here, so a new kind of pattern can't be forgotten.
+    pub never: &'static [&'static str],
     /// Each token entry pairs a variant name with a `SyntaxKind` name, for
     /// example `("Dot", "DOT_TOK")`. Include zero-width tokens and omit trivia.
     pub tokens: &'static [(&'static str, &'static str)],
@@ -56,12 +61,23 @@ pub const VIEWS: &[View] = &[
             "WildcardPat",
             "ParenPat",
             "ConstPat",
+            "MeasureLitPat",
             "NullPat",
             "TuplePat",
             "ArrayOrListPat",
             "RecordPat",
             "QuotePat",
             "OptionalValPat",
+        ],
+        // Patterns that need parentheses to be an argument.
+        never: &[
+            "TypedPat",
+            "AsPat",
+            "IsInstPat",
+            "ListConsPat",
+            "AndsPat",
+            "OrPat",
+            "AttribPat",
         ],
         // The lex filter can insert a zero-width ERROR before an adjacent
         // argument, as in this.M(x). An ERROR with text comes from recovery.
@@ -75,6 +91,7 @@ pub const VIEWS: &[View] = &[
         node: "LongIdent",
         reader: "`borzoi-sema` uses this view to find the name of an extension member.",
         children: &["ActivePatName"],
+        never: &[],
         tokens: &[
             ("Ident", "IDENT_TOK"),
             ("Dot", "DOT_TOK"),
@@ -145,7 +162,9 @@ fn tag(variant: &str, token: Option<&str>) -> String {
 ///
 /// Returns a list of errors if these checks fail, a child node type is
 /// unknown or accepts multiple kinds, two variants match the same child,
-/// or a variant name appears twice in an enum.
+/// a variant name appears twice in an enum, or the view lists one variant
+/// of a dispatch enum without saying of each other one whether it can be a
+/// child ([`View::never`]).
 pub fn check(views: &[View]) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let mut seen = BTreeSet::new();
@@ -181,6 +200,7 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
                 )),
             }
         }
+        check_enums_are_whole(view, &mut errors);
         if errors.len() > before {
             continue;
         }
@@ -218,6 +238,40 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// Checks that if `view` lists one variant of a dispatch enum as a child, it
+/// says of every variant whether it can be one.
+fn check_enums_are_whole(view: &View, errors: &mut Vec<String>) {
+    let mut unexplained: BTreeSet<&str> = view.never.iter().copied().collect();
+    for e in CATEGORIES.iter().flat_map(|c| c.enums) {
+        if !e.variants.iter().any(|(_, ty)| view.children.contains(ty)) {
+            continue;
+        }
+        for (_, ty) in e.variants {
+            unexplained.remove(ty);
+            match (view.children.contains(ty), view.never.contains(ty)) {
+                (true, false) | (false, true) => {}
+                (true, true) => errors.push(format!(
+                    "the view for `{}` both lists `{ty}` as a child and says it never is one",
+                    view.node
+                )),
+                (false, false) => errors.push(format!(
+                    "the view for `{}` lists some variants of `{}` as children, and `{}` has a \
+                     variant `{ty}`. Add it to `children`, or to `never` if the parser can't put \
+                     it there",
+                    view.node, e.name, e.name
+                )),
+            }
+        }
+    }
+    for ty in unexplained {
+        errors.push(format!(
+            "the view for `{}` says that `{ty}` is never a child, but no dispatch enum that it \
+             lists a child from has that variant",
+            view.node
+        ));
     }
 }
 
@@ -484,6 +538,7 @@ mod tests {
             node: "IdentExpr",
             reader: "",
             children: &["NamedPat", "LongIdentType", "LongIdent"],
+            never: &[],
             tokens: &[],
         };
         assert_eq!(
@@ -504,6 +559,7 @@ mod tests {
                     node: "NoSuchNode",
                     reader: "",
                     children: &[],
+                    never: &[],
                     tokens: &[],
                 },
             ),
@@ -513,6 +569,7 @@ mod tests {
                     node: "LongIdent",
                     reader: "",
                     children: &["NoSuchChild"],
+                    never: &[],
                     tokens: &[],
                 },
             ),
@@ -522,6 +579,7 @@ mod tests {
                     node: "LongIdentPat",
                     reader: "",
                     children: &["Pat"],
+                    never: &[],
                     tokens: &[],
                 },
             ),
@@ -532,6 +590,7 @@ mod tests {
                     node: "ParenExpr",
                     reader: "",
                     children: &["AppExpr"],
+                    never: &[],
                     tokens: &[],
                 },
             ),
@@ -541,6 +600,7 @@ mod tests {
                     node: "LongIdent",
                     reader: "",
                     children: &[],
+                    never: &[],
                     tokens: &[("Dot", "DOT_TOK"), ("Again", "DOT_TOK")],
                 },
             ),
@@ -550,6 +610,37 @@ mod tests {
                     node: "LongIdent",
                     reader: "",
                     children: &["ActivePatName", "ActivePatName"],
+                    never: &[],
+                    tokens: &[],
+                },
+            ),
+            (
+                "`Pat` has a variant `MeasureLitPat`",
+                View {
+                    node: "LongIdentPat",
+                    reader: "",
+                    children: &["ConstPat"],
+                    never: &["OrPat"],
+                    tokens: &[],
+                },
+            ),
+            (
+                "both lists `ConstPat` as a child and says it never is one",
+                View {
+                    node: "LongIdentPat",
+                    reader: "",
+                    children: &["ConstPat"],
+                    never: &["ConstPat"],
+                    tokens: &[],
+                },
+            ),
+            (
+                "says that `NoSuchChild` is never a child, but no dispatch enum",
+                View {
+                    node: "LongIdentPat",
+                    reader: "",
+                    children: &["ConstPat"],
+                    never: &["NoSuchChild"],
                     tokens: &[],
                 },
             ),
@@ -559,6 +650,7 @@ mod tests {
                     node: "LongIdent",
                     reader: "",
                     children: &[],
+                    never: &[],
                     tokens: &[("Dot", "DOT_TOK"), ("Dot", "IDENT_TOK")],
                 },
             ),
@@ -575,12 +667,14 @@ mod tests {
                 node: "LongIdent",
                 reader: "",
                 children: &[],
+                never: &[],
                 tokens: &[],
             },
             View {
                 node: "LongIdent",
                 reader: "",
                 children: &[],
+                never: &[],
                 tokens: &[],
             },
         ];

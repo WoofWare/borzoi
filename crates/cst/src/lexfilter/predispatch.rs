@@ -285,7 +285,8 @@ impl<'a> Filter<'a> {
         // inner smash pass leaves this outer `<` for us to canonicalise),
         // then the trigger itself. On failure the scan has restored the
         // stream untouched.
-        if is_typar_application_trigger(tt.token) && self.peek_adjacent_typars(false, &tt) {
+        let triggers = is_typar_application_trigger(tt.token) || self.is_byte_char_literal(&tt);
+        if triggers && self.peek_adjacent_typars(false, &tt) {
             let less_tt = self
                 .pop_next_token_tup()
                 .expect("peek_adjacent_typars success ⇒ Less is on top of delayed");
