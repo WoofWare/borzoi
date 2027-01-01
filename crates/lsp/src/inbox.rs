@@ -293,7 +293,11 @@ impl Watch {
     /// Return [`Superseded`] if a new notification interrupts this step or the client
     /// cancels a request covered by this watch.
     pub fn check(&self) -> Result<(), Superseded> {
-        tracing::trace!(name: CHECKPOINT_EVENT, "checkpoint");
+        tracing::trace!(
+            name: CHECKPOINT_EVENT,
+            watched = self.published.is_some(),
+            "checkpoint"
+        );
         let Some(published) = &self.published else {
             return Ok(());
         };
