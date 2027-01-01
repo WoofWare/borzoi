@@ -1,3 +1,41 @@
+**Can `fsc` write a library in which round 8's finding 1 shows a wrong name? I found none.** Every access path in the signature of every build I made is scoped to the library itself (`Local`); the builds that bring in another assembly's declarations either carry no F# signature or are refused whole.
+
+What I built (a dependency with internal module, type, union cases and an `inline` value over its own union, granting `Host`; a host using it with internal module, type and `inline` value over the dependency's types), and dumped every `TAccess` scope of each DLL's own signature:
+
+| build | host's signature | friend view |
+|---|---|---|
+| plain reference | 8 access paths, all `Local`, empty path | reads |
+| `--standalone` | **no F# resources at all** (fsc writes no signature) | read as the public view, as today |
+| `--staticlink:Generated` | host's 8 paths all `Local`; the dependency's signature is copied in beside it | **refused whole** (foreign signature data present) |
+| the dependency itself | 17 paths, all `Local` | reads |
+
+An `inline` value over another library's types puts that library in the
+value's *type*, not in its access, so it brings no foreign scope. The fix is
+therefore a precaution: `friend_sees` now requires the path's scope to be
+`Local`, and any other scope reads as private (a unit test; undone, it fails).
+
+---
+
+# 2502, part 1: round 8 fixes
+
+Branch `claude/friends-see-internal-names-2502`, one commit **388c26673** on
+`origin/main` 118bc97ea. Answers Codex round 8 (f2019c446 = my a03520710).
+
+1. **Scope of an access path (P2):** `friend_sees` requires
+   `PickledILScopeRef::Local` as well as an empty path, as
+   `canAccessCompPathFrom` compares scopes. See above: no build produced
+   another scope.
+2. **Leak key (P2, test):** methods also by their number of type
+   parameters, properties by staticness and index parameters. A test adds a
+   friend-side `M<'T>` beside `M` and an indexer `P[int]` beside `P`; each is
+   reported. Undone, each half fails it.
+
+Checks: fmt, workspace clippy, featureless clippy and strict rustdoc for
+borzoi-assembly, `cargo test -p borzoi-assembly --all-features` (598 + 525 +
+7), the hostile table's tests.
+
+---
+
 # 2502, part 1: round 6 fixes, and the two facts
 
 **1. Was round 6's finding 1 a wrong name? No.** F# lets a friend
