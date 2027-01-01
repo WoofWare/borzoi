@@ -94,7 +94,7 @@ I then rebased twice more, without a conflict, so I didn't run the whole suites 
 Also:
 
 - The test suites ran in the `gate` profile (optimised, with debug assertions), not the default one.
-- `main` gained one more commit as I finished (#2531, in the parser). The branch merges with it cleanly, and I haven't tested them together.
+- `main` gained one more commit as I finished (#2531, in the whole-project comparison). The branch merges with it cleanly, but I haven't run the project check on the two together.
 - The project check, a sweep and `library_type_paths` each failed once on the way here. The reasons are above: two manifests that improved, and the array types' printed names.
 - One earlier sema run was killed for lack of memory while other runs were going.
 - The breakages and the replay of the subagent's programs ran on earlier versions of the same code, and weren't run again.
