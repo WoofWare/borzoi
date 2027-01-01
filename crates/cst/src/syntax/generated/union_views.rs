@@ -13,8 +13,8 @@
 //! children.
 
 use super::union_pats::{
-    ArrayOrListPat, ConstPat, LongIdentPat, NamedPat, NullPat, OptionalValPat, ParenPat, QuotePat,
-    RecordPat, TuplePat, WildcardPat,
+    ArrayOrListPat, ConstPat, LongIdentPat, MeasureLitPat, NamedPat, NullPat, OptionalValPat,
+    ParenPat, QuotePat, RecordPat, TuplePat, WildcardPat,
 };
 use super::union_standalone::{ActivePatName, LongIdent, NamePatPairs, TyparDecls};
 use crate::syntax::{
@@ -47,6 +47,7 @@ pub enum LongIdentPatChild {
     WildcardPat(WildcardPat),
     ParenPat(ParenPat),
     ConstPat(ConstPat),
+    MeasureLitPat(MeasureLitPat),
     NullPat(NullPat),
     TuplePat(TuplePat),
     ArrayOrListPat(ArrayOrListPat),
@@ -78,6 +79,7 @@ impl LongIdentPatChild {
             LongIdentPatChild::WildcardPat(c) => NodeOrToken::Node(c.syntax().clone()),
             LongIdentPatChild::ParenPat(c) => NodeOrToken::Node(c.syntax().clone()),
             LongIdentPatChild::ConstPat(c) => NodeOrToken::Node(c.syntax().clone()),
+            LongIdentPatChild::MeasureLitPat(c) => NodeOrToken::Node(c.syntax().clone()),
             LongIdentPatChild::NullPat(c) => NodeOrToken::Node(c.syntax().clone()),
             LongIdentPatChild::TuplePat(c) => NodeOrToken::Node(c.syntax().clone()),
             LongIdentPatChild::ArrayOrListPat(c) => NodeOrToken::Node(c.syntax().clone()),
@@ -99,6 +101,7 @@ impl LongIdentPatChild {
         "WildcardPat",
         "ParenPat",
         "ConstPat",
+        "MeasureLitPat",
         "NullPat",
         "TuplePat",
         "ArrayOrListPat",
@@ -121,6 +124,7 @@ impl LongIdentPatChild {
             LongIdentPatChild::WildcardPat(_) => "WildcardPat",
             LongIdentPatChild::ParenPat(_) => "ParenPat",
             LongIdentPatChild::ConstPat(_) => "ConstPat",
+            LongIdentPatChild::MeasureLitPat(_) => "MeasureLitPat",
             LongIdentPatChild::NullPat(_) => "NullPat",
             LongIdentPatChild::TuplePat(_) => "TuplePat",
             LongIdentPatChild::ArrayOrListPat(_) => "ArrayOrListPat",
@@ -168,6 +172,9 @@ impl LongIdentPatChild {
                 }
                 if let Some(c) = ConstPat::cast(n.clone()) {
                     return Ok(LongIdentPatChild::ConstPat(c));
+                }
+                if let Some(c) = MeasureLitPat::cast(n.clone()) {
+                    return Ok(LongIdentPatChild::MeasureLitPat(c));
                 }
                 if let Some(c) = NullPat::cast(n.clone()) {
                     return Ok(LongIdentPatChild::NullPat(c));
@@ -359,6 +366,7 @@ pub(crate) const VIEWED: &[(SyntaxKind, &[(SyntaxKind, bool, &str)])] = &[
             (SyntaxKind::WILDCARD_PAT, false, "WildcardPat"),
             (SyntaxKind::PAREN_PAT, false, "ParenPat"),
             (SyntaxKind::CONST_PAT, false, "ConstPat"),
+            (SyntaxKind::MEASURE_LIT_PAT, false, "MeasureLitPat"),
             (SyntaxKind::NULL_PAT, false, "NullPat"),
             (SyntaxKind::TUPLE_PAT, false, "TuplePat"),
             (SyntaxKind::ARRAY_OR_LIST_PAT, false, "ArrayOrListPat"),

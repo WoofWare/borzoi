@@ -108,7 +108,9 @@ pub(crate) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_
 
 /// Tokens that, when followed by an adjacent `<`, trigger the typar
 /// application disambiguation pass. Mirrors FCS LexFilter.fs:2659
-/// (`DELEGATE | IDENT _ | IEEE64 _ | … | BIGNUM _`).
+/// (`DELEGATE | IDENT _ | IEEE64 _ | … | BIGNUM _`), but for the `UINT8` that
+/// FCS reads a byte character (`'a'B`) as: that takes the token's text
+/// ([`super::Filter::is_byte_char_literal`]).
 pub(super) fn is_typar_application_trigger(t: TokenContent) -> bool {
     match t {
         TokenContent::Real(real) => matches!(
