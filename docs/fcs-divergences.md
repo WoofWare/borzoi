@@ -128,6 +128,16 @@ exists.
   other separator leaves the `( .. … .. )` unrecognised, a parse error rather
   than a wrong name. (`range_step_op_at`, `crates/cst/src/parser/expr_atom.rs`;
   pinned by `parser_diff_operators::range_step_name_with_a_comment_inside_is_our_error`)
+- **An operator joined to the `>` of a type application, that F# drops** —
+  `f<int>:>x`, `f<int>:?x`, `f<int>.!x`, `f<g<int>>: x`. The lexer joins the
+  operator to the `>`, and FCS's lex filter splits them again
+  (`TyparsCloseOp`), but it has no token for a tail that starts with `:` or `.`
+  and drops it without an error: the first is `f<int>` applied to `x`, and in
+  `let f<'a when 'a :> g<int>>: int = …` the `int` is an argument. We read no
+  type application there. A `:` after a single `>` is split as FCS splits it.
+  (`typars_close_op_split`, `crates/cst/src/lexfilter/typars_close_op.rs`;
+  pinned by
+  `parser_diff_type_application_colon_grid::a_tail_that_fcs_drops_is_read_otherwise`)
 - **Dotted longident head in lambda-arg position not parsed** — `fun X.Y -> …`.
   Verified live 2026-05-31. (`a5b00d8`)
 - **Sign-folding: overflow recovery values on genuine errors** — adjacent-sign
