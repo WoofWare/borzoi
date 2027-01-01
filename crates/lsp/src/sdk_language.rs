@@ -42,6 +42,7 @@
 use std::collections::HashMap;
 
 use borzoi_cst::language_version::LanguageVersion;
+use borzoi_msbuild::fsc_arguments::{FscArgument, other_flags};
 use borzoi_msbuild::{InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause};
 
 /// The language versions an SDK's F# compiler accepts and the defaults it uses.
@@ -334,27 +335,49 @@ pub const VERSION_NEUTRAL_SWITCHES: &[&str] = &[
     "win32res",
 ];
 
-/// Whether `flags`, a `$(OtherFlags)` value, is a sequence of switches each of
-/// which is in [`VERSION_NEUTRAL_SWITCHES`], spelt `-name` or `--name`,
-/// optionally followed by `+`, `-` or `:argument`. Decided on the finest split
-/// (every run of whitespace), and only for a value with no quote in it, since
-/// the `Fsc` task joins and strips quoted text: each piece the compiler can
-/// read as an argument of its own is then one of these, or a part of one's
-/// argument, which names no switch. So anything else, a response file
-/// (`@file`), a source path, a short alias (`-d:`), a quoted splice
-/// (`--strict-""indentation-`), declines. Allowing only what is known, rather
-/// than denying [`FEATURE_SWITCHES`], is what makes a spelling nobody listed
-/// decline.
+/// More compiler switches that don't turn a language feature on or off, each
+/// with an argument to try it with. `fsc --help` doesn't list them, or it lists
+/// them only under their long names. `sdk_language_diff` compiles a file with
+/// all of them.
+pub const UNLISTED_NEUTRAL_SWITCHES: &[(&str, &str)] = &[
+    ("O", ""),
+    ("LCID", "1033"),
+    ("a", ""),
+    ("d", "X"),
+    ("flaterrors", ""),
+    ("g", ""),
+    ("gccerrors", ""),
+    ("i", ""),
+    ("I", "."),
+    ("maxerrors", "50"),
+    ("o", "Out.dll"),
+    ("parallelcompilation", ""),
+    ("parallelreferenceresolution", ""),
+    ("r", "System.Runtime.dll"),
+    ("richerrors", ""),
+    ("test", "GraphBasedChecking"),
+    ("times", ""),
+    ("validate-type-providers", ""),
+    ("vserrors", ""),
+];
+
+/// Whether every argument in `flags`, a `$(OtherFlags)` value, is a switch
+/// that we know leaves the language alone: one of
+/// [`VERSION_NEUTRAL_SWITCHES`] or [`UNLISTED_NEUTRAL_SWITCHES`]. We read the
+/// arguments as the compiler does (`borzoi_msbuild::fsc_arguments`), so
+/// `/nooptimizationdata` counts as much as `--nooptimizationdata`.
+///
+/// Anything else is a no: a response file, a source file, and any switch that
+/// isn't on the lists. Listing what's harmless, rather than
+/// [`FEATURE_SWITCHES`], means that a switch we've never heard of is a no too.
 pub fn only_version_neutral_switches(flags: &str) -> bool {
-    !flags.contains(['"', '\'', '@'])
-        && flags.split_whitespace().all(|piece| {
-            let Some(switch) = piece.strip_prefix("--").or_else(|| piece.strip_prefix('-')) else {
-                return false;
-            };
-            let name = switch.split(':').next().unwrap_or_default();
-            let name = name.strip_suffix(['+', '-']).unwrap_or(name);
-            VERSION_NEUTRAL_SWITCHES.contains(&name)
-        })
+    other_flags(flags).iter().all(|argument| match argument {
+        FscArgument::Option(option) => VERSION_NEUTRAL_SWITCHES
+            .iter()
+            .chain(UNLISTED_NEUTRAL_SWITCHES.iter().map(|(name, _)| name))
+            .any(|name| option.is(name)),
+        FscArgument::ResponseFile(_) | FscArgument::File(_) | FscArgument::NotAnOption(_) => false,
+    })
 }
 
 /// The `Fsc` task parameters, named for the properties `CoreCompile` reads
@@ -836,14 +859,12 @@ pub fn lang_version_value_doubt(parsed: &ParsedProject) -> Option<UntrustedCause
             "`$(LangVersion)` `?`, the compiler's version query".into(),
         ));
     }
-    let other_flags = parsed
-        .other_flags
-        .as_deref()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    // A quote may splice a switch together (`--lang""version:7.0`): the `Fsc`
-    // task strips it before the compiler reads the switch.
-    if other_flags.contains("langversion") || other_flags.contains(['@', '"']) {
+    let flags = other_flags(parsed.other_flags.as_deref().unwrap_or_default());
+    if flags.iter().any(|argument| match argument {
+        FscArgument::ResponseFile(_) => true,
+        FscArgument::Option(option) => option.name().eq_ignore_ascii_case("langversion"),
+        FscArgument::File(_) | FscArgument::NotAnOption(_) => false,
+    }) {
         return Some(UntrustedCause::Unentered(
             "`$(OtherFlags)`, which may name a language version after `$(LangVersion)`".into(),
         ));
@@ -1321,7 +1342,17 @@ mod tests {
                 "--strict-\"\"indentation-",
                 LanguageVersion::MIN,
             ),
-            ("OtherFlags", "-d:FOO", LanguageVersion::MIN),
+            ("OtherFlags", "-d:FOO", V8_0),
+            ("OtherFlags", "/nooptimizationdata", V8_0),
+            ("OtherFlags", "/warnon:3390 --doc:\"a b.xml\" /O-", V8_0),
+            (
+                "OtherFlags",
+                "--doc:\"a\n--strict-indentation-\"",
+                LanguageVersion::MIN,
+            ),
+            ("OtherFlags", "/strict-indentation-", LanguageVersion::MIN),
+            ("OtherFlags", "/doc:out/a.xml", LanguageVersion::MIN),
+            ("OtherFlags", "--nosuchswitch", LanguageVersion::MIN),
             ("OtherFlags", "Extra.fs", LanguageVersion::MIN),
             (
                 "OtherFlags",
@@ -1728,10 +1759,23 @@ mod tests {
             "--LangVersion:8.0",
             "@/w/more.rsp",
             r#"--lang""version:8.0"#,
+            "/langversion:8.0",
+            "\\langversion:8.0",
+            "--doc:\"a\n--langversion:8.0\"",
         ] {
             let mut parsed = on_sdk("10.0.401");
             parsed.other_flags = Some(flags.to_string());
             assert_eq!(doubted(&parsed), flags != "--warnon:3390", "{flags}");
+        }
+        // None of these names a version, whatever text is in it.
+        for flags in [
+            "--keyfile:/w/@acme/key.snk",
+            "--doc:\"my langversion.xml\"",
+            "/nooptimizationdata",
+        ] {
+            let mut parsed = on_sdk("10.0.401");
+            parsed.other_flags = Some(flags.to_string());
+            assert!(!doubted(&parsed), "{flags}");
         }
         for carrier in LANG_VERSION_CARRIERS {
             let mut parsed = on_sdk("10.0.401");

@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use crate::fsc_arguments::{FscArgument, other_flags};
 use crate::properties::escaping::unescape;
 use crate::{ParsedProject, PropertyRead};
 
@@ -180,22 +181,18 @@ fn symbol_of(identifier: &str) -> Option<String> {
 }
 
 /// Check whether these compiler flags may define a symbol, either with
-/// `--define` or `-d`, or by naming a response file.
+/// `--define` or `-d`, however they're spelt, or by naming a response file.
 ///
-/// The `Fsc` task removes quotes, and splits the flags at whitespace outside
-/// them. We also split at whitespace inside quotes. That can give a false alarm
-/// but can't miss a flag.
+/// The compiler wants these names in lower case, and stops with an error at
+/// `--DEFINE:X`. We count that as defining a symbol too.
 fn may_define(flags: &str) -> bool {
-    flags
-        .replace('"', "")
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .any(|flag| {
-            let switch = flag.trim_start_matches(['-', '/']);
-            flag.starts_with('@')
-                || switch.len() < flag.len()
-                    && (switch.starts_with("define") || switch == "d" || switch.starts_with("d:"))
-        })
+    other_flags(flags).iter().any(|argument| match argument {
+        FscArgument::ResponseFile(_) => true,
+        FscArgument::Option(option) => ["define", "d"]
+            .iter()
+            .any(|name| option.name().eq_ignore_ascii_case(name)),
+        FscArgument::File(_) | FscArgument::NotAnOption(_) => false,
+    })
 }
 
 /// Check for a name that the SDK gives to a version or family of .NET. Examples
@@ -335,6 +332,10 @@ mod tests {
             "--warnon:1182 --DEFINE:X",
             "-d:X",
             "/d:X",
+            "/define:X",
+            "\\d:X",
+            "sub\\A.fs //define:X",
+            "/d:a/b",
             "-d X",
             "--optimize+ -d",
             "@flags.rsp",
@@ -351,6 +352,10 @@ mod tests {
             "--test:GraphBasedChecking --times",
             "--keyfile:\"/w/@acme/J. Döe (x)/key.snk\"",
             "--doc:define.xml --debug-",
+            "/nooptimizationdata",
+            "/define/d:X.fs",
+            "--doc:\"a --define:X\"",
+            "\"#--define:X\"",
         ] {
             assert!(!may_define(flags), "{flags}");
         }
