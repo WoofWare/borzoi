@@ -7,6 +7,33 @@
 
 use super::*;
 
+/// What holds the members behind a `with`, which decides what FCS's grammar has there
+/// (see [`Parser::parse_with_augmentation_members`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WithHolder {
+    /// A type or an exception: `classDefnBlock declEnd`. We don't check that the end is
+    /// there (WoofWare/borzoi#2538).
+    Type,
+    /// One in a signature file: `classSpfnBlock declEnd`. Unchecked as well.
+    SignatureType,
+    /// An interface in a class: `objectImplementationBlock declEnd`. Another interface can
+    /// follow one that hasn't ended, as the lex filter closes the member block for it.
+    ClassInterface,
+    /// An object expression, or an interface in one: `objectImplementationBlock
+    /// opt_declEnd`.
+    ObjectExpression,
+}
+
+impl WithHolder {
+    /// Whether it holds an `objectImplementationBlock`.
+    pub(super) fn is_implementation(self) -> bool {
+        matches!(
+            self,
+            WithHolder::ClassInterface | WithHolder::ObjectExpression
+        )
+    }
+}
+
 /// Which type production one `or`-separated SRTP support alternative is, per
 /// FCS's grammar — see [`Parser::parse_type_alt_operand`], whose two callers
 /// disagree because FCS's do.
@@ -1638,7 +1665,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.parse_member_block_items();
+            self.parse_member_block_items(WithHolder::Type, true);
             parsed_bare_members = true;
             if is_delegate {
                 self.errors.push(ParseError {
@@ -1724,7 +1751,7 @@ impl<'src> Parser<'src> {
             // The augment owns the member block's close virtuals; its
             // closed-block result is what precedes a potential `and`
             // continuation, so it replaces the repr's.
-            let aug_closed = self.parse_with_augmentation_members(false, true);
+            let aug_closed = self.parse_with_augmentation_members(WithHolder::Type);
             return TypeDefnReprOutcome {
                 closed_block: aug_closed,
                 is_object_model,
@@ -1787,7 +1814,7 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::OBJECT_MODEL_REPR);
         self.bump_into(SyntaxKind::WITH_TOK);
         self.builder.finish_node(); // OBJECT_MODEL_REPR (empty: Augmentation marker)
-        self.parse_with_augmentation_members(false, true)
+        self.parse_with_augmentation_members(WithHolder::Type)
     }
 
     /// Parse the body of a `with`-augmentation *after* the `with` keyword has
@@ -1809,11 +1836,11 @@ impl<'src> Parser<'src> {
     /// the exception emits it as a plain direct child (FCS's
     /// `SynExceptionDefn.withKeyword`, with no repr).
     ///
-    /// `sig` selects the member-item kind: `false` parses member *bodies*
-    /// ([`Self::parse_member_block_items`]) for the impl carriers above; `true`
-    /// parses member *sigs* ([`Self::parse_sig_member_block_items`]) for the
-    /// signature exception augmentation (`opt_classSpfn`, phase 10.15) — the
-    /// framing (`WITH OBLOCKBEGIN classSpfnBlock declEnd`) is identical.
+    /// `holder` selects the member-item kind: one in an implementation file holds
+    /// member *bodies* ([`Self::parse_member_block_items`]), and one in a signature
+    /// file member *sigs* ([`Self::parse_sig_member_block_items`], `opt_classSpfn`,
+    /// phase 10.15) — the framing (`WITH OBLOCKBEGIN classSpfnBlock declEnd`) is
+    /// identical.
     ///
     /// The `with`-block may be closed by an explicit `end` keyword
     /// (`type T with <members> end`, FCS's `classDefnBlock`/`opt_interfaceImplDefn`
@@ -1825,21 +1852,19 @@ impl<'src> Parser<'src> {
     /// the object-expression callers' brace-backed `OEND` (a synthetic `Virtual::End`
     /// at a `}` with no raw `end`) is left for their own closer.
     ///
-    /// `empty_block_takes_end` decides whether an *empty* `with`-block
-    /// (`… with end`, no members) may still claim the explicit `end`. The type and
-    /// exception augmentations pass `true` (FCS accepts an empty augmentation); the
-    /// interface impl passes `false` (FCS *rejects* an empty `interface I with end`,
-    /// so its `end` is left to the caller's stray-token recovery). Even when `true`,
-    /// an empty block only claims an `end` that is *not offside* (see the close
-    /// logic). A *non-empty* block always claims its `end` regardless of the flag.
+    /// An *empty* `with`-block (`… with end`, no members) may still claim the explicit
+    /// `end` in a type or exception, but not in an implementation
+    /// ([`WithHolder::is_implementation`]): FCS *rejects* an empty `interface I with
+    /// end`, so its `end` is left to the caller's stray-token recovery. Even the first
+    /// only claims an `end` that is *not offside* (see the close logic). A *non-empty*
+    /// block always claims its `end`.
     ///
-    /// Returns `closed_block` (mirroring [`Self::parse_type_defn_repr`]): `true`
-    /// iff the augment opened **and** closed its offside member block.
-    pub(super) fn parse_with_augmentation_members(
-        &mut self,
-        sig: bool,
-        empty_block_takes_end: bool,
-    ) -> bool {
+    /// Returns whether the member block closed and the augment then ended, with FCS's
+    /// `declEnd`, so that an `and` may follow. LexFilter gives no `ODECLEND` before
+    /// something else on the last member's line, or an `and` below it but right of
+    /// the `type`. After a class's interface that is an error.
+    pub(super) fn parse_with_augmentation_members(&mut self, holder: WithHolder) -> bool {
+        let sig = holder == WithHolder::SignatureType;
         // Opening `OBLOCKBEGIN` — consume as a zero-width ERROR (mirror
         // `parse_type_defn_repr`). Keep its span: for an *empty* block it is the
         // offside discriminant for a trailing explicit `end` (see the close below).
@@ -1891,7 +1916,7 @@ impl<'src> Parser<'src> {
                 self.skip_to_enclosing_block_end();
             }
         } else if self.peek_is_object_model_start() {
-            self.parse_member_block_items();
+            self.parse_member_block_items(holder, opened_block);
         }
         // Whether any member was consumed — the discriminant for claiming an
         // *empty* block's explicit `end` below.
@@ -1932,7 +1957,7 @@ impl<'src> Parser<'src> {
         // object-expression callers' brace-backed synthetic `OEND` (a `}` with no
         // raw `end`) is left for their own closer. A *non-empty* block always claims
         // its `end`. An *empty* block claims it only when the carrier allows one
-        // (`empty_block_takes_end` — type/exception yes, interface no) **and** the
+        // (type/exception yes, interface no) **and** the
         // `end` is not offside: FCS rejects `type T with⏎end` when the `end` sits at
         // or left of the declaration column (an FS offside error) but accepts the
         // same-line (`type T with end`) and indented (`type T with⏎  end`) forms.
@@ -1942,27 +1967,35 @@ impl<'src> Parser<'src> {
         // earlier span). So an empty block claims its `end` iff the opening
         // `OBLOCKBEGIN` coincides with this `OEND`; an offside `end` is left to the
         // caller's stray-token recovery, matching FCS's rejection.
-        if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) = self.peek().cloned()
+        let ended = if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) =
+            self.peek().cloned()
             && matches!(
                 self.next_non_trivia_raw_at_pos_with_span(),
                 Some((Token::End, raw_span)) if raw_span == end_span,
             )
             && (had_members
-                || (empty_block_takes_end && open_block_span.as_ref() == Some(&end_span)))
+                || (!holder.is_implementation() && open_block_span.as_ref() == Some(&end_span)))
         {
             self.drain_raw_up_to(end_span.start);
             self.emit_text(SyntaxKind::END_TOK, end_span);
             self.raw_pos += 1;
             self.filtered.advance();
+            self.eat_zero_width_virtual(Virtual::DeclEnd);
+            true
+        } else {
+            self.eat_zero_width_virtual(Virtual::DeclEnd)
+        };
+        if holder == WithHolder::ClassInterface
+            && had_members
+            && !ended
+            && let Some((_, span)) = self.peek().cloned()
+        {
+            self.errors.push(ParseError {
+                message: "expected the `with` to end after its members".to_string(),
+                span,
+            });
         }
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
-        }
-        closed_block
+        closed_block && ended
     }
 
     /// Parse the value-binding block of an object expression —
