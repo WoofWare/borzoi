@@ -38,6 +38,7 @@ crates/assembly/tests/all/display_type.rs	pending	3
 crates/assembly/tests/all/doc_id_fsharp_overload_diff.rs	pending	3
 crates/assembly/tests/all/fact_matrix_diff.rs	pending	3
 crates/assembly/tests/all/fail_loud.rs	pending	3
+crates/assembly/tests/all/friend_view.rs	not-applicable	closed grids of F# declarations crossing the container's access, the kind of declaration (a class's members and constructors, a record's and a union's representation and member, a module's values, literals, renamed functions and nested types, exceptions, abbreviations, unit-of-measure classes) and its access (public, internal, private, or left out of a signature file), each with --realsig on and off, compiled twice and held to the erased build's public view, and a few names checked against F# itself; the input is the compiled library's metadata and signature at a path the build chooses, and its identifiers are the generator's own, which no hostile kind reaches
 crates/assembly/tests/all/fsharp_pickle_fail_loud.rs	pending	3
 crates/assembly/tests/all/generative_source_diff.rs	pending	3
 crates/assembly/tests/all/modifier_metamorphic.rs	pending	3

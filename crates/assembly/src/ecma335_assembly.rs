@@ -162,7 +162,13 @@ impl EcmaView for Ecma335Assembly {
     fn enumerate_type_defs_with_skips(
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
-        self.enumerate_with_skips_impl()
+        self.enumerate_with_skips_impl(false)
+    }
+
+    fn enumerate_type_defs_as_friend_with_skips(
+        &self,
+    ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
+        self.enumerate_with_skips_impl(true)
     }
 
     fn assembly_auto_opens(&self) -> Result<Vec<String>, ImportError> {
@@ -301,8 +307,12 @@ impl Ecma335Assembly {
     /// Build the type tree and record any declarations we cannot represent.
     /// [`AssemblyProjectionSkips::dropped_types`] lists types in the order we
     /// encounter them. Each [`Entity`] records its own skipped members.
+    /// The projection of [`EcmaView::enumerate_type_defs_with_skips`], or,
+    /// where `as_friend`, of
+    /// [`EcmaView::enumerate_type_defs_as_friend_with_skips`].
     fn enumerate_with_skips_impl(
         &self,
+        as_friend: bool,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
         // A standalone build can include copies of its dependencies' F#
         // signatures. Use only this assembly's own signature to recover
@@ -465,6 +475,13 @@ impl Ecma335Assembly {
         // so a broken FSharp.Core pickle makes them exactly as unknowable as any
         // other F# assembly's.
         let is_fsharp_assembly = self.fsharp_interface_data_version()?.is_some();
+        // A friend's view of an F# assembly goes by its signature, which must
+        // describe the whole image.
+        if as_friend && is_fsharp_assembly && !authoritative {
+            return Err(ImportError::FriendViewUnread {
+                detail: "the assembly's F# signature doesn't describe all of it".to_string(),
+            });
+        }
         let fsharp_abbreviations_unknowable = is_fsharp_assembly && !authoritative;
         // The F#-native extension-member index is complete for an F# assembly only
         // when its host pickle is `authoritative` — decoded *and* describing the whole
@@ -482,7 +499,12 @@ impl Ecma335Assembly {
         let mut records_settled = false;
         if let Some((resource_name, decoded)) = decoded {
             match decoded {
-                Ok((ccu, join)) => {
+                Ok((mut ccu, join)) => {
+                    let raised = if as_friend {
+                        crate::friend_view::publicise(&mut ccu)
+                    } else {
+                        crate::friend_view::Raised::default()
+                    };
                     // F# source-name overlay and the pickle-driven module
                     // member list: set each entity's `source_name` from the
                     // host pickle, then rebuild every module's member list
@@ -498,6 +520,7 @@ impl Ecma335Assembly {
                             &ccu,
                             &join,
                             &self.physical_methods(),
+                            &raised,
                         )?;
                     }
                     // F# measure overlay (7.8b): use the pickled
@@ -586,6 +609,9 @@ impl Ecma335Assembly {
                         // `--standalone` image costs coverage, never
                         // correctness.
                         crate::fsharp_pickle_merge::apply_typar_constraints(&mut out, &ccu, &join)?;
+                        if raised.as_friend {
+                            crate::friend_view::apply(&mut out, &ccu, &join, &raised);
+                        }
                     }
                 }
                 Err(error) => {
@@ -603,6 +629,9 @@ impl Ecma335Assembly {
         if !records_settled {
             crate::fsharp_pickle_merge::settle_record_properties(&mut out, None)?;
         }
+        // An assembly read from its metadata alone (C#, or F# built without
+        // its signature) is read as anyone reads it: its friend's view is
+        // future work.
         Ok((
             out,
             AssemblyProjectionSkips {
@@ -5463,7 +5492,7 @@ mod tests {
         // Sanity: as shipped, MiniLibFs has a decodable host pickle, so its abbreviations
         // ARE visible and the flag is down. Without this the test could pass vacuously.
         let (_, skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("enumerate as shipped");
         assert!(
             !skips.fsharp_abbreviations_unknowable,
@@ -5478,7 +5507,7 @@ mod tests {
             .retain(|r| !r.name.starts_with("FSharpSignature"));
 
         let (_, skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("a pickle-less F# assembly still projects its IL");
         assert!(
             skips.fsharp_abbreviations_unknowable,
@@ -5560,7 +5589,7 @@ mod tests {
             .retain(|r| !r.name.starts_with("FSharpSignature"));
 
         let (entities, _skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("a pickle-less F# assembly still projects its IL");
         let hello = entities
             .iter()
@@ -5614,7 +5643,7 @@ mod tests {
         host_signature.bytes = Vec::new();
 
         let (entities, skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("invalid host pickle is a recorded overlay skip, not fatal");
 
         assert!(
@@ -5666,7 +5695,7 @@ mod tests {
         // Baseline: as shipped, the pickle decodes — the extension index IS built, so
         // neither bit is raised. Without this the test could pass vacuously.
         let (_, shipped) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("enumerate as shipped");
         assert!(
             !shipped.fsharp_abbreviations_unknowable && !shipped.fsharp_extension_index_unknowable,
@@ -5681,7 +5710,7 @@ mod tests {
         // makes them unknowable like any other F# assembly's.
         view.identity.name = "FSharp.Core".to_string();
         let (_, skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("a pickle-less F# assembly still projects its IL");
         assert!(
             skips.fsharp_abbreviations_unknowable,
@@ -5722,7 +5751,7 @@ mod tests {
         };
 
         let (shipped, _) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("enumerate as shipped");
         assert_eq!(
             make(&shipped),
@@ -5732,7 +5761,7 @@ mod tests {
 
         view.identity.name = "FSharp.Core".to_string();
         let (unread, skips) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("a pickle-less F# assembly still projects its IL");
         assert!(skips.fsharp_extension_index_unknowable);
         assert_eq!(make(&unread), Augmentation::Possible);
@@ -5789,7 +5818,9 @@ mod tests {
                 equality: false,
                 comparison: true,
             });
-        let (shipped, _) = view.enumerate_with_skips_impl().expect("enumerate shipped");
+        let (shipped, _) = view
+            .enumerate_with_skips_impl(false)
+            .expect("enumerate shipped");
         assert_eq!(
             typars_of(&shipped, "Constrained"),
             vec![COMPARISON],
@@ -5901,7 +5932,7 @@ mod tests {
 
         view.identity.name = "Renamed".to_string();
         let (renamed, _) = view
-            .enumerate_with_skips_impl()
+            .enumerate_with_skips_impl(false)
             .expect("a pickle-less F# assembly still projects its IL");
         assert_eq!(
             readings(function_of(&renamed, "freeFn")),
