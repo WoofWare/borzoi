@@ -188,22 +188,17 @@ unit tests inside product files.
 
 ## The one new test
 
-`symbol_sets_evicting::every_position_answers_as_when_envs_are_kept`:
-- **Fixture:** a restored project with FSharp.Core (embedded PDB) in its
-  package folder.
-- **Generated projects:** a first file declaring `a` under `#if` with values
-  from FSharp.Core, a second using it and `List`/`Option` members.
-- **Check:** every position asked of a server with the name-table cap at 0
-  (`SemanticState::set_name_table_cap`, behind `test-support`) must answer as a
-  server with the default cap.
-
-Results:
-- **On the restarted branch, it fails,** as the verdict predicted: `None`
-  where the kept server goes to FSharp.Core's `list.fs`.
-- **On the rebuild, it passes.** 3 projects, 102 answers, 80 of them into
-  FSharp.Core. 12 projects took 16 minutes; 3 take about 4.
-- **Undo check:** every set through the ordinary entry, with inference by
-  entering, makes it fail again.
+`symbol_sets_evicting`: with the name-table cap at 0
+(`SemanticState::set_name_table_cap`, behind `test-support`), so that every
+fold drops its env, every position must answer as with the default cap.
+- **Its first version** (a05e4ef7) swept every position against a project
+  referencing FSharp.Core.
+- **On the restarted branch it failed,** as the verdict predicted: `None`
+  where the kept server went to FSharp.Core's `list.fs`.
+- **On the rebuild it passed,** and it failed again with every set through the
+  ordinary entry.
+- **Its current form** (round 2 above): a sweep against a tiny library, and
+  chosen positions against FSharp.Core.
 
 ## Checks
 
