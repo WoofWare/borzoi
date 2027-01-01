@@ -1,8 +1,16 @@
 # 2502: no answer for a name a friend library declares where the use can reach it
 
-Branch `claude/names-of-a-friend-2502`, one commit **5302a2547** on top of
-the oracle commit d20ac3d4c (`claude/evaluated-assembly-name-2502`), so it
-lands after that. Not reviewed by Codex.
+Branch `claude/names-of-a-friend-2502`, one commit **2a0226f3a** on
+`origin/main` b52bd0975 (which has the oracle commit as 780c3559c). Not
+reviewed by Codex.
+
+**Rebase:** 5302a2547 conflicted in `assembly_entities_diff.rs` and
+`common/referenced.rs`, which main rewrote; I took main's versions and added
+`friends: Default::default()` to the one `ExistenceIndex` literal left. After
+it: friend grid and fixture pass, `assembly_entities_diff::` passes,
+workspace clippy clean, the gate's `resolution` step 0 divergences, 0
+skipped, manifest unchanged. The commit message now has the price table,
+the `ImmutableArray` example, and what isn't covered in users' words.
 
 ## The rule
 
@@ -100,16 +108,47 @@ one use.
 
 ## Undo checks
 
-Each undone, the grid/fixture fails:
+Each fix undone fails the grid or fixture: resolver post-pass (24 wrong),
+whole-chain reading (8), arity strip (2), `open type` (4), inference
+post-pass (3 inference answers), type-annotation rule (3 wrong declines).
 
-| undone | result |
-|---|---|
-| resolver post-pass | 24 wrong answers, fixture fails |
-| whole-chain reading | 8 wrong |
-| arity strip | 2 wrong |
-| `open type` route | 4 wrong |
-| inference post-pass | 3 inference answers |
-| type-annotation module rule | 3 cells decline that shouldn't |
+## Pull request text (for whoever opens it)
+
+> A library with `[<assembly: InternalsVisibleTo(...)>]` lets its friends
+> bind its internal names; we read only public ones, so could name the wrong
+> thing. Now a name gets no answer where a library with any grant declares
+> it internally and the use can reach it.
+>
+> | Project | answers | lost | wrong before → after |
+> |---|---|---|---|
+> | the six projects of the gate | 47,844 | 7 | 0 → 0 |
+> | WoofWare.Expect.Test | 493 | 4 | 0 → 0 |
+> | WoofWare.PawPrint.Test | 51,381 | 758 | 2 → 0 |
+>
+> Most of the 758: PawPrint's `module internal ImmutableArray` beside .NET's
+> public `ImmutableArray<T>`, under `open WoofWare.PawPrint`, so each
+> `ImmutableArray.Empty` gets no answer (352 uses).
+>
+> Not covered: a namespace in which every declaration is internal, used
+> through `open`; indexers (`x.[i]`, member `Item`); constructor calls;
+> the methods of a computation expression's builder (`Bind`, `Return`...).
+
+## Issue to file (I didn't: the wave-3 rules say not to touch issues)
+
+> **Title:** An internal module beside a public type of the same name loses
+> every answer in a friend project
+>
+> In a project that is a friend (`InternalsVisibleTo`) of a library with
+> `module internal ImmutableArray` (WoofWare.PawPrint), a file that opens the
+> library's namespace and writes `ImmutableArray.Empty` now gets no answer
+> (#2502), because the friend-only module is reachable. Also .NET's public
+> `ImmutableArray<T>` is in scope. F# may take `ImmutableArray.Empty` from
+> either: a module and a type of one name can both be candidates, and which
+> wins may depend on what each holds and on the order of the opens. I
+> haven't probed which; that's the work. If a rule can be shown exact
+> against F#, we could answer these again. 352 of 758 lost
+> answers in PawPrint.Test; `UnaryConstIlOp` (118) and FsCheck's `ArbMap`
+> (284) are the same shape.
 
 ## Checks run
 
