@@ -328,6 +328,35 @@ enum ReferencesClass {
     RefusedOtherwise,
 }
 
+/// The name a manifest line gives [`UsesUnknown::UnresolvedSpelling`], whose
+/// message names a place, and whether `message` is one.
+fn unresolved_spelling(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::UnresolvedSpelling {
+        document: "F".to_string(),
+        line: 98765,
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("F:98765")
+        .expect("the message names the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("unresolved spelling")
+}
+
+/// The name a manifest line gives [`UsesUnknown::AnotherName`], whose
+/// message names an abbreviation and a place, and whether `message` is one.
+fn another_name(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::AnotherName {
+        name: "N".to_string(),
+        document: "F".to_string(),
+        line: 98765,
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("`N` in F:98765")
+        .expect("the message names the abbreviation and the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("another name")
+}
+
 /// The handler's own reasons, beside hover's, by the name a manifest line
 /// gives them.
 fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
@@ -337,6 +366,7 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("undecided defines", UsesUnknown::UndecidedDefines),
         ("not analysed", UsesUnknown::NotAnalysed),
         ("possible label", UsesUnknown::PossibleLabel),
+        ("unusual type name", UsesUnknown::UnusualTypeName),
     ]
 }
 
@@ -371,9 +401,10 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
-                                ReferencesClass::Refused(name)
-                            })
+                            .map(|(name, _)| ReferencesClass::Refused(name))
+                            .or_else(|| unresolved_spelling(&message).map(ReferencesClass::Refused))
+                            .or_else(|| another_name(&message).map(ReferencesClass::Refused))
+                            .unwrap_or(ReferencesClass::RefusedOtherwise)
                     }
                 }
             }

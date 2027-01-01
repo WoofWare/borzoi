@@ -1261,7 +1261,94 @@ fn grade_references(
             return Err(format!("{location:?} twice"));
         }
     }
+    if let Some(missing) = missing_type_use(copy, u, &seen) {
+        return Err(missing);
+    }
     Ok((Outcome::Referenced, seen))
+}
+
+/// `text` from its first character that is neither blank nor in a comment
+/// (`// …` to the line's end, `(* … *)`).
+fn after_blanks_and_comments(mut text: &str) -> &str {
+    loop {
+        let trimmed = text.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("//") {
+            text = rest.split_once('\n').map_or("", |(_, after)| after);
+        } else if let Some(rest) = trimmed.strip_prefix("(*") {
+            text = rest.split_once("*)").map_or("", |(_, after)| after);
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+/// For a type the project declares, the first use FCS reports of it in an
+/// implementation file that `listed` leaves out, described. A use of the
+/// type is a record of the type or a call of one of its constructors (F#
+/// counts `T 3` as a use of `T`): the same [`symbol_id`] but for the
+/// declaration, which is a constructor's own for an explicit `new`. A place
+/// is listed when a location covers exactly the use's range or is its last
+/// identifier. A record of a generic type's application (`T<int>`, with
+/// blanks or comments before the `<` too) that starts with a record of the
+/// type is the same place as that one. Signature files are outside the claim (#2208): a type F#
+/// declares in one isn't checked, and a signature file's uses aren't
+/// required. Nor are the uses in a file FCS reported errors in, whose
+/// records aren't kept.
+fn missing_type_use(copy: &Copy<'_>, u: &ProjectUse, listed: &BTreeSet<Located>) -> Option<String> {
+    let is_signature = |path: &Path| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("fsi"))
+    };
+    let is_type = |o: &ProjectUse| o.is_constructor || o.symbol_kind.as_deref() == Some("type");
+    if !is_type(u) || !matches!(&u.decl, UseDecl::InProject(d) if !is_signature(&d.file)) {
+        return None;
+    }
+    let key = |o: &ProjectUse| SymbolId {
+        decl: None,
+        ..symbol_id(o)
+    };
+    let id = key(u);
+    for (file, fcs) in copy.fcs.iter().enumerate() {
+        let Some(fcs) = fcs else { continue };
+        if is_signature(&copy.paths[file]) {
+            continue;
+        }
+        let text = &copy.texts[file];
+        let of_the_type: Vec<&ProjectUse> = fcs
+            .uses
+            .iter()
+            .filter(|o| !o.is_compiler_generated && is_type(o) && key(o) == id)
+            .collect();
+        for &o in &of_the_type {
+            // `new T<int>(3)` gives a record of `T` and one of `T<int>`, at
+            // one place: the application's record is its head's.
+            let applied = of_the_type.iter().any(|head| {
+                head.start == o.start
+                    && head.end < o.end
+                    && text
+                        .get(head.end..o.end)
+                        .is_some_and(|rest| after_blanks_and_comments(rest).starts_with('<'))
+            });
+            if applied {
+                continue;
+            }
+            let found = listed.iter().any(|l| {
+                matches!(l, Located::Source { file: f, start, end }
+                    if *f == file && o.start <= *start && *end == o.end)
+            });
+            if !found {
+                return Some(format!(
+                    "{}:{}..{} {:?} is a use of FCS's {:?} that the list leaves out",
+                    copy.paths[file].display(),
+                    o.start,
+                    o.end,
+                    &copy.texts[file][o.start..o.end],
+                    u.name,
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// Does this set of references match the first one we saw for the symbol?
