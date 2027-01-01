@@ -15,6 +15,13 @@ the host turns on the `write` feature, which brings `borzoi-cst`.
   accessor answers from (`src/tree.rs`), and the walk that writes
   (`src/write.rs`). Nothing by hand is about one node type: a rule that needs one
   belongs in the lock.
+- **`Unsupported` is the one node that no lock has.** It stands for syntax that the
+  facade can't express (`docs/syntax-wire.md`), and `wire.rs` adds it to each schema and
+  reader. `MARKABLE` there lists the dispatch enums that can have one, and a dispatch enum that is
+  neither there nor in `NOT_MARKABLE` fails astgen. Before you add one to `MARKABLE`, check that no
+  accessor filters the same nodes down to some of them, as a record's `fields` does: a marker would
+  silently be missing from it. Nothing writes an `Unsupported` today, and the corpus sweep holds
+  the writer to that.
 - **A node is written once**, though several accessors may answer with it, after
   every node it refers to. So neither side recurses over the tree.
 - **The writer writes what the facade answers**, through its public accessors, of

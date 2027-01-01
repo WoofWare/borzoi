@@ -110,6 +110,9 @@ impl Given {
     /// Pass the exact input name declared by the project. For example, if
     /// the manifest maps `source` to `Types.fs`, pass `"source"`.
     ///
+    /// A later host can give you a file with newer syntax, and put a
+    /// [`v11::Unsupported`] in its place. Refuse if it stands for something that you need.
+    ///
     /// # Errors
     ///
     /// Returns [`Stop::Ask`] if the host hasn't supplied the tree yet, or

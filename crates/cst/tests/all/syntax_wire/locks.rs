@@ -1,5 +1,5 @@
-//! Each schema has a place for every line of its facade's lock, read here by a
-//! program that is not the generator.
+//! Each schema has a place for every line of its facade's lock, and `Unsupported`
+//! besides, read here by a program that is not the generator.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +12,47 @@ use super::schema::{DOCUMENT, Field, Schema, Ty};
 
 /// The accessors that answer with a range alone, which no wire holds.
 const RANGES: &[(&str, &str)] = &[("ActivePatName", "name_range")];
+
+/// The types of reference that may be to an `Unsupported`, which is in no lock.
+const MARKABLE: &[&str] = &[
+    "Expr",
+    "Measure",
+    "MemberDefn",
+    "ModuleDecl",
+    "Pat",
+    "RationalConst",
+    "SigDecl",
+    "Type",
+    "TypeDefnRepr",
+];
+
+/// What `schema` has with no `Unsupported`, which is as the document says.
+fn of_the_facade(schema: &Schema) -> Schema {
+    let mut facade = schema.clone();
+    let field = |name: &str, ty| Field {
+        name: name.to_owned(),
+        ty,
+    };
+    let marker = (
+        "Unsupported".to_owned(),
+        vec![
+            field("identifiers", Ty::List(Box::new(Ty::Text))),
+            field("what", Ty::Text),
+        ],
+    );
+    let at = facade.nodes.iter().position(|node| *node == marker);
+    facade.nodes.remove(at.expect("the marker"));
+    let variant = ("Unsupported".to_owned(), "Unsupported".to_owned());
+    let mut markable = Vec::new();
+    for (name, variants) in &mut facade.enums {
+        if let Some(at) = variants.iter().position(|v| *v == variant) {
+            variants.remove(at);
+            markable.push(name.as_str());
+        }
+    }
+    assert_eq!(markable, MARKABLE);
+    facade
+}
 
 fn ty_of(shape: &Shape) -> Option<Ty> {
     let elem = match shape.elem() {
@@ -119,7 +160,7 @@ fn a_schema_has_a_place_for_every_line_of_its_lock() {
         let (case, schema) = (CASES.iter().find(|(case, _)| case.module == head))
             .unwrap_or_else(|| panic!("the published `{module}` has no wire"));
         if head == module {
-            check(schema, &lock);
+            check(&of_the_facade(schema), &lock);
         }
         served.push(
             case.versions

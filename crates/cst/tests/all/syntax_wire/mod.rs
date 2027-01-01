@@ -18,12 +18,14 @@
 //!   schema and refuses the rest ([`drawn`]);
 //! - the reader's memory is in proportion to the wire, and its stack does not
 //!   grow with the tree, which is measured of F# 11's ([`bounds`]);
-//! - a schema has a place for each line of its facade's lock ([`locks`]).
+//! - a schema has a place for each line of its facade's lock, and `Unsupported`,
+//!   which no facade has, in the places that the document lists ([`locks`]);
+//! - no parse is written with an `Unsupported` ([`written`]).
 
 mod bounds;
 mod drawn;
 mod locks;
-mod schema;
+pub mod schema;
 mod written;
 
 use std::collections::HashMap;
@@ -68,9 +70,9 @@ pub enum Id {
 }
 
 /// Compares every node that `one` and `other` reach, by every accessor, and
-/// gives how many there are. Each node is asked once, so this takes time linear in
-/// the tree though its accessors overlap.
-fn compare(one: Answer<'_>, other: Answer<'_>) -> Result<usize, String> {
+/// gives which of `other`'s each of `one`'s is. Each node is asked once, so this
+/// takes time linear in the tree though its accessors overlap.
+pub fn compare(one: Answer<'_>, other: Answer<'_>) -> Result<HashMap<Id, Id>, String> {
     let mut work = vec![("the root".to_owned(), one, other)];
     let mut met: HashMap<Id, Id> = HashMap::new();
     let mut met_back: HashMap<Id, Id> = HashMap::new();
@@ -116,7 +118,7 @@ fn compare(one: Answer<'_>, other: Answer<'_>) -> Result<usize, String> {
             (a, b) => return Err(format!("{path}: {} is not {}", a.brief(), b.brief())),
         }
     }
-    Ok(met.len())
+    Ok(met)
 }
 
 impl Answer<'_> {
@@ -278,6 +280,13 @@ macro_rules! node_answers {
             }
         }
 
+        marker_answers!($facade, $name, [$($field: $form),*]);
+    };
+}
+
+/// What the reader's type answers. Its `Unsupported` is a node of no facade.
+macro_rules! marker_answers {
+    ($facade:ident, $name:ident, [$($field:ident: $form:ident),*]) => {
         impl<'a> super::Asked<'a> for ::borzoi_syntax_wire::$facade::$name<'a> {
             fn asked(self) -> super::Answer<'a> {
                 super::Answer::Node(super::Node {
@@ -293,12 +302,13 @@ macro_rules! node_answers {
     };
 }
 
+/// The facade's variants, and then the reader's own.
 macro_rules! enum_answers {
-    ($facade:ident, $name:ident, [$($variant:ident),+]) => {
+    ($facade:ident, $name:ident, [$($variant:ident),+], [$($marker:ident)?]) => {
         enum_answers!(@ ::borzoi_cst::syntax::$facade::$name, [$($variant),+]);
-        enum_answers!(@ ::borzoi_syntax_wire::$facade::$name<'a>, [$($variant),+]);
+        enum_answers!(@ ::borzoi_syntax_wire::$facade::$name<'a>, [$($variant,)+ $($marker)?]);
     };
-    (@ $of:ty, [$($variant:ident),+]) => {
+    (@ $of:ty, [$($variant:ident),+ $(,)?]) => {
         impl<'a> super::Asked<'a> for $of {
             fn asked(self) -> super::Answer<'a> {
                 match self {
@@ -345,6 +355,6 @@ pub fn digest(lang: LanguageVersion) -> Option<u64> {
 }
 
 /// The facade of `lang`, and its schema.
-fn case_of(lang: LanguageVersion) -> Option<&'static (&'static Case, Schema)> {
+pub fn case_of(lang: LanguageVersion) -> Option<&'static (&'static Case, Schema)> {
     CASES.iter().find(|(case, _)| case.versions.contains(&lang))
 }

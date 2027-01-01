@@ -400,6 +400,12 @@ wrongness**: a consumer can always drop to `.syntax()`.
 - Facade enums are closed and exhaustive. There is **no `Unknown` arm**: a
   post-N construct under pin N is a hole covered by a legality diagnostic
   (D9), not a node.
+- The wire form ([`syntax-wire.md`](syntax-wire.md)) does have such an arm,
+  `Unsupported`. Code that uses a facade is compiled against it, and can move to
+  a newer one. A source generator that someone has already built can't, and has to
+  keep working on files that use newer syntax. It can't drop to `.syntax()` either, so
+  the tree has to say what it leaves out. No parse gives an `Unsupported`, and
+  neither the facades nor their locks have it.
 
 ### D8. One module per `LanguageVersion`
 

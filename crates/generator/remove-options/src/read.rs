@@ -83,8 +83,10 @@ pub fn field_type(ty: v11::Type<'_>) -> Result<Type, String> {
             return required(Vec2::from_vec(items), "a tuple type").map(Type::Tuple);
         }
         T::App(app) => {
-            let T::LongIdent(head) = required(app.type_name(), "a type")? else {
-                return Err("type arguments must follow a named type".to_owned());
+            let head = match required(app.type_name(), "a type")? {
+                T::LongIdent(head) => head,
+                hidden @ T::Unsupported(_) => return field_type(hidden),
+                _ => return Err("type arguments must follow a named type".to_owned()),
             };
             let args = app.type_args().into_iter().map(field_type);
             return Ok(Type::App {
@@ -116,6 +118,9 @@ pub fn field_type(ty: v11::Type<'_>) -> Result<Type, String> {
         | T::StaticConstNamed(_)
         | T::StaticConstNull(_) => "a constant in a type",
         T::WithNull(_) => "a type with `null`",
+        T::Unsupported(hidden) => {
+            return Err(format!("syntax that F# 11 doesn't have: {}", hidden.what()));
+        }
     };
     Err(unsupported.to_owned())
 }

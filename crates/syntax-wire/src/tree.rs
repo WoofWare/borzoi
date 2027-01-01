@@ -192,9 +192,10 @@ impl<'t, T: Answer<'t>> Answer<'t> for Vec<T> {
     }
 }
 
-/// Defines the handle for a node with type tag `$ty`.
+/// Defines the handle for a node with type tag `$ty`, with any documentation of its own.
 macro_rules! node_type {
-    ($name:ident, $ty:literal) => {
+    ($(#[$doc:meta])* $name:ident, $ty:literal) => {
+        $(#[$doc])*
         #[doc = concat!("A borrowed `", stringify!($name), "` node in the decoded syntax tree.")]
         ///
         /// Copying this handle gives you another reference to the same node.

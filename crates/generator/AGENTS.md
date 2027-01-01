@@ -89,7 +89,8 @@ so a generator reads those that it copies itself.
 
 `remove-options/` (`borzoi-remove-options`) is the first generator, and does what
 WoofWare.Myriad's `RemoveOptions` plugin does. **It gives the plugin's file or none**, but
-for the differences that its crate documentation states, which lists what it refuses too.
+for the differences that its crate documentation states, which lists what it refuses too. If part of
+what it reads is an `Unsupported`, it refuses. `hidden.rs` in its tests simulates a later Doggerel.
 **It does not promise that the file compiles.** What it generates may name a type that needs
 an `open`, or clash with what the project declares, as the plugin's may, and F# says so of
 either; the refusals are not a list of those, and a case of one is no defect. Another
@@ -189,7 +190,8 @@ table of values, and no bytes change, then update that digest in `formats.txt`.)
    - For a new variant at the end of a union of the print tree, the same is true: a file of version 1
      is also one of version 2.
    - If a node of the syntax wire gains a field, `input` has to take it out of each tree in the
-     answers, and put the digest of the older schema at the start. Keep a copy of the older schema.
+     answers, or put an `Unsupported` there (see below), and put the digest of the older schema at
+     the start. Keep a copy of the older schema.
    - A step must keep working when there is a version 3. So it can't use the types of this crate, which
      are always the newest version's. Copy what it needs.
 4. Add `version_2.rs`, with files of its own. Move the test of `formats.txt` there, since the documents
@@ -197,6 +199,22 @@ table of values, and no bytes change, then update that digest in `formats.txt`.)
    through the step.
 
 `versions.rs` has steps between versions that are made up, which you can use as examples.
+
+**Never leave syntax out without saying so.** A new version of F#, or of the protocol, can express
+something that an older version can't. When the host writes a tree for a generator that uses the older
+version, it puts an `Unsupported` there (`docs/syntax-wire.md`, "Syntax that the version doesn't
+have"). If the syntax itself can't be one, mark the nearest node around it that can, and if there is none
+then refuse the file. This is also the rule for:
+
+- a new modifier on an old construct, or a new variant of a value such as `MemberLeading`;
+- a field that a node of the syntax wire gains, when its value says something that the older tree
+  doesn't;
+- a new spelling of a token that is a plain string on the wire, such as `ConstExpr`'s `literal` or
+  `LetOrUseExpr`'s `keyword`. An older generator would take the new text for an old one, and no digest
+  shows that. So mark the whole expression.
+
+Fill `identifiers` from the tokens, and not from what the syntax means. Then a mistake about the new
+syntax can't hide a name.
 
 **These also break generators, and no digest shows them:**
 
