@@ -35,6 +35,7 @@ pub fn is_references_refusal(method: &str, code: i32) -> bool {
     method == "textDocument/references" && code == lsp_server::ErrorCode::RequestFailed as i32
 }
 
+pub mod cancel_at;
 pub mod diagnostics_reference;
 pub mod host_fs;
 pub mod hostfxr;

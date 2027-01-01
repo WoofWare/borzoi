@@ -398,6 +398,9 @@ pub struct Deferral {
     capability: DeferredCapability,
     stage: DeclineStage,
     causes: Causes,
+    /// Whether go-to-definition tries every symbol set the project's build may
+    /// use ([`SymbolSetsVerdict::Tried`]).
+    definition_tries_symbol_sets: bool,
 }
 
 impl Deferral {
@@ -410,6 +413,7 @@ impl Deferral {
             capability,
             stage,
             causes: Causes::from_rendered(causes),
+            definition_tries_symbol_sets: false,
         }
     }
 
@@ -428,11 +432,15 @@ impl Deferral {
     /// The sentence the client sees for this feature. Compare these sentences
     /// separately so a change to one feature doesn't repeat warnings about another.
     pub fn clause(&self) -> String {
-        format!(
-            "{} — {}.",
-            self.capability.consequence(),
-            self.causes.render()
-        )
+        let consequence = if self.definition_tries_symbol_sets {
+            "falling back to single-file analysis: find-references and hover won't see other \
+             files in this project or its referenced assemblies, and go-to-definition sees them \
+             only where every way the build may define the project's `#if` names gives the same \
+             answer"
+        } else {
+            self.capability.consequence()
+        };
+        format!("{} — {}.", consequence, self.causes.render())
     }
 }
 
@@ -731,11 +739,16 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
             _ => &[],
         };
-        out.push(Deferral::new(
+        let mut deferral = Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
             std::iter::once(cause).chain(why.iter().map(render_define_cause)),
-        ));
+        );
+        deferral.definition_tries_symbol_sets = matches!(
+            fold,
+            FoldOutcome::Refused(refusal) if refusal.names_tried().is_some()
+        );
+        out.push(deferral);
     }
 
     if eval.drops_reference_edges() {
