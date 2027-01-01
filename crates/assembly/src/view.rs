@@ -31,6 +31,34 @@ pub trait EcmaView {
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError>;
 
+    /// List the top-level types as a friend of the assembly sees them: one
+    /// that an `InternalsVisibleTo` of the assembly names.
+    ///
+    /// For an F# assembly, a friend sees its internal modules, types,
+    /// exceptions, abbreviations, union cases and module values, which are
+    /// [`crate::Access::Public`] here. Every member of a type that a friend
+    /// may see and others can't is hidden and its names recorded in
+    /// [`Entity::skipped_members`], as a member the reader couldn't decode
+    /// is, so that a lookup of any of them gives no answer: a public member
+    /// of the same name too. What the signature doesn't place (a row fsc
+    /// made, an extension member) stays hidden. An assembly without an F#
+    /// signature (C#, or F# built without one) is read as
+    /// [`Self::enumerate_type_defs_with_skips`] reads it.
+    ///
+    /// It goes by what F# reads, so where F# lets a friend see a `private`
+    /// declaration, so does the view: one at the assembly's root, which the
+    /// F# signature records as it does an `internal` one. Gives
+    /// [`ImportError::FriendViewUnread`] for an F# assembly whose signature
+    /// doesn't describe all of it. Implementations that don't read friends'
+    /// views give that error for every assembly, by default.
+    fn enumerate_type_defs_as_friend_with_skips(
+        &self,
+    ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
+        Err(ImportError::FriendViewUnread {
+            detail: "this reader doesn't read friends' views".to_string(),
+        })
+    }
+
     /// List the same types as [`Self::enumerate_type_defs_with_skips`] and
     /// discard the assembly-wide list of omissions. Each [`Entity`] still
     /// reports its own skipped members.
