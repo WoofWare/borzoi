@@ -1,6 +1,6 @@
 # Decline a project's value where a library may have the path (#2476)
 
-**The commits:** pull request #2559, on `claude/library-module-as-written-2476`: `e0e005d`, which has the content of my `ee637ef`, and `961ae58` on top of it, on `main` at 8147280.
+**The commit:** `5776c072e`, pull request #2559, on `claude/library-module-as-written-2476`, on top of `main` at 8147280. It has the exact content of my last state.
 
 **This is a restart,** as the independent review on `claude/cloud-notes-2476-2476` asked. It restarts `claude/library-module-opened-later-2476`, which had six rounds of Codex and is parked as `claude/parked-library-module-opened-later-2476`.
 
@@ -45,7 +45,9 @@ let a = Gen.constant 1      // F#: the library's, opened last. We said the proje
 - **`crates/corpus-diff/manifests/generator_metrics.txt`:** the new cause `LibraryMayHavePath` adds 14 metric paths. CI's `Whole-project resolution` failed on them, in the tests of `borzoi-corpus-diff`. I hadn't run that crate's tests after I added the cause.
 - **`crates/lsp/tests/manifests/xml_doc_source_projects.txt`:** one line goes, for the project's own `Map.merge` in WoofWare.Incremental. That's the lost answer that `project_corpus.txt` has as well. F# has no doc comment for it, so hover loses the name and no text. It would have failed a later step of the same job, and I found it by running that step.
 
-No other file changed. The steps `corpus-diff-tests`, `resolution` and `project-load` pass, and `xml-doc-source` with the line gone.
+No other file changed.
+
+**Every step of `project-corpus-gate.sh` passes on this content:** `resolution`, `corpus-diff-tests`, `assembly-projection`, `existence-index`, `restore-graph`, `restore-cone`, `xml-doc-source` and `project-load`.
 
 ## Codex's round 8 of the restart: this grid's own grader is gone
 
@@ -208,4 +210,4 @@ By name only, with the study's harness on `main` at ba7d25d, with and without th
 
 **On 70531a8,** after round 4, which only changed tests and a function for them, I ran again: Clippy, formatting, the docs, the tests of the new file and the check that the scaling shapes parse. The tests of `borzoi-oracle-harness` ran there after round 3, and every other group whose manifest moves after round 2. The gate's `resolution` step is from 1d7d33f, after round 1. The full sema tests, the undo checks and the sweeps are from 780c355, before round 1.
 
-**Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
+**Not finished when this was written:** the last of `lsp`'s five sweeps (the first four pass), the tests of `borzoi`, and all of `sema`'s sweeps on this base. **Not run:** the sweeps of the other crates, and codex.
