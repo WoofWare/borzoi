@@ -231,11 +231,13 @@ fn round_trips<V: Version>(tree: &ImplFile<V>) -> Result<(), String> {
     round_trips_at(tree, &[V::LANGUAGE])
 }
 
-mod generated {
+pub mod generated {
     use borzoi_print::version::{
         LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
     };
     use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
 
     use super::{generate, round_trips_at};
     use crate::common::fcs_record::on_deep_stack;
@@ -262,6 +264,20 @@ mod generated {
     fn check<V: Version>(file: &borzoi_print::tree::ImplFile<V>) -> Result<(), TestCaseError> {
         on_deep_stack(|| round_trips_at(file, &[V::LANGUAGE, LanguageVersion::MAX]))
             .map_err(TestCaseError::fail)
+    }
+
+    /// `n` generated files, printed, each short enough to search near it
+    /// (`syntax_wire::collisions`). They are the same files every time.
+    pub fn printed_files(n: usize) -> Vec<String> {
+        on_deep_stack(|| {
+            let mut runner = TestRunner::deterministic();
+            let strategy = generate::impl_file::<V11_0>();
+            let drawn = std::iter::repeat_with(|| {
+                let tree = strategy.new_tree(&mut runner).expect("a file");
+                borzoi_print::print_impl_file(&tree.current())
+            });
+            drawn.filter(|text| text.len() < 350).take(n).collect()
+        })
     }
 
     /// One module per version, each with the normal run and its deep twin.

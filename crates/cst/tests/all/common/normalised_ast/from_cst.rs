@@ -1,8 +1,13 @@
 //! Our-side projector: walk the typed AST under a [`Parse`] into the
 //! normalised model.
 
+use std::cell::Cell;
+use std::thread::LocalKey;
+
+use borzoi_assembly::op_name::compile_op_name;
 use borzoi_cst::directives::{Directive, recognise_directive};
 use borzoi_cst::parser::Parse;
+use borzoi_cst::syntax::accessor_trace::raw_reads;
 use borzoi_cst::syntax::{
     ActivePatName, AddressOfExpr, AppExpr, AppType, AsPat, AssignExpr, AstNode, Attribute,
     AttributeList, AutoPropertyKind, Binding, ConsExpr, ConstExpr, ConstPat, DotGetExpr,
@@ -44,22 +49,65 @@ fn access(token: Option<SyntaxToken>) -> Option<NormalisedAccess> {
     token.map(|t| cst_access_from_token(&t))
 }
 
+/// Project `parse`.
+///
+/// If it has no error, everything is read through the typed accessors, but for what is in
+/// [`on_no_wire`]. An accessor's answer is on the syntax wire, so wherever this tree is
+/// compared with F#'s, that also shows that a source generator is given as much.
 pub fn normalise_parse(parse: &Parse) -> NormalisedRoot {
     let extended = parse
         .lang
         .supports(borzoi_cst::language_version::LanguageFeature::ExtendedStringInterpolation);
-    let before = EXTENDED_INTERPOLATION.replace(extended);
-    let root = normalise_root(&parse.root);
-    EXTENDED_INTERPOLATION.set(before);
+    let (root, raw) = {
+        let _extended = Setting::new(&EXTENDED_INTERPOLATION, extended);
+        let _recovered = Setting::new(&RECOVERED, !parse.errors.is_empty());
+        raw_reads(|| normalise_root(&parse.root))
+    };
+    assert!(
+        !parse.errors.is_empty() || raw.is_empty(),
+        "the projection read {raw:?} past the accessors, in {:?}. A source generator has only the \
+         accessors, so add one that says this (crates/syntax-wire/AGENTS.md)",
+        parse.root.text().to_string()
+    );
     root
 }
 
+/// A thread's setting, which is as it was before when this is dropped. A projection can
+/// panic, and a harness that catches that goes on to another file.
+struct Setting {
+    of: &'static LocalKey<Cell<bool>>,
+    before: bool,
+}
+
+impl Setting {
+    fn new(of: &'static LocalKey<Cell<bool>>, now: bool) -> Setting {
+        let before = of.replace(now);
+        Setting { of, before }
+    }
+}
+
+impl Drop for Setting {
+    fn drop(&mut self) {
+        self.of.set(self.before);
+    }
+}
+
+/// Read what no accessor says, as no syntax wire has it: the directives about warnings, the
+/// line that `__LINE__` stands for, and whether a directive is a `#light` that F#'s lexer
+/// skips, for which a host refuses the file.
+fn on_no_wire<T>(read: impl FnOnce() -> T) -> T {
+    raw_reads(read).0
+}
+
 thread_local! {
+    /// Whether the parse being normalised may have been recovered from an error. Then
+    /// what is wrong with it is read off the tree itself, as no accessor says so.
+    static RECOVERED: Cell<bool> = const { Cell::new(true) };
     /// Whether the parse being normalised has `ExtendedStringInterpolation`
     /// (F# 8.0), which decides how a `$$"""` chain's text decodes
     /// ([`detect_interp_style`]). Set by [`normalise_parse`]; a projection of a
     /// bare node reads the latest language's answer.
-    static EXTENDED_INTERPOLATION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static EXTENDED_INTERPOLATION: Cell<bool> = const { Cell::new(true) };
 }
 
 fn normalise_root(root: &borzoi_cst::syntax::SyntaxNode) -> NormalisedRoot {
@@ -117,7 +165,7 @@ pub fn sig_decl_unit(d: &SigDecl) -> NormalisedSigDecl {
 
 fn normalise_impl_file(file: &ImplFile) -> NormalisedImplFile {
     NormalisedImplFile {
-        warn_directives: normalise_warn_directives(file.syntax()),
+        warn_directives: on_no_wire(|| normalise_warn_directives(file.syntax())),
         modules: file.modules().map(|m| normalise_module(&m)).collect(),
     }
 }
@@ -126,7 +174,7 @@ fn normalise_impl_file(file: &ImplFile) -> NormalisedImplFile {
 /// emits the same `MODULE_OR_NAMESPACE` node); bodies are empty until 10.12+.
 fn normalise_sig_file(file: &SigFile) -> NormalisedSigFile {
     NormalisedSigFile {
-        warn_directives: normalise_warn_directives(file.syntax()),
+        warn_directives: on_no_wire(|| normalise_warn_directives(file.syntax())),
         modules: file.modules().map(|m| normalise_sig_module(&m)).collect(),
     }
 }
@@ -508,29 +556,31 @@ fn is_light_sig_hash_directive(d: &SigDecl) -> bool {
 }
 
 fn hash_directive_is_adjacent_light(h: &HashDirectiveDecl) -> bool {
-    let node = h.syntax();
-    let tok = |k| {
-        node.children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(move |t| t.kind() == k)
-    };
-    match (tok(SyntaxKind::HASH_TOK), tok(SyntaxKind::IDENT_TOK)) {
-        // Only the *adjacent* `#light` spelling is the lexer-consumed light-syntax
-        // directive; a spaced `# light` is an ordinary `#`-directive that FCS keeps
-        // as a `HashDirective`, so require `#` and `light` to abut.
-        (Some(hash), Some(ident)) => {
-            // The raw text must be the bare `light` keyword (a quoted `` `light` ``
-            // is an ordinary directive), adjacent to `#`.
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
+    on_no_wire(|| {
+        let node = h.syntax();
+        let tok = |k| {
+            node.children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(move |t| t.kind() == k)
+        };
+        match (tok(SyntaxKind::HASH_TOK), tok(SyntaxKind::IDENT_TOK)) {
+            // Only the *adjacent* `#light` spelling is the lexer-consumed light-syntax
+            // directive; a spaced `# light` is an ordinary `#`-directive that FCS keeps
+            // as a `HashDirective`, so require `#` and `light` to abut.
+            (Some(hash), Some(ident)) => {
+                // The raw text must be the bare `light` keyword (a quoted `` `light` ``
+                // is an ordinary directive), adjacent to `#`.
+                hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
+            }
+            _ => false,
         }
-        _ => false,
-    }
+    })
 }
 
-/// Project a `#`-directive (FCS's `SynModuleDecl.HashDirective`). The directive
-/// name is the first `IDENT_TOK`; each argument (in source order) is a string /
-/// `int32` literal (a `CONST_EXPR`, decoded via [`normalise_const`]) or a source
-/// identifier (a later `IDENT_TOK`, e.g. `__SOURCE_DIRECTORY__`).
+/// Project a `#`-directive (FCS's `SynModuleDecl.HashDirective`). Each argument
+/// (in source order) is a string / `int32` literal (decoded via
+/// [`normalise_const_lit`]), an identifier, or a word such as
+/// `__SOURCE_DIRECTORY__`.
 fn normalise_hash_directive(h: &HashDirectiveDecl) -> NormalisedDecl {
     let (ident, args) = normalise_hash_directive_payload(h);
     NormalisedDecl::HashDirective { ident, args }
@@ -539,51 +589,30 @@ fn normalise_hash_directive(h: &HashDirectiveDecl) -> NormalisedDecl {
 fn normalise_hash_directive_payload(
     h: &HashDirectiveDecl,
 ) -> (String, Vec<NormalisedHashDirectiveArg>) {
-    let mut ident = String::new();
-    let mut seen_name = false;
-    let mut args = Vec::new();
-    for elem in h.syntax().children_with_tokens() {
-        match elem {
-            borzoi_cst::syntax::NodeOrToken::Token(t) if t.kind() == SyntaxKind::IDENT_TOK => {
-                if seen_name {
-                    // The three magic source identifiers are `SourceIdentifier` —
-                    // but *only* the bare keyword-string spelling. A backtick-quoted
-                    // `` `__SOURCE_DIRECTORY__` `` is an ordinary `Ident` in FCS, so
-                    // test the *raw* token text (before backtick stripping); every
-                    // other identifier argument (`#nowarn FS`, `#time on`) is `Ident`.
-                    let arg = if matches!(
-                        t.text(),
-                        "__SOURCE_DIRECTORY__" | "__SOURCE_FILE__" | "__LINE__"
-                    ) {
-                        NormalisedHashDirectiveArg::SourceIdentifier {
-                            ident: t.text().to_string(),
-                            value: source_identifier_value(&t),
-                        }
-                    } else {
-                        NormalisedHashDirectiveArg::Ident(strip_backticks(t.text()).to_string())
-                    };
-                    args.push(arg);
-                } else {
-                    ident = strip_backticks(t.text()).to_string();
-                    seen_name = true;
-                }
-            }
-            borzoi_cst::syntax::NodeOrToken::Node(n) => {
-                if let Some(c) = ConstExpr::cast(n) {
-                    match normalise_const(&c) {
-                        NormalisedConst::String { value, kind } => {
-                            args.push(NormalisedHashDirectiveArg::String { value, kind })
-                        }
-                        NormalisedConst::Int32(v) => {
-                            args.push(NormalisedHashDirectiveArg::Int32(v))
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
+    let ident = h.name().map_or(String::new(), |name| {
+        strip_backticks(name.text()).to_string()
+    });
+    let args = h.args().filter_map(|arg| match arg.text() {
+        // Only the bare word is a `SourceIdentifier`: in double backticks it is an
+        // ordinary `Ident` in FCS.
+        word @ ("__SOURCE_DIRECTORY__" | "__SOURCE_FILE__" | "__LINE__") => {
+            Some(NormalisedHashDirectiveArg::SourceIdentifier {
+                ident: word.to_string(),
+                value: source_identifier_value(&arg),
+            })
         }
-    }
+        _ if arg.kind() == SyntaxKind::IDENT_TOK => Some(NormalisedHashDirectiveArg::Ident(
+            strip_backticks(arg.text()).to_string(),
+        )),
+        _ => match normalise_const_lit(&arg) {
+            NormalisedConst::String { value, kind } => {
+                Some(NormalisedHashDirectiveArg::String { value, kind })
+            }
+            NormalisedConst::Int32(v) => Some(NormalisedHashDirectiveArg::Int32(v)),
+            _ => None,
+        },
+    });
+    let args = args.collect();
     (ident, args)
 }
 
@@ -658,7 +687,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternArg::ty disagrees with c_type_base"
             );
-            let ty = extern_ctype(base, a.syntax(), a.c_type_suffixes());
+            let ty = extern_ctype(base, a.c_type_suffixes(), a.null_positions());
             let inner = match a.name() {
                 Some(tok) => NormalisedPat::Named(strip_backticks(tok.text()).to_string()),
                 None => NormalisedPat::Wildcard,
@@ -699,7 +728,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternRet::ty disagrees with c_type_base"
             );
-            extern_ctype(base, r.syntax(), r.c_type_suffixes())
+            extern_ctype(base, r.c_type_suffixes(), r.null_positions())
         })
         .unwrap_or_else(|| app_type(Vec::new()));
 
@@ -732,6 +761,10 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
             access: access(e.access()),
             self_id: None,
             pat,
+            extern_return_attributes: e
+                .return_info()
+                .map(|r| normalise_attribute_lists(r.attributes(), &mut counter))
+                .unwrap_or_default(),
             return_type: Some(ret_ty),
             expr,
         }],
@@ -751,12 +784,11 @@ fn long_ident_segments(li: LongIdent) -> Vec<String> {
 /// synthetic type applications FCS reports (`T&` → postfix `&<T>`, `T*` →
 /// postfix `*<T>`, `T[]` → postfix `[]<T>`, `void*` → postfix `void*`), and
 /// `T | null` is a `SynType.WithNull`. FCS's suffix grammar is recursive, so fold
-/// the suffixes in source order, read off the tokens of the `node` that holds the
-/// type. But for the `null`s, they must be what the accessor gives in `suffixes`.
+/// the suffixes in source order, each `null` at its place among them.
 fn extern_ctype(
     base: Option<ExternCTypeBase>,
-    node: &SyntaxNode,
     suffixes: impl IntoIterator<Item = ExternCTypeSuffix>,
+    null_positions: Vec<usize>,
 ) -> NormalisedType {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suffix {
@@ -766,33 +798,17 @@ fn extern_ctype(
         Null,
     }
 
-    let placed: Vec<(SyntaxToken, Suffix)> = node
-        .children_with_tokens()
-        .filter_map(|el| el.into_token())
-        .filter_map(|t| {
-            let suffix = match t.kind() {
-                SyntaxKind::AMP_TOK => Suffix::Byref,
-                SyntaxKind::STAR_TOK => Suffix::Pointer,
-                SyntaxKind::LBRACK_TOK => Suffix::Array,
-                SyntaxKind::NULL_TOK => Suffix::Null,
-                _ => return None,
-            };
-            Some((t, suffix))
+    let mut suffixes: Vec<Suffix> = suffixes
+        .into_iter()
+        .map(|suffix| match suffix {
+            ExternCTypeSuffix::Byref(_) => Suffix::Byref,
+            ExternCTypeSuffix::Pointer(_) => Suffix::Pointer,
+            ExternCTypeSuffix::Array(_) => Suffix::Array,
         })
         .collect();
-    assert!(
-        suffixes
-            .into_iter()
-            .map(|suffix| match suffix {
-                ExternCTypeSuffix::Byref(t) => (t, Suffix::Byref),
-                ExternCTypeSuffix::Pointer(t) => (t, Suffix::Pointer),
-                ExternCTypeSuffix::Array(t) => (t, Suffix::Array),
-            })
-            .eq(placed.iter().filter(|(_, s)| *s != Suffix::Null).cloned()),
-        "c_type_suffixes disagrees with the tokens of {:?}",
-        node.text().to_string()
-    );
-    let suffixes: Vec<_> = placed.into_iter().map(|(_, suffix)| suffix).collect();
+    for (before, position) in null_positions.into_iter().enumerate() {
+        suffixes.insert(position + before, Suffix::Null);
+    }
 
     let (mut ty, suffix_start) = if matches!(&base, Some(ExternCTypeBase::Void(_)))
         && suffixes.first() == Some(&Suffix::Pointer)
@@ -1279,6 +1295,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 // FCS's synthetic head pattern for a `do` binding.
                 pat: NormalisedPat::Const(NormalisedConst::Unit),
                 return_type: None,
+                extern_return_attributes: Vec::new(),
                 expr,
             };
             NormalisedMember::LetBindings {
@@ -1379,9 +1396,8 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 NormalisedAccessor {
                     attributes,
                     own_attributes,
-                    is_inline: [gsm.syntax(), a.syntax()]
-                        .into_iter()
-                        .any(|node| has_token(node, SyntaxKind::INLINE_TOK)),
+                    // F# puts the property's own `inline` on each accessor.
+                    is_inline: gsm.is_inline() || a.is_inline(),
                     access: access(a.access()).or(member_access),
                     args,
                     return_type,
@@ -1407,12 +1423,21 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 (!expected.is_empty()).then_some(expected),
                 "GetSetMember::name disagrees with the property path {name:?}"
             );
+            // For a property that an operator alone names, `static member (+) with …`, FCS
+            // forgets the spelling, and has only the compiled name. In backticks it is a
+            // name like any other.
+            let is_quoted = gsm
+                .name()
+                .and_then(|path| path.idents().next())
+                .is_some_and(|t| t.text().starts_with("``"));
+            let name = match name.as_slice() {
+                [only] if !is_quoted => vec![compile_op_name(only).into_owned()],
+                _ => name,
+            };
             NormalisedMember::GetSetMember {
                 name,
                 is_static: gsm.is_static(),
-                is_setter_first: gsm.getter().zip(gsm.setter()).is_some_and(|(get, set)| {
-                    set.syntax().text_range().start() < get.syntax().text_range().start()
-                }),
+                is_setter_first: gsm.is_setter_first(),
                 leading_keyword: member_leading(gsm.leading_keyword()),
                 get: gsm.getter().map(|a| Box::new(accessor(a, false))),
                 set: gsm.setter().map(|a| Box::new(accessor(a, true))),
@@ -1630,7 +1655,7 @@ fn normalise_val_typars(
     NormalisedValTypars {
         typars: decls.typars().map(|t| normalise_typar(&t)).collect(),
         constraints: constraints.map(|c| normalise_type_constraint(&c)).collect(),
-        infer: has_token(decls.syntax(), SyntaxKind::DOT_DOT_TOK),
+        infer: decls.can_infer_more(),
     }
 }
 
@@ -1857,7 +1882,7 @@ fn normalise_binding(
     // Normalise in source order before the pattern/RHS so an attribute argument
     // lambda consumes the shared `_argN` counter exactly where FCS parses it.
     let attributes = normalise_attribute_lists(b.attributes(), counter);
-    let pat = normalise_pat(&pat, counter).without_access();
+    let pat = normalise_pat(&pat, counter);
     // The RHS is absent only on a recovered (parser-bailed) binding — e.g.
     // `let x =` with nothing after the `=`, which our parser recovers as a
     // `BINDING` with no `Expr` child (a zero-width `ERROR` placeholder). FCS
@@ -1907,6 +1932,7 @@ fn normalise_binding(
             .map(|t| strip_backticks(t.text()).to_string()),
         pat,
         return_type,
+        extern_return_attributes: Vec::new(),
         expr,
     }
 }
@@ -1916,6 +1942,7 @@ fn normalise_binding(
 fn return_type(binding: &SyntaxNode, ty: Option<Type>) -> Option<NormalisedType> {
     match ty {
         Some(ty) => Some(normalise_type(&ty)),
+        None if !RECOVERED.get() => None,
         None => binding
             .children()
             .any(|child| child.kind() == SyntaxKind::BINDING_RETURN_INFO)
@@ -1980,27 +2007,21 @@ fn normalise_attribute(a: &Attribute, counter: &mut u32) -> NormalisedAttribute 
     }
 }
 
-/// A pattern, with the access modifier written before it if it is a name or a
-/// path: a sibling token, as FCS's `access pathOp` is part of the pattern and
-/// our tree's is not. Before any other pattern the modifier is something
-/// else's, such as a primary constructor's before its parameters.
+/// A pattern, with the access modifier that it has as part of a larger one. A
+/// binding's own modifier is the binding's ([`Binding::access`]).
 fn normalise_pat(p: &Pat, counter: &mut u32) -> NormalisedPat {
     let pat = normalise_pat_alone(p, counter);
-    if !matches!(p, Pat::Named(_) | Pat::LongIdent(_)) {
-        return pat;
-    }
-    let mut before = p.syntax().prev_sibling_or_token();
-    while let Some(b) = &before
-        && b.kind().is_trivia()
-    {
-        before = b.prev_sibling_or_token();
-    }
-    match before.and_then(|b| b.into_token()) {
-        Some(t) if t.kind() == SyntaxKind::ACCESS_TOK => NormalisedPat::Access {
-            access: cst_access_from_token(&t),
+    let access = match p {
+        Pat::Named(name) => access(name.access()),
+        Pat::LongIdent(path) => access(path.access()),
+        _ => None,
+    };
+    match access {
+        Some(access) => NormalisedPat::Access {
+            access,
             pat: Box::new(pat),
         },
-        _ => pat,
+        None => pat,
     }
 }
 
@@ -2278,7 +2299,7 @@ fn is_misplaced_spread(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
 /// ([`is_misplaced_spread`]): an expression slot FCS fills with an
 /// `ArbitraryAfterError` that no accessor reads.
 fn holds_misplaced_spread(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
-    node.children().any(|c| is_misplaced_spread(&c))
+    RECOVERED.get() && node.children().any(|c| is_misplaced_spread(&c))
 }
 
 /// `node`'s `Expr` children in source order (a tuple's elements, a sequence's
@@ -2407,13 +2428,16 @@ fn normalise_expr(e: &Expr, counter: &mut u32) -> NormalisedExpr {
         Expr::Cons(c) => normalise_cons(c, counter),
         Expr::JoinIn(j) => normalise_join_in(j, counter),
         Expr::IfThenElse(i) => normalise_if_then_else(i, counter),
-        Expr::Sequential(s) => NormalisedExpr::Sequential(if holds_misplaced_spread(s.syntax()) {
-            exprs_with_misplaced_spreads(s.syntax(), counter)
-        } else {
-            s.statements()
-                .map(|e| normalise_expr(&e, counter))
-                .collect()
-        }),
+        Expr::Sequential(s) => NormalisedExpr::Sequential {
+            statements: if holds_misplaced_spread(s.syntax()) {
+                exprs_with_misplaced_spreads(s.syntax(), counter)
+            } else {
+                s.statements()
+                    .map(|e| normalise_expr(&e, counter))
+                    .collect()
+            },
+            after_then: s.after_then(),
+        },
         Expr::InterpString(s) => normalise_interp_string(s, counter),
         Expr::Fun(f) => normalise_fun(f, counter),
         Expr::InlineIl(il) => normalise_inline_il(il, counter),
@@ -3652,12 +3676,12 @@ fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
                 .map_or(NormalisedExpr::Error, |arg| normalise_expr(arg, counter)),
         )
     };
-    let app = if !is_atomic
-        && !is_infix
-        && let Some(op) = operator_token(&func)
-    {
+    let app = if a.is_prefix() {
+        let Expr::LongIdent(op) = &func else {
+            panic!("AppExpr::is_prefix is of an application of {func:?}");
+        };
         NormalisedExpr::PrefixApp {
-            op,
+            op: normalise_long_ident(op).concat(),
             arg: normalise_arg(counter),
         }
     } else {
@@ -3672,64 +3696,11 @@ fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
         }
     };
     // The shape first: a chain's receivers nest, and few arguments are lists.
-    let adjacent = adjacent_list_shape(&app)
-        && arg.is_some_and(|arg| {
-            let end = last_non_trivia(func.syntax()).map(|t| t.text_range().end());
-            let start = first_non_trivia(arg.syntax()).map(|t| t.text_range().start());
-            end.is_some() && end == start
-        });
-    if adjacent {
+    if adjacent_list_shape(&app) && a.is_adjacent() {
         NormalisedExpr::AdjacentListApp(Box::new(app))
     } else {
         app
     }
-}
-
-fn is_trivia_or_empty(t: &SyntaxToken) -> bool {
-    t.kind().is_trivia() || t.text_range().is_empty()
-}
-
-/// The first token of `node` that is not trivia nor empty; `node` holds one.
-fn first_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
-    std::iter::successors(node.first_token(), SyntaxToken::next_token)
-        .find(|t| !is_trivia_or_empty(t))
-}
-
-/// The last token of `node` that is not trivia nor empty; `node` holds one.
-fn last_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
-    std::iter::successors(node.last_token(), SyntaxToken::prev_token)
-        .find(|t| !is_trivia_or_empty(t))
-}
-
-/// The characters of an F# operator: `op_char` in FCS's `lex.fsl`.
-const OPERATOR_CHARS: &str = "!$%&*+-./<=>?@^|~:";
-
-/// The operator `func` is, if it is an operator token standing as a path of
-/// its own: a `LONG_IDENT_EXPR` whose `LONG_IDENT` holds one token and
-/// nothing else, spelled in [`OPERATOR_CHARS`]. That is how the parser writes
-/// the operator of a prefix application (FCS's `mkSynOperator`).
-///
-/// The operator's function value, `(-)`, is not one: its parentheses are
-/// tokens of the `LONG_IDENT` too. Nor is a name, whose token no operator
-/// character can start.
-fn operator_token(func: &Expr) -> Option<String> {
-    let Expr::LongIdent(path) = func else {
-        return None;
-    };
-    let long_ident = path.long_ident()?;
-    let mut children = long_ident
-        .syntax()
-        .children_with_tokens()
-        .filter(|el| !el.kind().is_trivia());
-    let only = children.next()?;
-    if children.next().is_some() {
-        return None;
-    }
-    let token = only.as_token()?;
-    (token.kind() == SyntaxKind::IDENT_TOK
-        && !token.text().is_empty()
-        && token.text().chars().all(|c| OPERATOR_CHARS.contains(c)))
-    .then(|| token.text().to_string())
 }
 
 /// Project our `CONS_EXPR` (`a :: b`) to FCS's lowered shape. FCS's
@@ -4063,6 +4034,12 @@ fn normalise_tuple(t: &TupleExpr, counter: &mut u32) -> NormalisedExpr {
 /// bare `ArbitraryAfterError`, and `BEGIN typedSequentialExpr recover` is a
 /// bare `FromParseError body`.
 fn normalise_paren(p: &ParenExpr, counter: &mut u32) -> NormalisedExpr {
+    if !RECOVERED.get() {
+        let inner = p
+            .inner()
+            .expect("PAREN_EXPR must contain an inner expression child");
+        return NormalisedExpr::Paren(Box::new(normalise_expr(&inner, counter)));
+    }
     let tokens: Vec<SyntaxKind> = p
         .syntax()
         .children_with_tokens()
@@ -4124,20 +4101,13 @@ fn normalise_trait_call(t: &TraitCallExpr, counter: &mut u32) -> NormalisedExpr 
 
 /// Project `SynExpr.LibraryOnlyILAssembly` — inline IL
 /// `(# "instr" type (T) arg₀ … : retTy #)`. [`InlineIlExpr::types`] yields the
-/// `type (T)` operand and the return type in source order; the node's own
-/// `:` separates them (an argument's colons sit inside its `Expr`). The
+/// `type (T)` operand and the return type in source order. The
 /// arguments advance the shared `_argN` counter in source order. The
 /// instruction string is not projected (see [`NormalisedExpr::InlineIl`]).
 fn normalise_inline_il(il: &InlineIlExpr, counter: &mut u32) -> NormalisedExpr {
-    let colon = il
-        .syntax()
-        .children_with_tokens()
-        .filter_map(|el| el.into_token())
-        .find(|token| token.kind() == SyntaxKind::COLON_TOK)
-        .map(|token| token.text_range().start());
-    let (ret_ty, type_args): (Vec<Type>, Vec<Type>) = il
-        .types()
-        .partition(|ty| colon.is_some_and(|colon| ty.syntax().text_range().start() > colon));
+    let ret_ty: Vec<Type> = il.return_types().collect();
+    let mut type_args: Vec<Type> = il.types().collect();
+    type_args.truncate(type_args.len() - ret_ty.len());
     NormalisedExpr::InlineIl {
         type_args: type_args.iter().map(normalise_type).collect(),
         args: il.args().map(|e| normalise_expr(&e, counter)).collect(),
@@ -4217,6 +4187,9 @@ fn normalise_static_opt_condition(c: &StaticOptCondition) -> NormalisedStaticOpt
 /// FCS builds as a plain `Ident` when it has one segment.
 fn normalise_long_ident_expr(l: &LongIdentExpr) -> NormalisedExpr {
     let segments = normalise_long_ident(l);
+    if !RECOVERED.get() {
+        return NormalisedExpr::LongIdent(segments);
+    }
     let ends_in_dot = l
         .long_ident()
         .and_then(|li| {
@@ -4241,11 +4214,7 @@ fn normalise_long_ident_expr(l: &LongIdentExpr) -> NormalisedExpr {
 /// `isOptional` is `true`.
 fn optional_path(e: &Expr) -> Option<Vec<String>> {
     match e {
-        Expr::LongIdent(l) => l
-            .syntax()
-            .children_with_tokens()
-            .any(|el| el.kind() == SyntaxKind::QMARK_TOK)
-            .then(|| normalise_long_ident(l)),
+        Expr::LongIdent(l) => l.is_optional().then(|| normalise_long_ident(l)),
         Expr::DotGet(d) => {
             let mut path = optional_path(&d.expr()?)?;
             path.extend(long_ident_segment_texts(&d.long_ident()?));
@@ -4266,48 +4235,25 @@ fn normalise_long_ident(l: &LongIdentExpr) -> Vec<String> {
 }
 
 /// Project a `LONG_IDENT` node to its ordered segment texts — FCS's
-/// `SynLongIdent` ident list. A segment is an `IDENT_TOK`/`NEW_TOK` (a plain
-/// ident, an operator-value's mangled token, or the `new` ctor keyword) *or* an
-/// `ACTIVE_PAT_NAME` node — the active-pattern-name `opName` segment
-/// (`(|Foo|_|)`), which FCS folds into a single ident (`"|Foo|_|"`). The
-/// `idents()` token projection can't see the latter (it's a node), so walk the
-/// children in order, rebuilding the name's `idText` from its case tokens.
-/// `DOT_TOK` / paren / bar separators and trivia are skipped. Shared by the
-/// `LONG_IDENT_EXPR` and `DOT_GET_EXPR` projections, both of which carry such a
-/// `LONG_IDENT` (and a `DotGet` member list can be an active-pattern `opName`
-/// off a non-ident head — `(id 1).(|Bar|_|)`).
+/// `SynLongIdent` ident list. A segment is an identifier (a plain ident, an
+/// operator-value's mangled token, or the `new` ctor keyword) *or* an active
+/// pattern's name (`(|Foo|_|)`), which FCS folds into a single ident
+/// (`"|Foo|_|"`) and `idents()` leaves out. Shared by the `LONG_IDENT_EXPR` and
+/// `DOT_GET_EXPR` projections, both of which carry such a `LONG_IDENT` (and a
+/// `DotGet` member list can be an active-pattern `opName` off a non-ident head —
+/// `(id 1).(|Bar|_|)`).
 fn long_ident_segment_texts(inner: &LongIdent) -> Vec<String> {
-    // The segments interleave tokens and `ACTIVE_PAT_NAME` nodes, which no one
-    // accessor yields in order, so walk the children; the nodes must be the
-    // ones `active_pat_names` (which the type inferrer reads) reports.
-    let nodes: Vec<borzoi_cst::syntax::SyntaxNode> = inner
-        .syntax()
-        .children()
-        .filter(|n| n.kind() == SyntaxKind::ACTIVE_PAT_NAME)
+    let mut segments: Vec<String> = inner
+        .idents()
+        .map(|tok| strip_backticks(tok.text()).to_string())
         .collect();
-    assert_eq!(
-        inner
-            .active_pat_names()
-            .map(|a| a.syntax().clone())
-            .collect::<Vec<_>>(),
-        nodes,
-        "LongIdent::active_pat_names disagrees with the path's children"
-    );
-    inner
-        .syntax()
-        .children_with_tokens()
-        .filter_map(|el| {
-            if let Some(tok) = el.as_token() {
-                matches!(tok.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::NEW_TOK)
-                    .then(|| strip_backticks(tok.text()).to_string())
-            } else if let Some(node) = el.as_node() {
-                (node.kind() == SyntaxKind::ACTIVE_PAT_NAME)
-                    .then(|| active_pat_id_text(&ActivePatName::cast(node.clone()).unwrap()))
-            } else {
-                None
-            }
-        })
-        .collect()
+    let positions = inner.active_pat_positions();
+    let names: Vec<ActivePatName> = inner.active_pat_names().collect();
+    assert_eq!(positions.len(), names.len(), "one position for each name");
+    for (before, (position, name)) in positions.into_iter().zip(names).enumerate() {
+        segments.insert(position + before, active_pat_id_text(&name));
+    }
+    segments
 }
 
 /// FCS's `Ident.idText` for a one-segment ident: strips the surrounding
@@ -4598,7 +4544,9 @@ fn source_identifier_value(lit: &SyntaxToken) -> NormalisedSourceIdentifierValue
     match lit.text() {
         "__SOURCE_DIRECTORY__" => NormalisedSourceIdentifierValue::SourceDirectory,
         "__SOURCE_FILE__" => NormalisedSourceIdentifierValue::SourceFile,
-        "__LINE__" => NormalisedSourceIdentifierValue::Line(source_line_number(lit).to_string()),
+        "__LINE__" => NormalisedSourceIdentifierValue::Line(
+            on_no_wire(|| source_line_number(lit)).to_string(),
+        ),
         other => panic!("unsupported source identifier literal {other:?}"),
     }
 }

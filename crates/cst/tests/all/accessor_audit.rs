@@ -3,7 +3,7 @@
 //! child it does not account for is held to reading no node it did not view.
 
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::accessor_trace::{audit, enter};
+use borzoi_cst::syntax::accessor_trace::{RawRead, audit, enter, raw_reads};
 use borzoi_cst::syntax::{AstNode, GetSetMember, LongIdent, ModuleOrNamespace, SyntaxKind};
 
 fn first<N: AstNode>(src: &str) -> N {
@@ -238,6 +238,39 @@ fn positional_searches_inside_an_accessor_during_an_audit_are_refused() {
     assert!(seen.read.contains(&node));
 }
 
+/// A read that no accessor makes is a raw one, whatever it reads, and one that an
+/// accessor makes for its caller isn't.
+#[test]
+fn a_raw_read_is_one_that_no_accessor_makes() {
+    let li = first::<LongIdent>("let x = A.B\n");
+    let node = li.syntax();
+    let raw = |read: &dyn Fn()| {
+        let ((), raw) = raw_reads(read);
+        raw.into_iter().collect::<Vec<_>>()
+    };
+    let token = li.idents().next().expect("a segment");
+    assert_eq!(raw(&|| ignore(li.idents().count())), []);
+    assert_eq!(raw(&|| ignore((node.kind(), token.text().to_owned()))), []);
+    let children = [RawRead::Children(SyntaxKind::LONG_IDENT)];
+    assert_eq!(raw(&|| ignore(node.children_with_tokens().count())), children);
+    // A step to a sibling goes through the parent.
+    let step = raw(&|| ignore(token.next_sibling_or_token()));
+    assert_eq!(step, [children[0], RawRead::Place]);
+    assert_eq!(raw(&|| ignore(node.first_token())), [RawRead::Subtree]);
+    let places: [&dyn Fn(); 7] = [
+        &|| ignore(node.text_range()),
+        &|| ignore(node.index()),
+        &|| ignore(node.parent()),
+        &|| ignore(node.ancestors().count()),
+        &|| ignore(token.text_range()),
+        &|| ignore(token.index()),
+        &|| ignore(token.parent()),
+    ];
+    for place in places {
+        assert_eq!(raw(place), [RawRead::Place]);
+    }
+}
+
 /// What a method of the tree's handles reads, for the audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -249,7 +282,10 @@ enum Role {
     /// Lists the audit cannot name one by one (a subtree, a search by
     /// position, a step across the tree): refused during an audit.
     Refused,
-    /// No child list: its own kind, range, text or parent pointers.
+    /// No child list: where a node or a token is. No audit's read, but a
+    /// [`raw_reads`]'s.
+    Place,
+    /// No child list, and no place: its own kind or text, say.
     Pure,
     /// The same-named method of a node or token, which has its own role.
     Delegates,
@@ -266,17 +302,17 @@ enum Role {
 /// `every_navigation_method_has_its_role` holds `flat.rs` to it both ways,
 /// and each role to the hook its body must (or must not) call.
 const NAVIGATION: &[(&str, Role)] = {
-    use Role::{Delegates, OwnList, ParentList, Pure, Refused, Step, Text};
+    use Role::{Delegates, OwnList, ParentList, Place, Pure, Refused, Step, Text};
     &[
         ("SyntaxNode::kind", Pure),
-        ("SyntaxNode::text_range", Pure),
-        ("SyntaxNode::index", Pure),
+        ("SyntaxNode::text_range", Place),
+        ("SyntaxNode::index", Place),
         ("SyntaxNode::text", Refused),
         ("SyntaxNode::reference_green", Refused),
         ("SyntaxNode::table_heap_bytes", Pure),
         ("SyntaxNode::structurally_eq", Refused),
         ("SyntaxNode::structure", Refused),
-        ("SyntaxNode::parent", Pure),
+        ("SyntaxNode::parent", Place),
         ("SyntaxNode::ancestors", Pure),
         ("SyntaxNode::tree_top", Pure),
         ("SyntaxNode::children", OwnList),
@@ -309,10 +345,10 @@ const NAVIGATION: &[(&str, Role)] = {
         // Its alternate form walks the subtree with `preorder_with_tokens`.
         ("Debug for SyntaxNode::fmt", Delegates),
         ("SyntaxToken::kind", Pure),
-        ("SyntaxToken::text_range", Pure),
-        ("SyntaxToken::index", Pure),
+        ("SyntaxToken::text_range", Place),
+        ("SyntaxToken::index", Place),
         ("SyntaxToken::text", Pure),
-        ("SyntaxToken::parent", Pure),
+        ("SyntaxToken::parent", Place),
         ("SyntaxToken::parent_ancestors", Pure),
         ("SyntaxToken::ancestors", Pure),
         ("SyntaxToken::tree_top", Pure),
@@ -502,6 +538,7 @@ fn every_navigation_method_has_its_role() {
         "accessor_trace::children_read(&parent)",
         "accessor_trace::subtree_read(",
         "accessor_trace::children_read(&SyntaxNode{tree:self.tree.clone(),id:self.parent,",
+        "accessor_trace::place_read()",
     ];
     for (name, role) in table {
         let body = &methods[name];
@@ -511,6 +548,7 @@ fn every_navigation_method_has_its_role() {
             Role::ParentList => calls(hooks[1]),
             Role::Refused => calls(hooks[2]),
             Role::Step => calls(hooks[3]),
+            Role::Place => calls(hooks[4]) && !hooks[..4].iter().any(|h| calls(h)),
             Role::Text => body.contains("as_str()") && !hooks.iter().any(|h| calls(h)),
             Role::Pure => !hooks.iter().any(|h| calls(h)),
             // Exercised for what it does by `every_delegation_behaves_as_its_target`.
@@ -912,7 +950,9 @@ fn every_navigation_hook_runs() {
                 };
                 assert!(refused, "`{name}` is not refused during an audit");
             }
-            Role::Pure | Role::Delegates => unreachable!("only hooked methods are exercised"),
+            Role::Place | Role::Pure | Role::Delegates => {
+                unreachable!("only hooked methods are exercised")
+            }
         }
     }
 }
