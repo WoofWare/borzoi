@@ -1,8 +1,12 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `ef13af74e`, on `origin/main` `870379e66`.
-- **Status:** pushed, ready for Codex's sixth round. Both findings of the fifth are fixed. You told me that the user has agreed to further reviews.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `dee6d7e89`, on `origin/main` `042684387`.
+- **Status:** pushed, ready for Codex's seventh round. The sixth said "patch is correct", with one finding about a test, which is fixed.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's sixth round
+
+**The test that compares two names with the file system didn't say which kinds of hostile names got there.** It has a census of its own now, `names_of_one_file`, pinned in a manifest. All 21 kinds of file name reach it, and none is excluded. A name that the file system refuses is reported through the harness with the reason: here one with a NUL, `.` and `..`, and one that's too long. If a whole kind goes missing, the test fails, and I checked that it does. Only tests changed.
 
 ## Codex's fifth round
 
@@ -42,7 +46,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took six rounds. That's right only if the sixth finds nothing.
+**Before you use the text below:** its last sentence says that this took seven rounds. That's right only if the seventh finds nothing.
 
 ## PR text
 
@@ -67,7 +71,7 @@ Now, if the project that you're working on asks for another build of a library, 
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took six.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took seven.
 
 ## What was wrong
 
@@ -128,15 +132,13 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, clippy on all of `borzoi`, the tests of its paths and of the graph, and the hostile library's tests, which check `boundaries.tsv`.
+**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,281 unit tests of `borzoi`, and 37 of its integration tests, which are its comparisons of references with real builds.
 
-**On `750b3a763`,** which differs by the name of one test: workspace clippy, featureless clippy and strict docs of `borzoi`, and all 1,281 of its unit tests.
-
-**With the same product code, before the last changes to unit tests:** 37 integration tests of `borzoi`, which are its comparisons of references with real builds, and the ignored `edge_grid_matches_msbuild`, before the rebase.
+**With the same product code, on an older `main`:** the ignored `edge_grid_matches_msbuild`.
 
 **On `ca800841a`,** the restart's first version: all 832 integration tests of `borzoi`.
 
-All passed.
+All passed. It merges cleanly with `main` and with `claude/outputs-in-another-folder`.
 
 **Left to CI:** the other sweeps and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
