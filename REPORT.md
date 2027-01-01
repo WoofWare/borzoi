@@ -1,8 +1,16 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `75464b8eb`, on `origin/main` `2c68c5eda`.
-- **Status:** pushed, ready for Codex's tenth round. The ninth said "patch is correct", with one finding about a test, which is fixed.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `868e54d03`, on `origin/main` `0b2463e29`.
+- **Status:** pushed, ready for Codex's eleventh round. The one finding of the tenth was about a test, and is fixed.
 - **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
+
+## Codex's tenth round
+
+**A census counted relative paths that the graph never got.** Right: made absolute, that spelling is the ordinary path. It's handed over as a relative one now.
+
+**Each census now asserts that what reaches the code isn't the ordinary path,** unless it's counted as plain. It compares the text, because Rust takes two paths for equal if only a `.` or a doubled `/` differs. That found a second kind with the same fault, `rooted`: the test's projects sat right under the root, where a rooted path is the ordinary one. They're one folder deeper now. The assertion is in all four censuses, the one with real builds included.
+
+Only tests changed.
 
 ## Codex's ninth round
 
@@ -76,7 +84,7 @@ You asked which reference doesn't go through the key at all. I followed everythi
 
 **Does anything need such an edge in the list? No.** The note that says why references are incomplete comes from the reference that asks, which `main` already marks as doubtful. The warning about cycles reads `main`'s list, and still sees a project that's asked for in another build. A test holds that.
 
-**Before you use the text below:** its last sentence says that this took ten rounds. That's right only if the tenth finds nothing.
+**Before you use the text below:** its last sentence says that this took eleven rounds. That's right only if the eleventh finds nothing.
 
 ## PR text
 
@@ -101,7 +109,7 @@ Now, if the project that you're working on asks for another build of a library, 
 
 **What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
 
-This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took ten.
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took eleven.
 
 ## What was wrong
 
