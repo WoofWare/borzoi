@@ -3,8 +3,8 @@
 //! already landed; this is the construction (expression) side. The
 //! `struct {| … |}` form lives in `parser_diff_struct_expr` (phase 10.18).
 
-use crate::common::assert_asts_match;
-use borzoi_cst::parser::parse;
+use crate::common::{assert_asts_match, assert_verdicts_match_on, fcs_ast_batch, par_map};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
 /// Smallest anon-record: one field. FCS:
 /// `AnonRecd(false, None, [(SynLongIdent ["A"], Some, Const 1)], …)`. Routed by
@@ -76,28 +76,168 @@ fn diff_ast_anon_recd_dotted_field() {
     assert_asts_match("let x = {| A.B = 1 |}\n");
 }
 
-/// Deferred — `{| f r with A = 1 |}` (a non-longident copy source). FCS accepts
-/// an arbitrary `appExpr` before `with`, but our copy-update classifier only
-/// recognises a longident source — the *same* pre-existing limitation as the
-/// regular record `{ f r with … }`. A cross-cutting record+anon fix is a
-/// separate slice; until then this is a clean error.
+/// What an anonymous record's body may start with (FCS's `recdExprCore`), as the
+/// source of a copy-and-update or the name of a field: every form of `appExpr`,
+/// names that only `LongOrSingleIdent` takes, and expressions that are no
+/// `appExpr`.
+const HEADS: &[&str] = &[
+    "f",
+    "f.G",
+    "global.f",
+    "``f g``",
+    "f 1",
+    "f 1 2",
+    "f x.Y",
+    "f(1)",
+    "f(1).G",
+    "f (g 1) h",
+    "f<int>",
+    "f<int> 1",
+    "f.[0]",
+    "f[0]",
+    "f?G",
+    "f.G 1",
+    "f -x",
+    "f (fun x -> x)",
+    "f { A = 1 }",
+    "f {| A = 1 |}",
+    "(f 1)",
+    "(f)",
+    "{ A = 1 }",
+    "{| A = 1 |}",
+    "{| f 1 with A = 1 |}",
+    "[1]",
+    "!f",
+    "!f 1",
+    "-f",
+    "1",
+    "\"s\"",
+    "base",
+    "base.F",
+    "base.F 1",
+    "_.F",
+    "?x",
+    "?x 1",
+    "new T(1)",
+    "typeof<int>",
+    "begin f end",
+    "(+)",
+    "(*)",
+    "( * )",
+    "M.(+)",
+    "(|A|_|)",
+    "(+) 1",
+    "f 1 + 2",
+    "f + 1",
+    "f, g",
+    "f :> T",
+    "f : T",
+    "not f",
+    "lazy f",
+    "fun x -> x",
+    "if a then b else c",
+    "...f",
+    "...f 1",
+    "",
+    "_",
+];
+
+/// What follows the head inside the braces. `%` starts a line at the head's
+/// column.
+const RESTS: &[&str] = &[
+    " with A = 1",
+    " with A = 1; B = 2",
+    " with M.A = 1",
+    " with (+) = 1",
+    " with ...g",
+    " with",
+    " with A",
+    " with A =",
+    "%with A = 1",
+    "% with A = 1%      B = 2",
+    " with%  A = 1%  B = 2",
+    " with%A = 1",
+    " with A = f 1 with B = 2",
+    "",
+    " = 1",
+    " = 1; B = 2",
+    " = 1; (+) = 2",
+    " = 1%B = 2",
+    " =",
+    "; B = 2",
+    ";",
+    "%B = 2",
+];
+
+/// The braces, and what stands around them. `~` is the body.
+const BRACES: &[&str] = &[
+    "let x = {| ~ |}\n",
+    "let x = struct {| ~ |}\n",
+    "let x = f {| ~ |} y\n",
+    "let x = match {| ~ |} with A -> 1\n",
+];
+
+/// Every head with everything that may follow it, FCS deciding each cell.
 #[test]
-fn diff_ast_anon_recd_app_copy_source_is_clean_error() {
-    assert_clean_error("let x = {| f r with A = 1 |}\n");
+fn an_anonymous_records_first_expression_is_a_name_or_a_copy_source() {
+    let mut cells = Vec::new();
+    for braces in BRACES {
+        let column = braces.find('~').expect("a body");
+        for head in HEADS {
+            for rest in RESTS {
+                let rest = rest.replace('%', &format!("\n{}", " ".repeat(column)));
+                let braces = braces.replace('~', &format!("{head}{rest}"));
+                cells.push(format!("module M\n{braces}let after = 1\n"));
+            }
+        }
+    }
+    let graded = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let parse = borzoi_cst::parser::parse(source);
+        catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).map_err(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            message.lines().next().unwrap_or_default().to_owned()
+        })
+    });
+    let failures: Vec<&str> = graded
+        .iter()
+        .filter_map(|g| g.as_ref().err())
+        .map(String::as_str)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells differ from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing
+    // about the other verdict.
+    let accepted = graded.iter().filter(|g| matches!(g, Ok(true))).count();
+    assert!(
+        accepted > 0 && accepted < cells.len(),
+        "FCS accepts {accepted} of {} cells",
+        cells.len(),
+    );
 }
 
-/// A deferred / invalid anon-record form must not panic and must round-trip
-/// losslessly, and (since FCS also errors on these) must surface ≥1 parse
-/// error rather than silently accepting an AST that diverges from FCS.
-fn assert_clean_error(source: &str) {
-    let parsed = parse(source);
-    assert_eq!(
-        parsed.root.text().to_string(),
-        source,
-        "lossless round-trip violated for {source:?}",
-    );
-    assert!(
-        !parsed.errors.is_empty(),
-        "expected a parse error for {source:?}, got none",
-    );
+/// `_.F` and `?x` in ordinary braces, which take the same `recdExprCore`: the source of
+/// a copy-and-update, or the start of a computation expression.
+#[test]
+fn diff_accessor_function_or_optional_name_first_in_braces() {
+    for source in [
+        "let x = { _.F with A = 1 }\n",
+        "let x = { _.F 1 with A = 1; B = 2 }\n",
+        "let x = { _.F }\n",
+        "let x = { ?x with A = 1 }\n",
+        "let x = seq { ?x 1; y }\n",
+        "let x = seq { _.F; y }\n",
+        "let x = seq { _.F |> f }\n",
+        "let x = seq {\n    _.F, 1\n    y }\n",
+    ] {
+        assert_asts_match(source);
+    }
 }
