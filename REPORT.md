@@ -76,7 +76,7 @@ Issues that I filed: **#2553** (a framework that comes through a package or a pr
 
 **`reference_items_msbuild_diff`** asks MSBuild for the evaluated `Reference` items and the file that defines each. No target runs but the one that writes them down.
 
-- **The grid:** four writers (the project, `Directory.Build.props`, `Directory.Build.targets`, a package) × 12 operations × four frameworks (.NET 10, .NET Standard 2.0, and 2.1 with and without the 2.0.3 package). That's 192 projects in an ignored run, and 85 in the normal one: all of .NET Standard 2.0's, and a spread of the rest.
+- **The grid:** four writers (the project, `Directory.Build.props`, `Directory.Build.targets`, a package) × 12 operations × four frameworks (.NET 10, .NET Standard 2.0, and 2.1 with and without the 2.0.3 package). That's 192 projects in an ignored run, and 87 in the normal one: all of .NET Standard 2.0's, and a spread of the rest.
 - **If we give a list, it's MSBuild's,** in order, with the same file for each item.
 - **If we say nothing, MSBuild's list adds nothing:** it's empty, or all 113 of the package's. For 2.1 with the package, each must be the package's own.
 - **We do stay silent in every case that should be,** so doubting everything fails.
