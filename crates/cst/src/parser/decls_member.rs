@@ -314,7 +314,7 @@ impl<'src> Parser<'src> {
     /// member-block item (a body-close `OBLOCKEND`, or anything else).
     pub(super) fn parse_object_model_repr(&mut self) {
         self.builder.start_node(SyntaxKind::OBJECT_MODEL_REPR);
-        self.parse_member_block_items();
+        self.parse_member_block_items(false);
         self.builder.finish_node(); // OBJECT_MODEL_REPR
     }
 
@@ -377,7 +377,7 @@ impl<'src> Parser<'src> {
             self.bump_into(SyntaxKind::ERROR);
         }
         // Members (9.7–9.11); the loop stops at the raw `end` (not a member item).
-        self.parse_member_block_items();
+        self.parse_member_block_items(true);
         // The inner member block's close `OBLOCKEND` (FCS's public token dump
         // swallows it, but our real stream carries `Virtual::BlockEnd` — see the
         // harness note in `tests/all/common/mod.rs`). `class`/`interface`
@@ -540,6 +540,51 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // INLINE_IL_REPR
     }
 
+    /// Take the rest of a member block as `ERROR`s, up to the layout token that
+    /// closes it, or its `end` if `closed_by_end`, which is left for the caller.
+    /// `body_depth` is the block depth where the block's items started
+    /// ([`Self::block_depth_prefix`]): broken items before the cursor may have taken
+    /// layout tokens, so a count from here wouldn't do. Returns where the last token
+    /// taken ends, or 0.
+    fn skip_rest_of_member_block(&mut self, body_depth: i32, closed_by_end: bool) -> usize {
+        let mut end = 0;
+        // The `OWITH`s and the constructs with an `end` open since the cursor. A
+        // `with` on the type's own line can open the block as an `OWITH`, and an
+        // `OEND` closes it then.
+        let mut withs = 0usize;
+        let mut ends = 0usize;
+        while let Some((res, span)) = self.peek().cloned() {
+            let depth = self.block_depth_prefix[self.filtered.pos()] - body_depth;
+            let closes = match res {
+                Ok(FilteredToken::Virtual(Virtual::BlockEnd)) => depth <= 0,
+                Ok(FilteredToken::Virtual(Virtual::End)) => depth <= 0 && withs == 0,
+                Ok(FilteredToken::Raw(Token::End)) => {
+                    depth < 0 || (closed_by_end && depth == 0 && ends == 0)
+                }
+                _ => depth < 0,
+            };
+            if closes {
+                break;
+            }
+            match res {
+                Ok(FilteredToken::Virtual(Virtual::With)) => withs += 1,
+                Ok(FilteredToken::Virtual(Virtual::End)) => withs = withs.saturating_sub(1),
+                Ok(FilteredToken::Raw(Token::Begin)) => ends += 1,
+                Ok(FilteredToken::Raw(Token::End)) => ends = ends.saturating_sub(1),
+                _ if self.peek_is_kind_marked_repr_start() => ends += 1,
+                _ => {}
+            }
+            if matches!(res, Ok(FilteredToken::Virtual(_))) {
+                self.builder.token(SyntaxKind::ERROR, "");
+                self.filtered.advance();
+            } else {
+                self.bump_into(SyntaxKind::ERROR);
+                end = span.end;
+            }
+        }
+        end
+    }
+
     /// Parse the items of a member block — one or more `member …` / class-local
     /// `let` items — into the **current** open node, consuming each item's own
     /// RHS-close `OBLOCKEND` and the inter-item `ODECLEND`/`OBLOCKSEP`
@@ -550,8 +595,10 @@ impl<'src> Parser<'src> {
     /// bare-trailing-members hook in [`Self::parse_type_defn_repr`] (phase
     /// 9.13b) — the latter two route the members into the outer
     /// `SynTypeDefn.members` slot. Caller has verified
-    /// [`Self::peek_is_object_model_start`].
-    pub(super) fn parse_member_block_items(&mut self) {
+    /// [`Self::peek_is_object_model_start`], and says whether an `end` closes the
+    /// block (`struct … end`), which then has no layout token of its own.
+    pub(super) fn parse_member_block_items(&mut self, closed_by_end: bool) {
+        let body_depth = self.block_depth_prefix[self.filtered.pos()];
         loop {
             // Leading attribute lists on a member (phase 10.7f). In repr/member
             // position a leading `[<` can only be an attributed member, so parse
@@ -601,10 +648,21 @@ impl<'src> Parser<'src> {
                     )
                 )
             {
-                let span = self
-                    .next_non_trivia_raw_at_pos_with_span()
-                    .map(|(_, s)| s)
-                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                // A lexer error ends this look-ahead as the end of the file does, and
+                // the file must not be drained past it. The members end there, and the
+                // rest of the block is no one else's.
+                let next = self.next_non_trivia_raw_at_pos_with_span().map(|(_, s)| s);
+                if next.is_none()
+                    && let Some(span) = self.next_lexer_error_span()
+                {
+                    let end = self.skip_rest_of_member_block(body_depth, closed_by_end);
+                    self.errors.push(ParseError {
+                        message: "expected a member after these attributes".to_string(),
+                        span: span.start..end.max(span.end),
+                    });
+                    break;
+                }
+                let span = next.unwrap_or(self.source.len()..self.source.len());
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
                     span: span.clone(),
@@ -936,7 +994,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_into(SyntaxKind::VAL_TOK);
+        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Mutable)), _))
@@ -1047,10 +1105,10 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_into(SyntaxKind::MEMBER_TOK);
+                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
             }
         }
-        self.bump_into(SyntaxKind::VAL_TOK);
+        self.bump_approved_keyword(SyntaxKind::VAL_TOK, "val");
         // Optional accessibility modifier — FCS's `autoPropsDefnDecl` `opt_access`
         // sits after `val` (`member val private X`). Elided by the normaliser.
         if matches!(
@@ -1246,7 +1304,7 @@ impl<'src> Parser<'src> {
                 ) {
                     self.bump_into(SyntaxKind::STATIC_TOK);
                 }
-                self.bump_into(SyntaxKind::MEMBER_TOK);
+                self.bump_approved_keyword(SyntaxKind::MEMBER_TOK, "member");
             }
         }
         let after_kw = self.builder.checkpoint();
@@ -1941,7 +1999,7 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::STATIC_TOK);
         }
-        self.bump_into(SyntaxKind::ABSTRACT_TOK);
+        self.bump_approved_keyword(SyntaxKind::ABSTRACT_TOK, "abstract");
         // The optional `member` keyword (`abstract member M`, leading keyword
         // `AbstractMember` vs bare `abstract`'s `Abstract`).
         if matches!(

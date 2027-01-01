@@ -13,7 +13,7 @@
 //! differential counterpart lives in `resolve_diff.rs`'s `CORPUS` and the corpus
 //! sweep (`resolve_corpus_diff.rs`), which gates divergences to zero.
 
-use borzoi_cst::parser::parse;
+use borzoi_cst::parser::{Parse, parse};
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
@@ -27,6 +27,11 @@ fn resolve(src: &str) -> ResolvedFile {
         "parse errors: {:?}",
         parsed.errors
     );
+    resolve_parsed(parsed)
+}
+
+/// Resolve a file that may have syntax errors.
+fn resolve_parsed(parsed: Parse) -> ResolvedFile {
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("impl file");
     resolve_file(
@@ -539,4 +544,25 @@ type T with
         committed, None,
         "a body under an arity-missing header committed `A` to {committed:?}"
     );
+}
+
+/// A character that starts no token, after attributes, ends a type's members. The
+/// rest of the body is the type's all the same: its `let` is no value of the
+/// module, which would hide the one before the type.
+#[test]
+fn a_class_let_past_a_bad_character_is_no_module_value() {
+    for bad in ["`", "\\"] {
+        let src = format!(
+            "module Test\nlet local = \"outer\"\ntype T() =\n    [<A>] {bad} x\n    \
+             let local = 1\nlet after = local\n"
+        );
+        let parsed = parse(&src);
+        assert!(!parsed.errors.is_empty(), "{src:?}");
+        assert_binds(
+            &resolve_parsed(parsed),
+            ident_at(&src, "let after = local", "local"),
+            ident_at(&src, "let local = \"outer\"", "local"),
+            "the module's own value",
+        );
+    }
 }

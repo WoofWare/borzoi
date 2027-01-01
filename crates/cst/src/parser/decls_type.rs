@@ -1638,7 +1638,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.parse_member_block_items();
+            self.parse_member_block_items(false);
             parsed_bare_members = true;
             if is_delegate {
                 self.errors.push(ParseError {
@@ -1891,7 +1891,7 @@ impl<'src> Parser<'src> {
                 self.skip_to_enclosing_block_end();
             }
         } else if self.peek_is_object_model_start() {
-            self.parse_member_block_items();
+            self.parse_member_block_items(false);
         }
         // Whether any member was consumed — the discriminant for claiming an
         // *empty* block's explicit `end` below.

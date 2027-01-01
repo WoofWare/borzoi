@@ -41,6 +41,7 @@ mod langversion_gate;
 mod layout_perturbation_sweep;
 mod lexer_comment_end_grid;
 mod lexer_diff;
+mod lexer_error_before_keyword_grid;
 mod lexer_ident_class_grid;
 mod lexer_numeric_glued_grid;
 mod lexfilter_corpus;
