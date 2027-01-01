@@ -1,10 +1,11 @@
 # #1254 step 4: go-to-definition over every symbol set (rebuilt)
 
-Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (d1e6a6b5),
-on the extraction `claude/fold-over-a-given-environment-1254` (8acf630e, report
-`1254-fold-over`, pull request 2575), which is on `origin/main` 81472803.
-Round 3 found nothing; the full gate passed. I'll move it onto main once
-#2575 has merged.
+Branch: `claude/definition-over-symbol-sets-rebuilt-1254`, one commit (20f65ba3),
+now straight on `origin/main` 0b2463e2, where the extraction landed as #2575.
+Rebased for you: two files conflicted, `crates/lsp/tests/all/main.rs` and
+`crates/oracle-harness/src/hostile/boundaries.tsv`. Main had added
+`stray_bytes` to both, and I kept both sides' lines in sorted order. Nothing
+else changed. Round 3 found nothing; ready for Codex's look at the rebase.
 
 **This is a restart** of `claude/definition-alone-over-symbol-sets-1254`
 (334bf16a), which took 9 rounds. That branch was itself the restart of
@@ -207,6 +208,11 @@ fold drops its env, every position must answer as with the default cap.
   `symbol_sets_*` integration tests; the `symbol_sets`, `handlers::definition`,
   `file_folds`, `project_deferral` and `parses` unit tests (99); the FCS test;
   and the oracle-harness tests.
+- On 20f65ba3, after the rebase: `all_case_groups_are_declared` (reads
+  `main.rs`) and the `borzoi-oracle-harness` tests (read `boundaries.tsv`)
+  pass; so do `cargo fmt --check`, workspace and featureless Clippy, strict
+  rustdoc, the 10 `symbol_sets_*` tests, the 6 `stray_bytes` tests, and the
+  symbol-set, definition, fold, deferral and parse unit tests (98).
 - The full gate passed on d1e6a6b5: every test of `borzoi` (1,281 unit,
   843 integration), `borzoi-corpus-diff` and `borzoi-oracle-harness`, and the
   `lsp` sweeps.
