@@ -34,6 +34,8 @@ type Pat = borzoi_print::tree::Pat<DefaultVersion>;
 type LinearPat = borzoi_print::tree::LinearPat<DefaultVersion>;
 type Params = borzoi_print::tree::Params<DefaultVersion>;
 type MemberParams = borzoi_print::tree::MemberParams<DefaultVersion>;
+type GetterIndex = borzoi_print::tree::GetterIndex<DefaultVersion>;
+type SetterParams = borzoi_print::tree::SetterParams<DefaultVersion>;
 type LetBang = borzoi_print::tree::LetBang<DefaultVersion, InBuilder>;
 
 /// The stack each measured walk runs on.
@@ -297,6 +299,10 @@ enum Site {
     MemberArg,
     /// An argument of a member's later group.
     LaterMemberArg,
+    /// An argument in a getter's index.
+    GetterIndex,
+    /// The value in a setter that has an index.
+    SetterValue,
     LetBang,
     AndBang,
     /// A module-level `let` binding with a `CompiledName` attribute.
@@ -309,6 +315,8 @@ const SITES: &[Site] = &[
     Site::LaterParam,
     Site::MemberArg,
     Site::LaterMemberArg,
+    Site::GetterIndex,
+    Site::SetterValue,
     Site::LetBang,
     Site::AndBang,
     Site::Binding,
@@ -324,6 +332,8 @@ impl Site {
             | Site::LaterParam
             | Site::MemberArg
             | Site::LaterMemberArg
+            | Site::GetterIndex
+            | Site::SetterValue
             | Site::LetBang
             | Site::AndBang => Beside::Named,
             Site::Binding => Beside::Bare,
@@ -453,6 +463,12 @@ fn probe_child() {
                 Site::MemberArg => keep_result_for_drop(MemberParams::new(vec![two_args(pat)])),
                 Site::LaterMemberArg => {
                     keep_result_for_drop(MemberParams::new(vec![ParamGroup::Unit, two_args(pat)]))
+                }
+                Site::GetterIndex => {
+                    keep_result_for_drop(GetterIndex::new(vec![Pat::Wildcard, pat]))
+                }
+                Site::SetterValue => {
+                    keep_result_for_drop(SetterParams::new(vec![Pat::Wildcard], pat))
                 }
                 Site::LetBang => {
                     keep_result_for_drop(LetBang::new(Available, pat, y(), Vec::new()))

@@ -397,7 +397,7 @@ src/Compiler/TypedTree/TcGlobals.fs	kept=79 dropped=3 docs=1 docs lost: 16 in a 
 src/Compiler/TypedTree/TcGlobals.fsi	signature file
 src/Compiler/TypedTree/TypeProviders.fs	kept=42 dropped=29 docs=17 docs lost: 21 in a dropped declaration, 1 on a `let` or `use` in an expression
 src/Compiler/TypedTree/TypeProviders.fsi	signature file
-src/Compiler/TypedTree/TypedTree.fs	kept=87 dropped=81 docs=80 docs lost: 908 in a dropped declaration
+src/Compiler/TypedTree/TypedTree.fs	kept=88 dropped=80 docs=80 docs lost: 908 in a dropped declaration
 src/Compiler/TypedTree/TypedTree.fsi	signature file
 src/Compiler/TypedTree/TypedTreeBasics.fs	kept=106 dropped=10 docs=14 docs lost: 3 in a dropped declaration
 src/Compiler/TypedTree/TypedTreeBasics.fsi	signature file
@@ -1092,7 +1092,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_OutscopeThisPtr01.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_Properties02.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_Properties06.fs	kept=0 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_SettersMustHaveUnit01.fs	kept=2 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_SettersMustHaveUnit01.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_SettersMustHaveUnit02.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_UndefinedThisVariable.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_UndefinedThisVariable02.fs	kept=0 dropped=1
@@ -1107,9 +1107,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/MethodsAndProperties.fs	kept=16 dropped=49
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/PartiallyOverriddenProperty.fs	kept=3 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties01.fs	kept=4 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties02.fs	kept=9 dropped=2
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties03.fs	kept=6 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties04.fs	kept=6 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties02.fs	kept=10 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties03.fs	kept=7 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties04.fs	kept=7 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties05.fs	kept=15 dropped=6
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/RecursiveLetValues.fs	kept=7 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/StaticGenericField01.fs	kept=8 dropped=2
@@ -1135,11 +1135,11 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_SyntaxErrors01.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/NamedArguments.fs	kept=5 dropped=17
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01.fs	kept=9 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExt.fs	kept=3 dropped=2
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExtInherit.fs	kept=4 dropped=4
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExtOpt.fs	kept=9 dropped=3
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExt.fs	kept=4 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExtInherit.fs	kept=6 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01NamedExtOpt.fs	kept=11 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn02.fs	kept=7 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn02NamedExt.fs	kept=12 dropped=3
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn02NamedExt.fs	kept=14 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/SanityCheck.fs	kept=3 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/genericNamedParams.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs	kept=8 dropped=1
@@ -4586,7 +4586,7 @@ tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/Program.fs	kept=4 dropp
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ProjectProbes.fs	kept=9 dropped=1
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/SomethingToCompile.fs	kept=156 dropped=43 docs=25 docs lost: 18 in a dropped declaration
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/SomethingToCompileSmaller.fs	kept=70 dropped=15 docs=7 docs lost: 7 in a dropped declaration
-tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/SourceText.fs	kept=8 dropped=1
+tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/SourceText.fs	kept=9 dropped=0
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ce/CE100xnest1.fs	kept=2 dropped=1
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ce/CE100xnest10.fs	kept=2 dropped=1
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ce/CE100xnest5.fs	kept=2 dropped=1
@@ -4790,8 +4790,8 @@ tests/fsharp/core/members/basics/test.fsi	signature file
 tests/fsharp/core/members/console/console2.fs	parse errors
 tests/fsharp/core/members/console/test.fsx	kept=7 dropped=2 docs=0 docs lost: 4 in a dropped declaration
 tests/fsharp/core/members/ctree/test.fsx	kept=5 dropped=2
-tests/fsharp/core/members/factors-mutrec/test.fs	kept=15 dropped=3 docs=14 docs lost: 16 in a dropped declaration
-tests/fsharp/core/members/factors/test.fsx	kept=15 dropped=7 docs=3 docs lost: 28 in a dropped declaration
+tests/fsharp/core/members/factors-mutrec/test.fs	kept=16 dropped=2 docs=14 docs lost: 16 in a dropped declaration
+tests/fsharp/core/members/factors/test.fsx	kept=16 dropped=6 docs=3 docs lost: 28 in a dropped declaration
 tests/fsharp/core/members/incremental-hw-mutrec/test.fsx	kept=62 dropped=52
 tests/fsharp/core/members/incremental-hw/test.fsx	kept=65 dropped=52
 tests/fsharp/core/members/incremental/test.fsx	kept=64 dropped=50
@@ -4817,11 +4817,11 @@ tests/fsharp/core/printing/testLoadFile.fsx	kept=9 dropped=1
 tests/fsharp/core/printing/testLoadFile2.fsx	kept=9 dropped=1
 tests/fsharp/core/queriesCustomQueryOps/negativetest.fsx	kept=8 dropped=1
 tests/fsharp/core/queriesCustomQueryOps/test.fsx	kept=55 dropped=24 docs=4 docs lost: 3 in a dropped declaration
-tests/fsharp/core/queriesLeafExpressionConvert/test.fsx	kept=125 dropped=535
+tests/fsharp/core/queriesLeafExpressionConvert/test.fsx	kept=127 dropped=533
 tests/fsharp/core/queriesNullableOperators/test.fsx	kept=33 dropped=175
 tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=197 dropped=37 docs=2
 tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=488 dropped=84 docs=2
-tests/fsharp/core/quotes/test.fsx	kept=314 dropped=583 docs=5 docs lost: 4 in a dropped declaration
+tests/fsharp/core/quotes/test.fsx	kept=316 dropped=581 docs=5 docs lost: 4 in a dropped declaration
 tests/fsharp/core/quotesDebugInfo/test.fsx	kept=18 dropped=20
 tests/fsharp/core/quotesInMultipleModules/module1.fsx	kept=1 dropped=2
 tests/fsharp/core/quotesInMultipleModules/module2.fsx	kept=13 dropped=1
@@ -5076,7 +5076,7 @@ tests/fsharp/regression/struct-tuple-bug-1/test.fsx	kept=4 dropped=1
 tests/fsharp/single-test.fs	kept=19 dropped=7
 tests/fsharp/test.fsx	kept=0 dropped=1
 tests/fsharp/tests.fs	kept=198 dropped=2 docs=1
-tests/fsharp/tools/eval/test.fsx	kept=263 dropped=783 docs=1 docs lost: 1 in a dropped declaration
+tests/fsharp/tools/eval/test.fsx	kept=265 dropped=781 docs=1 docs lost: 1 in a dropped declaration
 tests/fsharp/typeProviders/diamondAssembly/test1.fsx	kept=9 dropped=3
 tests/fsharp/typeProviders/diamondAssembly/test2a.fsx	kept=10 dropped=3
 tests/fsharp/typeProviders/diamondAssembly/test2b.fsx	kept=10 dropped=4

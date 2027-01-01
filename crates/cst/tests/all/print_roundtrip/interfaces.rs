@@ -106,7 +106,7 @@ const IMPL: [Part; 5] = [
         ("override this.M a = a\n", Declined("type member: override")),
         (
             "member this.N with get () = 1\n        member this.O () = 1\n",
-            Declined("type member: property with accessors"),
+            Kept,
         ),
     ],
     &[

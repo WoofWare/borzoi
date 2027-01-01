@@ -25,22 +25,23 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
-    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
-    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
-    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
-    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
-    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
+    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
+    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
+    RecordField, Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr,
+    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
 
 use crate::common::normalised_ast::{
-    NamedKind, NormalisedAccess, NormalisedArgPats, NormalisedAttribute, NormalisedBinding,
-    NormalisedConst, NormalisedDecl, NormalisedExpr, NormalisedLeadingKeyword,
+    NamedKind, NormalisedAccess, NormalisedAccessor, NormalisedArgPats, NormalisedAttribute,
+    NormalisedBinding, NormalisedConst, NormalisedDecl, NormalisedExpr, NormalisedLeadingKeyword,
     NormalisedMatchClause, NormalisedMember, NormalisedModule, NormalisedModuleKind,
     NormalisedOpenTarget, NormalisedPat, NormalisedPropKind, NormalisedRecordDeclItem,
     NormalisedRecordItem, NormalisedRoot, NormalisedTupleSegment, NormalisedTypar, NormalisedType,
@@ -703,15 +704,29 @@ fn named_type(t: &NormalisedType) -> L<Option<NamedType>> {
 /// A member of a type or an extension.
 fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
     use NormalisedLeadingKeyword as K;
-    let NormalisedMember::Member(b) = m else {
-        return Err(member_kind(m));
-    };
-    let is_static = match b.leading_keyword {
-        K::StaticMember => true,
-        K::Member => false,
+    let (is_static, (path, member)) = match m {
+        NormalisedMember::Member(b) => {
+            let is_static = match b.leading_keyword {
+                K::StaticMember => true,
+                K::Member => false,
+                _ => return Err(member_kind(m)),
+            };
+            (is_static, member_defn(b)?)
+        }
+        NormalisedMember::GetSetMember {
+            name,
+            is_static,
+            leading_keyword,
+            get,
+            set,
+        } => {
+            if !matches!(leading_keyword, K::Member | K::StaticMember) {
+                return Err(member_kind(m));
+            }
+            (*is_static, property(name, get.as_deref(), set.as_deref())?)
+        }
         _ => return Err(member_kind(m)),
     };
-    let (path, member) = member_defn(b)?;
     match path {
         [] if is_static => Ok(Member::Static(member)),
         [name] if !is_static => Ok(Member::Instance(InstanceMember {
@@ -777,6 +792,24 @@ fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>
         }
         _ => return decline("member: named arguments or no name"),
     };
+    let (name, before) = member_name(path)?;
+    let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
+    let (return_type, expr) = member_result(return_type.as_ref(), body)?;
+    let member = MemberDefn {
+        doc: None,
+        attributes: attributes_of(attributes)?,
+        name,
+        body: MemberBody::Expr {
+            params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
+            return_type,
+            expr,
+        },
+    };
+    Ok((before, member))
+}
+
+/// The name of a member, and what its path has before that.
+fn member_name(path: &[String]) -> L<(Ident, &[String])> {
     let (name, before) = path.split_last().ok_or(Decline("name: empty path"))?;
     // A quoted name an operator is spelled as, ``` ``?`` ```, counts with the
     // operator: the normalised AST holds both alike.
@@ -784,7 +817,14 @@ fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>
         IdentError::OperatorLike => Decline("member: named by an operator"),
         _ => NOT_AN_IDENTIFIER,
     })?;
-    let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
+    Ok((name, before))
+}
+
+/// The return type and the body of a member or an accessor.
+fn member_result<V: Version>(
+    return_type: Option<&NormalisedType>,
+    body: &NormalisedExpr,
+) -> L<(Option<Type>, Expr<V>)> {
     // FCS keeps the body of a member annotated with a type in a `Typed` of it.
     let (return_type, body) = match (return_type, body) {
         (Some(of_member), NormalisedExpr::Typed { expr, ty: of_body }) if of_member == of_body => {
@@ -793,15 +833,104 @@ fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>
         (Some(_), body) => panic!("an annotated member's body is not annotated: {body:?}"),
         (None, body) => (None, body),
     };
+    Ok((return_type, expr(body)?))
+}
+
+/// A property with accessors but for its leading keyword, and what its name has before it.
+fn property<'a, V: Version>(
+    path: &'a [String],
+    get: Option<&NormalisedAccessor>,
+    set: Option<&NormalisedAccessor>,
+) -> L<(&'a [String], MemberDefn<V>)> {
+    let (name, before) = member_name(path)?;
+    for accessor in [get, set].into_iter().flatten() {
+        if accessor.is_inline {
+            return decline("member: inline");
+        }
+        if accessor.access.is_some() {
+            return decline("member: access");
+        }
+        if accessor.own_attributes != 0 {
+            return decline("member: attributes of an accessor");
+        }
+    }
+    // With none of its own, each accessor has the property's.
+    let attributes = get.or(set).expect("an accessor");
+    let accessors = match (get.map(getter).transpose()?, set.map(setter).transpose()?) {
+        (Some(get), None) => Accessors::Get(get),
+        (None, Some(set)) => Accessors::Set(set),
+        (Some(get), Some(set)) => Accessors::GetSet { get, set },
+        (None, None) => unreachable!("an accessor"),
+    };
     let member = MemberDefn {
         doc: None,
-        attributes: attributes_of(attributes)?,
+        attributes: attributes_of(&attributes.attributes)?,
         name,
-        params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
-        return_type,
-        body: expr(body)?,
+        body: MemberBody::Accessors(Box::new(accessors)),
     };
     Ok((before, member))
+}
+
+fn getter<V: Version>(accessor: &NormalisedAccessor) -> L<Getter<V>> {
+    let [index] = accessor.args.as_slice() else {
+        return decline("member: a getter of several groups");
+    };
+    let index = match param_group(index)? {
+        ParamGroup::Unit => Vec::new(),
+        ParamGroup::Args(index) => index.into_vec(),
+    };
+    let (return_type, body) = member_result(accessor.return_type.as_ref(), &accessor.body)?;
+    Ok(Getter {
+        index: GetterIndex::new(index).map_err(|(why, _)| pat_refused(why))?,
+        return_type,
+        body,
+    })
+}
+
+fn setter<V: Version>(accessor: &NormalisedAccessor) -> L<Setter<V>> {
+    // FCS has `set (i, j) v` as one argument, the tuple `i, j, v` in no
+    // parentheses, and `set (i) v` and `set i v` as `(i), v` and `i, v`.
+    let (index, value) = match accessor.args.as_slice() {
+        [
+            NormalisedPat::Tuple {
+                is_struct: false,
+                elements,
+            },
+        ] => {
+            let (value, index) = elements.split_last().expect("a tuple has elements");
+            let index = match index {
+                [NormalisedPat::Paren(alone)] => std::slice::from_ref(&**alone),
+                index => index,
+            };
+            (index, value)
+        }
+        // F# compiles a parameter of another name for `set (a, b)` than for `set ((a, b))`, and
+        // for `set ()` than for `set (())`. The printer writes the second of each.
+        [NormalisedPat::Paren(value)]
+            if matches!(
+                **value,
+                NormalisedPat::Tuple {
+                    is_struct: false,
+                    ..
+                } | NormalisedPat::Const(NormalisedConst::Unit)
+            ) =>
+        {
+            return decline("member: a setter of a pair or `()` in one pair of parentheses");
+        }
+        [value] => ([].as_slice(), value),
+        _ => return decline("member: a setter of several groups"),
+    };
+    let value = match value {
+        NormalisedPat::Paren(inner) => inner,
+        bare => bare,
+    };
+    let index = index.iter().map(argument).collect::<L<Vec<_>>>()?;
+    let (return_type, body) = member_result(accessor.return_type.as_ref(), &accessor.body)?;
+    Ok(Setter {
+        params: SetterParams::new(index, argument(value)?).map_err(|(why, _)| pat_refused(why))?,
+        return_type,
+        body,
+    })
 }
 
 /// What the lowering declines of a member's argument `p as (x)`: F# makes up
@@ -859,7 +988,14 @@ fn member_kind(m: &NormalisedMember) -> Decline {
         M::ValField(_) => "type member: val field",
         M::Inherit { .. } | M::ImplicitInherit { .. } => "type member: inherit",
         M::Interface { .. } => "type member: interface implementation",
-        M::GetSetMember { .. } => "type member: property with accessors",
+        M::GetSetMember {
+            leading_keyword:
+                NormalisedLeadingKeyword::Member | NormalisedLeadingKeyword::StaticMember,
+            ..
+        } => "type member: property with accessors",
+        M::GetSetMember {
+            leading_keyword, ..
+        } => binding_kind(*leading_keyword),
         M::AutoProperty { .. } => "type member: auto-property",
         M::AbstractSlot { .. } => "type member: abstract slot",
     })

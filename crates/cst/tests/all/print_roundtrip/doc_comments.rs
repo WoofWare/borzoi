@@ -532,6 +532,13 @@ impl<'a> Parsed<'a> {
             let fields = &member["Fields"];
             match case(member) {
                 "Member" => self.binding(&fields[0]["Fields"]),
+                // Both accessors have the name and the comment of the property.
+                "GetSetMember" => {
+                    let accessors = [&fields[0], &fields[1]];
+                    let accessor = accessors.into_iter().find(|a| !a.is_null());
+                    let accessor = &accessor.expect("an accessor")["Fields"][0];
+                    self.binding(&accessor["Fields"]);
+                }
                 "AbstractSlot" => {
                     let slot = &fields[0]["Fields"];
                     self.declaration(&slot[7], one(&slot[1]["Fields"][0]));
@@ -594,7 +601,8 @@ fn comments<'a>(
 fn no_place(inside: &[&str]) -> &'static str {
     match inside {
         [.., "LetOrUse", "SynBinding"] => "on a `let` or `use` in an expression",
-        [.., "ObjExpr", "Member", "SynBinding"] => {
+        // A property with accessors in a type has a place.
+        [.., "ObjExpr", "Member", "SynBinding"] | [.., "GetSetMember", "Some", "SynBinding"] => {
             "on a member of an object expression in an expression (F# ignores it)"
         }
         // F# uses the same node for an exception.
@@ -964,6 +972,9 @@ type U =
   | Two of a : int * b : string
   with
     member _.M = 1
+    [<System.CLSCompliant(true)>]
+    member _.Both with get () = 1 and set (a : int) = ()
+    static member Set with set (a : int) (b : int) = ()
   end
 and V = | Only
 type Abbreviation = int
@@ -987,7 +998,7 @@ fn comments_document_every_kind_of_declaration() {
     let file = lower::lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&record));
     let file = file.expect("the tree has every declaration");
     let all = documents_its_symbols(&file, &[2, 1, 3]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(all, 45);
+    assert_eq!(all, 47);
     parses_as(&file, &[2, 1, 3]).unwrap_or_else(|e| panic!("{e}"));
     for (gap, offset) in [(2, 0), (2, 1), (3, 0), (3, 1), (3, 2)] {
         let choices: Vec<u16> = (0..gap).map(|i| u16::from(i == offset)).collect();

@@ -1874,15 +1874,213 @@ pub enum SelfId<V: Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberDefn<V: Version> {
     /// F# accepts a comment on a member of an [`Expr::Object`], but ignores it.
+    /// It gives the comment of a property to both accessors.
     pub doc: Option<DocComment>,
+    /// The attributes of a method or property. F# doesn't copy the ones on
+    /// a property to the methods that it compiles the accessors to.
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
-    pub params: MemberParams<V>,
-    /// The return type annotation before the `=`. Other members can use
-    /// this type before F# checks the body. An [`Expr::Typed`] annotation
-    /// inside the body only takes effect when F# checks that expression.
+    pub body: MemberBody<V>,
+}
+
+/// What follows the name of a member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberBody<V: Version> {
+    /// A method, such as `M (a, b) : int = a + b`, or a property that callers
+    /// can only read, such as `Count = 0`.
+    Expr {
+        params: MemberParams<V>,
+        /// The return type annotation before the `=`. Other members can use
+        /// this type before F# checks the body. An [`Expr::Typed`] annotation
+        /// inside the body only takes effect when F# checks that expression.
+        return_type: Option<Type>,
+        expr: Expr<V>,
+    },
+    /// A property that says what reading it does, what setting it does, or
+    /// both, such as `P with get () = 1 and set (value) = ignore value`.
+    Accessors(Box<Accessors<V>>),
+}
+
+/// The accessors of a property, at least one and at most one of each kind.
+///
+/// Name the property `Item` and give it an index to implement `x.[i]`. This
+/// implements `abstract Item : string -> int with get, set`:
+///
+/// ```
+/// use borzoi_print::names::{Ident, LongIdent};
+/// use borzoi_print::tree::{
+///     Accessors, Expr, Getter, GetterIndex, ImplFile, InstanceMember, InterfaceImpl,
+///     MemberBody, MemberDefn, ModuleDecl, ModuleDecls, NamedType, Pat, SelfId, Setter,
+///     SetterParams,
+/// };
+/// use borzoi_print::version::V7_0;
+/// use borzoi_print::print_impl_file;
+///
+/// let id = |name: &str| Ident::new(name).unwrap();
+/// let pat = |name: &str| Pat::Name(LongIdent::single(id(name)));
+/// let var = |name: &str| Box::new(Expr::Name(LongIdent::single(id(name))));
+///
+/// // `find key` and `add key value`.
+/// let found = Expr::App { func: var("find"), arg: var("key") };
+/// let add_key = Expr::App { func: var("add"), arg: var("key") };
+/// let added = Expr::App { func: Box::new(add_key), arg: var("value") };
+///
+/// let accessors = Accessors::GetSet {
+///     get: Getter {
+///         index: GetterIndex::new(vec![pat("key")]).unwrap(),
+///         return_type: None,
+///         body: found,
+///     },
+///     set: Setter {
+///         params: SetterParams::new(vec![pat("key")], pat("value")).unwrap(),
+///         return_type: None,
+///         body: added,
+///     },
+/// };
+/// let item = InstanceMember {
+///     self_id: SelfId::Name(id("this")),
+///     member: MemberDefn {
+///         doc: None,
+///         attributes: vec![],
+///         name: id("Item"),
+///         body: MemberBody::Accessors(Box::new(accessors)),
+///     },
+/// };
+/// let store = Expr::Object(Box::new(InterfaceImpl {
+///     interface: NamedType { name: LongIdent::single(id("IStore")), args: vec![] },
+///     members: vec![item],
+/// }));
+/// let declarations = ModuleDecls::new(vec![ModuleDecl::Expr(store)]).unwrap();
+/// let file = ImplFile::<V7_0>::AnonModule(declarations);
+/// assert_eq!(print_impl_file(&file), "\
+/// ({ new IStore with
+///      member this.Item
+///        with get ((key)) = (find (key))
+///        and set ((key)) ((value)) = (add (key) (value)) })
+/// ");
+/// ```
+///
+/// F# checks that the two accessors agree. If only one of them has an index,
+/// it reports an error. If the types of their indices differ, it compiles
+/// two properties of the same name, as it does for overloaded methods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Accessors<V: Version> {
+    Get(Getter<V>),
+    Set(Setter<V>),
+    /// The printer writes the getter first.
+    GetSet {
+        get: Getter<V>,
+        set: Setter<V>,
+    },
+}
+
+/// What reading a property does, such as `get (key) : int = this.Find key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Getter<V: Version> {
+    pub index: GetterIndex<V>,
+    /// The type of the property.
     pub return_type: Option<Type>,
     pub body: Expr<V>,
+}
+
+/// What setting a property does, such as
+/// `set (key) (value) = this.Add (key, value)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setter<V: Version> {
+    pub params: SetterParams<V>,
+    /// F# requires this to be `unit`, and assumes so if you leave it out.
+    /// To give the type of the property, annotate the value: `set (v : int) = …`.
+    pub return_type: Option<Type>,
+    pub body: Expr<V>,
+}
+
+/// The patterns for the index in a getter, with one pattern for each argument
+/// in the brackets. Use [`Self::none`] for a property that has no index.
+/// For a property `P`, or a property `Item` if there is an index:
+///
+/// - `get ()` has no patterns, and is read as `x.P`.
+/// - `get (i)` has one, and is read as `x.[i]`.
+/// - `get (i, j)` has two, and is read as `x.[i, j]`.
+/// - `get ((i, j))` has one, a tuple pattern. It is read as `x.[(i, j)]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetterIndex<V: Version>(Vec<Pat<V>>);
+
+impl<V: Version> GetterIndex<V> {
+    /// Checks the names that the patterns bind, as [`MemberParams::new`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PatRefusal`] and the original patterns if a name could
+    /// be bound twice or the sides of an or-pattern bind different names.
+    pub fn new(pats: Vec<Pat<V>>) -> Result<Self, (PatRefusal, Vec<Pat<V>>)> {
+        match params_refusal(&[&pats]) {
+            Ok(()) => Ok(GetterIndex(pats)),
+            Err(why) => Err((why, pats)),
+        }
+    }
+
+    /// Declares a getter with no index, `get ()`.
+    pub fn none() -> Self {
+        GetterIndex(Vec::new())
+    }
+
+    pub fn pats(&self) -> &[Pat<V>] {
+        &self.0
+    }
+
+    pub fn into_pats(self) -> Vec<Pat<V>> {
+        self.0
+    }
+}
+
+/// The patterns in a setter: the index, which is like a [`GetterIndex`], and
+/// then the new value. For a property `P`, or a property `Item` if there is
+/// an index:
+///
+/// - `set (v)` has no index, and is called by `x.P <- v`.
+/// - `set (i) (v)` has one pattern for the index, and is called by `x.[i] <- v`.
+/// - `set (i, j) (v)` has two, and is called by `x.[i, j] <- v`.
+///
+/// The value is always a single pattern. Use a tuple pattern to take apart
+/// a value that is a tuple.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetterParams<V: Version> {
+    index: Vec<Pat<V>>,
+    value: Pat<V>,
+}
+
+impl<V: Version> SetterParams<V> {
+    /// Checks the names that the index and the value bind together, as
+    /// [`MemberParams::new`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PatRefusal`] and the original patterns if a name could
+    /// be bound twice or the sides of an or-pattern bind different names.
+    #[allow(clippy::type_complexity)]
+    pub fn new(
+        index: Vec<Pat<V>>,
+        value: Pat<V>,
+    ) -> Result<Self, (PatRefusal, Box<(Vec<Pat<V>>, Pat<V>)>)> {
+        match params_refusal(&[&index, std::slice::from_ref(&value)]) {
+            Ok(()) => Ok(SetterParams { index, value }),
+            Err(why) => Err((why, Box::new((index, value)))),
+        }
+    }
+
+    /// Returns the patterns for the index, or an empty slice if there is none.
+    pub fn index(&self) -> &[Pat<V>] {
+        &self.index
+    }
+
+    pub fn value(&self) -> &Pat<V> {
+        &self.value
+    }
+
+    /// Returns the patterns for the index, and the one for the value.
+    pub fn into_parts(self) -> (Vec<Pat<V>>, Pat<V>) {
+        (self.index, self.value)
+    }
 }
 
 /// The parameters of a property or method. Use [`Self::none`] for a property.

@@ -633,6 +633,8 @@ pub enum NormalisedMember {
         /// `static member P with get …` — FCS's `SynMemberFlags.IsInstance =
         /// false` on the accessor bindings.
         is_static: bool,
+        /// `SynBindingTrivia.LeadingKeyword` of the accessor bindings.
+        leading_keyword: NormalisedLeadingKeyword,
         get: Option<Box<NormalisedAccessor>>,
         set: Option<Box<NormalisedAccessor>>,
     },
@@ -729,6 +731,13 @@ pub struct NormalisedAccessor {
     /// bindings, so each present accessor carries the same lists. One inner vec
     /// per `SynAttributeList`.
     pub attributes: Vec<Vec<NormalisedAttribute>>,
+    /// How many of `attributes`, at their end, the source has on the accessor and not on the
+    /// property: FCS's `SynAttribute.AppliesToGetterAndSetter`, which is true of these. F#
+    /// compiles them onto the accessor's method.
+    pub own_attributes: usize,
+    /// `SynBinding.isInline`. FCS sets it if `inline` is before the property's name or on the
+    /// accessor.
+    pub is_inline: bool,
     /// The accessor binding's head-pattern accessibility (FCS's `SynBinding`
     /// `headPat.SynPat.LongIdent.accessibility`, field 4) — `member this.P with
     /// get() = … and private set v = …`. See [`NormalisedAccess`].

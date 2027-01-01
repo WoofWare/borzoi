@@ -70,6 +70,16 @@ every head one or two spellings away from a plain one, over a table of what F#'s
 grammar admits in each slot of it, to that comparison or to being declined for
 the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
+A property can have accessors, `member this.P with get (i) = … and set (i) (v) = …`
+(`tree::Accessors`). `get (i, j)` has two indices, `get ((i, j))` has one that is a pair, and a
+setter's value is always one pattern. The tree doesn't compare the two accessors, since F# reports
+an index that only one of them has, and properties can be overloaded by the type of their index.
+It doesn't hold `inline`, an access modifier or an attribute on an accessor, which F# compiles onto
+the accessor's method and not the property. The printer writes the getter first.
+`print_roundtrip::accessors` holds them to FCS: every property one or two spellings away from a
+plain one, as a member's head is held; every small argument of an index and of a value; the names
+that they may bind; and a list of uses, to the check-level comparison and to the checker at every
+version. It also compiles and runs a printed program, which says which accessor each use calls.
 A type extension (`tree::TypeExtension`) is a path, the names it gives the type's
 parameters, and at least one member. Whether F# makes the members the type's own
 or compiles them to functions is by where the type is defined, which neither the
@@ -272,7 +282,7 @@ operand, an argument, nested in itself), at every version.
 
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `MemberParams`, `LetBang`,
+pattern binds (`LinearPat`, `Params`, `MemberParams`, `GetterIndex`, `SetterParams`, `LetBang`,
 and `Binding`, which counts a
 pattern's names for `CompiledName`) must take, on one stack, every position of
 a pattern nested in itself one level deeper than the printer survives there.

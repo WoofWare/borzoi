@@ -11,15 +11,16 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
-    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
-    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
-    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
-    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
-    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
+    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
+    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
+    RecordField, Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr,
+    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -983,10 +984,66 @@ impl<V: Version> Reader<'_, V> {
             doc: self.doc().at("doc")?,
             attributes: self.attributes().at("attributes")?,
             name: self.ident().at("name")?,
-            params: self.member_params().at("params")?,
+            body: self.member_body().at("body")?,
+        })
+    }
+
+    fn member_body(&mut self) -> Read<MemberBody<V>> {
+        match self.uint()? {
+            0 => self.arm(|r| {
+                Ok(MemberBody::Expr {
+                    params: r.member_params().at("Expr.params")?,
+                    return_type: r.option(Self::ty).at("Expr.return_type")?,
+                    expr: r.expr().at("Expr.expr")?,
+                })
+            }),
+            1 => self.arm(|r| {
+                let accessors = r.accessors().at("Accessors.accessors")?;
+                Ok(MemberBody::Accessors(accessors))
+            }),
+            tag => Err(self.unknown_tag(tag)),
+        }
+    }
+
+    fn accessors(&mut self) -> Read<Box<Accessors<V>>> {
+        match self.uint()? {
+            0 => self.arm(|r| Ok(Box::new(Accessors::Get(r.getter().at("Get.get")?)))),
+            1 => self.arm(|r| Ok(Box::new(Accessors::Set(r.setter().at("Set.set")?)))),
+            2 => self.arm(|r| {
+                Ok(Box::new(Accessors::GetSet {
+                    get: r.getter().at("GetSet.get")?,
+                    set: r.setter().at("GetSet.set")?,
+                }))
+            }),
+            tag => Err(self.unknown_tag(tag)),
+        }
+    }
+
+    fn getter(&mut self) -> Read<Getter<V>> {
+        Ok(Getter {
+            index: self.getter_index().at("index")?,
             return_type: self.option(Self::ty).at("return_type")?,
             body: self.expr().at("body")?,
         })
+    }
+
+    fn getter_index(&mut self) -> Read<GetterIndex<V>> {
+        let pats = self.list(Self::pat)?;
+        self.pattern_result(GetterIndex::new(pats))
+    }
+
+    fn setter(&mut self) -> Read<Setter<V>> {
+        Ok(Setter {
+            params: self.setter_params().at("params")?,
+            return_type: self.option(Self::ty).at("return_type")?,
+            body: self.expr().at("body")?,
+        })
+    }
+
+    fn setter_params(&mut self) -> Read<SetterParams<V>> {
+        let index = self.list(Self::pat).at("index")?;
+        let value = self.pat().at("value")?;
+        self.pattern_result(SetterParams::new(index, value))
     }
 
     fn member_params(&mut self) -> Read<MemberParams<V>> {

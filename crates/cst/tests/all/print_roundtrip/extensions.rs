@@ -100,10 +100,7 @@ const EXTENSION: [Part; 4] = {
                 "member this.New1<'z> (z : 'z) = 1\n",
                 Declined("member: type parameters"),
             ),
-            (
-                "member this.New1 with get () = 1\n",
-                Declined("type member: property with accessors"),
-            ),
+            ("member this.New1 with get () = 1\n", Kept),
             (
                 "override this.ToString () = \"\"\n",
                 Declined("type member: override"),

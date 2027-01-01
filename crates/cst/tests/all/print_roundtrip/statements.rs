@@ -27,8 +27,8 @@ use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs,
     Context, Expr, Float64, ForDirection, ForSource, ImplFile, InBuilder, InCollection,
     InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
-    MatchClause, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, NamedType, Pat, Range,
-    SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
+    MatchClause, MemberBody, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, NamedType, Pat,
+    Range, SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -704,9 +704,11 @@ fn object<V: Version>(names: &[&str]) -> Expr<V> {
             doc: None,
             attributes: Vec::new(),
             name: ident(member),
-            params: MemberParams::new(Vec::new()).expect("no parameter"),
-            return_type: None,
-            body: name("a"),
+            body: MemberBody::Expr {
+                params: MemberParams::new(Vec::new()).expect("no parameter"),
+                return_type: None,
+                expr: name("a"),
+            },
         },
     };
     Expr::Object(Box::new(InterfaceImpl {

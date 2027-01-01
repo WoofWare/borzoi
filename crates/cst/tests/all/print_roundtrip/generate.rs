@@ -14,15 +14,16 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
-    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
-    LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member,
-    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg,
-    NamedArgs, NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup,
-    ParamLabel, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams,
-    Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase,
-    UnionField, UseBang, UseBinding, UseName,
+    AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
+    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
+    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, Range, RecDecls, RecordField,
+    Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1036,19 +1037,55 @@ fn member_defn<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Member
     (
         attributes(expr.clone()),
         ident(),
-        member_params(),
-        prop::option::of(ty()),
-        expr,
+        prop_oneof![
+            3 => (member_params(), prop::option::of(ty()), expr.clone()).prop_map(
+                |(params, return_type, expr)| MemberBody::Expr {
+                    params,
+                    return_type,
+                    expr,
+                }
+            ),
+            1 => accessors(expr).prop_map(|a| MemberBody::Accessors(Box::new(a))),
+        ],
     )
-        .prop_map(|(attributes, name, params, return_type, body)| MemberDefn {
+        .prop_map(|(attributes, name, body)| MemberDefn {
             doc: None,
             attributes,
             name,
-            params,
-            return_type,
             body,
         })
         .boxed()
+}
+
+fn accessors<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Accessors<V>> {
+    let index = || prop::collection::vec(pat(), 0..=3);
+    let get = (index(), prop::option::of(ty()), expr.clone()).prop_filter_map(
+        "an index the tree refuses",
+        |(index, return_type, body)| {
+            Some(Getter {
+                index: GetterIndex::new(index).ok()?,
+                return_type,
+                body,
+            })
+        },
+    );
+    let set = (index(), pat(), prop::option::of(ty()), expr).prop_filter_map(
+        "parameters the tree refuses",
+        |(index, value, return_type, body)| {
+            Some(Setter {
+                params: SetterParams::new(index, value).ok()?,
+                return_type,
+                body,
+            })
+        },
+    );
+    let (get, set) = (get.boxed(), set.boxed());
+    prop_oneof![
+        get.clone().prop_map(Accessors::Get),
+        set.clone().prop_map(Accessors::Set),
+        (get, set).prop_map(|(get, set)| Accessors::GetSet { get, set }),
+    ]
+    .boxed()
 }
 
 fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {

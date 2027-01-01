@@ -31,6 +31,7 @@
 //! what the checker says of a text and of its printing, which [`corpus`] pins
 //! for each file the lowering keeps whole.
 
+mod accessors;
 mod binds_once;
 mod check;
 pub mod check_level;

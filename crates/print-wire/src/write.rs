@@ -8,13 +8,13 @@
 use borzoi_print::doc::DocComment;
 use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
 use borzoi_print::tree::{
-    AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
+    AbstractSlot, Access, Accessors, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr, ForDirection,
-    ForSource, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody,
-    MatchClause, Member, MemberDefn, ModuleBody, ModuleDecl, NamedArg, NamedModule, NamedType,
-    Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat, Range, RecordField,
-    SelfId, SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ForSource, Getter, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody,
+    MatchClause, Member, MemberBody, MemberDefn, ModuleBody, ModuleDecl, NamedArg, NamedModule,
+    NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat, Range,
+    RecordField, SelfId, Setter, SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeExtension,
+    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -506,23 +506,75 @@ impl Writer {
             doc,
             attributes,
             name,
-            params,
-            return_type,
             body,
         } = member;
         self.doc(doc.as_ref())?;
         self.attributes(attributes)?;
         self.ident(name);
-        self.list(params.groups(), |w, group| match group {
-            ParamGroup::Unit => {
-                w.tag(0);
-                Ok(())
+        match body {
+            MemberBody::Expr {
+                params,
+                return_type,
+                expr,
+            } => {
+                self.tag(0);
+                self.list(params.groups(), |w, group| match group {
+                    ParamGroup::Unit => {
+                        w.tag(0);
+                        Ok(())
+                    }
+                    ParamGroup::Args(args) => {
+                        w.tag(1);
+                        w.list(args.as_slice(), Self::pat)
+                    }
+                })?;
+                self.option(return_type.as_ref(), Self::ty)?;
+                self.expr(expr)
             }
-            ParamGroup::Args(args) => {
-                w.tag(1);
-                w.list(args.as_slice(), Self::pat)
+            MemberBody::Accessors(accessors) => {
+                self.tag(1);
+                self.accessors(accessors)
             }
-        })?;
+        }
+    }
+
+    fn accessors<V: Version>(&mut self, accessors: &Accessors<V>) -> Written {
+        match accessors {
+            Accessors::Get(get) => {
+                self.tag(0);
+                self.getter(get)
+            }
+            Accessors::Set(set) => {
+                self.tag(1);
+                self.setter(set)
+            }
+            Accessors::GetSet { get, set } => {
+                self.tag(2);
+                self.getter(get)?;
+                self.setter(set)
+            }
+        }
+    }
+
+    fn getter<V: Version>(&mut self, getter: &Getter<V>) -> Written {
+        let Getter {
+            index,
+            return_type,
+            body,
+        } = getter;
+        self.list(index.pats(), Self::pat)?;
+        self.option(return_type.as_ref(), Self::ty)?;
+        self.expr(body)
+    }
+
+    fn setter<V: Version>(&mut self, setter: &Setter<V>) -> Written {
+        let Setter {
+            params,
+            return_type,
+            body,
+        } = setter;
+        self.list(params.index(), Self::pat)?;
+        self.pat(params.value())?;
         self.option(return_type.as_ref(), Self::ty)?;
         self.expr(body)
     }
