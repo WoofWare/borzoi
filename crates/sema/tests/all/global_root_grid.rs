@@ -53,6 +53,7 @@
 use std::path::Path;
 
 use crate::common::FileUses;
+use crate::common::answer_grade::grade;
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
     ensure_fsharp_core_dll, ensure_global_root_fixture_built, fixture_tree,
@@ -62,7 +63,7 @@ use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
+use borzoi_sema::{Resolution, ResolvedProject, resolve_project_files};
 use std::path::PathBuf;
 
 /// Where the path is written. `{P}` stands for the [`Spelling`]'s qualifier
@@ -390,10 +391,6 @@ struct Cell {
 /// excuses under its issue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KnownWrong {
-    /// An earlier file's `Calc.Zero` at the written qualifier from the root,
-    /// committed at the probe over the fixture's `Outer.`-relative reading,
-    /// which FCS binds.
-    EarlierRootOverEnclosing,
     /// The same-file type ``` ``global`` ``` at the head and its static
     /// member or union case `Rooty` over the path, committed where FCS reads
     /// the head as the fixture's `global` namespace.
@@ -403,7 +400,6 @@ enum KnownWrong {
 impl KnownWrong {
     fn issue(self) -> u32 {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => 1355,
             KnownWrong::SameFileTypeOverNamespace => 1357,
         }
     }
@@ -418,11 +414,6 @@ impl KnownWrong {
         decl: Option<(&str, &str)>,
     ) -> bool {
         match self {
-            KnownWrong::EarlierRootOverEnclosing => {
-                range == probe
-                    && matches!(res, Resolution::Item(_))
-                    && decl == Some(("Earlier.fs", "Zero"))
-            }
             // The type at the head, and its member or case over the path.
             KnownWrong::SameFileTypeOverNamespace => {
                 let head =
@@ -531,12 +522,7 @@ fn cells() -> Vec<Cell> {
                             && scope == Scope::Module
                             && earlier == plain_earlier(position)
                             && rooted_path_commits(position),
-                        known_wrong: if position == Position::Value
-                            && scope == Scope::InOuter
-                            && earlier.calc_namespace() == Some(spelling.qualifier().as_str())
-                        {
-                            Some(KnownWrong::EarlierRootOverEnclosing)
-                        } else if position == Position::RootConstructor
+                        known_wrong: if position == Position::RootConstructor
                             && matches!(scope, Scope::GlobalType | Scope::GlobalUnion)
                             && spelling == Spelling::Escaped
                         {
@@ -570,83 +556,6 @@ fn render_all(uses: &FileUses, span: TextRange) -> String {
     } else {
         at.join(" + ")
     }
-}
-
-/// Grades a project's last file against FCS: every answer but a deferral, in
-/// the main map and the attribute map, must agree with one of FCS's records
-/// at its range, definitions included (FCS spans a member reached through a
-/// path from the path's first identifier, the `global` marker included). An
-/// entity at the record's last identifier alone may instead agree with a
-/// record that ends where it ends and starts earlier: FCS spans a type path's
-/// type over the whole path, where we name it at the last identifier. An
-/// `Unresolved` agrees with none. Every binder FCS declares must be one the
-/// walk interns or declines.
-///
-/// A disagreeing answer that `excused` accepts is a known wrong, not a
-/// failure. Returns the failures and the ranges of the excused answers.
-fn grade(
-    label: &str,
-    env: &AssemblyEnv,
-    proj: &ResolvedProject,
-    written: &[(PathBuf, String)],
-    fcs: &[FileUses],
-    excused: impl Fn(TextRange, Resolution) -> bool,
-) -> (Vec<String>, Vec<TextRange>) {
-    let mut failures = unmodelled_project_binder_failures(label, proj, written, fcs);
-    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-    let probe_idx = written.len() - 1;
-    let file = proj.file(probe_idx);
-    let mut excused_at = Vec::new();
-    for (map, answers) in [
-        ("", file.resolutions()),
-        (" ATTRIBUTE", file.attribute_resolutions()),
-    ] {
-        for (range, res) in answers {
-            if matches!(res, Resolution::Deferred(_)) {
-                continue;
-            }
-            // An entity alone may be recorded at a narrower range than FCS's:
-            // a type path names its type at the last identifier, and only
-            // there, one identifier after a dot.
-            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            let source = &written[probe_idx].1;
-            let text = &source[start..end];
-            let last_identifier = source[..start].ends_with('.')
-                && (!text.contains('.') || (text.starts_with("``") && text.ends_with("``")));
-            let covering: Vec<_> = fcs[probe_idx]
-                .uses
-                .iter()
-                .filter(|u| {
-                    u.end == end
-                        && (u.start == start
-                            || (u.start < start
-                                && last_identifier
-                                && matches!(res, Resolution::Entity(_))))
-                })
-                .collect();
-            if covering
-                .iter()
-                .any(|u| agrees(env, proj, &paths, probe_idx, *res, u))
-            {
-                continue;
-            }
-            if map.is_empty() && excused(*range, *res) {
-                excused_at.push(*range);
-                continue;
-            }
-            failures.push(format!(
-                "  {label} [WRONG{map} at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    source: {:?}",
-                covering
-                    .iter()
-                    .map(|u| render_fcs(Some(u)))
-                    .collect::<Vec<_>>()
-                    .join(" + "),
-                written[probe_idx].1,
-            ));
-        }
-    }
-    excused_at.sort_by_key(|r| (r.start(), r.end()));
-    (failures, excused_at)
 }
 
 /// Every position a long identifier's head reaches a referenced-assembly
@@ -713,12 +622,20 @@ fn every_rooted_path_agrees_with_fcs() {
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
         let proj = resolve_project_files(&project(&rel), &env);
-        let (graded, wrong) = grade(&cell.label, &env, &proj, &written, &fcs, |range, res| {
-            cell.known_wrong.is_some_and(|known| {
-                let decl = declared_at(&proj, &cell.files, probe_idx, res);
-                known.excuses(cell.probe, range, res, decl)
-            })
-        });
+        let (graded, wrong) = grade(
+            &cell.label,
+            &env,
+            &proj,
+            &written,
+            &fcs,
+            &[probe_idx],
+            |_, range, res| {
+                cell.known_wrong.is_some_and(|known| {
+                    let decl = declared_at(&proj, &cell.files, probe_idx, res);
+                    known.excuses(cell.probe, range, res, decl)
+                })
+            },
+        );
         failures.extend(graded);
         // A type path records its type at the last identifier and FCS over
         // the whole path, so the probe's verdict is any answer inside it that
@@ -736,7 +653,7 @@ fn every_rooted_path_agrees_with_fcs() {
         // Each excused answer is named by its range, so fixing or
         // reintroducing one of a cell's known wrongs moves its line.
         let verdict = if let (false, Some(known)) = (wrong.is_empty(), cell.known_wrong) {
-            let at: Vec<String> = wrong.iter().map(|r| format!("{r:?}")).collect();
+            let at: Vec<String> = wrong.iter().map(|(_, r)| format!("{r:?}")).collect();
             format!("wrong (#{} at {})", known.issue(), at.join(", "))
         } else if committed {
             "commit".to_string()
