@@ -94,6 +94,7 @@ mod stray_bytes;
 mod symbol_sets_answers;
 mod symbol_sets_counts;
 mod symbol_sets_evicting;
+mod symbol_sets_references;
 mod symbol_sets_states;
 mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
