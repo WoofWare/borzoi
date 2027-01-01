@@ -1,9 +1,64 @@
 # F#'s own name tables, printed: report
 
-31 December 2026. Branch `claude/name-table-oracle`, one commit on `origin/main`: `0338299752778f5ebecfcd4ec8c77a64a336f990`. It touches tests and `fcs-dump` only. Nothing in the product changes.
+**Stands on `origin/main` at `118bc97ea`.** Branch `claude/name-table-oracle`, one commit, `3fc4662aad7f8288dcf5e799d68bec24d7339587`. Tests and `fcs-dump` only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
 
-**Moved.** The branch is now based on `main` at `648a77b90`. Its change is line for line what it was as `6a25ade38`. Alone on the new base, it passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The other checks below ran before the move; the last branch's report has the full ones for the stack.
+**What the rebase changed.** #2578 and I had split the same function of `fcs-dump` for the same reason, so I joined the two. `name-tables-batch` takes `assemblyName` too now (#2533). It refuses `symbolNumbers`, as the other operations do. A new test of `main` about friend libraries failed at first, as it goes through a list of oracles that this one is in, and didn't give it its two fields. It does now.
 
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 10 tests of the oracle, the model and the hostile inputs' table pass. So do clippy on the whole workspace, corpus-diff's tests, its `fcs_dump_boundary` sweep, and the 36 tests in lsp that this touches. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
+
+## Which parts are worth landing by themselves?
+
+**None of the seven, as they stand.** I'd land a small new test instead, and keep the stack on its branches until the product reads the model.
+
+There's a misunderstanding behind the question, and it's my fault for not being plainer: **nothing in the stack compares F#'s tables with our own answers.** Parts 2 to 7 compare them with a *copy* of F#'s rules. The product isn't in it.
+
+| Part | Lines added | What it checks on `main` today | Needed by a later part |
+|---|---|---|---|
+| 1. `oracle`: print F#'s tables | 1,688 | Nothing of ours. Its tests show that the tables are F#'s. | By all |
+| 2. `module`: the copy | 2,355 | Nothing of ours | By all after it |
+| 3. `projects`: the copy over random projects | 491 | Nothing of ours. But its generator (404 lines) doesn't need the copy, and did find a bug of ours; see below. | By 4, 6 |
+| 4. `paths`: how F# reads a path | 1,439 | Nothing of ours | By 6, 7 |
+| 5. `libraries`: the copy from our reader | 1,310 | Our assembly reader, in part. It needed `[<AutoOpen>]` from the signature before #2542 did. Since then `main` has tests of its own for that, and for the entities. | By 7 |
+| 6. `locals`: names inside expressions | 867 | Nothing of ours | By 7 |
+| 7. `programs`: project and libraries together | 1,130 | Nothing of ours, though its programs did show the two bugs below when I gave them to the product | No |
+
+**Where I disagree with your guess:** the oracle doesn't pay for itself. It reads the compiler's internals by reflection, so each new FCS may stop it, and no test on `main` would use it.
+
+### What a comparison with our own answers would be worth
+
+I tried it with a throwaway test. At each place whose tables F# gave, it put each name in turn into the source and asked `resolve_project` what it is.
+
+| | Right | Declined | Wrong |
+|---|---|---|---|
+| 279 random projects, as an expression | 2,281 | 2,619 | 4, each after an `open` that F# rejects and we follow |
+| The same, as a pattern | 2,140 | 1,331 | **15, all one bug** |
+| 137 small programs of parts 2 to 7, as an expression | 364 | 300 | 1, the known #2191 |
+| The same, as a pattern | 52 | 27 | 2, the bug of the random projects |
+| 401 of F#'s own small files, as an expression | 2,568 | 1,109 | 0 |
+| The same, as a pattern | 348 | 88 | 0 |
+
+- I left out the names that mean nothing to F#, where we said nothing either, and those that a pattern newly declares, where we agree.
+- For the names of libraries I only checked that both sides have a library's.
+- The test reported 15 more. I looked at each, and they're its own mistakes: names put in a query's operator, `#if COMPILED`, and lowercase constants, which a pattern never means.
+
+**The bug is real, and `main` has it.** In a `let rec` group F# adds the first binding last, so for a case that two of them share the first one counts. We take the last. F#'s ordinary record of the use says so too:
+
+```fsharp
+module M
+let rec (|Z|X|) q = if q = 0 then Z else X
+and (|Z|X|Y|) q = if q = 0 then Z else if q = 1 then X else Y
+let f q = match q with Z -> 0 | _ -> 1 // F#: the Z of line 2. We say line 3.
+```
+
+With two plain `let`s the last counts, and we're right. I found no issue for it.
+
+### What I'd land
+
+**The names in scope as patterns, over random projects.** That's #1946, which is open: `name_env_grid` on `main` asks about every name as an expression and as a type, and not as a pattern. The new bug was only there. It takes the generator of part 3 without the copy, and a comparison of perhaps 150 lines.
+
+**It doesn't need the oracle.** `uses-project-batch` can say what each probe means, at the price of a few more checks by F# for each project. The tables only save those checks. They become necessary for asking about *every* word at many places of real files, as in the last two rows, and those found nothing.
+
+So: the oracle should land with the first test on `main` that can't do without it, and the copy when the product reads it. I haven't written the test that I recommend. If you agree, I'd do it next, with the fix for the bug.
 
 ## In short
 
