@@ -6,8 +6,8 @@
 //! disable the cache. The library starts with caching disabled.
 //!
 //! A hit requires the same spelling of the path and a matching [`SettledStamp`]. If a
-//! file watcher reported a DLL that might have changed without a new timestamp,
-//! consult [`DoubtedDlls`] before reusing its entry.
+//! file watcher reported something, a DLL might have changed without a new timestamp:
+//! [`DoubtedDlls`] says which entries then have to be of the DLL's bytes as well.
 
 use crate::observed::Unobserved;
 use crate::paths::PathKey;
@@ -131,33 +131,47 @@ impl<T> Served<T> {
     }
 }
 
-/// The DLLs whose cached entries we can no longer trust for the rest of this session.
+/// The DLLs whose stamps no longer say, for the rest of this session, that their cached
+/// entries are of the bytes they have now.
 #[derive(Debug, Default)]
 pub struct DoubtedDlls {
     named: HashSet<PathKey>,
     /// Every DLL is in doubt.
     every: bool,
+    /// A watcher has reported something, so each DLL is in doubt that is on a mount whose
+    /// stamps can miss a change. It needn't be one that an env has held: the entry can be
+    /// older than any.
+    event: bool,
 }
 
 impl DoubtedDlls {
-    /// Stop reusing any cached DLL for the rest of this session.
+    /// A watcher has reported something, whatever it names.
+    pub fn event(&mut self) {
+        self.event = true;
+    }
+
+    /// Serve no DLL's entry by its stamp for the rest of this session.
     pub fn doubt_every(&mut self) {
         self.every = true;
     }
 
-    /// Stop reusing the cached entry for `path` for the rest of this session.
+    /// Don't serve the entry for `path` by its stamp for the rest of this session.
     pub fn doubt(&mut self, path: &Path) {
         if is_compile_asset(path) {
             self.named.insert(path_key(path));
         }
     }
 
-    /// What a build may do with the entry of `dll`.
-    pub fn entry_use(&self, dll: &Path) -> EntryUse {
+    /// What a build may do with the entry of `dll`. `mount_is_known` says whether the stamps
+    /// of the mount it's on show every change ([`crate::vfs::Disk::mount_is_known`]).
+    pub fn entry_use(&self, dll: &Path, mount_is_known: impl FnOnce() -> bool) -> EntryUse {
         if !is_compile_asset(dll) {
             EntryUse::Never
-        } else if self.every || self.named.contains(&path_key(dll)) {
-            EntryUse::WriteOnly
+        } else if self.every
+            || self.named.contains(&path_key(dll))
+            || (self.event && !mount_is_known())
+        {
+            EntryUse::ByBytes
         } else {
             EntryUse::Serve
         }
@@ -169,9 +183,9 @@ impl DoubtedDlls {
 pub enum EntryUse {
     /// Serve it, or write one where there is none that serves.
     Serve,
-    /// Read the DLL, whatever entry it has, and write that entry over: the DLL
-    /// is in doubt.
-    WriteOnly,
+    /// Read the DLL, as it's in doubt, and serve the entry only if it's of the bytes read.
+    /// Write one where there is none that serves.
+    ByBytes,
     /// Read the DLL and write no entry, as none is ever served: the file is not
     /// named as a compile asset. An assets file can name any file as one, and
     /// [`DoubtedDlls::doubt`] keeps no event that names such a file.
@@ -264,8 +278,19 @@ impl AssemblyCache {
         self.populate(dll, compute)
     }
 
-    /// Run `compute` even if an entry exists, and try to cache the new result. Use
-    /// this when [`DoubtedDlls`] rules out trusting the entry.
+    /// The cached value for `dll`, if it was computed from bytes whose digest is `digest`,
+    /// which a file with the stamp `stamp` held when it was read.
+    pub fn get_by_bytes<T: DeserializeOwned>(
+        &self,
+        dll: &Path,
+        stamp: &FileStamp,
+        digest: u128,
+    ) -> Option<T> {
+        let (value, of) = self.read_entry(dll, SettledStamp::of(stamp)?)?;
+        (of == digest).then_some(value)
+    }
+
+    /// Run `compute` even if an entry exists, and try to cache the new result.
     pub fn populate<T: Serialize>(
         &self,
         dll: &Path,
@@ -542,29 +567,46 @@ mod tests {
         }
         for spelling in &spellings {
             let mut doubted = DoubtedDlls::default();
-            let uses = |doubted: &DoubtedDlls| dlls.map(|dll| doubted.entry_use(Path::new(dll)));
+            let uses =
+                |doubted: &DoubtedDlls| dlls.map(|dll| doubted.entry_use(Path::new(dll), || true));
             assert_eq!(uses(&doubted), [EntryUse::Serve; 3]);
             doubted.doubt(Path::new(spelling));
             assert_eq!(
                 uses(&doubted),
-                [EntryUse::WriteOnly, EntryUse::Serve, EntryUse::Serve],
+                [EntryUse::ByBytes, EntryUse::Serve, EntryUse::Serve],
                 "{spelling}"
             );
             for of_dll in &spellings {
                 let of_dll = Path::new(of_dll);
-                assert_eq!(doubted.entry_use(of_dll), EntryUse::WriteOnly, "{spelling}");
+                assert_eq!(
+                    doubted.entry_use(of_dll, || true),
+                    EntryUse::ByBytes,
+                    "{spelling}"
+                );
             }
         }
         let mut doubted = DoubtedDlls::default();
         for path in ["/p/foo/1.0.0/F.bin", "/p/foo/1.0.0/F", "/p/foo/1.0.0/.dll"] {
             assert_eq!(
-                doubted.entry_use(Path::new(path)),
+                doubted.entry_use(Path::new(path), || true),
                 EntryUse::Never,
                 "{path}"
             );
             doubted.doubt(Path::new(path));
         }
         assert!(doubted.named.is_empty());
+    }
+
+    /// A stamp speaks for a DLL until an event comes, and then only on a known mount.
+    #[test]
+    fn an_event_doubts_every_dll_on_a_mount_that_is_not_known() {
+        let uses = |doubted: &DoubtedDlls| {
+            [true, false].map(|known| doubted.entry_use(Path::new("/p/F.dll"), || known))
+        };
+        let mut doubted = DoubtedDlls::default();
+        assert_eq!(uses(&doubted), [EntryUse::Serve; 2]);
+        doubted.event();
+        assert_eq!(uses(&doubted), [EntryUse::Serve, EntryUse::ByBytes]);
     }
 
     #[test]

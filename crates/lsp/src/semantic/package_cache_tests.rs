@@ -52,6 +52,12 @@ fn version(dll: &Path) -> &Path {
 /// Put an entry under `dll`'s present stamp of the assembly [`PLANTED`], in
 /// place of the entry it has.
 fn plant(fixture: &Fixture, dll: &Path) {
+    plant_as(fixture, dll, &assembly(&template(), PLANTED));
+}
+
+/// Put an entry under `dll`'s present stamp that holds the projection of [`PLANTED`], and says
+/// that it's of `read`.
+fn plant_as(fixture: &Fixture, dll: &Path, read: &[u8]) {
     let stamp = borzoi_msbuild::observed::stat(&Unobserved::Harness.msbuild_observer(), dll);
     let stamp = stamp.unwrap();
     assert!(!stamp.racy, "precondition: {} has settled", dll.display());
@@ -60,7 +66,7 @@ fn plant(fixture: &Fixture, dll: &Path) {
         Some(ComputedFrom {
             value: project_dll(dll, &bytes).unwrap(),
             stamp,
-            digest: borzoi_msbuild::observed::bytes_digest(&bytes),
+            digest: borzoi_msbuild::observed::bytes_digest(read),
         })
     });
     assert!(planted.is_some());
@@ -352,6 +358,96 @@ fn a_dll_one_env_confirms_is_read_by_another_after_an_event() {
     assert_eq!(contents, right);
 }
 
+/// How an env that trusts a pack's DLL goes, once an event has come on a mount whose stamps
+/// can miss a change.
+#[derive(Clone, Copy, Debug)]
+enum Gone {
+    /// The DLL's bytes are not those recorded.
+    Unconfirmed,
+    /// The event named another of the env's DLLs, and the env went at once.
+    OtherDllNamed,
+    /// It was dropped before it could be confirmed.
+    Dropped,
+    /// It's still there: another project's env is built before it's asked for again.
+    NotYet,
+}
+
+/// A pack's DLL is trusted, but on a mount whose stamps can miss a change, an event has its
+/// bytes asked for. Where they've changed, no env built from then on is served the DLL's entry,
+/// however the env that trusted it goes, or if it hasn't gone yet. Where a mount's stamps show
+/// every change, the entry is served as ever.
+#[test]
+fn a_trusted_dll_whose_bytes_changed_is_not_served_from_its_entry() {
+    let gone = [
+        Gone::Unconfirmed,
+        Gone::OtherDllNamed,
+        Gone::Dropped,
+        Gone::NotYet,
+    ];
+    let cases: Vec<(Gone, bool, bool)> = gone
+        .into_iter()
+        .flat_map(|gone| {
+            [
+                (gone, true, false),
+                (gone, false, false),
+                (gone, true, true),
+            ]
+        })
+        .collect();
+    let (_tmp, root) = temporary();
+    let fixtures = on_threads(&cases, |i, _| lay(&root.join(i.to_string())));
+    let others: Vec<Fixture> = fixtures.iter().map(Fixture::with_another_project).collect();
+    settle();
+    let stale = on_threads(&cases, |i, &(gone, changed, known)| {
+        let (fixture, other) = (&fixtures[i], &others[i]);
+        let _mounts = crate::observed::held_still::hold_every_mount(known);
+        let _still = crate::observed::held_still::hold_ancestors_still(&fixture.root);
+        let dll = dll(fixture, "Fwk.dll");
+        let right = twin(fixture);
+        generation(&mut Server::cached(fixture), fixture, |_| {});
+        if changed {
+            plant(fixture, &dll);
+        }
+        // Nothing is trusted by a way that has just changed, and the cache lies beside it.
+        settle();
+        let mut server = Server::cached(fixture);
+        for _ in 0..3 {
+            let (contents, _) = generation(&mut server, fixture, |_| {});
+            assert_eq!(has_planted(&contents), changed, "precondition; {gone:?}");
+        }
+        let entry = server.state.assembly_envs.values().next().unwrap();
+        let trusted = entry.contents.exempt_paths().any(|path| path == dll);
+        assert!(trusted, "precondition: the env trusts the DLL; {gone:?}");
+
+        let elsewhere = fixture.root.join("elsewhere.txt");
+        let named = self::dll(fixture, "bar0.dll");
+        match gone {
+            Gone::OtherDllNamed => event(&mut server, &named),
+            Gone::Unconfirmed | Gone::Dropped | Gone::NotYet => event(&mut server, &elsewhere),
+        }
+        if matches!(gone, Gone::Dropped) {
+            server.state.drop_every_env();
+        }
+        let asked = if matches!(gone, Gone::NotYet) {
+            other
+        } else {
+            fixture
+        };
+        let (contents, served) = generation(&mut server, asked, |_| {});
+        let from_entry = served.iter().any(|served| served == "Fwk.dll");
+        // Where no stamp can miss a change, the planted entry stands for one that can't be.
+        let fault = match changed && !known {
+            true => contents != right || from_entry,
+            false => has_planted(&contents) != changed || (!served.is_empty() && !from_entry),
+        };
+        fault.then(|| {
+            format!("{gone:?}, changed {changed}, known {known}: {contents}, served {served:?}")
+        })
+    });
+    let stale: Vec<String> = stale.into_iter().flatten().collect();
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
+}
+
 /// A check by contents that is no env's, a PDB image's say, has the DLL's bytes
 /// read after an event, though an env is served the DLL's entry in between and
 /// confirms the same read: an entry was computed before the event, and shows
@@ -506,4 +602,207 @@ fn a_package_extracted_again_is_read_again() {
             assert_eq!(served, expected, "again: {again}; {during}");
         }
     });
+}
+
+fn assets(fixture: &Fixture, project: &str) -> PathBuf {
+    fixture.root.join(project).join("obj/project.assets.json")
+}
+
+/// Rewrite `project`'s assets file without the framework reference, or without package foo.
+fn without(fixture: &Fixture, project: &str, what: &str) {
+    let path = assets(fixture, project);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&host_fs::read(&path).unwrap()).unwrap();
+    if what == "framework" {
+        json["project"]["frameworks"]["net10.0"]["frameworkReferences"] = serde_json::json!({});
+    } else {
+        json["targets"]["net10.0"]
+            .as_object_mut()
+            .unwrap()
+            .remove("foo/1.0.0")
+            .unwrap();
+        json["libraries"]
+            .as_object_mut()
+            .unwrap()
+            .remove("foo/1.0.0")
+            .unwrap();
+    }
+    write(&path, json.to_string().as_bytes());
+}
+
+/// A package's DLL that an env confirms by its bytes has changed, on a mount whose stamps can
+/// miss it. The env goes before any event comes: it's dropped, or its project stops
+/// referencing the package. An env built after the event doesn't have the old projection.
+#[test]
+fn a_confirmed_dll_of_an_env_gone_before_the_event() {
+    let cases = ["still there", "dropped", "unreferenced"];
+    let (_tmp, root) = temporary();
+    let fixtures = on_threads(&cases, |i, _| lay(&root.join(i.to_string())));
+    settle();
+    let stale = on_threads(&cases, |i, &how| {
+        let fixture = &fixtures[i];
+        let _mounts = crate::observed::held_still::hold_every_mount(false);
+        let _still = crate::observed::held_still::hold_ancestors_still(&fixture.root);
+        let dll = dll(fixture, "foo0.dll");
+        let right = twin(fixture);
+        generation(&mut Server::cached(fixture), fixture, |_| {});
+        plant(fixture, &dll);
+        settle();
+        let mut server = Server::cached(fixture);
+        let marker = version(&dll).join(".nupkg.metadata");
+        let (contents, _) = generation(&mut server, fixture, move |point| {
+            if matches!(point, BuildPoint::ContentsRead) {
+                std::fs::write(&marker, b"{ }").unwrap();
+            }
+        });
+        assert!(has_planted(&contents), "precondition");
+        let entry = server.state.assembly_envs.values().next().unwrap();
+        assert!(
+            entry.contents.reads().any(|read| read.path == dll)
+                && entry.contents.exempt_paths().all(|path| path != dll),
+            "precondition: confirmed by its bytes"
+        );
+        settle();
+        let original = host_fs::read(assets(fixture, "App")).unwrap();
+        match how {
+            "dropped" => server.state.drop_every_env(),
+            "unreferenced" => {
+                without(fixture, "App", "foo");
+                let (without, _) = generation(&mut server, fixture, |_| {});
+                assert!(
+                    !has_planted(&without) && without != right,
+                    "precondition: {without}"
+                );
+            }
+            _ => {}
+        }
+        event(&mut server, &fixture.root.join("elsewhere.txt"));
+        write(&assets(fixture, "App"), &original);
+        let (contents, served) = generation(&mut server, fixture, |_| {});
+        (contents != right).then(|| format!("{how}: {contents}, served {served:?}"))
+    });
+    let stale: Vec<String> = stale.into_iter().flatten().collect();
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
+}
+
+/// In every short sequence of builds, events, drops and changes of reference, by two projects:
+/// once an event has come after an env held a DLL's old projection, no env served holds it.
+#[test]
+fn no_sequence_of_builds_and_events_serves_an_old_projection() {
+    let steps = [
+        "App",
+        "Other",
+        "app-refs",
+        "other-refs",
+        "event",
+        "named",
+        "drop",
+    ];
+    const MOST: usize = 5;
+    let mut sequences: Vec<Vec<&str>> = vec![vec!["App"]];
+    let mut all: Vec<Vec<&str>> = Vec::new();
+    for _ in 1..MOST {
+        sequences = sequences
+            .iter()
+            .flat_map(|sequence| {
+                steps.iter().map(|step| {
+                    let mut longer = sequence.clone();
+                    longer.push(*step);
+                    longer
+                })
+            })
+            .collect();
+        all.extend(
+            sequences
+                .iter()
+                .filter(|s| matches!(s.last(), Some(&"App" | &"Other")))
+                .cloned(),
+        );
+    }
+    let chunks: Vec<&[Vec<&str>]> = all.chunks(all.len().div_ceil(64)).collect();
+    let (_tmp, root) = temporary();
+    let fixtures = on_threads(&chunks, |i, _| lay(&root.join(i.to_string())));
+    let others: Vec<Fixture> = fixtures.iter().map(Fixture::with_another_project).collect();
+    settle();
+    let out = on_threads(&chunks, |i, chunk| {
+        let (fixture, other) = (&fixtures[i], &others[i]);
+        let _mounts = crate::observed::held_still::hold_every_mount(false);
+        let _still = crate::observed::held_still::hold_ancestors_still(&fixture.root);
+        let dll = dll(fixture, "Fwk.dll");
+        generation(&mut Server::cached(fixture), fixture, |_| {});
+        let names = ["App", "Other"];
+        let originals = names.map(|name| host_fs::read(assets(fixture, name)).unwrap());
+        let mut stale = Vec::new();
+        for sequence in chunk.iter() {
+            plant(fixture, &dll);
+            let mut server = Server::cached(fixture);
+            let mut with = [true, true];
+            for (name, original) in names.iter().zip(&originals) {
+                write(&assets(fixture, name), original);
+            }
+            let (mut seen, mut over) = (false, false);
+            for (at, step) in sequence.iter().enumerate() {
+                match *step {
+                    "App" | "Other" => {
+                        let asked = if *step == "App" { fixture } else { other };
+                        let (contents, _) = generation(&mut server, asked, |_| {});
+                        let planted = has_planted(&contents);
+                        if planted && over {
+                            stale.push((at + 1, sequence.join(" ")));
+                            break;
+                        }
+                        seen |= planted;
+                    }
+                    "app-refs" | "other-refs" => {
+                        let which = usize::from(*step == "other-refs");
+                        with[which] = !with[which];
+                        if with[which] {
+                            write(&assets(fixture, names[which]), &originals[which]);
+                        } else {
+                            without(fixture, names[which], "framework");
+                        }
+                    }
+                    "event" => {
+                        event(&mut server, &fixture.root.join("elsewhere.txt"));
+                        over |= seen;
+                    }
+                    "named" => {
+                        event(&mut server, &self::dll(fixture, "bar0.dll"));
+                        over |= seen;
+                    }
+                    "drop" => server.state.drop_every_env(),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        stale
+    });
+    let mut stale: Vec<(usize, String)> = out.into_iter().flatten().collect();
+    stale.sort();
+    let shown: Vec<&str> = stale.iter().take(40).map(|(_, s)| s.as_str()).collect();
+    assert!(
+        stale.is_empty(),
+        "{} of {} stale:\n{}",
+        stale.len(),
+        all.len(),
+        shown.join("\n")
+    );
+}
+
+/// A DLL in doubt is read, and its entry still serves if it's of the bytes read, so that the
+/// DLL needn't be projected again. Here such an entry holds another assembly's projection, to
+/// tell it by.
+#[test]
+fn a_dll_in_doubt_is_served_an_entry_of_its_bytes() {
+    let (_tmp, root) = temporary();
+    let fixture = &lay(&root);
+    settle();
+    let _mounts = crate::observed::held_still::hold_every_mount(false);
+    let dll = dll(fixture, "Fwk.dll");
+    plant_as(fixture, &dll, &host_fs::read(&dll).unwrap());
+    let mut server = Server::cached(fixture);
+    event(&mut server, &fixture.root.join("elsewhere.txt"));
+    let (contents, served) = generation(&mut server, fixture, |_| {});
+    assert!(has_planted(&contents), "{contents}");
+    assert_eq!(served, [""; 0], "each was read");
 }

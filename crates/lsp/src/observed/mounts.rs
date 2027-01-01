@@ -67,16 +67,33 @@ pub(crate) struct Mount {
     pub known: bool,
 }
 
+/// What to look at, at a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// What the path leads to, links followed.
+    Followed,
+    /// The link there, if it is one.
+    Link,
+}
+
 /// Whether the mount holding `dev` is known, `path` having been found on it:
 /// what `look` finds at `path`, or at its parent if that is gone or on another
 /// device by now. If neither is on `dev`, nothing is known of it.
-pub(crate) fn is_known(path: &Path, dev: u64, look: impl Fn(&Path) -> Option<Mount>) -> bool {
-    [Some(path), path.parent()]
-        .into_iter()
-        .flatten()
-        .filter_map(look)
-        .find(|mount| mount.dev == dev)
-        .is_some_and(|mount| mount.known)
+///
+/// What was found may be the link at `path`, which can be on neither device: an
+/// overlay gives a link the device of its layer, and each directory its own.
+pub(crate) fn is_known(path: &Path, dev: u64, look: impl Fn(&Path, Look) -> Option<Mount>) -> bool {
+    let parent = path.parent().map(|parent| (parent, Look::Followed));
+    [
+        Some((path, Look::Followed)),
+        Some((path, Look::Link)),
+        parent,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|(path, at)| look(path, at))
+    .find(|mount| mount.dev == dev)
+    .is_some_and(|mount| mount.known)
 }
 
 /// Whether the mount the open `file` is on is known.
@@ -97,15 +114,19 @@ fn class_of(file: &File) -> bool {
     return known_on_macos(&answer.f_fstypename.map(i8::cast_unsigned), answer.f_flags);
 }
 
-/// What `path` leads to, links followed, opened only to be asked about: with
+/// What `at` says of `path`, opened only to be asked about: with
 /// `O_PATH`, which opens nothing itself, so needs no permission to read it,
 /// waits for no peer of a FIFO, and does nothing to a device.
 #[cfg(target_os = "linux")]
 #[allow(clippy::disallowed_methods)]
-fn open(path: &Path) -> Option<File> {
+fn open(path: &Path, at: Look) -> Option<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
+    let follow = match at {
+        Look::Followed => 0,
+        Look::Link => libc::O_NOFOLLOW,
+    };
     let mut options = File::options();
-    options.read(true).custom_flags(libc::O_PATH);
+    options.read(true).custom_flags(libc::O_PATH | follow);
     options.open(path).ok()
 }
 
@@ -113,12 +134,13 @@ fn open(path: &Path) -> Option<File> {
 /// can be read. Nothing else is opened: macOS has no `O_PATH`, and to open a
 /// FIFO lets its writer go, and to open a device can do anything. One put
 /// there between the look and the open is opened, without waiting for a peer.
+/// Nor is a link: it is on its directory's device here.
 #[cfg(target_os = "macos")]
 #[allow(clippy::disallowed_methods)]
-fn open(path: &Path) -> Option<File> {
+fn open(path: &Path, at: Look) -> Option<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() && !meta.is_dir() {
+    if at == Look::Link || !meta.is_file() && !meta.is_dir() {
         return None;
     }
     let mut options = File::options();
@@ -126,12 +148,12 @@ fn open(path: &Path) -> Option<File> {
     options.open(path).ok()
 }
 
-/// The mount of what `path` leads to on the host, links followed: its device
+/// The mount of what `at` says of `path` on the host: its device
 /// and its class are asked of one descriptor, so they are of one mount. `None`
 /// where there is nothing, or nothing that can be asked.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn look(path: &Path) -> Option<Mount> {
-    let file = open(path)?;
+pub(super) fn look(path: &Path, at: Look) -> Option<Mount> {
+    let file = open(path, at)?;
     Some(Mount {
         dev: super::stamp_of(&file.metadata().ok()?).dev,
         known: class_of(&file),
@@ -308,8 +330,8 @@ mod tests {
         assert_eq!(MNT_LOCAL, u32::try_from(libc::MNT_LOCAL).unwrap());
     }
 
-    /// Everything a look can find at a path, its parent and what is above
-    /// that: the first of the two on the device decides, and is the last
+    /// Everything a look can find at a path, of a link there, at its parent and
+    /// above that: the first of the three on the device decides, and is the last
     /// asked.
     #[test]
     fn the_path_decides_or_else_its_parent() {
@@ -318,35 +340,48 @@ mod tests {
             let mounts = mounts.map(|(dev, known)| Some(Mount { dev, known }));
             mounts.into_iter().chain([None])
         };
-        for at_path in found() {
+        for (at_path, at_link) in found().flat_map(|path| found().map(move |link| (path, link))) {
             for at_parent in found() {
                 for above in found() {
                     let asked = std::cell::RefCell::new(Vec::new());
-                    let look = |path: &Path| {
-                        asked.borrow_mut().push(path.to_path_buf());
-                        match path.to_str().unwrap() {
-                            "/w/a/x" => at_path,
-                            "/w/a" => at_parent,
+                    let look = |path: &Path, at| {
+                        asked.borrow_mut().push((path.to_path_buf(), at));
+                        match (path.to_str().unwrap(), at) {
+                            ("/w/a/x", Look::Followed) => at_path,
+                            ("/w/a/x", Look::Link) => at_link,
+                            ("/w/a", Look::Followed) => at_parent,
                             _ => above,
                         }
                     };
                     let known = is_known(Path::new("/w/a/x"), 1, look);
                     let on_it = |mount: Option<Mount>| mount.filter(|mount| mount.dev == 1);
-                    let (expected, asks): (bool, &[&str]) = match (on_it(at_path), on_it(at_parent))
-                    {
-                        (Some(mount), _) => (mount.known, &["/w/a/x"]),
-                        (None, Some(mount)) => (mount.known, &["/w/a/x", "/w/a"]),
-                        (None, None) => (false, &["/w/a/x", "/w/a"]),
+                    let first = [at_path, at_link, at_parent]
+                        .into_iter()
+                        .position(|mount| on_it(mount).is_some());
+                    let expected = match first {
+                        Some(0) => at_path.unwrap().known,
+                        Some(1) => at_link.unwrap().known,
+                        Some(_) => at_parent.unwrap().known,
+                        None => false,
                     };
-                    let case = format!("{at_path:?}, {at_parent:?}, {above:?}");
+                    let asks = [
+                        ("/w/a/x", Look::Followed),
+                        ("/w/a/x", Look::Link),
+                        ("/w/a", Look::Followed),
+                    ];
+                    let asks = &asks[..first.map_or(3, |first| first + 1)];
+                    let case = format!("{at_path:?}, {at_link:?}, {at_parent:?}, {above:?}");
                     assert_eq!(known, expected, "{case}");
-                    let asks: Vec<_> = asks.iter().map(std::path::PathBuf::from).collect();
+                    let asks = asks
+                        .iter()
+                        .map(|(path, at)| (std::path::PathBuf::from(path), *at));
+                    let asks: Vec<_> = asks.collect();
                     assert_eq!(asked.into_inner(), asks, "{case}");
                 }
             }
         }
         // `/` has no parent.
-        assert!(!is_known(Path::new("/"), 1, |_| None));
+        assert!(!is_known(Path::new("/"), 1, |_, _| None));
     }
 }
 
@@ -443,7 +478,12 @@ mod host_tests {
                 dev: dev(path),
                 known: independently_known(path),
             };
-            assert_eq!(look(path), Some(found), "{}", path.display());
+            assert_eq!(
+                look(path, Look::Followed),
+                Some(found),
+                "{}",
+                path.display()
+            );
             assert_eq!(HostDisk.mount_is_known(path, found.dev), found.known);
         }
     }
@@ -453,7 +493,10 @@ mod host_tests {
     fn a_virtual_file_system_is_unknown() {
         let path = Path::new(VIRTUAL.0);
         let dev = dev(path);
-        assert_eq!(look(path), Some(Mount { dev, known: false }));
+        assert_eq!(
+            look(path, Look::Followed),
+            Some(Mount { dev, known: false })
+        );
         assert!(!HostDisk.mount_is_known(path, dev));
     }
 
@@ -464,13 +507,19 @@ mod host_tests {
         use std::os::unix::fs::{PermissionsExt as _, symlink};
         let tmp = tempfile::TempDir::new().unwrap();
         let tmp = host_fs::canonicalize(tmp.path()).unwrap();
-        let (dev, known) = (dev(&tmp), look(&tmp).unwrap().known);
+        let (dev, known) = (dev(&tmp), look(&tmp, Look::Followed).unwrap().known);
         let at = |name: &str| tmp.join(name);
         std::fs::write(at("file"), "").unwrap();
         std::fs::create_dir(at("dir")).unwrap();
         std::fs::write(at("dir/file"), "").unwrap();
         symlink(at("loop"), at("loop")).unwrap();
         symlink(VIRTUAL.0, at("elsewhere")).unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            look(&at("elsewhere"), Look::Link),
+            Some(Mount { dev, known }),
+            "a link is on its own mount, and not on that of what it leads to"
+        );
         host_fs::make_fifo(&at("fifo"));
         for name in ["file", "dir"] {
             let none = std::fs::Permissions::from_mode(0o000);
@@ -511,7 +560,7 @@ mod host_tests {
     fn a_fifo_or_a_device_is_not_opened() {
         let fifo = host_fs::Fifo::new();
         for path in [&*fifo.path, Path::new("/dev/null")] {
-            let opened = open(path);
+            let opened = open(path, Look::Followed);
             #[cfg(target_os = "linux")]
             {
                 use std::os::fd::AsRawFd as _;

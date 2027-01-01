@@ -1098,6 +1098,7 @@ fn only_installed_dlls_touch_the_assembly_cache() {
                 cache,
                 installed: &installed,
                 doubted: &borzoi::assembly_cache::DoubtedDlls::default(),
+                mounts: &borzoi::vfs::Mounts::default(),
             },
             &observer,
         );
