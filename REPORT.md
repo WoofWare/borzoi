@@ -2,7 +2,7 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its sixth review, once the branch under it has landed.** The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `20ac526f7`, on the restarted `do` branch, `claude/a-do-block-ends-if-nothing-else-is-wrong-2124` (`373ae6228`), which is on `main` at `a8aefb162`.
+**Ready for its sixth review now.** The branch under it was clean in its first round, so compare this one with `373ae6228`. The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `20ac526f7`, on the restarted `do` branch, `claude/a-do-block-ends-if-nothing-else-is-wrong-2124` (`373ae6228`), which is on `main` at `a8aefb162`.
 
 ## The new base
 
