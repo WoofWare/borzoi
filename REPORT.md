@@ -1,7 +1,7 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (224e1f96),
-on step 3 (2ad8f65d). Round 3's findings are fixed; ready for round 4. The
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (1721437e),
+on today's main (870379e6). Round 4's findings are fixed; ready for round 5. The
 pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
@@ -18,7 +18,9 @@ alone).
 > a name.
 >
 > With this change, where step 3's rule says the project's sets are tried (at most
-> 5 names, and sets × files at most 1,024), go-to-definition folds the project
+> 5 names, and sets × files at most 1,024), and the evaluation trusts the
+> project's `LangVersion` (otherwise each set would parse some files again at
+> every version the build may use), go-to-definition folds the project
 > under every set of values for those names. It answers only where every set gives
 > the same location:
 > - **No answer, and no single-file fallback,** where a set declines, gives
@@ -38,12 +40,18 @@ alone).
 > - **FSharp.Control.AsyncSeq** (two files, `NETSTANDARD` and `NET`) goes from
 >   **0 to 5,941 answered positions**. 1,169 of them point into the other file,
 >   and each equals the answer of a server told each of the four assignments.
-> - **Of the 71 projects** in the count with an undecided name, **56 are tried**
->   with the SDKs they pin (27 with only SDK 10 installed: the other 39 pin an
->   SDK that machine lacked). The rest are refused before the sets: files a Paket
->   restore or a build step would fetch (5), the language version (4),
->   `DefineConstants` written by a target (2), past the limit (1), no verdict on
->   the sets (1), no longer reading an undecided name (1), gone (1).
+> - **Of the 71 projects** in the count with an undecided name, **51 are tried**
+>   with the SDKs they pin. The rest:
+>   - `LangVersion` in doubt, so not tried: 5 (`--test:` switches in
+>     `OtherFlags`; `LangVersion` chosen by framework);
+>   - refused before the sets: Compile items a Paket restore or a build step
+>     would fetch (5), the language version's shape (4), `DefineConstants`
+>     written by a target (2);
+>   - no verdict on the sets (2, Fable's copies of the F# compiler);
+>   - no longer reading an undecided name (1), gone (1).
+>
+>   With only SDK 10 installed, 39 of them pin an SDK the machine lacks and
+>   aren't evaluated at all.
 > - **No right answer is lost** on the projects measured (Elmish: 520 answers
 >   before and after; AsyncSeq: none before).
 >
@@ -70,7 +78,7 @@ alone).
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> has had 3 rounds so far; this is the fourth. Hover over the sets is its own later step (4c in the plan).
+> has had 4 rounds so far; this is the fifth. Hover over the sets is its own later step (4c in the plan).
 
 ## What it does
 
@@ -128,6 +136,79 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 4
+
+Four findings, fixed in 1721437e, which now rests on today's main (870379e6,
+step 3 merged as 6688e481).
+
+1. **No sets where `LangVersion` is in doubt.** The rule (`symbol_sets`) gets
+   `version_doubted` from the fold's inputs and gives no verdict, before any
+   scan. The sets aren't tried and requests fall back as on main. It's in the
+   comment, the commit, the plan and the text below.
+   `no_set_is_tried_where_the_language_version_is_in_doubt` uses a
+   `LangVersion` with surrounding whitespace: no verdict and nothing scanned.
+   With a plain value the sets are tried. Undo check: without the flag, the
+   test fails.
+
+   **It costs 5 of the 56 projects: 51 of 71 are now tried.** I recounted on
+   this commit, with the same clones and the pins removed. The 3 you had
+   counted were already refused for the version before the sets were reached.
+   The five are:
+   - IcedTasks `benchmarks` and `IcedTasks.Tests.NS20`: `--test:` switches in
+     `OtherFlags`, from `Directory.Build.props`;
+   - FsToolkit.ErrorHandling's three test projects: `LangVersion` chosen by
+     framework through `IsTargetFrameworkCompatible`.
+
+   Both are ordinary patterns. Fable's `fcs-fable` also moves from "past the
+   limit" to "no verdict".
+2. **Every position.** The generated comparison now asks at every character,
+   end of line included. It still takes 9 s, so it keeps all 32 projects:
+   31 refused, 96 definitions over the sets, 4,771 positions on directive
+   lines.
+3. **The promise of names and bound.** In the plan it moved to step 4c, now
+   "Hover over the worlds, and the message".
+4. **A row for `symbol_sets_counts.rs`** in `boundaries.tsv`. The table
+   accepts a `not-applicable` row for a file that isn't a generator, and the
+   harness tests pass. The rows for the answers and states tests now describe
+   them as they are.
+
+### The fresh look: no change where the sets aren't tried
+
+A fresh subagent compared this commit with step 3 (main). It asked 8 request
+kinds twice each, in projects that fold, are refused for other reasons, are
+past the limit, have a doubted version or unknown defines, and in scripts,
+`.fsi` and uncompiled files.
+- **Answers, hover text and deferral messages:** identical in every not-tried
+  case.
+- **Counters** (reads, evaluations, parses, envs, folds): identical.
+- **The one difference** was one extra checkpoint per definition request.
+  1721437e moves it after the "are the sets tried?" check.
+- **Read, not counted:**
+  - a project that stops being tried sweeps its set folds once;
+  - in a tried project, a `.fsi` asks `ParseInputs::of` once.
+
+  Both are bounded.
+- **Where the version is doubted,** it does less work than main: no scan.
+
+Partway through its run, this worktree was found checked out at the parent
+(`checkout HEAD~1`, in the reflog), with the commit's changes uncommitted. The
+subagent says it didn't do that. I checked that the files equalled the commit
+exactly, then checked the branch out again. Nothing was lost.
+
+### My own look for anything taken from one set and used for another
+
+None found:
+- a parse variant is served only where its whole symbol set equals the one
+  asked for;
+- a sibling set's earlier fold is reused only against the same env
+  allocation, and file by file only where the file's and its predecessors'
+  allocations are the same;
+- the env depends on project, SDK root and framework, none of which a set
+  changes;
+- scanned names depend on a file's text alone;
+- refusals are kept per key, and the answer reads only the served one;
+- each set's answer is compared, never mixed.
 
 ## Codex round 3
 
@@ -330,12 +411,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 224e1f96: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 1721437e: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 224e1f96: the whole of `cargo test -p borzoi`,
+- Running on 1721437e: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
