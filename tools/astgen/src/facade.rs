@@ -1291,7 +1291,8 @@ impl ConversionPlan<'_> {
             | Elem::Usize
             | Elem::I32
             | Elem::TextRange
-            | Elem::StaticStr => Conversion {
+            | Elem::StaticStr
+            | Elem::String => Conversion {
                 func: None,
                 partial: false,
             },
@@ -1385,6 +1386,7 @@ fn elem_type(e: &Elem) -> String {
         Elem::I32 => "i32".to_string(),
         Elem::TextRange => "crate::syntax::TextRange".to_string(),
         Elem::StaticStr => "&'static str".to_string(),
+        Elem::String => "String".to_string(),
         Elem::Tuple(items) => {
             let items: Vec<String> = items.iter().map(elem_type).collect();
             format!("({})", items.join(", "))

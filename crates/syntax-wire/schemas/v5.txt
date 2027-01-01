@@ -24,8 +24,8 @@ Node =
   | 17 Attribute arg:&Expr? target:string? type_name:&LongIdent?
   | 18 AttributeList attributes:[&Attribute]
   | 19 AttributesDecl attributes:[&AttributeList]
-  | 20 AutoProperty access:string? attributes:[&AttributeList] expr:&Expr? getter_access:string? ident:string? is_static:bool leading_keyword:MemberLeading prop_kind:AutoPropertyKind setter_access:string? ty:&Type?
-  | 21 Binding access:string? attributes:[&AttributeList] ctor_self_id:string? expr:&Expr? is_inline:bool is_mutable:bool pat:&Pat? return_type:&Type?
+  | 20 AutoProperty access:string? attributes:[&AttributeList] doc:string? expr:&Expr? getter_access:string? ident:string? is_static:bool leading_keyword:MemberLeading prop_kind:AutoPropertyKind setter_access:string? ty:&Type?
+  | 21 Binding access:string? attributes:[&AttributeList] ctor_self_id:string? doc:string? expr:&Expr? is_inline:bool is_mutable:bool pat:&Pat? return_type:&Type?
   | 22 BindingReturnInfo ty:&Type?
   | 23 ComputationExpr inner:&Expr?
   | 24 ConsExpr cons_token:string? lhs:&Expr? rhs:&Expr?
@@ -40,12 +40,12 @@ Node =
   | 33 DotMissingExpr receiver:&Expr?
   | 34 DowncastExpr expr:&Expr? ty:&Type?
   | 35 DynamicExpr arg:&Expr? lhs:&Expr?
-  | 36 EnumCase attributes:[&AttributeList] ident:string? operator_name:string? value:&Expr?
+  | 36 EnumCase attributes:[&AttributeList] doc:string? ident:string? operator_name:string? value:&Expr?
   | 37 EnumRepr cases:[&EnumCase]
-  | 38 ExceptionDefnDecl abbrev_path:&LongIdent? access:string? attributes:[&AttributeList] members:[&MemberDefn] union_case:&UnionCase?
+  | 38 ExceptionDefnDecl abbrev_path:&LongIdent? access:string? attributes:[&AttributeList] doc:string? members:[&MemberDefn] union_case:&UnionCase?
   | 39 ExprDecl expr:&Expr?
   | 40 ExternArg attributes:[&AttributeList] c_type_base:ExternCTypeBase? c_type_suffixes:[ExternCTypeSuffix] name:string? ty:&LongIdent?
-  | 41 ExternDecl access:string? args:[&ExternArg] attributes:[&AttributeList] name:&LongIdent? return_info:&ExternRet?
+  | 41 ExternDecl access:string? args:[&ExternArg] attributes:[&AttributeList] doc:string? name:&LongIdent? return_info:&ExternRet?
   | 42 ExternRet c_type_base:ExternCTypeBase? c_type_suffixes:[ExternCTypeSuffix] is_void:bool ty:&LongIdent?
   | 43 FixedExpr expr:&Expr?
   | 44 ForEachExpr body:&Expr? enum_expr:&Expr? pat:&Pat?
@@ -53,13 +53,13 @@ Node =
   | 46 FunExpr args:[&Pat] body:&Expr?
   | 47 FunType arg:&Type? ret:&Type?
   | 48 GetSetAccessor access:string? args:[&Pat] attributes:[&AttributeList] body:&Expr? is_get:bool return_type:&Type?
-  | 49 GetSetMember access:string? attributes:[&AttributeList] getter:&GetSetAccessor? head_pat:&LongIdentPat? is_static:bool leading_keyword:MemberLeading name:&LongIdent? setter:&GetSetAccessor?
+  | 49 GetSetMember access:string? attributes:[&AttributeList] doc:string? getter:&GetSetAccessor? head_pat:&LongIdentPat? is_static:bool leading_keyword:MemberLeading name:&LongIdent? setter:&GetSetAccessor?
   | 50 HashConstraintType inner:&Type?
   | 51 HashDirectiveDecl
   | 52 IdentExpr ident:string?
   | 53 IfThenElseExpr condition:&Expr? else_branch:&Expr? has_else:bool then_branch:&Expr?
   | 54 ImplFile modules:[&ModuleOrNamespace]
-  | 55 ImplicitCtor access:string? args:&Pat? attributes:[&AttributeList] self_id:string?
+  | 55 ImplicitCtor access:string? args:&Pat? attributes:[&AttributeList] doc:string? self_id:string?
   | 56 IndexRangeExpr lower:&Expr? upper:&Expr?
   | 57 InferredDowncastExpr expr:&Expr?
   | 58 InferredUpcastExpr expr:&Expr?
@@ -101,11 +101,11 @@ Node =
   | 94 MemberMethod attributes:[&AttributeList] binding:&Binding? is_static:bool leading_keyword:MemberLeading
   | 95 MemberSig access:string? attributes:[&AttributeList] getter_access:string? leading_keyword:MemberSigLeading prop_kind:AutoPropertyKind setter_access:string? val_sig:&ValSig?
   | 96 ModuleAbbrevDecl ident:&LongIdent? long_id:&LongIdent?
-  | 97 ModuleOrNamespace access:string? attributes:[&AttributeList] decls:[&ModuleDecl] is_anon:bool is_rec:bool kind:ModuleOrNamespaceKind long_id:&LongIdent? sig_decls:[&SigDecl]
+  | 97 ModuleOrNamespace access:string? attributes:[&AttributeList] decls:[&ModuleDecl] doc:string? is_anon:bool is_rec:bool kind:ModuleOrNamespaceKind long_id:&LongIdent? sig_decls:[&SigDecl]
   | 98 NamePatPair name:string? pat:&Pat?
   | 99 NamePatPairs pairs:[&NamePatPair]
   | 100 NamedPat active_pat_name:&ActivePatName? ident:string?
-  | 101 NestedModuleDecl access:string? attributes:[&AttributeList] decls:[&ModuleDecl] is_rec:bool long_id:&LongIdent? sig_decls:[&SigDecl]
+  | 101 NestedModuleDecl access:string? attributes:[&AttributeList] decls:[&ModuleDecl] doc:string? is_rec:bool long_id:&LongIdent? sig_decls:[&SigDecl]
   | 102 NewExpr arg:&Expr? target_type:&Type?
   | 103 NullExpr keyword:string?
   | 104 NullPat keyword:string?
@@ -125,7 +125,7 @@ Node =
   | 118 RationalConstRational denominator:string? numerator:string?
   | 119 RecordExpr copy_source:&Expr? fields:[&RecordField] inherit:&InheritMember?
   | 120 RecordField field_name:&LongIdent? value:&Expr?
-  | 121 RecordFieldDecl attributes:[&AttributeList] ident:string? is_mutable:bool ty:&Type?
+  | 121 RecordFieldDecl attributes:[&AttributeList] doc:string? ident:string? is_mutable:bool ty:&Type?
   | 122 RecordPat fields:[&RecordPatField]
   | 123 RecordPatField name:&LongIdent? pat:&Pat?
   | 124 RecordRepr access:string? fields:[&RecordFieldDecl]
@@ -151,19 +151,19 @@ Node =
   | 144 TyparExpr ident:string?
   | 145 TypeAbbrev ty:&Type?
   | 146 TypeAppExpr expr:&Expr? type_args:[&Type]
-  | 147 TypeDefn access:string? attributes:[&AttributeList] constraints:[&TyparConstraint] implicit_ctor:&ImplicitCtor? long_id:&LongIdent? members:[&MemberDefn] repr:&TypeDefnRepr? typar_decls:&TyparDecls?
+  | 147 TypeDefn access:string? attributes:[&AttributeList] constraints:[&TyparConstraint] doc:string? implicit_ctor:&ImplicitCtor? long_id:&LongIdent? members:[&MemberDefn] repr:&TypeDefnRepr? typar_decls:&TyparDecls?
   | 148 TypeDefnsDecl defns:[&TypeDefn]
   | 149 TypeTestExpr expr:&Expr? ty:&Type?
   | 150 TypedExpr expr:&Expr? ty:&Type?
   | 151 TypedPat pat:&Pat? ty:&Type?
-  | 152 UnionCase attributes:[&AttributeList] fields:[&UnionCaseField] full_type:&Type? ident:string? operator_name:string?
-  | 153 UnionCaseField ident:string? ty:&Type?
+  | 152 UnionCase attributes:[&AttributeList] doc:string? fields:[&UnionCaseField] full_type:&Type? ident:string? operator_name:string?
+  | 153 UnionCaseField doc:string? ident:string? ty:&Type?
   | 154 UnionRepr access:string? cases:[&UnionCase]
   | 155 Unsupported identifiers:[string] what:string
   | 156 UpcastExpr expr:&Expr? ty:&Type?
   | 157 ValDecl attributes:[&AttributeList] val_sig:&ValSig?
-  | 158 ValField access:string? attributes:[&AttributeList] ident:string? is_mutable:bool is_static:bool ty:&Type?
-  | 159 ValSig access:string? active_pat_name:&ActivePatName? constraints:[&TyparConstraint] ident:string? is_inline:bool is_mutable:bool literal_value:&Expr? ty:&Type? typar_decls:&TyparDecls?
+  | 158 ValField access:string? attributes:[&AttributeList] doc:string? ident:string? is_mutable:bool is_static:bool ty:&Type?
+  | 159 ValSig access:string? active_pat_name:&ActivePatName? constraints:[&TyparConstraint] doc:string? ident:string? is_inline:bool is_mutable:bool literal_value:&Expr? ty:&Type? typar_decls:&TyparDecls?
   | 160 VarType ident:string? is_head_type:bool
   | 161 WhileExpr body:&Expr? cond:&Expr?
   | 162 WildcardPat underscore:string?

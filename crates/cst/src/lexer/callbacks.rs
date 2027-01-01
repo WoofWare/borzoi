@@ -10,17 +10,44 @@ use logos::Lexer;
 use super::{InterpKind, LexError, Token};
 
 pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<(), LexError> {
-    // `(*` is already consumed. F# block comments nest, but the `comment` rule
-    // in `lex.fsl` also recognises embedded char and string literals so that
-    // characters inside them don't get mistaken for comment delimiters. We
-    // mirror those special cases (`(*)`, `'…'`, `"…"`, `"""…"""`, `@"…"`).
+    // `(*` is already consumed.
     let remainder = lex.remainder();
-    let bytes = remainder.as_bytes();
+    let comment = scan_block_comment(remainder.as_bytes());
+    lex.bump(comment.end.unwrap_or(remainder.len()));
+    match comment.end {
+        Some(_) => Ok(()),
+        None => Err(LexError::UnterminatedComment),
+    }
+}
+
+/// Whether the block comment `comment` holds `(*)` where F# reads it as such, and
+/// not in a string or a character.
+pub(crate) fn block_comment_holds_parenthesised_star(comment: &str) -> bool {
+    comment
+        .strip_prefix("(*")
+        .is_some_and(|rest| scan_block_comment(rest.as_bytes()).has_parenthesised_star)
+}
+
+struct BlockComment {
+    /// Where the comment ends, or `None` if it does not.
+    end: Option<usize>,
+    /// Whether `(*)` is in it.
+    has_parenthesised_star: bool,
+}
+
+/// Reads a block comment from just after its `(*`.
+fn scan_block_comment(bytes: &[u8]) -> BlockComment {
+    // F# block comments nest, but the `comment` rule in `lex.fsl` also recognises
+    // embedded char and string literals so that characters inside them don't get
+    // mistaken for comment delimiters. We mirror those special cases (`(*)`,
+    // `'…'`, `"…"`, `"""…"""`, `@"…"`).
+    let mut has_parenthesised_star = false;
     let mut depth: usize = 1;
     let mut i = 0;
     while i < bytes.len() {
         // `(*)` is the parenthesised-star operator, not a nested-comment opener.
         if matches_at(bytes, i, b"(*)") {
+            has_parenthesised_star = true;
             i += 3;
             continue;
         }
@@ -33,8 +60,10 @@ pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<()
             depth -= 1;
             i += 2;
             if depth == 0 {
-                lex.bump(i);
-                return Ok(());
+                return BlockComment {
+                    end: Some(i),
+                    has_parenthesised_star,
+                };
             }
             continue;
         }
@@ -65,8 +94,10 @@ pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<()
         }
         i += 1;
     }
-    lex.bump(bytes.len());
-    Err(LexError::UnterminatedComment)
+    BlockComment {
+        end: None,
+        has_parenthesised_star,
+    }
 }
 
 #[inline]
@@ -179,9 +210,10 @@ fn match_char_literal(bytes: &[u8], i: usize) -> Option<usize> {
         }
         return Some(i + 1 + 3);
     }
-    // Plain form: '<one UTF-8 char>'.
+    // Plain form: '<one UTF-16 code unit>', as F#'s lexer reads the file as those. A
+    // character of four bytes in UTF-8 takes two.
     let first = *rest.first()?;
-    let n = utf8_char_len(first)?;
+    let n = utf8_char_len(first).filter(|&n| n < 4)?;
     if rest.len() < n + 1 || rest[n] != b'\'' {
         return None;
     }

@@ -15,8 +15,8 @@ use borzoi_cst::directives::preprocess;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
-    COMPILED, Declared, Input, InputFile, Language, MAX_INPUT_BYTES, MAX_ROUNDS, Malformed, Output,
-    Refusal, Request, Stopped, Table, Value, run,
+    COMPILED, Declared, Input, InputFile, Language, MAX_INPUT_BYTES, MAX_LINE_BYTES, MAX_ROUNDS,
+    Malformed, Output, Refusal, Request, Stopped, Table, Value, run,
 };
 use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent};
@@ -650,6 +650,17 @@ fn a_file_that_is_too_long_or_too_deep_is_refused() {
     }
     let (longest, calls) = ends_for(bytes_of("big.fs"), " ".repeat(MAX_INPUT_BYTES));
     assert_eq!((longest, calls), (Refusal::NothingNew, 2));
+
+    assert!(DOCUMENT.contains("a line longer than 4,194,303 bytes"));
+    for end in ["\n", "\r\n"] {
+        let line = |length| format!("let x = 1{end}{}{end}let y = 2{end}", " ".repeat(length));
+        // With the answer given, there is nothing new.
+        assert_eq!(ends(line(MAX_LINE_BYTES)), (Refusal::NothingNew, 2));
+        let (long, _) = ends(line(MAX_LINE_BYTES + 1));
+        let input = "big.fs".to_owned();
+        assert_eq!(long, Refusal::LineTooLong { input, line: 2 });
+        assert!(long.to_string().contains("4194303"), "{long}");
+    }
 
     let nested = 20_000;
     let (tall, _) = ends(format!(

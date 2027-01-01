@@ -642,7 +642,7 @@ mod tests {
             "value\tPart\tFill\t{expr = enum Expr",
             "value\tPart\tFill\t()",
             "accessor\tAppExpr\tFunc\tbool",
-            "accessor\tAppExpr\tfunc\tstring",
+            "accessor\tAppExpr\tfunc\tstr",
             "accessor\tAppExpr\tfunc\toption  token",
             "accessor AppExpr func bool",
         ] {
