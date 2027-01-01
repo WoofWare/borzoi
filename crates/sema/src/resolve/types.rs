@@ -28,7 +28,7 @@ use super::model::{
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
-    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
+    ActivePatternShape, MemberEntry, NamePosition, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
     TieredResolution,
 };
 use crate::names::{NameKey, PathKey, Segments};
@@ -3951,6 +3951,11 @@ impl<'a> Resolver<'a> {
                         // head (`Red`) is a provisional binder, resolved in the
                         // binders loop, so it is skipped here.
                         self.record(single.fcs_range(), res);
+                        self.withhold_if_private_case(
+                            &id_text(single),
+                            single.fcs_range(),
+                            NamePosition::Pattern,
+                        );
                         // A case whose attributes FCS may reject abandons the
                         // pattern under it. A head behind an entity that may
                         // carry an error-level attribute may be no case at all

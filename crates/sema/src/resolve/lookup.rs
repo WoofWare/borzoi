@@ -25,9 +25,9 @@ use super::model::{
 use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
-    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
-    RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
-    TieredResolution,
+    AssemblyPath, CaseTier, CrossFileCase, MarkReach, NamePosition, OpenInterpretation,
+    OpenedApShape, RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto,
+    ShorteningPrefix, TieredResolution,
 };
 use super::types::FoundUnion;
 use super::unknowables::Unknowable;
@@ -446,6 +446,9 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
+        for name in &entity.private_case_names {
+            self.scope.add_private_case(name, open_pos, false);
+        }
         let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
             UnionCases::Known(cases) => cases
                 .iter()
@@ -822,6 +825,12 @@ impl<'a> Resolver<'a> {
         demote: bool,
         demote_cases: bool,
     ) {
+        for (name, below_a_value) in surfaces
+            .iter()
+            .flat_map(OpenFoldSurface::private_case_names)
+        {
+            self.scope.add_private_case(name, open_pos, below_a_value);
+        }
         let generation = self.scope.open_generation;
         // A name supplied by two *different* surfaces is a reference-order contest:
         // demote it. Within ONE surface, fold order decides (latest push wins), so
@@ -3405,6 +3414,44 @@ impl<'a> Resolver<'a> {
             })
     }
 
+    /// Note the answer just recorded for `name` at `range` for withdrawal
+    /// ([`Self::withdraw_answers_behind_private_cases`]) if it was in scope before an
+    /// `open` that brought in a private case of the name
+    /// ([`OpenScope::private_cases`](super::open_scope::OpenScope::private_cases)).
+    ///
+    /// An answer whose place isn't known counts as one from before.
+    pub(super) fn withhold_if_private_case(
+        &mut self,
+        name: &str,
+        range: TextRange,
+        position: NamePosition,
+    ) {
+        let Some(&case) = self.scope.private_cases.get(name) else {
+            return;
+        };
+        let entry = match position {
+            NamePosition::Expression => self.lookup_entry(name),
+            NamePosition::Pattern => self.case_reference_entry(name, false),
+        };
+        let since = entry
+            .and_then(|e| match e.from_open || e.mark.is_some() {
+                true => Some(e.open_pos),
+                false => self
+                    .value_resolution_def_range(e.resolution)
+                    .map(|r| u32::from(r.start())),
+            })
+            .unwrap_or(0);
+        let before = match position {
+            NamePosition::Expression => {
+                since < case.pos || since == case.pos && !case.below_a_value
+            }
+            NamePosition::Pattern => since <= case.pos,
+        };
+        if before {
+            self.behind_private_case.push(range);
+        }
+    }
+
     /// If a *constructor case* named `name` is in scope — a union case, an
     /// exception constructor, or an active-pattern case (an entry pointing at its
     /// recognizer) — return its resolution: a constructor-shaped pattern head
@@ -3443,6 +3490,7 @@ impl<'a> Resolver<'a> {
         let res = self.case_reference(name);
         if let Some(res) = res {
             self.record(range, res);
+            self.withhold_if_private_case(name, range, NamePosition::Pattern);
         }
         if res.is_none_or(|r| matches!(r, Resolution::Deferred(_)))
             && let Some(cause) = self.bare_case_decline(name, true)

@@ -439,9 +439,26 @@ pub struct OpenFoldSurface {
     /// source. They don't displace values from this same source and don't
     /// appear as value entries here.
     pub contestant_names: Vec<String>,
+    /// The union cases that only their own assembly can use, each with how many
+    /// [`Self::entries`] come before it. An `open` brings the name in, and a use
+    /// that means the case is an error.
+    pub private_cases: Vec<(String, usize)>,
 }
 
 impl OpenFoldSurface {
+    /// The names of [`Self::private_cases`], each with whether a value of this
+    /// surface has the name after it. Then an expression means the value, while a
+    /// pattern still means the case.
+    pub(crate) fn private_case_names(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.private_cases.iter().map(|(name, before)| {
+            let mut later = self.entries[*before..].iter();
+            (
+                name.as_str(),
+                later.any(|e| e.is_value() && e.name == *name),
+            )
+        })
+    }
+
     /// Could opening this module or namespace make `name` available as an
     /// unqualified value? Returns `true` when the list is incomplete. Ignores
     /// pattern-only names and the type names in [`Self::contestant_names`].
@@ -463,6 +480,7 @@ static RESIDUE_ONLY_SURFACE: OpenFoldSurface = OpenFoldSurface {
     residue: true,
     residue_below_vals: false,
     contestant_names: Vec::new(),
+    private_cases: Vec::new(),
 };
 
 /// The precomputed answer for the closure-fixed arms of
@@ -4624,6 +4642,10 @@ impl AssemblyEnv {
                 });
             }
             if c.kind == EntityKind::Union && !c.is_require_qualified_access {
+                let before = out.entries.len();
+                let private = c.private_case_names.iter();
+                out.private_cases
+                    .extend(private.map(|name| (name.clone(), before)));
                 match &c.union_cases {
                     // The case names could not be recovered (a foreign CCU, no
                     // pickle, an unattributable one). The hidden names are
@@ -4637,8 +4659,8 @@ impl AssemblyEnv {
                         }
                     }
                     // The complete accessible-case list — possibly empty (a
-                    // private representation contributes nothing to a
-                    // cross-assembly open, and is NOT residue).
+                    // private representation's names are
+                    // [`OpenFoldSurface::private_cases`], and NOT residue).
                     // Each case names its definite target when the union is one we
                     // may act on ([`Self::union_case_index`]); otherwise it is in
                     // scope and opaque.
@@ -8387,6 +8409,7 @@ pub(crate) mod from_views_tests {
             union_cases: UnionCases::Unknowable,
             union_case_makers: Vec::new(),
             static_extension_member_names: Vec::new(),
+            private_case_names: Vec::new(),
             is_extension_container: false,
             custom_attrs: vec![],
             abbreviation_target: None,

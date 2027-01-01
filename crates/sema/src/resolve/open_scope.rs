@@ -122,6 +122,12 @@ pub(super) struct OpenScope {
     /// earlier opens stay resolvable. Block-scoped (reset per top-level block,
     /// saved/restored across nested modules) like `imports`.
     pub(super) open_generation: usize,
+    /// The names of the union cases that an `open` brought in from an assembly
+    /// that keeps them to itself (`type U = private | A`), each with its last such
+    /// `open`. FCS finds the case by the name and reports an error, so an answer
+    /// from before that `open` is withdrawn when the walk is over
+    /// ([`Resolver::withhold_if_private_case`]). The walk decides nothing by them.
+    pub(super) private_cases: HashMap<String, PrivateCase>,
     /// The start offset of the latest `open` (of any kind) in scope in this
     /// top-level block: an open is scoped to its module, so leaving a nested
     /// module restores it. The positional contest of the attribute and type
@@ -291,7 +297,38 @@ impl<'a> PrefixRef<'a> {
     }
 }
 
+/// An `open` that brought in a private case ([`OpenScope::private_cases`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PrivateCase {
+    /// Where the `open` is, `0` for an implicit one.
+    pub(super) pos: u32,
+    /// The same `open` brought in a value of the name after the case.
+    pub(super) below_a_value: bool,
+}
+
 impl OpenScope {
+    /// Record that the `open` at `pos` brings in a private case `name`.
+    pub(super) fn add_private_case(&mut self, name: &str, pos: u32, below_a_value: bool) {
+        #[cfg(feature = "surface-reference")]
+        if !super::private_case_reference::takes_note() {
+            return;
+        }
+        let case = PrivateCase { pos, below_a_value };
+        self.private_cases
+            .entry(name.to_string())
+            .and_modify(|last| {
+                *last = match last.pos == pos {
+                    // Two of one `open`, in an order that isn't known.
+                    true => PrivateCase {
+                        pos,
+                        below_a_value: last.below_a_value && below_a_value,
+                    },
+                    false => case,
+                }
+            })
+            .or_insert(case);
+    }
+
     /// The scope at the start of a top-level block: only the implicit
     /// auto-opens are in scope (`imports` and `shortening`), no explicit open
     /// has raised any opacity, and the block's header supplies the rest.
@@ -311,6 +348,7 @@ impl OpenScope {
             module_open_prefixes: Vec::new(),
             assembly_open_prefixes: Vec::new(),
             open_generation: 0,
+            private_cases: HashMap::default(),
             latest_open_pos: 0,
             pattern_suppressed_case_ids: HashSet::default(),
             opacity: OpenOpacityState::default(),

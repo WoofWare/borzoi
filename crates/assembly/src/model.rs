@@ -765,6 +765,15 @@ pub struct Entity {
     /// For calls on a value such as `x.M`, see
     /// [`Self::extension_member_names`].
     pub static_extension_member_names: Vec<String>,
+    /// Names of the union cases that another assembly can't use, as in `type U =
+    /// private | A | B`. They aren't in [`Self::union_cases`], but an `open`
+    /// brings them into scope all the same: after it, `A` means this case, and
+    /// F# reports that it isn't accessible.
+    ///
+    /// Empty where the reader doesn't know a union's cases. A signature that
+    /// doesn't say what the type is gives another assembly no cases at all, and
+    /// has none here either.
+    pub private_case_names: Vec<String>,
     /// Whether `ExtensionAttribute` marks this type as a container for C#-style
     /// extension methods. F# requires the attribute on both the type and the
     /// method. Check [`MethodLike::is_extension_method`] too.
