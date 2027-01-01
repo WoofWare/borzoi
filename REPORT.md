@@ -125,7 +125,7 @@ It looked at the version before the first review, and I haven't sent another for
 | `borzoi-cst`: all other tests | 4,396 pass |
 | the `recovery` sweep, whose manifest moves | 7 pass |
 | `borzoi` (the server): unit tests | 1,274 pass |
-| `borzoi` (the server): all other tests | **not finished:** 524 of 849 pass, none failed, and then my time limit stopped the run |
+| `borzoi` (the server): all other tests | **not finished:** 524 of 842 passed, none failed, and then my time limit stopped the run |
 
 On `fcb04d7c3`, the version of the fourth review, all 842 of those passed. I didn't start them again, as they take over an hour here, so that's left to CI.
 
