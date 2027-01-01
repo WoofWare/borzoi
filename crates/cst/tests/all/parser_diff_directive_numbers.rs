@@ -88,7 +88,9 @@ const GAPS: &[&str] = &[
 
 /// A number of each kind: the `INT32`s F# takes, integers with other
 /// suffixes, big integers, floats, decimals, hex floats, `..`, a folded
-/// sign, a value its type can't hold, and a malformed number.
+/// sign, a value its type can't hold, a malformed number, and two with a
+/// non-ASCII digit: a big integer, which F# keeps as text with no error of its
+/// own, and an `int64`, whose value F# can't read.
 const NUMBERS: &[&str] = &[
     "1",
     "1l",
@@ -108,6 +110,8 @@ const NUMBERS: &[&str] = &[
     "128y",
     "1e",
     "2147483648",
+    "\u{663}I",
+    "\u{663}L",
 ];
 
 /// What follows the number.
@@ -332,15 +336,15 @@ const QUICK_EXPECTED: &[(&str, usize)] = &[
 /// [`QUICK_EXPECTED`] for the full grid.
 const FULL_EXPECTED: &[(&str, usize)] = &[
     ("`..`", 144),
-    ("a byte string argument", 976),
-    ("a lone CR before the number", 3216),
+    ("a byte string argument", 1040),
+    ("a lone CR before the number", 3440),
     ("a sign glued to what precedes it", 96),
-    ("a tab before the number", 3424),
-    ("after `1l`", 1272),
-    ("after `do`", 1184),
-    ("after `light` or `indent`", 7810),
-    ("on a later line", 4704),
-    ("our error alone", 2800),
+    ("a tab before the number", 3648),
+    ("after `1l`", 1368),
+    ("after `do`", 1264),
+    ("after `light` or `indent`", 8342),
+    ("on a later line", 5056),
+    ("our error alone", 3040),
 ];
 
 /// The quick grid against F# ([`check_grid`]): every head and context, with
@@ -392,7 +396,7 @@ const LATER_HEADS: &[&str] = &[
 ];
 
 /// [`QUICK_EXPECTED`] for the grid of [`LATER_HEADS`].
-const LATER_EXPECTED: &[(&str, usize)] = &[("`..`", 96), ("our error alone", 2304)];
+const LATER_EXPECTED: &[(&str, usize)] = &[("`..`", 96), ("our error alone", 2496)];
 
 /// Every number of the full grid as a directive's second and third argument,
 /// after each kind of argument F# takes ([`LATER_HEADS`]), against F#
