@@ -972,9 +972,12 @@ pub struct NormalisedBinding {
     /// of it, for every binding but a bang binder, and parses the unannotated
     /// `let f x = e : T` to that same wrapped expression, so this field is what
     /// tells the two apart. A `:` with no type after it is
-    /// [`NormalisedType::FromParseError`]. The attributes (`: [<A>] T`) are
-    /// elided.
+    /// [`NormalisedType::FromParseError`]. The attributes (`: [<A>] T`) are in
+    /// the type too, where both sides compare them.
     pub return_type: Option<NormalisedType>,
+    /// The attributes on the return type of an `extern`, `extern [<A>] int f()`,
+    /// which its type doesn't have. Empty for every other binding.
+    pub extern_return_attributes: Vec<Vec<NormalisedAttribute>>,
     pub expr: NormalisedExpr,
 }
 
@@ -1537,9 +1540,14 @@ pub enum NormalisedExpr {
     },
     /// `SynExpr.Sequential` — flattened to an n-ary list to match how
     /// FCS's right-leaning `Sequential(_, _, e1, Sequential(_, _, e2,
-    /// e3, …))` projects. The debug-point flag, `isTrueSeq`, range,
+    /// e3, …))` projects. The debug-point flag, range,
     /// and trivia are elided.
-    Sequential(Vec<NormalisedExpr>),
+    Sequential {
+        statements: Vec<NormalisedExpr>,
+        /// The positions in `statements` of those that come after a `then`, as in
+        /// `new () = T(1) then f ()`: FCS's `isTrueSeq` is `false` before one.
+        after_then: Vec<usize>,
+    },
     /// `SynExpr.InterpolatedString of contents *
     ///                                 synStringKind: SynStringKind *
     ///                                 range` (`SyntaxTree.fsi:970`).

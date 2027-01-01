@@ -12,7 +12,7 @@ use super::schema::File;
 use super::{CASES, case_of, compare};
 use crate::common::{collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source};
 
-fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
+pub fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
     let options = ParseOptions {
         file_kind,
         symbols: &HashSet::new(),
@@ -98,7 +98,7 @@ fn check_files(files: &[PathBuf]) -> (Filled, usize) {
     (all, wires)
 }
 
-fn corpus_files() -> Vec<PathBuf> {
+pub fn corpus_files() -> Vec<PathBuf> {
     collect_fsharp_corpus_files(&corpus_root()).expect("walk the corpus")
 }
 
@@ -194,6 +194,16 @@ const FIXTURES: &[(&str, FileKind, &[&str])] = &[
         "namespace N\ntype T =\n  member P : int with get, private set\n",
         FileKind::Sig,
         &["MemberSig.setter_access? true"],
+    ),
+    (
+        "let f<'a, .. > (x : 'a) = x\n",
+        FileKind::Impl,
+        &["TyparDecls.can_infer_more true"],
+    ),
+    (
+        "let f (private A b) = b\n",
+        FileKind::Impl,
+        &["LongIdentPat.access? true"],
     ),
 ];
 
