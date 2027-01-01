@@ -175,6 +175,7 @@ impl Output {
                 contributions: FileContributions {
                     root,
                     extension_statics: prescan.extension_statics,
+                    bare_names: prescan.bare_names,
                     module_opens,
                     namespace_opens,
                     custom_operations: prescan.custom_operations,

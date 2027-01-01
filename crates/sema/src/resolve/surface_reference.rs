@@ -20,18 +20,20 @@ use std::sync::Arc;
 use super::model::{FileSurface, ProjectItems, ResolvedFile};
 use super::{ProjectFile, resolve_project_surfaces, resolve_target};
 use crate::AssemblyEnv;
+use crate::qnof::QualifiedNameOfFile;
 use crate::recovery::SyntaxRecovery;
 
 /// Panic, naming each field that differs, unless the surface walk of `file`
 /// publishes `full`'s surface.
 pub(super) fn assert_surface_walk_agrees(
     file: &ImplFile,
+    name: Option<&QualifiedNameOfFile>,
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
     full: &ResolvedFile,
 ) {
-    let surface = super::surface_file(file, preceding, assemblies, recovery);
+    let surface = super::surface_named_file(file, name, preceding, assemblies, recovery);
     if surface == full.surface {
         return;
     }

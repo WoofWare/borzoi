@@ -17,6 +17,7 @@
 //! entity. A per-project count of expected assembly resolutions keeps it from
 //! passing vacuously.
 
+use crate::common::resolve_clean_project as resolve_project;
 use crate::common::{
     ensure_assembly_fixture_built, fixture_file, invoke_fcs_dump_project_with_refs,
     parse_fcs_uses_project,
@@ -25,7 +26,7 @@ use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, Resolution};
 
 /// The fixture's assembly simple name (its `<AssemblyName>`).
 const FIXTURE_ASM: &str = "SemaAssemblyEnvFixture";

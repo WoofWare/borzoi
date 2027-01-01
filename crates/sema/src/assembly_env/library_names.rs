@@ -69,6 +69,11 @@ impl CanonicalPath {
         let names = path.iter().map(|name| name_key(name.as_ref()).to_string());
         CanonicalPath(names.collect())
     }
+
+    /// Its names, outermost first.
+    pub(crate) fn names(&self) -> &[String] {
+        &self.0
+    }
 }
 
 /// What a file opens, going by its text.
@@ -352,6 +357,38 @@ impl LibraryNames {
             }
         }
         Some(found)
+    }
+
+    /// The namespace, module or type `name` that is directly in `holder`.
+    pub(crate) fn holder_in(&self, holder: HolderId, name: &str) -> Option<HolderId> {
+        self.holders[holder.0].within.get(name_key(name)).copied()
+    }
+
+    /// What is directly in any of `holders` by `name`, whatever a file opens; and in which.
+    pub(crate) fn held_in(
+        &self,
+        holders: &HashSet<HolderId>,
+        name: &str,
+    ) -> impl Iterator<Item = (HolderId, What)> {
+        let held = self.called(name);
+        let held = held.filter(|thing| holders.contains(&thing.holder));
+        held.map(|thing| (thing.holder, thing.what))
+    }
+
+    /// Whether F# is certain to have `found` in scope, which is directly in a namespace, in a
+    /// file that opens `reach`. [`Self::in_reach`] also lists what it only may have.
+    ///
+    /// An `open` can write a part of a module's path, if something that is open already has the
+    /// rest. But F# reports one that does that with a namespace (FS0893). So that counts only if
+    /// an `open` writes its whole path, if the file is in it, or if an attribute opens it, and
+    /// that only in the assembly which has the attribute.
+    pub fn is_in_scope(&self, found: &Found, reach: &Reach<'_>) -> bool {
+        let opened_by = &self.holders[found.within.0].opened_by;
+        let path = self.path_of(found.within);
+        path.0.is_empty()
+            || path == reach.namespace
+            || reach.opens.contains(&path)
+            || opened_by.iter().any(|by| Some(by.0) == found.assembly)
     }
 
     /// Everything that F# may call `name`.

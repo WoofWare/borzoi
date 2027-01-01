@@ -263,7 +263,7 @@ fn module_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The accessor spellings an F# property or event compiles to.
-const ACCESSOR_PREFIXES: [&str; 4] = ["get_", "set_", "add_", "remove_"];
+pub(super) const ACCESSOR_PREFIXES: [&str; 4] = ["get_", "set_", "add_", "remove_"];
 
 /// The names that source could write for the entry `entry` of a signature's
 /// string table, but for what [`name_key`] cuts off: the entry itself; each case
@@ -671,6 +671,18 @@ impl ExistenceSet {
             || !self.sites(name, is_static).is_empty()
     }
 
+    /// The same for an extension that F# finds through the name of the type it extends. That
+    /// is only one that F# source declares as a `static member`. A C#-style extension is a static
+    /// method too, and [`Self::extension_named_anywhere`] counts it, but F# only calls it as an
+    /// instance method.
+    pub(crate) fn static_member_extension_named_anywhere(&self, name: &str) -> bool {
+        let sites = || self.sites(name, true).into_iter();
+        self.unknowable
+            || self.synthetic
+            || !self.abbreviation_lenders.is_empty()
+            || sites().any(|site| site.instance == Some(false))
+    }
+
     /// Whether the container at `namespace` (a namespace, or a module's path)
     /// holds, anywhere in its entity tree, an abbreviation marked
     /// `[<Extension>]` or `[<AutoOpen>]` at any accessibility, which brings
@@ -687,7 +699,8 @@ impl ExistenceSet {
 mod tests {
     use super::{ExistenceInput, ExistenceSet, Names, Pieces};
     use borzoi_assembly::{
-        ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
+        ExistenceIndex, ExtensionRow, IlTypeRow, IlVisibility, IndexLayer, PickleLayer,
+        PickledEntityKind, PickledEntityRow,
     };
 
     fn segs(path: &str) -> Vec<String> {
@@ -814,6 +827,39 @@ mod tests {
         // One child per entity: each spelled-alike module walked once.
         let children: usize = set.children.values().map(Vec::len).sum();
         assert_eq!(children, 26, "the two spellings were walked separately");
+    }
+
+    /// A C#-style extension is a static method, so it may be in the way of a static call. But F#
+    /// finds only an F# `static member` through the name of the type that it extends.
+    #[test]
+    fn a_static_member_alone_extends_a_types_name() {
+        for (instance, may_be_static, extends_the_name) in [
+            (Some(true), false, false),
+            (Some(false), true, true),
+            (None, true, false),
+        ] {
+            let extension = ExtensionRow {
+                layer: IndexLayer::Pickle,
+                namespace: segs("N"),
+                enclosing: segs("Ext"),
+                names: vec!["Go".to_string()],
+                instance,
+            };
+            let index = ExistenceIndex {
+                il: Vec::new(),
+                pickle: PickleLayer::NotFSharp,
+                extensions: vec![extension],
+                may_have_unlisted_types: false,
+            };
+            let mut set = ExistenceSet::default();
+            set.add(&ExistenceInput::Read(index), &[]);
+            let found = (
+                set.extension_named_anywhere("Go", true),
+                set.static_member_extension_named_anywhere("Go"),
+            );
+            assert_eq!(found, (may_be_static, extends_the_name), "{instance:?}");
+            assert!(!set.static_member_extension_named_anywhere("Other"));
+        }
     }
 
     #[test]

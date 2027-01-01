@@ -443,8 +443,7 @@ const TYPES: &[(&str, &str)] = &[
 /// Things to which `[<CompiledName>]` gives a name in the metadata that is not
 /// F#'s, by the one it renames and the namespace that holds it. In the source `$`
 /// is the name F# knows and `@` the other. Each is two shapes: `$` is the probed
-/// name in one, and `@` in the other, where F# finds nothing. The second is left out
-/// for the [`RENAMED_PROPERTIES`].
+/// name in one, and `@` in the other, where F# finds nothing.
 const RENAMED: &[(&str, &str, &str, &str)] = &[
     (
         "Class",
@@ -596,20 +595,6 @@ const RENAMED: &[(&str, &str, &str, &str)] = &[
         ".Hd",
         "[<CompiledName(\"@\")>]\ntype $() =\n    static member Th = 1\n",
     ),
-];
-
-/// Those of [`RENAMED`] that are properties. #2197 is to give no answer for a property if some
-/// property in the assembly is renamed to its name, and most shapes here have a property `Lf`.
-const RENAMED_PROPERTIES: &[&str] = &[
-    "AutoOpenType",
-    "Property",
-    "Getter",
-    "AutoProperty",
-    "Event",
-    "Inherited",
-    "UnionProperty",
-    "RecordProperty",
-    "ExceptionProperty",
 ];
 
 /// The names under which the metadata shows what F# calls `Hd` or `Lf`, or does
@@ -1196,9 +1181,6 @@ fn shapes() -> Vec<Shape> {
             ("From", *renamed, "ElsewhereOfHd"),
             ("To", "ElsewhereOfHd", *renamed),
         ] {
-            if which == "To" && RENAMED_PROPERTIES.contains(name) {
-                continue;
-            }
             let declared = declared.replace('$', known).replace('@', compiled);
             out.push(Shape::new(
                 format!("Renamed{which}{name}"),

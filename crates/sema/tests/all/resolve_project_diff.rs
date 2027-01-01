@@ -14,11 +14,12 @@
 //! module/namespace, which we do not model as a def yet, so they fall in the
 //! allowed `Deferred` / unrecorded bucket.
 
+use crate::common::resolve_clean_project as resolve_project;
 use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, Resolution};
 
 fn impl_file(src: &str) -> ImplFile {
     let p = parse(src);

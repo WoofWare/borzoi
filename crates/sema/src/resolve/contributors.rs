@@ -26,9 +26,10 @@
 use std::collections::BTreeSet;
 
 use borzoi_cst::syntax::{
-    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, ExternDecl, LetDecl,
+    MemberDefn, MemberLeading, ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind,
+    NestedModuleDecl, Pat, SigFile, SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr,
+    TypeDefnsDecl, UnionCase, ValDecl,
 };
 
 use super::lexical::Lexical;
@@ -36,9 +37,12 @@ use super::model::SlotClass;
 use super::model::{ProjectItems, ResolvedFile};
 use super::open_scope::OpenScope;
 use super::state::{MarkReach, ScopeEntry};
-use super::{Resolver, abbrev_target_single_ident, attrs_auto_open, is_type_augmentation};
+use super::{
+    Resolver, abbrev_target_single_ident, attrs_auto_open, is_any_augmentation,
+    is_type_augmentation,
+};
 use crate::assembly_env::{AssemblyEnv, CoreAttributeAliases, CustomOperationNames};
-use crate::binders::{BinderRole, PatternName, pattern_names};
+use crate::binders::{BinderRole, PatternName, every_let_pattern_binder_name, pattern_names};
 use crate::def::{DefKind, id_text};
 use crate::hash::HashSet;
 use crate::names::NameTable;
@@ -97,6 +101,8 @@ pub(super) struct FileContributions {
     /// whatever `T`: an `open type` brings the extension members in scope for
     /// the type it opens, and which type that is the name does not prove.
     pub(super) extension_statics: BTreeSet<String>,
+    /// What the file declares anywhere that may be in scope by its name alone.
+    pub(super) bare_names: BareNames,
     /// For a project module, what an `open` of it adds that the open's fold
     /// ([`Resolver::open_project_namespace_values`]) does not model: its
     /// `extern`s and constructible types, the `[<AutoOpen>]` children whose
@@ -118,6 +124,77 @@ pub(super) struct FileContributions {
     /// ([`crate::assembly_env::SLOT_ATTRIBUTE_NAMES`]), after which any
     /// attribute may be one ([`Resolver::type_slot_class`]).
     pub(super) declares_slot_attribute_alias: bool,
+}
+
+/// What a file, an implementation or a signature, declares anywhere that may be in scope by its
+/// name alone in an expression. Only a lookup past an opened module asks for this
+/// ([`super::opened_modules`]), because the walk may not know that the module which holds such a
+/// thing is open, or may have no entry for it (#2191). A type isn't here: its name is asked for
+/// with every other type's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct BareNames {
+    /// Every name, but for those in lower case, in the pattern of a module's own `let`, or of a
+    /// `val` or an `extern`: `let Version = …`, and `let Version, name = …`, where F# may read a
+    /// constructor instead.
+    pub(super) values: BTreeSet<String>,
+    /// Every name of a union's case, and of what may be one: `type T = Nn` declares a case where
+    /// there is no type `Nn`.
+    pub(super) cases: BTreeSet<String>,
+    /// Whether some type may be `[<AutoOpen>]`. It brings its static members into scope, and
+    /// those of what it abbreviates or inherits, which its text doesn't say.
+    pub(super) has_auto_open_type: bool,
+}
+
+impl BareNames {
+    /// Those of the file whose tree is `root`, where `may_auto_open` tells whether attributes may
+    /// be `[<AutoOpen>]`.
+    pub(super) fn of(
+        root: &SyntaxNode,
+        names: &NameTable,
+        may_auto_open: impl Fn(&mut dyn Iterator<Item = AttributeList>) -> bool,
+    ) -> BareNames {
+        let mut out = BareNames::default();
+        for declared in root.descendants_of::<LetDecl>() {
+            for pat in declared.bindings().filter_map(|binding| binding.pat()) {
+                let bound = every_let_pattern_binder_name(pat.syntax(), names);
+                out.values.extend(bound);
+            }
+        }
+        let declared = root.descendants_of::<ValDecl>().filter_map(|val| {
+            let declared = val.val_sig();
+            declared.and_then(|v| v.ident())
+        });
+        let declared = declared.chain(
+            root.descendants_of::<ExternDecl>()
+                .filter_map(|ext| ext.name().and_then(|n| n.idents().last())),
+        );
+        out.values
+            .extend(declared.map(|name| id_text(&name).to_string()));
+        out.values
+            .retain(|name| !name.starts_with(char::is_lowercase));
+        for defn in root.descendants_of::<TypeDefn>() {
+            out.has_auto_open_type |= may_auto_open(&mut defn.attributes());
+            if let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr()
+                && let Some(case) = abbrev.ty().as_ref().and_then(abbrev_target_single_ident)
+            {
+                out.cases.insert(id_text(&case).to_string());
+            }
+        }
+        for exn in root.descendants_of::<ExceptionDefnDecl>() {
+            out.has_auto_open_type |= may_auto_open(&mut exn.attributes());
+        }
+        let cases = root.descendants_of::<UnionCase>();
+        let cases = cases.filter_map(|case| case.ident());
+        out.cases
+            .extend(cases.map(|name| id_text(&name).to_string()));
+        out
+    }
+
+    pub(super) fn merge(&mut self, other: &BareNames) {
+        self.values.extend(other.values.iter().cloned());
+        self.cases.extend(other.cases.iter().cloned());
+        self.has_auto_open_type |= other.has_auto_open_type;
+    }
 }
 
 /// The part of [`FileContributions`] the walk records as it passes each
@@ -160,6 +237,15 @@ pub(super) fn declared_identifiers(node: &SyntaxNode) -> BTreeSet<String> {
         .collect();
     names.extend(operator_case_names(node));
     names
+}
+
+/// Every name that the type augmentations of the file rooted at `root`, an implementation or a
+/// signature, declare ([`FileContributions::extension_statics`]).
+pub(super) fn extension_statics(root: &SyntaxNode) -> BTreeSet<String> {
+    root.descendants_of::<TypeDefn>()
+        .filter(is_any_augmentation)
+        .flat_map(|defn| declared_identifiers(defn.syntax()))
+        .collect()
 }
 
 /// The names an augmentation's members may put in bare scope where its type
@@ -278,6 +364,26 @@ pub(super) fn core_attribute_spellings_trusted<'s>(
                 .flatten()
                 .all(|name| !aliases.possible.contains(name))
         })
+}
+
+/// Whether attribute lists *may* mark their target `[<AutoOpen>]`: spelled so, or carrying any
+/// attribute while written names cannot be trusted ([`core_attribute_spellings_trusted`], whose
+/// `alias_declared` and `aliases` these are).
+pub(super) fn attributes_may_auto_open(
+    alias_declared: bool,
+    aliases: &CoreAttributeAliases,
+    attrs: impl Iterator<Item = AttributeList>,
+) -> bool {
+    let spellings = attribute_spellings(attrs);
+    let trusted = core_attribute_spellings_trusted(
+        alias_declared,
+        aliases,
+        spellings.iter().map(String::as_str),
+    );
+    spellings
+        .iter()
+        .any(|s| s == "AutoOpen" || s == "AutoOpenAttribute")
+        || (!spellings.is_empty() && !trusted)
 }
 
 /// Whether a declaration carries FSharp.Core's `[<RequireQualifiedAccess>]`,
@@ -1083,18 +1189,13 @@ pub(super) fn signature_contributions(
     let renames = super::prescan::declares_core_attribute_alias(sig.syntax());
     rf.surface.declares_core_attribute_alias = renames;
     let aliases = assemblies.core_attribute_aliases();
+    let alias_declared = renames || preceding.core_attribute_alias_declared;
     let may_auto_open = |attrs: &mut dyn Iterator<Item = AttributeList>| {
-        let spellings = attribute_spellings(attrs);
-        let trusted = core_attribute_spellings_trusted(
-            renames || preceding.core_attribute_alias_declared,
-            aliases,
-            spellings.iter().map(String::as_str),
-        );
-        spellings
-            .iter()
-            .any(|s| s == "AutoOpen" || s == "AutoOpenAttribute")
-            || (!spellings.is_empty() && !trusted)
+        attributes_may_auto_open(alias_declared, aliases, attrs)
     };
+    rf.surface.contributions.bare_names =
+        BareNames::of(sig.syntax(), assemblies.names(), may_auto_open);
+    rf.surface.contributions.extension_statics = extension_statics(sig.syntax());
     // A signature's attributes are the ones later files see, so the custom
     // operations it declares count as an implementation's would
     // (`super::custom_operations::signature_custom_operations`).

@@ -10,6 +10,7 @@
 //! shapes against FCS.
 
 use crate::common::ensure_assembly_fixture_built;
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_assembly::{
     AbbreviationTarget, Access, Augmentation, Ecma335Assembly, EcmaView, Entity, EntityKind,
     Member, ModuleValue, SkippedMember, UnionCase, UnionCases,
@@ -21,7 +22,6 @@ use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, DeclineCause, EntityHandle,
     ProjectItems, Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 use std::path::PathBuf;
 
