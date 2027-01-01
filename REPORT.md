@@ -1,7 +1,7 @@
 # Report: #2231, the parser panics after a character that starts no token
 
-**Commit `1a8abfa`** on `claude/backtick-attribute-panic-2231`, one commit on
-`origin/main` `6aaa6c4`.
+**Commit `e2ad13c`** on `claude/backtick-attribute-panic-2231`, one commit on
+`origin/main` `780c355`.
 
 **It conflicts with `claude/operators-against-ranges-2254`** in one place: the
 `use classify::{…}` list in `parser/mod.rs`. Keep both edits: that branch adds
@@ -104,14 +104,18 @@ The first: the losses above, in the first design. The second, on this design:
 
 ## Checks
 
-On `main` at `6aaa6c4`, which changed how the parser records errors, so I ran
-everything in `cst` again:
+`main` came to conflict with this, so I rebased it. `main` now has the lex filter
+decide whether an operator is a prefix operator, so my change to the parser's
+own look-ahead for that is gone. The rest is as before.
+
+On this commit:
 - `cargo fmt --check`, and Clippy on `cst` and the server: passed.
-- All `cst` tests: 5,757 passed, none failed.
+- All `cst` tests: 5,795 passed, none failed.
+- The `parser-corpus-diff` sweep: passed, 4 of 4, with the same three lines moved.
+  (Its first run was killed for lack of memory, as I ran too much at once.)
+- The `layout-perturbation` sweep, which this commit extends: passed.
 
 On earlier bases, with the same change:
-- The `parser-corpus-diff` sweep on `066dfe0`: passed, 4 of 4, and moved only
-  the three lines above. It passes on `6aaa6c4` too.
 - The panic sweeps, built as CI builds them: 6 passed.
 - The server's 96 diagnostics tests passed, with the changed input.
 - Clippy on the workspace, Clippy on `cst` without features, and both
