@@ -1,14 +1,39 @@
 # #2278, point 2, started again: an entry that asks for another build
 
-- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `ca800841a`, on `origin/main` `780c3559c`.
-- **Status:** pushed, ready for Codex's first round.
-- **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds. It follows the independent verdict. 347 lines are added, about 100 of them code and its documentation. The old change had 2,377.
+- **Branch:** `claude/leave-out-other-builds-2278`, one commit, `9a3e418ce`, on `origin/main` `780c3559c`.
+- **Status:** pushed, ready for Codex's second round. The one finding of the first is fixed.
+- **This is a restart** of `claude/parked-reference-asks-for-a-build-2278`, which took three rounds.
 
-## For the pull request's description
+## Codex's first round
 
-> This restarts `claude/parked-reference-asks-for-a-build-2278`, which took three review rounds, with a narrower claim.
+**An entry with several frameworks listed the same reference more than once,** and out of order. Right: each framework added the edges again that had just been kept. Now the two lists are merged in one pass (`with_other_builds`): an edge that both have is kept once, and one that only a later framework has goes where the document has it.
 
-**The user should know:** the issue's point 3 then ends as "not claimed". That's less than its "done when" asks for.
+**The test** compares the entry's whole list, in order, for one, two and three frameworks. Three references ask for another build, two of them side by side, and each is there for all frameworks, for only the first, second or third, or for none: 375 projects. It failed before the fix. It fails too if the merge ignores the place in the document.
+
+**Before you use the text below:** its last sentence says that this took two rounds. That's right only if the second finds nothing.
+
+## PR text
+
+TITLE: Leave out a project that the entry asks for in another build
+
+Part of #2278.
+
+In the F# compiler's repository, `FSharp.Compiler.Service.Tests` asks for the `netstandard2.0` build of the compiler, with `SetTargetFramework` on its reference. It also gets the compiler plainly, through `FSharp.Test.Utilities`. We dropped the first reference and followed the second. In a project of that shape, we describe the library's build for the newest .NET, and say nothing of the other, which is the one that the project is really compiled against. So a name that only one of them has is explained wrongly, or not found.
+
+(In that repository itself, nobody sees this: it builds into `artifacts/bin`, where we don't look yet. We built a small project of the same shape to check.)
+
+Now, if the project that you're working on asks for another build of a library, we leave that library out, however it's reached, and say that its references are incomplete. Ten names on a reference count as asking, the same ten as before: `SetTargetFramework`, `SetConfiguration`, `Properties` and so on. In real builds, with the library also reached through another project, each of them gave the project another build of it, or none at all.
+
+**What stays as it is on main.** We can still read the wrong build, and call it certain, if:
+
+- a property, target or item steers how references are built, such as `NuGetTargetMoniker`;
+- we couldn't read a reference, and it's a second one to the same library;
+- two references to one library differ in `ExcludeAssets` or the other asset lists;
+- a reference has other metadata that matters, such as `ResolveableAssembly`.
+
+**What it costs.** `FSharp.Core.UnitTests` loses `FSharp.Core` needlessly, because it asks for the build that it would have got anyway. Of the 46 F# projects with references that I searched, it's the only one.
+
+This restarts `claude/parked-reference-asks-for-a-build-2278` with a narrower claim, after an independent design review. That one took three review rounds, and this one took two.
 
 ## What was wrong
 
@@ -47,7 +72,7 @@ All of these were wrong on `main` in real builds, and still are. The parked bran
 
   Without the rule, all ten rows fail: we listed Lib's ordinary DLL. The `SetTargetFramework` row has the shape of `FSharp.Compiler.Service.Tests`, which I didn't build itself.
 - **The graph's property test** has the new kind of edge too.
-- **Undo checks:** seven. Six are caught, one of them only after I'd added a row for it. The seventh, normalising the path before comparing it, can't be seen on Unix, where the evaluator has done that already. On Windows it hasn't.
+- **Undo checks:** eight. Seven are caught, one of them only after I'd added a row for it. The other, normalising the path before comparing it, can't be seen on Unix, where the evaluator has done that already. On Windows it hasn't.
 
 ## Which real projects lose a reference
 
@@ -64,9 +89,11 @@ That repository sends its output to `artifacts/bin`, where we don't look. So we 
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, all 1,275 unit tests of `borzoi` and all 832 of its integration tests. All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, all 1,276 unit tests of `borzoi`, and its comparisons of references with real builds. All passed.
 
-It merges cleanly with `main` at `b631b496e`, and with `claude/outputs-in-another-folder`.
+**On `ca800841a`,** before this round's fix: all 832 integration tests of `borzoi`.
+
+It merges cleanly with `main` and with `claude/outputs-in-another-folder`.
 
 **Left to CI:** the sweeps and `project-corpus-gate.sh`. Other SDKs than 10.0.401 had no real builds.
 
