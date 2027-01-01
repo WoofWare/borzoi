@@ -8,9 +8,11 @@
 //! each name that an expression may bind. Signature files aren't read at all, so
 //! this is only for projects without any.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use borzoi_assembly::op_name::compile_op_name;
 use borzoi_cst::syntax::*;
 use borzoi_sema::FcsRange as _;
 
@@ -43,6 +45,15 @@ pub(super) struct Attributes {
     pub(super) unknown: bool,
 }
 
+/// The type of an attribute.
+enum AttributeType {
+    /// FSharp.Core's of this name.
+    OfCore(Name),
+    /// One that says nothing of names: the project's own, or another library's.
+    Other,
+    NotKnown,
+}
+
 impl Attributes {
     /// What FSharp.Core's attribute of this name, in full, says of names, if anything.
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
@@ -60,10 +71,8 @@ impl Attributes {
 /// The environments of each file of a project, given in Compile order. A site
 /// inside another is the later of the two.
 ///
-/// `in_no_library` are names that no reference declares.
-pub fn walk_project(files: &[(PathBuf, ImplFile)], in_no_library: &[&str]) -> Vec<Vec<Site>> {
-    let names = in_no_library.iter().map(|n| Name::from(*n));
-    let mut environment = Environment::new(names);
+/// The first of them starts from `environment`.
+pub fn walk_project(files: &[(PathBuf, ImplFile)], mut environment: Environment) -> Vec<Vec<Site>> {
     let mut sites = Vec::new();
     for (path, file) in files {
         let mut walk = Walk {
@@ -330,6 +339,10 @@ impl Walk<'_> {
             return self.not_copied(into, module.syntax(), None);
         };
         let name = text(&token);
+        if into.inside(&name).is_some() {
+            // F# reports the second of one name, and leaves it out.
+            return self.not_copied(into, module.syntax(), None);
+        }
         if module.is_rec() || attributes.unknown {
             // If it opens itself it may add any name.
             let opens = attributes.auto_open || attributes.unknown;
@@ -356,6 +369,11 @@ impl Walk<'_> {
         if exception.abbrev_path().is_some() {
             return self.not_copied(into, exception.syntax(), Some(text(&token)));
         }
+        let attributes = self.attributes(exception.attributes());
+        if attributes.auto_open || attributes.unknown {
+            // It opens its static members.
+            return self.not_copied(into, exception.syntax(), None);
+        }
         let mut other_fields = Vec::new();
         for (i, field) in exception
             .union_case()
@@ -375,6 +393,10 @@ impl Walk<'_> {
                 },
             });
         }
+        let twice = |e: &Rc<Entity>| !e.is_module_or_namespace() && e.name == text(&token);
+        if into.contents.borrow().entities.iter().any(twice) {
+            return self.not_copied(into, exception.syntax(), None);
+        }
         let entity = Rc::new(Entity {
             access: self.access(&into.access, is_private(exception.access())),
             other_fields,
@@ -393,6 +415,10 @@ impl Walk<'_> {
     // ---- values ---------------------------------------------------------------
 
     fn values(&mut self, into: &Rc<Entity>, declaration: &LetDecl) {
+        if matches!(*into.kind.borrow(), Kind::Namespace) {
+            // A namespace has no values, which F# reports.
+            return self.unknown_site(declaration.syntax());
+        }
         let in_parentheses = |b: Binding| matches!(b.pat(), Some(Pat::Paren(_)));
         if declaration.is_rec() && declaration.bindings().any(in_parentheses) {
             // `let rec (f: int -> int) = ...`: F# reports it, and goes on without any
@@ -497,7 +523,7 @@ impl Walk<'_> {
         }
         let token = name?;
         let value = Value {
-            name: text(&token),
+            name: compile_op_name(&text(&token)).into(),
             place: self.place(&token),
             access,
             literal,
@@ -559,6 +585,23 @@ impl Walk<'_> {
                 }
                 None => return self.not_copied(into, declaration.syntax(), None),
             }
+        }
+        let mut names: HashSet<(Name, usize)> = HashSet::new();
+        for entity in into
+            .contents
+            .borrow()
+            .entities
+            .iter()
+            .filter(|e| !e.is_module_or_namespace())
+        {
+            names.insert((entity.name.clone(), entity.arity));
+        }
+        if !group
+            .iter()
+            .all(|(e, _)| names.insert((e.name.clone(), e.arity)))
+        {
+            // F# reports the second of one name, and leaves out what's with it.
+            return self.not_copied(into, declaration.syntax(), None);
         }
         let is_struct = |d: &TypeDefn| self.attributes(d.attributes()).is_struct;
         let is_struct: Vec<bool> = group.iter().map(|(_, d)| is_struct(d)).collect();
@@ -671,6 +714,16 @@ impl Walk<'_> {
         if attributes.unknown || attributes.measure || attributes.auto_open {
             return None;
         }
+        // Measures don't count, but for an abbreviation's (`ComputeTyconName`, 2592).
+        let mut arity = 0;
+        for parameter in definition.typar_decls().iter().flat_map(|t| t.typars()) {
+            let says = self.attributes(parameter.attributes());
+            if says.unknown {
+                return None;
+            }
+            let is_abbreviation = matches!(representation, TypeDefnRepr::Abbrev(_));
+            arity += usize::from(is_abbreviation || !says.measure);
+        }
         let of_struct = |is_struct| {
             if is_struct {
                 Kind::Constructed
@@ -741,7 +794,7 @@ impl Walk<'_> {
         }
         let access = self.access(&into.access, is_private(definition.access()));
         Some(Rc::new(Entity {
-            arity: definition.typar_decls().map_or(0, |t| t.typars().count()),
+            arity,
             inner_access: self.access(&access, private),
             access,
             constructor,
@@ -805,8 +858,19 @@ impl Walk<'_> {
         // The newest with that number of parameters, or else the newest.
         let of_arity = known.iter().find(|e| e.arity == arity);
         let found = of_arity.or(known.first().filter(|_| types.mark.is_none()));
+        if of_arity.is_none() && found.is_some() {
+            // F# rejects it, and what it makes of it isn't followed.
+            let mark = Mark {
+                cause: Cause::NotCopied,
+                hides: Hides::Constructor,
+                name: Some(entity.name.clone()),
+            };
+            *entity.kind.borrow_mut() = Kind::AbbreviatesUnknown(mark);
+            return None;
+        }
         let may_be_a_case = matches!(target, Some(Type::LongIdent(_)));
-        let of_itself = may_be_a_case && *name == entity.name;
+        // F# compares the type's own name with the number of its parameters.
+        let of_itself = may_be_a_case && *name == entity.name && entity.arity == 0;
         let kind = match (found, types.mark) {
             (Some(found), _) if !of_itself && !found.stands_for(entity) => {
                 Kind::Abbreviation(found.clone())
@@ -840,44 +904,76 @@ impl Walk<'_> {
 
     // ---- attributes ---------------------------------------------------------------
 
-    /// F# looks an attribute's type up like any other, `XAttribute` before `X`.
-    /// One whose name nothing in the project has is taken for FSharp.Core's, or for
-    /// another library's that says nothing of names.
+    /// What a declaration's attributes say. F# goes by the types that they are.
     pub(super) fn attributes(&self, lists: impl Iterator<Item = AttributeList>) -> Attributes {
         let mut out = Attributes::default();
         for attribute in lists.flat_map(|l| l.attributes().collect::<Vec<_>>()) {
-            let Some(path) = attribute.type_name().map(|p| names(&p)) else {
-                continue;
-            };
-            let Some((name, on)) = path.split_last() else {
-                continue;
-            };
-            let of_library = |mark: &Mark| mark.cause == Cause::Library;
-            if !on.is_empty() {
-                // Through the project's modules it may be anything.
-                let (found, mark) = self.environment.modules_at(on);
-                out.unknown |= !found.is_empty() || mark.is_some_and(|m| !of_library(&m));
-            }
-            for candidate in [format!("{name}Attribute"), name.to_string()] {
-                let types = self.environment.entries(Table::Types, &candidate);
-                let of_project =
-                    !types.known.is_empty() || types.mark.is_some_and(|m| !of_library(&m));
-                if on.is_empty() && of_project {
-                    // One of the project's own says nothing, unless it's another
-                    // name for one that does.
-                    let own = |e: &Entry| matches!(e, Entry::Entity(e) if !e.is_abbreviation());
-                    out.unknown |= !types.known.first().is_some_and(own);
-                    break;
+            let path = attribute.type_name().map(|p| names(&p)).unwrap_or_default();
+            let name = match self.attribute_type(&path) {
+                AttributeType::NotKnown => {
+                    out.unknown = true;
+                    continue;
                 }
-                // FSharp.Core's is there, before any type of the project by the short
-                // name.
-                if let Some(flag) = out.flag(&candidate) {
-                    *flag = true;
-                    break;
-                }
+                AttributeType::OfCore(name) => name,
+                AttributeType::Other => continue,
+            };
+            if let Some(flag) = out.flag(&name) {
+                *flag = true;
             }
         }
         out
+    }
+
+    /// F# looks an attribute's type up like any other, `XAttribute` before `X`.
+    fn attribute_type(&self, path: &[Name]) -> AttributeType {
+        let Some((name, on)) = path.split_last() else {
+            return AttributeType::Other;
+        };
+        let is = |found: &Rc<Entity>| match &found.place {
+            // It may be another name for one of FSharp.Core's.
+            _ if found.is_abbreviation() => AttributeType::NotKnown,
+            Place::Referenced { assembly, .. } if assembly == "FSharp.Core" => {
+                AttributeType::OfCore(found.name.clone())
+            }
+            _ => AttributeType::Other,
+        };
+        // That no library was read isn't told here.
+        let is_known = |mark: &Mark| mark.cause != Cause::Library;
+        let (modules, mark) = match on {
+            [] => (Vec::new(), None),
+            on => self.environment.modules_at(on),
+        };
+        for candidate in [format!("{name}Attribute"), name.to_string()].map(Name::from) {
+            if on.is_empty() {
+                let types = self.environment.entries(Table::Types, &candidate);
+                if let Some(Entry::Entity(found)) = types.known.first() {
+                    return is(found);
+                }
+                if types.mark.is_some_and(|m| is_known(&m)) {
+                    return AttributeType::NotKnown;
+                }
+            }
+            for module in &modules {
+                let contents = module.contents.borrow();
+                let hides = |m: &Mark| m.may_hide(&candidate, Hides::Anything);
+                if contents.marks.iter().any(hides) {
+                    return AttributeType::NotKnown;
+                }
+                let is_it = |e: &&Rc<Entity>| !e.is_module_or_namespace() && e.name == candidate;
+                if let Some(found) = contents.entities.iter().rev().find(is_it) {
+                    return is(found);
+                }
+            }
+            if mark.as_ref().is_some_and(is_known) {
+                return AttributeType::NotKnown;
+            }
+            // Where no library was read, FSharp.Core's is there all the same, before
+            // any type by the short name.
+            if Attributes::default().flag(&candidate).is_some() {
+                return AttributeType::OfCore(candidate);
+            }
+        }
+        AttributeType::Other
     }
 }
 

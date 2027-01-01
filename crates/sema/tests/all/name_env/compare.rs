@@ -1,16 +1,18 @@
 //! Both sides of a project, F#'s tables and the model's, and their comparison.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
-use borzoi_cst::parser::parse;
+use borzoi_cst::parser::parse_with_symbols;
 use borzoi_cst::syntax::{AstNode as _, ImplFile};
 
-use super::declared::Mark;
+use super::declared::{Mark, Name};
 use super::environment::{Entries, Entry, Environment, Table};
 use super::walk::{Site, walk_project};
 use crate::common::fixture_tree;
-use crate::common::name_tables::{FileTables, Item, NameTables, Place, Wanted, name_tables};
+use crate::common::name_tables::{
+    FileTables, Item, NameTables, Place, Wanted, name_tables_and_references,
+};
 
 /// The names that are contested. The last two are of namespaces above all.
 pub const NAMES: [&str; 5] = ["X", "Y", "Z", "N", "M"];
@@ -41,7 +43,24 @@ impl Checked {
 
 /// Both sides of `files`, with F#'s tables for `names`, or with none. `None` if
 /// F# rejects something that it should accept.
+///
+/// The model starts from no library, but knows that the names of [`NAMES`] are in
+/// none.
 pub fn check(label: &str, files: &Project, names: Option<&[&str]>) -> Option<Vec<Checked>> {
+    check_after(label, files, names, |_| {
+        // Those and the names of modules that [`project`](super::projects::project) makes.
+        let names = ["X", "Y", "Z", "N", "M", "File0", "File1", "File2", "File3"];
+        Environment::new(names.map(Name::from))
+    })
+}
+
+/// The same, where the model starts from what `start` makes of the references.
+pub fn check_after(
+    label: &str,
+    files: &Project,
+    names: Option<&[&str]>,
+    start: impl FnOnce(&[PathBuf]) -> Environment,
+) -> Option<Vec<Checked>> {
     let named: Vec<(String, &str)> = files
         .iter()
         .enumerate()
@@ -56,7 +75,7 @@ pub fn check(label: &str, files: &Project, names: Option<&[&str]>) -> Option<Vec
         names: names.or(Some(&[])),
         uses_per_file: names.is_none().then_some(1),
     };
-    let theirs = name_tables(&sources, &[], wanted);
+    let (theirs, references) = name_tables_and_references(&sources, &[], wanted);
     let expected = |file: &FileTables, may_fail: &BTreeSet<u32>| {
         file.error_lines.len() == file.uses.errors.len()
             && file.error_lines.iter().all(|l| may_fail.contains(l))
@@ -71,7 +90,8 @@ pub fn check(label: &str, files: &Project, names: Option<&[&str]>) -> Option<Vec
     let parsed: Vec<(PathBuf, ImplFile)> = sources
         .iter()
         .map(|(path, text)| {
-            let parsed = parse(text);
+            // F# defines this for whatever it compiles.
+            let parsed = parse_with_symbols(text, &HashSet::from(["COMPILED".to_owned()]));
             assert!(
                 parsed.errors.is_empty(),
                 "{label}: {:?}\n{text}",
@@ -83,11 +103,7 @@ pub fn check(label: &str, files: &Project, names: Option<&[&str]>) -> Option<Vec
             )
         })
         .collect();
-    // Those and the names of modules that [`project`](super::projects::project) makes.
-    let ours = walk_project(
-        &parsed,
-        &["X", "Y", "Z", "N", "M", "File0", "File1", "File2", "File3"],
-    );
+    let ours = walk_project(&parsed, start(&references));
     let files = sources.into_iter().zip(theirs).zip(ours);
     let file = |(((path, text), theirs), ours)| Checked {
         path,
@@ -272,13 +288,20 @@ fn compare_item(out: &mut Compared, what: &str, ours: &Entries, theirs: Option<&
 /// Compare the two sides at each name that F# looks up in `files`, or `None` if
 /// F# rejects them.
 pub fn compare(label: &str, files: &Project) -> Option<Compared> {
-    let checked = check(label, files, Some(&NAMES))?;
-    let mut outcome = Compared::default();
+    Some(compare_all(&check(label, files, Some(&NAMES))?, &NAMES))
+}
 
-    for file in &checked {
+/// Compare the two sides for `names` at each name that F# looks up in `files`.
+pub fn compare_all(files: &[Checked], names: &[&str]) -> Compared {
+    let mut outcome = Compared::default();
+    for file in files {
         let (path, text) = (&file.path, &file.text);
         for lookup in &file.theirs.lookups {
-            let mut here = compare_tables(NAMES, file.environment(lookup.start), &lookup.tables);
+            let mut here = compare_tables(
+                names.iter().copied(),
+                file.environment(lookup.start),
+                &lookup.tables,
+            );
             here.difference = here.difference.map(|difference| {
                 let line = text[..lookup.start].lines().count();
                 let file = path.file_name().unwrap().to_string_lossy();
@@ -300,5 +323,5 @@ pub fn compare(label: &str, files: &Project) -> Option<Compared> {
             outcome.add(here);
         }
     }
-    Some(outcome)
+    outcome
 }

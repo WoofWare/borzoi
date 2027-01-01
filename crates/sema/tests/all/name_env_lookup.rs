@@ -7,14 +7,16 @@
 //! recorded what the model says that it is, and nothing but the modules that it
 //! tried where the model says that the path leads nowhere.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use borzoi_oracle_harness::par_map::par_map;
 
 use crate::common::name_tables::Place;
 use crate::common::{NormalisedProjectUse, env_usize_or};
-use crate::name_env::compare::{Checked, check, whole_text};
-use crate::name_env::declared::{Kind, Name};
+use crate::name_env::compare::{Checked, check, check_after, whole_text};
+use crate::name_env::declared::{Cause, Kind, Name};
+use crate::name_env::library::Libraries;
 use crate::name_env::lookup::{Meaning, Position, look_up};
 use crate::name_env::projects::{Forms, PROBES, project};
 use crate::name_env::walk::GLOBAL;
@@ -97,6 +99,14 @@ fn is(meaning: &Meaning, name: &str, u: &NormalisedProjectUse) -> bool {
         Meaning::Constructor(e) => e.is_of_tuple() && declared.is_none(),
         _ => false,
     };
+    let of_library = |place: &Place| match place {
+        Place::Referenced { assembly, path } => {
+            let last = path.last().and_then(|n| n.split('`').next());
+            u.assembly.as_ref() == Some(assembly) && last == Some(&u.name)
+        }
+        Place::Project { .. } => false,
+    };
+    let elsewhere = elsewhere || ours.iter().any(of_library);
     kinds.contains(&kind) && (elsewhere || declared.is_some_and(|d| ours.iter().any(|p| p.is(d))))
 }
 
@@ -419,6 +429,33 @@ fn each_way_to_read_a_path_is_f_sharp_s() {
         assert_eq!(counts.of(NOT_KNOWN) == 0, *known, "{what}: {counts:?}");
         assert!(counts.of(AGREES) + counts.of(NOT_KNOWN) > 0, "{what}");
     }
+}
+
+/// Paths into the types of libraries, whose members the model doesn't follow.
+const LIBRARY_PATHS: &str = "module P
+open System
+let e1 () = ignore (Math.PI)
+let e2 () = ignore (System.String.Empty)
+let e3 () = ignore (Environment.SpecialFolder.Desktop)
+let m4 q = match q with System.Int32.MaxValue -> 0 | _ -> 1
+let m5 q = match q with DayOfWeek.Friday -> 0 | _ -> 1
+let t6 (q: Environment.SpecialFolder) = 0
+let t7 (q: System.Collections.Generic.List<int>.Enumerator) = 0
+";
+
+/// None of them is said to lead nowhere.
+#[test]
+fn a_path_into_a_library_s_type_is_not_known() {
+    let files = vec![(LIBRARY_PATHS.to_owned(), BTreeSet::new())];
+    let mut libraries = Libraries::without_marks_of([Cause::HiddenCases]);
+    let start = |references: &[PathBuf]| libraries.before_the_first_file(references);
+    let checked = check_after("name_env_library_paths", &files, None, start);
+    let checked = checked.expect("F# accepts it");
+    let mut counts = Counts::default();
+    if let Some(difference) = compare(&checked[0], &mut counts) {
+        panic!("{difference}");
+    }
+    assert!(counts.of(NOT_KNOWN) >= 7, "{counts:?}");
 }
 
 /// Over random projects, each name of a path is what F# says it is, and none is

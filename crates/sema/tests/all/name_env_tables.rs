@@ -98,6 +98,12 @@ const FOLLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "an attribute of the project by its path",
+        &[
+            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+        ],
+    ),
+    (
         "what declares nothing",
         &["module P\nlet X = 1\nlet _ = 2\nlet () = ()\nlet (Y) = 3\ndo ()\nlet p () = id\n"],
     ),
@@ -289,11 +295,19 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
         &["F0:5 Unqualified X"],
     ),
     (
-        "an attribute of the project by its path",
+        "an exception that opens itself",
         &[
-            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+            "module P\nlet X = 2\n[<AutoOpen>]\nexception Y of int\n    with static member X = 1\nlet p () = id\n",
         ],
-        &["F0:6 Unqualified X", "F0:9 Modules M", "F0:9 Unqualified X"],
+        &[
+            "F0:3 Unqualified X",
+            "F0:4 Unqualified X",
+            "F0:6 Pattern Y",
+            "F0:6 Types Y",
+            "F0:6 Types Y by 0",
+            "F0:6 Unqualified X",
+            "F0:6 Unqualified Y",
+        ],
     ),
     (
         "a member of an object expression",
@@ -313,6 +327,13 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
             "F0:6 Pattern X",
             "F0:6 Unqualified X",
         ],
+    ),
+    (
+        "an attribute of a module that isn't known in full",
+        &[
+            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\n    [<AutoOpen>]\n    type T() =\n        static member A = 1\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+        ],
+        &[],
     ),
     (
         "the statics of an opened type",

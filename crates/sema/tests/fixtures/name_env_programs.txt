@@ -1,0 +1,793 @@
+### ap param
+module M
+let f (|Foo|_|) x =
+    match x with
+    | Foo y -> y
+    | _ -> 0
+### ap param shadow
+module M
+type U = Foo of int
+let f (|Foo|_|) (x: int) =
+    match x with
+    | Foo y -> y
+    | _ -> 0
+### ap funret
+module M
+let y = 3
+let mk (a: int) : int -> int option = fun v -> Some (a + v)
+let (|F|_|) (a: int) : (int -> int option) = mk a
+let r = match 1 with F y z -> z | _ -> 0
+### ap funret1
+module M
+let y = 3
+let mk (a: int) : int -> bool = fun v -> a = v
+let (|F|_|) (a: int) : (int -> bool) = mk a
+let r = match 1 with F y -> 1 | _ -> 0
+let r2 = match 1 with F y -> y | _ -> 0
+### op name
+module M
+let a = op_Addition 1 2
+let (++) a b = a + b
+let b = op_PlusPlus 1 2
+### anon module ap abbrev
+module M
+type Handler = int -> int option
+let y = 3
+let pick (a: int) : Handler = fun v -> Some (a + v)
+let (|H|_|) (a: int) = pick a
+let r = match 1 with H y z -> y + z | _ -> 0
+### op only
+module M
+let (++) a b = a + b
+let c = op_Subtraction 3 1
+let d = op_PlusPlus 1 2
+### op accepted
+module M
+let (++) a b = a + b
+let c : int = op_Subtraction 3 1
+let d : int = op_PlusPlus 1 2
+let e = d
+### ap funret partial
+module M
+let y = 3
+let mk (a: int) : int -> int option = fun v -> Some (a + v)
+let (|F|_|) (a: int) : (int -> int option) = mk a
+let r = match 1 with F y z -> y + z | _ -> 0
+### ap funret partial2
+module M
+let y = 3
+type Fn = int -> int option
+let mk (a: int) : Fn = fun v -> Some (a + v)
+let (|F|_|) (a: int) : Fn = mk a
+let r = match 1 with F y z -> y + z | _ -> 0
+### op name2
+module M
+let a = op_Addition 1 2
+let (++) a b = a + b
+let b = op_PlusPlus 1 2
+let c = op_Subtraction 3 1
+let d = op_PlusPlus 1 2
+### opentype rqa
+module M
+[<RequireQualifiedAccess>]
+type U =
+    | A of int
+    | B
+    static member C = 1
+let A = 5
+open type U
+let a = A
+let b = C
+let f x = match x with A -> 1 | _ -> 2
+### autoopen type
+module M
+[<AutoOpen>]
+type T() =
+    static member V = 1
+    static member val W = 1 with get, set
+let a = V
+let b = W
+module N =
+    [<AutoOpen>]
+    type T2 =
+        static member V = "x"
+open N
+let c = V
+### autoopen type union
+module M
+let V = 5
+module N =
+    let V = 1
+    [<AutoOpen>]
+    type T2 =
+        | V
+        static member Q = "x"
+open N
+let c = V
+let d = Q
+### rqa own
+module M
+[<RequireQualifiedAccess>]
+type T =
+    | X
+    | Y
+    static member Z = X
+    member this.F = match this with X -> 1 | Y -> 2
+let Xx = T.X
+### val literal shadow
+module M
+[<Literal>]
+let A = 1
+let f A = A
+let g x = match x with A -> 1 | _ -> 2
+let h () =
+    let A = 5
+    match 1 with A -> A | _ -> 2
+let i A = match 1 with A -> A | _ -> 1
+### let attrib pat
+module M
+type A = Foo of int
+let (Foo x) = Foo 1
+let Foo y = y + 1
+let z = Foo 1
+let (a, Foo b) = 1, A.Foo 2
+### let upper bind
+module M
+type U = K | L
+let K = 5
+let f x = let L = x in L
+let g x = let (L) = x in L
+let h (K) = K
+let i K = K
+let j x = match x with K -> K
+let k = fun K -> K
+### enum vals
+module M
+[<Literal>]
+let L = 4
+type E =
+    | A = 1
+    | B = L
+    | C = (L + 1)
+let x = E.C
+### struct union slot
+module M
+let A = 1
+[<Struct>]
+type V = V of int
+let a = V 1
+let f (V x) = x
+module Q =
+    [<Struct>]
+    type W = { X: int }
+let W = "w"
+let b = W
+open Q
+let c : W = { X = 1 }
+### ap literal same
+module M
+let (|Foo|_|) x = Some x
+[<Literal>]
+let Foo = 1
+let a = match 1 with Foo -> 1 | _ -> 2
+module N =
+    [<Literal>]
+    let Goo = 1
+    let (|Goo|_|) x = Some x
+open N
+let b = match 1 with Goo y -> y | _ -> 2
+let c = match 1 with N.Goo y -> y | _ -> 2
+### measure shapes
+module M
+[<Measure>] type s
+module U =
+    [<Measure>] type m
+    [<Measure>] type s2 = m^2
+    let s = 1.0<s>
+let a = 1.0<U.m/s> * U.s
+let b (x: float<U.s2/s^2>) : float<_> = x
+type V<[<Measure>] 'u> = { X: float<'u> }
+let c : V<U.m s> = { X = 1.0<_> }
+let s = 1
+let d = 2.0<s> * float s
+### option ext
+module M
+[<AutoOpen>]
+module Ext =
+    type Option<'T> with
+        static member ofPair (b: bool, v: 'T) = if b then Some v else None
+    module Option =
+        let ofPair2 x = x
+let a = Option.ofPair2 1
+let b = Option<int>.ofPair(true, 1)
+let c = Option.map id (Some 1)
+### three files autoopen
+-- F
+[<AutoOpen>]
+module Prelude
+let x = 1
+type P = { PX: int }
+[<AutoOpen>]
+module Ops =
+    let (|>>) a b = b a
+-- F
+namespace App
+[<AutoOpen>]
+module Internal =
+    let x = "a"
+-- F
+namespace App
+module C =
+    let a = x
+    let b = 1 |>> id
+    let c = { PX = x.Length }
+-- F
+module D
+let a = x
+let b = App.C.a
+open App
+let c = x
+### dynamic
+module M
+let foo = 1
+type D() = class end
+let (?) (d: D) (n: string) : string = n
+let (?<-) (d: D) (n: string) (v: int) = ()
+let d = D()
+let a = d?foo
+let b = d?("foo")
+d?foo <- foo
+### autoopen abbrev
+module M
+let PI = "a"
+module N =
+    [<AutoOpen>]
+    type Mth = System.Math
+open N
+let a = PI
+let b = Sin 1.0
+### ap local multi
+module M
+type U = Even | Odd
+let f x =
+    let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+    match x with Even -> 1 | Odd -> 2
+let g (|Even|Odd|) x = match x with Even -> 1 | Odd -> 2
+let h = function Even -> 1 | Odd -> 2
+### ap inline typed
+module M
+let y = 3
+[<return: Struct>]
+let inline (|Eq|_|) (v: 'a) (x: 'a) = if v = x then ValueSome() else ValueNone
+let (|Parse|_|) (s: string) : int option = match System.Int32.TryParse s with | true, v -> Some v | _ -> None
+let f x = match x with Eq y -> 1 | _ -> 2
+let g s = match s with Parse (Eq y) -> 1 | Parse z -> z | _ -> 0
+let (|Key|) (k: string) (m: Map<string, int>) = Map.tryFind k m
+let h m = match m with Key "a" (Some y) & Key "b" z -> y, z | _ -> 0, None
+let k = "k"
+let i m = match m with Key k z -> z
+### match named lit
+module M
+open System
+[<Literal>]
+let Red = ConsoleColor.Red
+let f c = match c with Red -> 1 | ConsoleColor.Blue -> 2 | _ -> 3
+module C =
+    [<Literal>]
+    let Max = 5
+    let Min = 1
+type C = | Zed
+let g x = match x with C.Max -> 1 | _ -> 2
+let h x = match x with C.Zed -> 1
+let i = C.Min
+### type case name
+module M
+type Name = Name of string
+type Wrapper = { Name: Name }
+let a = Name "a"
+let b = { Name = a }
+let f (Name n) = n.Length
+let g { Name = Name n } = n
+let h = b.Name
+let i (x: Name) = let (Name s) = x in s
+### attr named scope
+module M
+open System
+[<AttributeUsage(AttributeTargets.All, AllowMultiple = true)>]
+type BAttribute(x: string) =
+    inherit Attribute()
+    member val Name = "" with get, set
+module K =
+    [<Literal>]
+    let Name = "k"
+open K
+[<B(Name, Name = Name)>]
+let a = 1
+[<B(x = Name)>]
+let b = 1
+[<B(K.Name + "x", Name = K.Name)>]
+let c = nameof K.Name
+### global ns
+-- F
+namespace global
+type G() = static member X = 1
+module GM =
+    let v = 1
+[<AutoOpen>]
+module GA =
+    let w = 1
+-- F
+namespace N
+module B =
+    let a = G.X
+    let b = GM.v
+    let c = w
+    let d = global.G.X
+    let e = global.GM.v
+    let f (x: global.G) = 1
+### literal paren
+module M
+[<Literal>]
+let (A) = 1
+[<Literal>]
+let B : int = 2
+let [<Literal>] C = 3
+let f x = match x with A -> 1 | B -> 2 | C -> 3 | _ -> 4
+### literal types
+module M
+open System
+[<Literal>]
+let Flags = AttributeTargets.Class ||| AttributeTargets.Method
+[<AttributeUsage(Flags)>]
+type XAttribute() = inherit Attribute()
+[<Literal>]
+let N : string = null
+let f x = match x with N -> 1 | _ -> 2
+let g x = match x with Flags -> 1 | AttributeTargets.All -> 2 | _ -> 3
+### accessor method
+module M
+let a = System.Console.get_Out()
+type T() = static member P = 1
+let b = T.get_P()
+### event accessor
+module M
+System.Console.add_CancelKeyPress(fun _ _ -> ())
+### accessor open type
+module M
+let get_P () = 1
+type T() = static member P = "a"
+open type T
+let a = get_P ()
+### overload extension
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+open X
+let a = T.F "a"
+### overload extension lib
+module M
+type System.Math with
+    static member Max(a: string, b: string) = a
+let a = System.Math.Max("a", "b")
+### ext method over property
+module M
+type T() =
+    static member P = 1
+module X =
+    type T with
+        static member P(x: string) = "a"
+open X
+let a = T.P "a"
+### overload ext open type
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+open X
+open type T
+let a = F "a"
+### overload inherited
+module M
+type B() =
+    static member F(x: int) = 1
+type D() =
+    inherit B()
+    static member F(x: string) = 2
+let a = D.F 1
+### equals override
+module M
+[<CustomEquality; NoComparison>]
+type R =
+    { X: int }
+    override this.Equals(o) = true
+    override this.GetHashCode() = this.X
+let b = R.Equals({ X = 1 }, { X = 2 })
+### custom op arg
+module M
+let x = 2
+let a = query { for x in [ "a"; "b" ] do
+                take x }
+### into
+module M
+let x = "outer"
+let a = query { for x in [ 1; 2 ] do
+                groupBy (x % 2) into g
+                select (g.Key, x) }
+### autoopen abbrev 2
+module M
+module N =
+    [<AutoOpen>]
+    type Mth = System.Math
+open N
+let b = Sin 1.0
+### nested inherited
+module M
+type L() =
+    inherit System.Collections.Generic.List<int>()
+let a = L.Enumerator()
+### struct tuple abbrev
+module M
+let P (x: int) = x
+module B =
+    type P = (struct (int * int))
+open B
+let a = P(1, 2)
+### private in pattern
+module M
+module Q =
+    let (private a, b) = 1, 2
+let a = "s"
+open Q
+let c = a
+### literal paren 2
+module M
+[<Literal>]
+let (A) = 1
+let f x = match x with A -> 1 | _ -> 4
+### open type operator
+module M
+let op_Addition = "p"
+type T() =
+    static member op_Addition (a: T, b: int) = 1
+open type T
+let b = op_Addition
+### measure arity
+module M
+module A =
+    type Vec<'a>() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+open A
+open B
+let g (x: Vec<int>) = 1
+### fsharp math
+module M
+open FSharp.Math
+### measure arity mod
+module M
+[<Measure>] type m
+module A =
+    type Vec<'a>() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+let f (x: B.Vec<m>) = 1
+let g = B.Vec<m>.S
+### shape realistic
+module M
+type System.String with
+    static member IsNullOrEmpty(xs: string list) = xs.IsEmpty
+let a = System.String.IsNullOrEmpty [ "a" ]
+### extension methods
+module A
+open FSharp.Reflection
+type T () =
+    static member Make (x : int) = x
+    static member Only (x : int) = x
+module Ext =
+    type T with
+        static member Make (x : string) = x
+let before = T.Make 1
+open Ext
+let after = T.Make "s"
+let only = T.Only 1
+let f (o : obj) = FSharpValue.GetUnionFields (o, typeof<int option>, true)
+let g = FSharpType.MakeTupleType [| typeof<int> ; typeof<int> |]
+### generic auto
+module A
+module M =
+    [<AutoOpen>]
+    type T<'a> =
+        static member Gen = 1
+    [<AutoOpen>]
+    type U =
+        static member Plain = 1
+let Gen = 1
+open M
+let a = Gen
+let b = Plain
+### nameof
+module A
+module M =
+    type T = { Xx : int }
+    let v = 1
+    module N =
+        let w = 1
+type G<'a> () = class end
+type M2 () = class end
+module M2 =
+    let q = 1
+let a = nameof M
+let b = nameof M.T
+let c = nameof M.v
+let d = nameof M.N
+let e = nameof G
+let f = nameof M2
+let g = nameof System.String
+let h = nameof System.Text
+let i = nameof List
+let j = nameof List.map
+let k (parameter : int) = nameof parameter
+let l = nameof G<int>
+### open type
+module A
+type U =
+    | Aa
+    | Bb
+    static member Make () = Aa
+type R = { Xx : int } with static member One = { Xx = 1 }
+let Make = 1
+let One = "one"
+module O =
+    open type U
+    open type R
+    let a = Make ()
+    let b = Aa
+    let c = One
+    let d (q : R) = q.Xx
+    let e = { R.Xx = 1 }
+module P =
+    open type System.Math
+    let a = Max (1, 2)
+    let b = PI
+module Q =
+    open type System.DayOfWeek
+    let a = Monday
+### private
+-- F
+module A
+type B() =
+    static member private Foo = 1
+    static member Bar = 2
+    static member private Baz = "s"
+    static member val private Auto = 1
+    static member Inside = B.Foo
+let Foo = 5
+let Baz = 7
+let Auto = 7
+module Inner =
+    let q () = B.Bar
+-- F
+module C
+open A
+open type B
+let x = Foo
+let y = Bar
+let w = Baz
+let v = Auto
+-- F
+module D
+type Base() =
+    static member Foo = 1
+type Derived() =
+    inherit Base()
+    static member private Foo = "a"
+    static member Here = Derived.Foo
+let z = Derived.Foo
+module Derived =
+    let zz = Derived.Foo
+-- F
+module E
+[<AutoOpen>]
+type T =
+    static member private P = 1
+    static member Q = 2
+let P = 3
+let a = P
+module G =
+    let P = 4
+module H =
+    open G
+    let b = P
+    let c = Q
+### root order
+-- F
+namespace global
+type Zed () = class end
+[<AutoOpen>]
+module Autos =
+    let Zed = 1
+-- F
+module B
+let a = Zed
+let b (q : Zed) = 1
+let c = Autos.Zed
+### two arities pattern
+module A
+module M =
+    type X = | C | D
+    type X<'a> = | C | E of 'a
+module N =
+    type X<'a> = | C | E of 'a
+    type X = | C | D
+let f q = match q with | M.X.C -> 0 | _ -> 1
+let g q = match q with | N.X.C -> 0 | _ -> 1
+let h (q : M.X<int>) = 1
+let i (q : M.X) = 1
+let j (q : N.X<int>) = 1
+let k (q : N.X) = 1
+### written args
+module A
+module M =
+    type X () = class end
+    type X<'a> () = class end
+    type X<'a, 'b> () = class end
+let a = M.X<int> ()
+let b = M.X<int, int> ()
+let c = M.X ()
+open M
+let d = X<int> ()
+let e = X<int, int> ()
+let f = X ()
+### an attribute's whole name before its short one
+module M
+module Own =
+    type AutoOpen() =
+        inherit System.Attribute()
+open Own
+let inside = "older"
+[<AutoOpen>]
+module Opened =
+    let inside = 1
+let f = inside
+### a name for a whole parameter, before the next
+module M
+let whole = "older"
+let f (Some part as whole) (x: int) : int = part + x + Option.count whole
+### a measure of an abbreviation counts
+module M
+[<Measure>] type m
+type V<[<Measure>] 'u> = float<'u>
+let a : V<m> = 1.0<m>
+module P = type W = { X: int }
+module Q = type W<[<Measure>] 'u> = float<'u>
+open P
+open Q
+let b (w: W) = w.X
+### a measure by another name of its attribute
+module M
+type Meas = MeasureAttribute
+type V<[<Meas>] 'u>() = class end
+let f = id
+### an abbreviation of its own name, with a measure
+namespace N
+[<MeasureAnnotatedAbbreviation>]
+type string<[<Measure>] 'm> = string
+module O =
+    let text = string 1
+### a parameter with an attribute
+module M
+let action = 1
+let inline f ([<InlineIfLambda>] action: int -> unit) (x: int) = action x
+let g ([<System.ParamArray>] action: int[], action2: int) (x: int) = action.Length + x
+### a later parameter with an attribute
+module M
+type A() =
+    inherit System.Attribute()
+let x = "older"
+let inline f (x: int) ([<InlineIfLambda>] g: int -> int) = g x
+let inline h (x: int, [<InlineIfLambda>] g: int -> int) (y: int) = g x + y
+let i = fun (x: int) ([<A>] g: int -> int) -> g x
+let j () =
+    let k (x: int) ([<A>] g: int -> int) : int = g x // an error
+    k 1 id
+### an attribute of what is returned
+module M
+let x = "older"
+let f x : [<System.Obsolete>] int = x
+### an operator that is a parameter
+module M
+let sum (+) zero xs = List.fold (+) zero xs
+let twice = fun (<|>) a -> a <|> a
+let op_Addition = 1
+let each fs = [ for (+) in fs -> 1 + 2 ]
+### the unit in parentheses
+module M
+let x = 1
+let g (()) (x: string) = x
+### a record with another's labels
+module M
+type R = { A: int; B: int }
+type S = { B: int }
+let r = { A = 1; B = 2 }
+let t : R = { ...r }
+### a symbol that F# defines
+module M
+let x = 1
+#if COMPILED
+let y = "a"
+#else
+let x = "b"
+#endif
+let z = x
+### two types of one name
+module M
+type T = { X: int }
+type T = { Y: int } // an error
+let f = id
+### two modules of one name
+module M
+module T =
+    let x = 1
+module T = // an error
+    let x = "a"
+let later = 1
+let f = later
+### two exceptions of one name
+module M
+exception T of int
+exception T of string // an error
+let f = id
+### a type of another number of parameters
+module M
+type G<'a> = { Y: 'a }
+type H = G // an error
+let f = id
+### a value of a namespace
+namespace N
+let helper = 1 // an error
+-- F
+module P
+open N
+let f = id
+### a tuple in two pairs of parentheses
+module M
+let x = "older"
+let f ((x, y)) (z: int) = x + y + z
+let g = fun (((x: int, y: int))) (z: int) -> x + y + z
+### a unit in a tuple
+module M
+let x = "older"
+let u (x: int, ()) (z: int) = z
+### two parameters of one name with a capital
+module M
+let k (Some X) X = X
+let l (X, _) (Some X) = X
+### the types of parameters with a capital
+module M
+type T = | Case
+let f Case (Other: int) Another (x: int) = Other + x
+### a label by its path alone
+module M
+[<RequireQualifiedAccess>]
+type R = { Name: int; Other: int }
+let x = "older"
+let f r = match r with { R.Name = x; R.Other = y } -> x + y
+let g (r: R) = match r with { Name = x } -> x
+### a label that isn't there
+module M
+type R = { Name: int; Other: int }
+let x = "older"
+let f r = match r with { Nmae = x } -> x // an error
+let g r = match r with { Name = x; Nmae = y } -> x // an error
+let h r = match r with ({ Nmae = y }, x) -> x // an error
+### the arguments of an unknown case
+module M
+let known = 1
+let f x = match x with Unknown(first, Some second) -> first | _ -> known // an error
+let g x = match x with Unknown(named = third) -> third | _ -> known // an error
+let h x = match x with Nowhere.Unknown fourth -> fourth | _ -> known // an error
