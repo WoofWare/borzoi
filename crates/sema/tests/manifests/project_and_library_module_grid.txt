@@ -1,0 +1,1258 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all project_and_library_module_grid::
+project AliasAbove, library AutoOpened Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasAbove, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasAbove, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedModule Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasAbove, library OpenedNamespace Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasAbove, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasAbove, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasAbove, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasAbove, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasAbove, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasAbove, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasBelow, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedModule Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AliasBelow, library OpenedNamespace Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project AliasBelow, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project AliasBelow, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project AutoOpened, library AutoOpened Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Enclosing Class, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Enclosing Class, one order, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/- deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, one order, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library Enclosing Value, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Enclosing Value, one order, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedModule Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedNamespace Class, Library opened last, Both has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Library opened last, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Project opened last, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Both has it	accepted module=L/L leaf=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Both has it	accepted module=P/L(wrong #2473) leaf=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Both has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library OpenedNamespace Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Root Class, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Root Class, one order, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project AutoOpened, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project AutoOpened, library Root UnionCase, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/- deferred:no-claim
+project AutoOpened, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Root UnionCase, one order, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project AutoOpened, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project AutoOpened, library Root Value, one order, Both has it	accepted module=P/L(wrong #2473) leaf=P/L(wrong #2473)
+project AutoOpened, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project AutoOpened, library Root Value, one order, Library has it	accepted module=L/L leaf=L/L
+project AutoOpened, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project AutoOpened, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:no-claim
+project AutoOpened, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project EarlierBlock, library AutoOpened Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project EarlierBlock, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project EarlierBlock, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project EarlierBlock, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedModule Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project EarlierBlock, library OpenedNamespace Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedNamespace UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project EarlierBlock, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project EarlierBlock, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project EarlierBlock, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project EarlierBlock, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project EarlierBlock, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedModule Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedNamespace Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project Enclosing, library OpenedNamespace Class, one order, Library has it	accepted module=L/L leaf=L/L
+project Enclosing, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project Enclosing, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project Enclosing, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project Enclosing, library OpenedNamespace UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project Enclosing, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/L leaf=L/- whole=-/- deferred:no-claim
+project Enclosing, library OpenedNamespace Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace Value, one order, Library has it	accepted module=L/L leaf=L/L
+project Enclosing, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/L leaf=L/L whole=N/- deferred:no-claim
+project Enclosing, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Enclosing, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project GlobalRoot, library AutoOpened Class, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library AutoOpened Class, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library AutoOpened Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library AutoOpened Module, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened UnionCase, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library AutoOpened UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library AutoOpened UnionCase, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened Value, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library AutoOpened Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library AutoOpened Value, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened Value, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Enclosing Class, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Enclosing Module, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Enclosing UnionCase, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Enclosing Value, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing Value, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library GlobalBlock Class, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library GlobalBlock Module, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library GlobalBlock UnionCase, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library GlobalBlock Value, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock Value, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library OpenedModule Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Class, one order, Library has it	rejected module=-/- leaf=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Module, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule UnionCase, one order, Library has it	rejected module=-/- leaf=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Library has it	rejected module=-/- leaf=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project GlobalRoot, library OpenedNamespace Class, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library OpenedNamespace Class, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library OpenedNamespace Module, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace UnionCase, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library OpenedNamespace UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library OpenedNamespace UnionCase, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace Value, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library OpenedNamespace Value, one order, Library has it	rejected module=-/- leaf=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace Value, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Root Class, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root Module, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root Value, one order, Both has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project GlobalRoot, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:global_marker_head@pre_walk
+project GlobalRoot, library Root Value, one order, Project has it	accepted module=P/- leaf=P/P
+project GlobalRoot, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/P
+project OpenedModule, library AutoOpened Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library AutoOpened Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InInternalModule, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened InInternalModule, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library AutoOpened InInternalModule, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InInternalModule, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InInternalModule, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened InInternalModule, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened InInternalModule, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InInternalModule, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InternalValue, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened InternalValue, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library AutoOpened InternalValue, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InternalValue, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InternalValue, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened InternalValue, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened InternalValue, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened InternalValue, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Union, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Union, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Union, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Union, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Union, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Union, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library AutoOpened Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing InInternalModule, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing InInternalModule, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing InInternalModule, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing InInternalModule, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing InternalValue, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing InternalValue, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing InternalValue, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing InternalValue, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Union, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing Union, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing Union, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock InInternalModule, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock InInternalModule, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock InInternalModule, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock InInternalModule, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock InternalValue, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock InternalValue, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock InternalValue, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock InternalValue, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Union, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock Union, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock Union, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedModule Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InInternalModule, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule InternalValue, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Union, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Library has it	accepted module=L/L leaf=L/L
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace InInternalModule, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace InInternalModule, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace InInternalModule, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InInternalModule, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InInternalModule, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace InInternalModule, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace InInternalModule, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InInternalModule, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InternalValue, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace InternalValue, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace InternalValue, Library opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InternalValue, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InternalValue, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace InternalValue, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace InternalValue, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace InternalValue, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Union, Library opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Union, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Union, Library opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Union, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Union, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Union, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Library has it	accepted module=L/L leaf=L/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	rejected module=L/L leaf=L/- whole=-/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Library has it	accepted module=L/L leaf=L/L
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Library has it, goes on	accepted module=L/L leaf=L/L whole=N/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root InInternalModule, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root InInternalModule, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root InInternalModule, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root InInternalModule, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root InternalValue, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root InternalValue, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root InternalValue, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root InternalValue, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Union, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root Union, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root Union, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project OpenedNamespace, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project OpenedNamespace, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project Root, library AutoOpened Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project Root, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project Root, library AutoOpened UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project Root, library AutoOpened Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project Root, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project Root, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project Root, library Enclosing UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project Root, library Enclosing Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project Root, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project Root, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project Root, library GlobalBlock UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project Root, library GlobalBlock Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project Root, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedModule Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project Root, library OpenedNamespace Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project Root, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project Root, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project Root, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project Root, library OpenedNamespace UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project Root, library OpenedNamespace Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project Root, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project Root, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project Root, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project Root, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project Root, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project Root, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project Root, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Enclosing Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisAbove, library GlobalBlock Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library GlobalBlock Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedModule Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedNamespace Class, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedNamespace UnionCase, one order, Both has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, one order, Both has it	accepted module=L/- leaf=L/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Root Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library Root Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project ThisAbove, library Root UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Root UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisAbove, library Root Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisAbove, library Root Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisAbove, library Root Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisAbove, library Root Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library AutoOpened Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedModule Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedNamespace Class, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Class, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Class, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Class, one order, Library has it, goes on	rejected module=-/- leaf=-/- whole=-/- deferred:no-claim
+project ThisBelow, library OpenedNamespace Module, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Module, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Module, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=L/- deferred:no-claim
+project ThisBelow, library OpenedNamespace UnionCase, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace UnionCase, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace UnionCase, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace UnionCase, one order, Library has it, goes on	rejected module=L/- leaf=L/- whole=-/- deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Value, one order, Both has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Value, one order, Both has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Value, one order, Library has it	accepted module=L/- leaf=L/- deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Value, one order, Library has it, goes on	accepted module=L/- leaf=L/- whole=N/- deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Value, one order, Project has it	accepted module=P/- leaf=P/- deferred:library_may_have_path@pre_walk
+project ThisBelow, library OpenedNamespace Value, one order, Project has it, goes on	accepted module=P/- leaf=P/- whole=P/- deferred:library_may_have_path@pre_walk

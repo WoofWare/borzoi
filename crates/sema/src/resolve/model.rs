@@ -3316,6 +3316,11 @@ pub enum DeclineCause {
     /// a type of it, so that module may take the path. We don't check whether
     /// the module is in scope (#1996).
     AssemblyModuleHeadContends,
+    /// A referenced assembly may have the path of a project's value: it has a
+    /// module or a namespace with the name of one of the path's segments (any
+    /// but the last), and the next segment's name. F# uses the newest module or
+    /// namespace that has the path, and we don't check which that is (#2476).
+    LibraryMayHavePath,
     /// At least one referenced assembly couldn't be read. See
     /// [`DeferredReason::IncompleteAssemblies`].
     IncompleteAssemblies,
@@ -3436,6 +3441,7 @@ impl DeclineCause {
         DeclineCause::SameFileCaseShadow,
         DeclineCause::AssemblyCaseHeadContends,
         DeclineCause::AssemblyModuleHeadContends,
+        DeclineCause::LibraryMayHavePath,
         DeclineCause::IncompleteAssemblies,
         DeclineCause::OpenBarrierStaled,
         DeclineCause::AssemblyCaseUntargeted,
@@ -3509,6 +3515,7 @@ impl DeclineCause {
             DeclineCause::SameFileCaseShadow => "same_file_case_shadow",
             DeclineCause::AssemblyCaseHeadContends => "assembly_case_head_contends",
             DeclineCause::AssemblyModuleHeadContends => "assembly_module_head_contends",
+            DeclineCause::LibraryMayHavePath => "library_may_have_path",
             DeclineCause::IncompleteAssemblies => "incomplete_assemblies",
             DeclineCause::OpenBarrierStaled => "open_barrier_staled",
             DeclineCause::AssemblyCaseUntargeted => "assembly_case_untargeted",

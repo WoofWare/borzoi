@@ -457,7 +457,8 @@ fn rf_head(env: &AssemblyEnv, src: &str, head: &str, n: usize) -> Option<Resolut
 }
 
 /// A written self-qualifier whose *prefixed* reading names a different
-/// project module still binds that project member.
+/// project module binds that project member, or nothing where FSharp.Core has
+/// the path too: we don't order its module against the project's (#2476).
 ///
 /// The self-module relaxation is asked of the **written** path, so `List.rev`
 /// inside `module List` is recognised for what it is wherever the walk reaches
@@ -478,17 +479,29 @@ fn a_self_qualifier_whose_open_names_another_project_module_binds_that_member() 
                  open Q\n\n\
                  module List =\n\
                  \x20\x20\x20\x20let g = List.rev\n";
+    let alone = resolve_project(
+        &[impl_file(file1), impl_file(file2)],
+        &AssemblyEnv::default(),
+    );
+    let without = alone.file(1).resolution_at(nth(file2, "List.rev", 0));
+    assert!(
+        matches!(without, Some(Resolution::Item(_))),
+        "`open Q` brings a project `Q.List` that supplies `rev`, and that is what \
+         FCS binds; got {without:?}"
+    );
     let proj = resolve_project(&[impl_file(file1), impl_file(file2)], &env);
     let f2 = proj.file(1);
-
+    let with = f2.resolution_at(nth(file2, "List.rev", 0));
     assert!(
-        matches!(
-            f2.resolution_at(nth(file2, "List.rev", 0)),
-            Some(Resolution::Item(_))
-        ),
-        "`open Q` brings a project `Q.List` that supplies `rev`, and that is what \
-         FCS binds; got {:?}",
-        f2.resolution_at(nth(file2, "List.rev", 0))
+        matches!(with, None | Some(Resolution::Deferred(_))),
+        "FSharp.Core has a `List.rev` too; got {with:?}"
+    );
+    crate::common::assert_fcs_declares(
+        "self_qualifier_past_an_open",
+        &[("Q.fs", file1), ("X.fs", file2)],
+        &[],
+        (1, "List.rev"),
+        (0, "rev"),
     );
     assert_ne!(
         f2.resolution_at(nth(file2, "List", 1)),
