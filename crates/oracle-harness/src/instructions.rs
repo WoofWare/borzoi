@@ -1,4 +1,5 @@
-//! Measure how much work a test case does by counting CPU instructions.
+//! Measure how much work a test case does, by counting CPU instructions or by
+//! the CPU time of its thread ([`thread_cpu_time`]).
 //!
 //! For example, to check whether doubling the input roughly doubles the
 //! work, measure the change in [`process_instructions`] for each input.
@@ -8,6 +9,24 @@
 //!
 //! The count includes every thread. Run the case alone in a child process
 //! with [`crate::stack_probe::run_case`] so that other tests don't contribute.
+
+/// The CPU time that the calling thread has used. Time in which other threads
+/// or processes ran doesn't count, so this is steadier on a busy machine than
+/// elapsed time. It still varies with what they do to the caches, so compare
+/// two measurements only by a factor that is well apart from the expected one.
+pub fn thread_cpu_time() -> std::time::Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a writable `timespec`, which is what the call writes.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(rc, 0, "the thread's CPU clock can be read");
+    std::time::Duration::new(
+        u64::try_from(time.tv_sec).expect("a time since the thread started"),
+        u32::try_from(time.tv_nsec).expect("less than a second"),
+    )
+}
 
 /// Returns the number of instructions this process has completed since
 /// startup, including instructions in kernel mode. Returns `None` if the

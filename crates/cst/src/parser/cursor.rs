@@ -32,6 +32,7 @@ impl<'src> Parser<'src> {
         let builder = TreeBuilder::with_capacity(source.len(), 2 * raw_tokens.len() + 1);
         Self {
             source,
+            significant_raw_after: Self::index_significant_raw(&raw_tokens),
             raw_tokens,
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
@@ -263,6 +264,41 @@ impl<'src> Parser<'src> {
         None
     }
 
+    /// The [`Parser::significant_raw_after`] of `raw`.
+    fn index_significant_raw(raw: &RawTokens<'_>) -> Vec<u32> {
+        let is_error =
+            |i: usize| !raw.kind(i).is_trivia() && !matches!(raw.kind(i), RawKind::Lexed(_));
+        if !(0..raw.len()).any(is_error) {
+            return Vec::new();
+        }
+        let index = |i: usize| u32::try_from(i).expect("a source is shorter than 4 GiB");
+        let mut next = index(raw.len());
+        let mut after = vec![next; raw.len()];
+        for i in (0..raw.len()).rev() {
+            if !raw.kind(i).is_trivia() && !is_error(i) {
+                next = index(i);
+            }
+            after[i] = next;
+        }
+        after
+    }
+
+    /// The indices of the significant raw tokens at or after the cursor, without
+    /// a prefix that is already consumed. Passes over trivia and lexer errors.
+    pub(super) fn significant_raw_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let raw = &self.raw_tokens;
+        let first_from = move |i: usize| {
+            if self.significant_raw_after.is_empty() {
+                (i..raw.len()).find(|&i| !raw.kind(i).is_trivia())
+            } else {
+                let next = *self.significant_raw_after.get(i)? as usize;
+                (next < raw.len()).then_some(next)
+            }
+        };
+        std::iter::successors(first_from(self.raw_pos), move |&i| first_from(i + 1))
+            .filter(move |&i| raw.span(i).start >= self.raw_consumed_end)
+    }
+
     /// Emit a token whose text is the source slice `span`, clamped
     /// at `raw_consumed_end` so the overlapping portion of an FCS-faithful
     /// split (see `raw_consumed_end` doc) isn't re-emitted.
@@ -376,6 +412,24 @@ impl<'src> Parser<'src> {
         } else {
             self.emit_text(kind, span);
         }
+    }
+
+    /// [`Self::bump_into`] for a `keyword` that a lookahead in the raw stream
+    /// approved. That lookahead passes over lexer errors and doesn't show layout,
+    /// so the filtered cursor can be at a layout virtual instead: in `member` and
+    /// then `` ` `` and `val` on the next line, at the end of the block. There the
+    /// keyword is missing, and that is the error.
+    #[track_caller]
+    pub(super) fn bump_approved_keyword(&mut self, kind: SyntaxKind, keyword: &str) {
+        let Some((Ok(FilteredToken::Virtual(_)), span)) = self.peek().cloned() else {
+            self.bump_into(kind);
+            return;
+        };
+        self.errors.push(ParseError {
+            message: format!("expected `{keyword}`"),
+            span,
+        });
+        self.bump_into(SyntaxKind::ERROR);
     }
 
     /// Emit a `ParseError` + zero-width ERROR placeholder for a missing
@@ -684,6 +738,16 @@ impl<'src> Parser<'src> {
             return Some((t.clone(), span.clone()));
         }
         self.significant_raw_from(self.raw_pos, consumed)
+    }
+
+    /// The next raw entry's span, if it's a lexer error, which ends a raw
+    /// lookahead before the end of the file
+    /// ([`Self::next_non_trivia_raw_at_pos_with_span`]).
+    pub(super) fn next_lexer_error_span(&self) -> Option<Range<usize>> {
+        (self.raw_pos..self.raw_tokens.len())
+            .find(|&i| !self.raw_tokens.kind(i).is_trivia())
+            .filter(|&i| self.raw_tokens.token(i).is_none())
+            .map(|i| self.raw_tokens.span(i))
     }
 
     /// Consume exactly one FCS `seps` / `seps_block` group, returning whether

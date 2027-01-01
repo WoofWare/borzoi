@@ -2891,8 +2891,10 @@ mod tests {
         if s.replace("\r\n", "\n").contains('\r') {
             return Ok(());
         }
+        // A backslash starts no token, which is no matter of the conditionals.
         let errs: Vec<_> = lex_with_symbols(s, symbols)
             .filter_map(|(t, span)| t.err().map(|e| (e, span)))
+            .filter(|(_, span)| &s[span.clone()] != "\\")
             .collect();
         let expected: Vec<_> = reference::collect_trivia_directives_reference(s, symbols)
             .into_iter()
