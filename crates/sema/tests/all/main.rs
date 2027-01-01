@@ -178,6 +178,8 @@ mod resolve_union_cases;
 mod root_marker_reads;
 mod sig_namespace_fold_diff;
 mod signature_attribute_grid;
+mod signature_module_open_grid;
+mod signature_open_chain_diff;
 mod silent_region_sweep;
 mod static_overload_grid;
 mod tier_order_diff;

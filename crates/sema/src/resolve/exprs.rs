@@ -575,7 +575,7 @@ impl<'a> Resolver<'a> {
                             self.assemblies.names(),
                             &id_text(only),
                             Resolution::Deferred(DeferredReason::UnboundName),
-                            self.scope.open_generation,
+                            self.scope.open_generation(),
                         ));
                         continue;
                     }
@@ -684,7 +684,7 @@ impl<'a> Resolver<'a> {
                     entries.push(ScopeEntry::binding_named(
                         name,
                         res,
-                        self.scope.open_generation,
+                        self.scope.open_generation(),
                     ));
                 }
                 self.lexical.scopes.push(Frame::new(entries));
@@ -854,7 +854,7 @@ impl<'a> Resolver<'a> {
                         entries.push(ScopeEntry::binding_named(
                             name,
                             Resolution::Deferred(DeferredReason::UnboundName),
-                            self.scope.open_generation,
+                            self.scope.open_generation(),
                         ));
                     }
                     continue;
@@ -866,7 +866,7 @@ impl<'a> Resolver<'a> {
                 entries.push(ScopeEntry::binding_named(
                     name,
                     res,
-                    self.scope.open_generation,
+                    self.scope.open_generation(),
                 ));
             }
         }
@@ -1012,7 +1012,7 @@ impl<'a> Resolver<'a> {
                 entries.push(ScopeEntry::binding_named(
                     name,
                     res,
-                    self.scope.open_generation,
+                    self.scope.open_generation(),
                 ));
             }
         }
@@ -1054,7 +1054,7 @@ impl<'a> Resolver<'a> {
                 let mut mask = ScopeEntry::binding_named(
                     def.name(),
                     Resolution::Deferred(DeferredReason::UnboundName),
-                    self.scope.open_generation,
+                    self.scope.open_generation(),
                 );
                 mask.decline = Some(DeclineCause::OpaqueBinder);
                 Some(Some(mask))

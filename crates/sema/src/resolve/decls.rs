@@ -1192,7 +1192,7 @@ impl<'a> Resolver<'a> {
                         // a file FCS rejects (#1402).
                         None => {
                             self.scope.opacity.raise_value();
-                            self.scope.open_generation += 1;
+                            self.scope.raise_barrier();
                         }
                     }
                     self.scope.opacity.raise_unmodelled();
@@ -1257,7 +1257,7 @@ impl<'a> Resolver<'a> {
                         && !self.scope.incomplete_open_prefixes.is_empty();
                     if vetoed_by_incomplete_prefix {
                         self.scope.opacity.raise_value();
-                        self.scope.open_generation += 1;
+                        self.scope.raise_barrier();
                         self.scope.opacity.raise_unmodelled();
                     }
                     // **A dropped TypeDef can BE the module this open names**
@@ -1275,7 +1275,7 @@ impl<'a> Resolver<'a> {
                         && self.open_names_an_uncovered_dropped_path(&path, rooted, &interps);
                     if names_uncovered_dropped_path {
                         self.scope.opacity.raise_value();
-                        self.scope.open_generation += 1;
+                        self.scope.raise_barrier();
                         self.scope.opacity.raise_unmodelled();
                     }
                     // A module nested in a project `[<AutoOpen>]` module answers
@@ -1285,7 +1285,7 @@ impl<'a> Resolver<'a> {
                         !rooted && self.may_name_unlent_module(&path, &interps);
                     if names_unlent_module {
                         self.scope.opacity.raise_value();
-                        self.scope.open_generation += 1;
+                        self.scope.raise_barrier();
                         self.scope.opacity.raise_unmodelled();
                     }
                     let project_resolved = interps.iter().any(|i| match i {
@@ -1393,10 +1393,10 @@ impl<'a> Resolver<'a> {
                                 || self.assemblies.is_abbreviation(handle)
                             {
                                 if project_resolved {
-                                    self.scope.open_generation += 1;
+                                    self.scope.raise_barrier();
                                 } else {
                                     self.scope.opacity.raise_value();
-                                    self.scope.open_generation += 1;
+                                    self.scope.raise_barrier();
                                 }
                             }
                             self.scope.opacity.raise_unmodelled();
@@ -1436,7 +1436,7 @@ impl<'a> Resolver<'a> {
                     if !path.is_empty() && !module_opened && self.open_imports_project_values(&path)
                     {
                         self.scope.opacity.raise_value();
-                        self.scope.open_generation += 1;
+                        self.scope.raise_barrier();
                     }
 
                     // The extension-scope gate's reading of this `open` (#794): which
@@ -1589,7 +1589,7 @@ impl<'a> Resolver<'a> {
                             && !(project_readings_only && !project_ns);
                         let group = self.assembly_fold_group(gp, &handles, assembly_ns_applies);
                         if group.barrier() {
-                            self.scope.open_generation += 1;
+                            self.scope.raise_barrier();
                         }
                         // The project-module half's OWN hidden-values barrier
                         // (Q14's "may bring names we cannot enumerate" bump).
@@ -1639,8 +1639,12 @@ impl<'a> Resolver<'a> {
                                 .iter()
                                 .any(|path| path.starts_with(gp.as_slice()))
                             && !self.preceding.opaque_hidden_value_module(gp);
-                        if bump_covered_by_screen {
-                            self.scope.open_generation += 1;
+                        if has_project_module
+                            && !resolved_alias
+                            && (bump_covered_by_screen || !project_module_bump)
+                        {
+                            let opened = self.modules_opened_as(&path);
+                            self.raise_barrier_of_open(gp, opened);
                         }
                         // A group that hides names we cannot LIST needs more than the
                         // per-head staleness veto: the hidden name could itself be a
@@ -1809,7 +1813,7 @@ impl<'a> Resolver<'a> {
                             // above: hidden names no screen bounds must stale
                             // this open's own assembly entries too.
                             if project_module_bump && !bump_covered_by_screen {
-                                self.scope.open_generation += 1;
+                                self.scope.raise_barrier();
                             }
                             // An explicit `open M` brings M's own members, then
                             // its `[<AutoOpen>]` children's, as the namespace

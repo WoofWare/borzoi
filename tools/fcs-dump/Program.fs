@@ -866,15 +866,15 @@ let private projectRequestOf (takesSymbolNumbers: bool) (line: string) : Project
           InputsMayChange = boolField fields "inputsMayChange"
           SymbolNumbers = boolField fields "symbolNumbers" })
 
-/// What a `file-batch` request checks: one file, or (`types-project`) a
-/// project of several.
+/// What a `file-batch` request checks: one file, or (`types-project`,
+/// `names-in-scope`) a project of several.
 type private FileTarget =
     | OneFile of path: string
     | Project of paths: string[]
 
 /// A `file-batch` request: `{ "kind": <projection>, "path": <abs>, "refs":
-/// [<abs dll>…]?, "langversion": <text|null>? }`, or for `types-project`
-/// `paths` in place of `path`.
+/// [<abs dll>…]?, "langversion": <text|null>? }`, or `paths` in place of `path`:
+/// always for `types-project`, and possibly for `names-in-scope`.
 type private FileRequest =
     { Kind: string
       Target: FileTarget
@@ -886,9 +886,9 @@ let private fileRequest (line: string) : FileRequest =
         let kind = requiredString fields "kind"
         let target =
             match kind, Map.containsKey "path" fields, Map.containsKey "paths" fields with
-            | "types-project", false, true when langVersionField fields <> None ->
-                failwith "a types-project request checks at FCS's default language version, and takes no langversion"
-            | "types-project", false, true -> Project(pathsField fields)
+            | ("types-project" | "names-in-scope"), false, true when langVersionField fields <> None ->
+                failwithf "a %s request for a project checks at FCS's default language version, and takes no langversion" kind
+            | ("types-project" | "names-in-scope"), false, true -> Project(pathsField fields)
             | "types-project", _, _ -> failwith "a types-project request names its files in paths, and no path"
             | _, true, false -> OneFile(requiredString fields "path")
             | _, _, _ -> failwithf "a %s request names its file in path, and no paths" kind
@@ -9562,6 +9562,31 @@ let private dumpOverloads (absolute: string) =
     Console.Out.Write(json)
     Console.Out.WriteLine()
 
+/// The options that check `paths` as one project, by script resolution of the first
+/// (the SDK's references plus `refArgs`).
+let private typesProjectOptions (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
+    let scriptOpts, scriptDiags =
+        projectScriptOptions checker paths.[0] (readSourceText paths.[0]) [||]
+    let blocking =
+        scriptDiags
+        |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+    if not (List.isEmpty blocking) then
+        let summary =
+            blocking
+            |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
+            |> String.concat "; "
+        failwithf "reference resolution failed: %s" summary
+    { scriptOpts with
+        ProjectFileName =
+            let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
+            Path.Combine(dir, "fcs-dump-types-project.fsproj")
+        SourceFiles = paths
+        OtherOptions =
+            Array.append
+                (scriptOpts.OtherOptions |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/")))
+                refArgs
+        UseScriptResolutionRules = false }
+
 /// The `types` and `binder-types` projections of every file of a multi-file
 /// project, checked in Compile order as one project — so a later file's nodes
 /// are typed with the earlier files' values in scope, as a real build types
@@ -9575,28 +9600,7 @@ let private dumpOverloads (absolute: string) =
 /// file has no implementation file, so it reports no nodes and no binders, only
 /// its errors.
 let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
-    let scriptOpts, scriptDiags =
-        projectScriptOptions checker paths.[0] (readSourceText paths.[0]) [||]
-    let blocking =
-        scriptDiags
-        |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
-    if not (List.isEmpty blocking) then
-        let summary =
-            blocking
-            |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
-            |> String.concat "; "
-        failwithf "types-project: reference resolution failed: %s" summary
-    let projOpts =
-        { scriptOpts with
-            ProjectFileName =
-                let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
-                Path.Combine(dir, "fcs-dump-types-project.fsproj")
-            SourceFiles = paths
-            OtherOptions =
-                Array.append
-                    (scriptOpts.OtherOptions |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/")))
-                    refArgs
-            UseScriptResolutionRules = false }
+    let projOpts = typesProjectOptions checker paths refArgs
     paths
     |> Array.map (fun absolute ->
         let sourceText = SourceText.ofString (readSourceText absolute)
@@ -9627,6 +9631,45 @@ let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArg
            Binders = binders
            Errors = errors
            Unconverted = unconverted |})
+
+/// The names in scope at the end of the last of `paths`, checked as one project after
+/// the others, each with the file that declares it if FCS knows one. An operator and
+/// an active pattern's function have their logical names (`op_Addition`, `|A|_|`), and
+/// a constructor that of its type.
+///
+/// Of what hides another thing of its name, only the last is here, and FCS's
+/// completion leaves out some names, operators among them.
+let private namesInScopeOfProject (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
+    let last = Array.last paths
+    let text = readSourceText last
+    let projOpts = typesProjectOptions checker paths refArgs
+    let parseResults, checkAnswer =
+        checker.ParseAndCheckFileInProject(
+            last, 0, SourceText.ofString text, projOpts, userOpName = "fcs-dump-names-project")
+        |> Async.RunSynchronously
+    let checkResults =
+        match checkAnswer with
+        | FSharpCheckFileAnswer.Succeeded r -> r
+        | FSharpCheckFileAnswer.Aborted -> failwithf "names-in-scope: type-check aborted for %s" last
+    let name (symbol: FSharpSymbol) =
+        match symbol with
+        | :? FSharpMemberOrFunctionOrValue as value when not value.IsConstructor -> value.LogicalName
+        | :? FSharpUnionCase as case -> case.Name
+        | symbol -> symbol.DisplayNameCore
+    let lines = text.Split('\n')
+    let lineText = lines.[lines.Length - 1].TrimEnd('\r')
+    checkResults.GetDeclarationListSymbols(
+        Some parseResults,
+        lines.Length,
+        lineText,
+        FSharp.Compiler.EditorServices.PartialLongName.Empty lineText.Length
+    )
+    |> List.concat
+    |> List.map (fun u ->
+        {| Name = name u.Symbol
+           File = u.Symbol.DeclarationLocation |> Option.map (fun r -> r.FileName) |> Option.toObj |})
+    |> List.distinct
+    |> List.toArray
 
 /// Every entry of `diagnostics`, with its full range: `{ Code, Severity,
 /// Message, StartLine, StartCol, EndLine, EndCol }` (lines 1-based, columns
@@ -11049,8 +11092,11 @@ let private fileBatchCore () =
             let refs = requestReferences request.Refs
             match request.Target with
             | Project paths ->
-                let files = typesProjectFiles checker (paths |> Array.map Path.GetFullPath) (requestRefArgs refs)
-                JsonSerializer.Serialize({| Files = files |}, compact)
+                let paths, refArgs = paths |> Array.map Path.GetFullPath, requestRefArgs refs
+                match kind with
+                | "names-in-scope" ->
+                    JsonSerializer.Serialize({| Names = namesInScopeOfProject checker paths refArgs |}, compact)
+                | _ -> JsonSerializer.Serialize({| Files = typesProjectFiles checker paths refArgs |}, compact)
             | OneFile path ->
                 let absolute = Path.GetFullPath path
                 let refArgs = requestRefArgs refs

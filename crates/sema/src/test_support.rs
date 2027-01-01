@@ -160,6 +160,15 @@ pub mod missing;
 pub mod names;
 pub mod unread_reference_rows;
 
+/// Whether resolution takes an `open` of a module of `signature` for one that can
+/// bring in a name.
+pub fn signature_can_bring_in(
+    signature: &borzoi_cst::syntax::SigFile,
+    recovery: &crate::SyntaxRecovery,
+) -> Box<dyn Fn(&str) -> bool> {
+    crate::resolve::signature_can_bring_in(signature, recovery)
+}
+
 /// The namespace and enclosing declarations that FCS reports for a symbol.
 ///
 /// Keep each compiled name as one segment. For example, `[<CompiledName

@@ -634,9 +634,9 @@ fn push_contribution(
     pos: u32,
 ) {
     if contribution.unlisted {
-        scope.open_generation += 1;
+        scope.raise_barrier();
     }
-    let marks = contribution_marks(names, contribution, scope.open_generation, pos);
+    let marks = contribution_marks(names, contribution, scope.open_generation(), pos);
     lexical.module_frame().extend(marks);
 }
 
@@ -771,7 +771,7 @@ impl Resolver<'_> {
             Some(path) => {
                 self.open_project_namespace_values(&path, end);
                 self.module_open_contributions(&path, end);
-                let generation = self.scope.open_generation;
+                let generation = self.scope.open_generation();
                 let marks = active_pattern_cases(nm.decls()).into_iter().map(|name| {
                     let mut mark = ScopeEntry::contributor_mark(
                         self.assemblies.names(),
@@ -1248,6 +1248,7 @@ mod attribute_trust_tests {
             let src = signature_source(&lists);
             let parsed = parse_sig(&src);
             prop_assert!(parsed.errors.is_empty(), "{src}: {:?}", parsed.errors);
+            let recovery = crate::SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -1255,7 +1256,7 @@ mod attribute_trust_tests {
             );
             let qnof = qnof.into_iter().next().expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = super::super::signature_surface(&sig, &qnof, env.names());
+            let surface = super::super::signature_surface(&sig, &qnof, &recovery, env.names());
             let items = ProjectItems {
                 core_attribute_alias_declared: alias_declared,
                 assembly_core_attribute_aliases: Arc::new(aliases.clone()),
