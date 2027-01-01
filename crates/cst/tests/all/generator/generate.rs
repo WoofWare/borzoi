@@ -341,6 +341,21 @@ fn a_failure_says_what_and_where() {
         ),
         "{why:?}"
     );
+    // A directive that the host can't read, which also keeps the file from parsing.
+    let file = b"\n#light \"on\"\nmodule A\n";
+    let why = one(
+        &output("A.fs", &[("a", "light.fs")]),
+        &[("light.fs", file)],
+        "has the directive `#light` at byte 1. doggerel can't read a file with that directive yet \
+         (it is light.fs:2)",
+    );
+    let refusal = Refusal::SkippedDirective {
+        input: "a".to_owned(),
+        text: "#light".to_owned(),
+        range: 1..7,
+    };
+    let about = Some("light.fs:2".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
     // One of the preprocessor.
     one(
         &output("A.fs", &[("a", "bad.fs")]),

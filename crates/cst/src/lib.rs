@@ -41,6 +41,7 @@
 )]
 
 pub mod directives;
+pub mod doc_comment;
 pub mod language_version;
 pub mod lexer;
 pub mod lexfilter;

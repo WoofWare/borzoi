@@ -42,6 +42,8 @@ mod host;
 mod migrate;
 #[cfg(feature = "host")]
 mod module;
+#[cfg(feature = "host")]
+mod skipped;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -56,6 +58,8 @@ pub use migrate::{Step, call};
 pub use module::{
     MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES, VERSION_EXPORT,
 };
+#[cfg(feature = "host")]
+pub use skipped::skipped_directive;
 pub use wire::{Malformed, ReadError};
 
 // "Changing a format" in AGENTS.md says when to change this, and what to do then.

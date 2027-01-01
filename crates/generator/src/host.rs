@@ -12,7 +12,7 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
+use crate::{Input, Language, Output, ReadError, Request, Stopped, Table, skipped_directive};
 
 /// Maximum number of calls to a generator in one [`run`]. A generator that
 /// needs several files can request them all in one call.
@@ -76,6 +76,16 @@ pub enum Refusal {
         /// The missing symbols, sorted by name.
         symbols: Vec<String>,
     },
+    /// The generator requested the syntax tree of an input with a directive that F#'s
+    /// lexer skips and ours doesn't.
+    SkippedDirective {
+        /// The name of the input containing the directive.
+        input: String,
+        /// The `#` and the word after it, such as `#light`.
+        text: String,
+        /// The byte range of `text` in the input.
+        range: Range<usize>,
+    },
     /// The host couldn't parse an input using the requested version of F#.
     Unparsed {
         /// The name of the input that failed to parse.
@@ -136,6 +146,12 @@ impl fmt::Display for Refusal {
                     [symbol] => format!("{symbol} is"),
                     symbols => format!("{} are", symbols.join(", ")),
                 }
+            ),
+            Refusal::SkippedDirective { input, text, range } => write!(
+                f,
+                "the input {input:?} has the directive `{text}` at byte {}. doggerel can't read \
+                 a file with that directive yet",
+                range.start
             ),
             Refusal::Unparsed {
                 input,
@@ -267,6 +283,15 @@ impl Declared {
                     return Err(Refusal::Unassigned {
                         input: input.clone(),
                         symbols: unassigned,
+                    });
+                }
+                // Ask this before whether there are errors. The directive can be why there
+                // are, and then this says more.
+                if let Some(range) = skipped_directive(&parse.root) {
+                    return Err(Refusal::SkippedDirective {
+                        input: input.clone(),
+                        text: text[range.clone()].to_owned(),
+                        range,
                     });
                 }
                 borzoi_syntax_wire::write(&parse).map_err(|error| match error {
