@@ -1,61 +1,53 @@
-# #2483 (restart): after Codex round 1
+# #2483 (restart): after Codex round 2
 
-**Commit:** `20edce309` on `claude/type-lists-need-every-spelling-2483`, one commit on `origin/main` (`870379e66`). It answers Codex round 1 of the restart, which reviewed `b5cd35010` (my `7d9b8a391`). The previous report is in this branch's history.
+**Commit:** `25ce2eee5` on `claude/type-lists-need-every-spelling-2483`, one commit on `origin/main` (`870379e66`). It answers Codex round 2 of the restart, which reviewed `f14dffa6d` (my `20edce309`). Earlier reports are in this branch's history.
 
-## The three findings
+## What changed
 
-**1. P1: a call through an abbreviation (`type Alias = T`, then `Alias 1`).**
+**The second list of keys is gone, and with it every question about who uses an abbreviation.**
+- **The rule now:** an identifier with the type's key on the right side of any type abbreviation (`TYPE_ABBREV`) in the searched files refuses the list. That is the type's own file and every later implementation file, anywhere in them.
+- **Nothing else is asked:** not whether the abbreviation is used, where it stands, or what else it's called.
+- **The refusal has a reason of its own,** `UsesUnknown::AnotherName { name, document, line }`. Its message: "Find-references can't list every use of this type. `Alias` in `<document>:<line>` is another name for this type, and its uses aren't followed."
+- **The old message is restored:** `UnresolvedSpelling` no longer mentions abbreviations.
+- **Measures and inline IL:** a measure abbreviation (`type Length = int<T>`) is a `TYPE_ABBREV` too, and so is an inline IL type's abbreviation. Both count.
+- **Other ways to give a type another name:** I didn't find a fourth one. A module abbreviation names a module, and `open type` and type extensions don't give the type another name.
+- **What this fixes:** the three findings about following an abbreviation's uses are gone with the code. Those were its other spellings, a use before the abbreviation in a recursive group, and the time for a file with many abbreviations.
 
-**The rule.** The scan keeps a second list of keys, the abbreviations' names.
-- **Adding to it:** when an identifier with the type's key stands inside a `TYPE_ABBREV`, the abbreviation's own name is added to the list. The list carries on to later files.
-- **Refusing:** any later identifier with one of those keys refuses the list, whatever the resolver recorded there.
-- **What comes free:**
-  - the abbreviation's name is declared before its right side, so the declaration itself never counts;
-  - an abbreviation whose name isn't written again costs nothing;
-  - an abbreviation of an abbreviation is caught, as a use of the first;
-  - if no name is found for an abbreviation, the list is refused.
-- **The message:** it now says that the place may hold the name of an abbreviation.
+**The fourth finding, blanks and comments before the `<`.** When F#'s records of `T` and `T<int>` are joined into one place, anything blank or in a comment (`// …` to the line's end, `(* … *)`) before the `<` is skipped. This applies in both places: the gate's `missing_type_use` and the spelling test.
 
-**Its cost on the gate's projects.** A text search finds five one-line abbreviations, and three of them name a project type. Regenerated, one place moves: WoofWare.Incremental's `[<Measure>] type stab`.
-- **Why it moves:** it is abbreviated by `type StabilizationNum = int<stab>`, and `StabilizationNum` is used later, so its list is now refused.
-- **Its answer on main:** that place is in `StabilizationNum.fsi`, where main gave a list although the manifest expected a refusal. Now it's refused, as expected, so its three lines drop out.
-- **The total:** the 335 places counted last round are unchanged. There are now two places in signature files whose expected refusal is now given: `Observer`, as last round, and now `stab`. The other two abbreviations' types cost nothing.
-- **The simple rule was enough:** the cost is one type, so I didn't add the abbreviation's name as a further key.
+**Tests.**
+- `a_type_an_abbreviation_names_gives_no_list` checks two cases, requiring the new reason with the abbreviation's name and line:
+  - an unused `type Alias = T`;
+  - a measure abbreviation, `type Length = int<T>`.
+- In `references_type_spellings`, the two rows with an abbreviation that is never written again are now expected to refuse.
+- The refusal census and the served-target census name the new reason.
 
-**You asked me to check two unresolved right sides,** `type Alias = T<int>` and one written with a path. In both, the right side writes the type's key, so the abbreviation's name is added to the keys whether or not the resolver resolved it. Rows in `references_type_spellings` pin both:
-- an abbreviation of a generic instance, called (refused) and never written again (listed, and equal to FCS's list);
-- an abbreviation written with a path, `type P = Inner.T`, then `P 1` (refused).
+## What it costs on the gate's projects
 
-Three more rows cover the rest: an abbreviation that is never written again (listed), one that is called, and one of an abbreviation that is called (both refused).
+A text search finds three project types named on an abbreviation's right side:
 
-**Mutation:** with the abbreviation's name never added, the three "called" rows give lists, and the test fails.
+| Type | Abbreviation | Sampled lists that go |
+|---|---|---|
+| WoofWare.Incremental's `[<Measure>] type stab` | `type StabilizationNum = int<stab>` | 1 place (in `StabilizationNum.fsi`, already expected to be declined; its three lines drop out) |
+| WoofWare.Expect's `[<Measure>] type pos` | `type Position = int<pos>` | none: no sampled place moves |
+| WoofWare.PawPrint's `IntrinsicMethodKey` | `type IntrinsicMethodKey = IntrinsicMethodKeys.IntrinsicMethodKey` | none: no sampled place moves |
 
-**2. P2: the gate's `new T<int>(3)`.**
-- **The change:** `missing_type_use` now takes a record of `T<…>` that starts where a record of `T` starts to be that record's place. It is the same symbol's application.
-- **What it leaves alone:** a constructor call on its own (`T 3`) stays a use that must be listed.
-- **Its effect:** no divergence and no manifest line moved, on either side of the change.
-
-**3. P2: the spelling test's matching.** A listed place now matches a use only when it is exactly the use's range, or exactly its last identifier:
-- the place must be non-empty;
-- it must start right after a `.` of the use's range;
-- it must contain no `.`.
-
-The same `T<int>` join as in the gate applies. The table passes as before.
+Regenerated, the manifest is the same as in round 2. Against `origin/main` that is still 335 places, plus `Observer` and `stab` in signature files, which were expected to be declined and now are. The gate samples places rather than asking at every declaration. So for `pos` and `IntrinsicMethodKey` I can't say from the manifest whether their lists were given before; they may not have been sampled, or may already have been refused.
 
 ## Checks
 
-The tree was checked as `788466ad1`, whose message I then amended to give `20edce309`.
+All of these ran on `25ce2eee5`.
 
-| Check | On | Result |
-|---|---|---|
-| `cargo fmt --check` | `788466ad1` | pass |
-| Workspace clippy, `-D warnings`, all targets, all features | `788466ad1` | pass |
-| `borzoi` tests | `788466ad1` | 1,275 unit + 839 integration + 6 + 3 doctests pass |
-| The references groups, ignored included | `788466ad1` | 54 pass |
-| `borzoi-corpus-diff` tests, ignored included | `788466ad1` | 106 + 78 + 6 pass |
-| Corpus gate, exact manifest | `788466ad1` | 0 divergences; the manifest doesn't move |
-| `cargo doc` (`borzoi`, `borzoi-corpus-diff`), lint, sweeps for `lsp` (11) | `a88a40af3`, the same change before the last rebase | pass |
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | pass |
+| Workspace clippy, `-D warnings`, all targets, all features | pass |
+| `cargo doc` (`borzoi`, `borzoi-corpus-diff`), `-D warnings`, private items | pass |
+| Lint job | pass |
+| `borzoi-corpus-diff` tests, ignored included | 106 + 78 + 6 pass |
+| `borzoi` tests | 1,275 unit + 840 integration + 6 + 3 doctests pass |
+| The references groups, ignored included | 55 pass |
+| Sweeps for `lsp` | 11 pass |
+| Corpus gate, regenerated | 0 divergences; the manifest doesn't move |
 
-The regeneration that moved `stab` ran on `a88a40af3`.
-
-I didn't run codex.
+Since then, main has gained #2552 and #2556 (cst). I haven't rebased onto them. I didn't run codex.
