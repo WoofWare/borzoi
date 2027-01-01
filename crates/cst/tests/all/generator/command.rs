@@ -11,7 +11,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use borzoi_generate::{
@@ -28,14 +28,14 @@ use super::generate::{FILES, FIXTURE, SOURCES, asking, output, output_of, projec
 const MANIFEST: &str = "P.fsproj.doggerel.toml";
 
 /// A project on disk, in `project` of a tree of its own.
-struct OnDisk {
+pub struct OnDisk {
     fs: HostileFs,
     manifest: PathBuf,
 }
 
 impl OnDisk {
     /// A project of the manifest `text`, with what it is generated from, and nothing generated.
-    fn new(text: &str) -> OnDisk {
+    pub fn new(text: &str) -> OnDisk {
         let on_disk = OnDisk::without(text, None);
         on_disk.expect("nothing is hostile")
     }
@@ -48,7 +48,7 @@ impl OnDisk {
     }
 
     /// Makes every directory that leads to `path`.
-    fn make_parent(&self, path: &str) {
+    pub fn make_parent(&self, path: &str) {
         fs::create_dir_all(self.path(path).parent().unwrap()).unwrap();
     }
 
@@ -87,17 +87,35 @@ impl OnDisk {
         Ok(())
     }
 
-    fn path(&self, path: &str) -> PathBuf {
+    /// The same as [`place`](Self::place), but `path` can start with `../`, which means a path beside
+    /// the project.
+    pub fn place_beside(
+        &self,
+        path: &str,
+        state: State,
+        contents: &[u8],
+    ) -> Result<(), borzoi_oracle_harness::hostile::fs::Unmakeable> {
+        let Some(path) = path.strip_prefix("../") else {
+            return self.place(path, state, contents);
+        };
+        let path = Path::new(path);
+        let name = Rendered::from_bytes(path.file_name().unwrap().to_str().unwrap());
+        self.fs
+            .place(path.parent().unwrap(), &name, state, contents)?;
+        Ok(())
+    }
+
+    pub fn path(&self, path: &str) -> PathBuf {
         self.fs.tree().join("project").join(path)
     }
 
-    fn put(&self, path: &str, contents: &[u8]) {
+    pub fn put(&self, path: &str, contents: &[u8]) {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
 
-    fn allow(&self, path: &str, mode: u32) {
+    pub fn allow(&self, path: &str, mode: u32) {
         fs::set_permissions(self.path(path), fs::Permissions::from_mode(mode)).unwrap();
     }
 
@@ -126,7 +144,7 @@ impl OnDisk {
 
     /// The errors of a run that has some, each without the manifest that starts it. Nothing on
     /// disk is changed by it, nor made and removed again.
-    fn refused(&self, check: bool) -> Vec<String> {
+    pub fn refused(&self, check: bool) -> Vec<String> {
         let before = self.everything();
         let done = self.run(check);
         assert_eq!(done.said, "", "{}", done.errors);
@@ -138,7 +156,7 @@ impl OnDisk {
 
     /// Generates, which is to succeed. What is said to be written is what was, and all is as
     /// [`is_done`](Self::is_done) has it. Gives what was said.
-    fn done(&self) -> Vec<String> {
+    pub fn done(&self) -> Vec<String> {
         let before = self.everything();
         let done = self.run(false);
         assert_eq!(done.errors, "");
@@ -789,11 +807,13 @@ fn another_run_at_any_moment_is_no_error() {
                 let on_disk = OnDisk::new(text);
                 if text.contains("package") {
                     install(&on_disk, "../packages", "Some.Plugin/1.0.0", &FIXTURE);
-                    let (project, folder) = (on_disk.path("P.fsproj"), on_disk.path("../packages"));
-                    on_disk.put(
-                        ASSETS,
-                        &assets(&project, &[&folder], &["Some.Plugin/1.0.0"]),
-                    );
+                    // The main package folder doesn't exist, and two fallback folders do.
+                    fs::create_dir(on_disk.path("../empty")).unwrap();
+                    let folders = ["missing", "../empty", "../packages"];
+                    let folders = folders.map(|folder| on_disk.path(folder));
+                    let folders = [&*folders[0], &*folders[1], &*folders[2]];
+                    let project = on_disk.path("P.fsproj");
+                    on_disk.put(ASSETS, &assets(&project, &folders, &["Some.Plugin/1.0.0"]));
                 }
                 if before.ends_with(".fs") {
                     on_disk.put(before, b"old");
@@ -1143,11 +1163,11 @@ fn the_first_step_that_fails_is_told() {
 }
 
 /// The file that `dotnet restore` writes, relative to the project's directory.
-const ASSETS: &str = "obj/project.assets.json";
+pub const ASSETS: &str = "obj/project.assets.json";
 
 /// Creates the part of `project.assets.json` that Doggerel reads, for the project file `project`.
 /// Each package is written as `name/version`.
-fn assets(project: &Path, folders: &[&Path], packages: &[&str]) -> Vec<u8> {
+pub fn assets(project: &Path, folders: &[&Path], packages: &[&str]) -> Vec<u8> {
     let libraries = packages.iter().map(|package| {
         let library = serde_json::json!({
             "type": "package",
@@ -1158,7 +1178,7 @@ fn assets(project: &Path, folders: &[&Path], packages: &[&str]) -> Vec<u8> {
     let libraries: serde_json::Map<_, _> = libraries.collect();
     // `serde_json` sorts the keys of an object, so write this one by hand to keep its order.
     let folders = folders.iter().map(|folder| {
-        let folder = serde_json::json!(format!("{}/", folder.display()));
+        let folder = serde_json::json!(format!("{}/", without_parents(folder).display()));
         format!("{folder}: {{}}")
     });
     let folders = folders.collect::<Vec<_>>().join(", ");
@@ -1171,17 +1191,34 @@ fn assets(project: &Path, folders: &[&Path], packages: &[&str]) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Removes each `..` from an absolute path, and the name before it, as NuGet does before it writes
+/// the path of a package folder.
+fn without_parents(path: &Path) -> PathBuf {
+    let mut shorter = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir && path.is_absolute() {
+            shorter.pop();
+        } else {
+            shorter.push(component);
+        }
+    }
+    shorter
+}
+
 /// Installs a package, written as `name/version`, in a package folder. It contains `generator`.
-fn install(on_disk: &OnDisk, folder: &str, package: &str, generator: &[u8]) {
+pub fn install(on_disk: &OnDisk, folder: &str, package: &str, generator: &[u8]) {
     let package = package.to_ascii_lowercase();
     let directory = format!("{folder}/{package}");
     on_disk.put(&format!("{directory}/doggerel/generator.wasm"), generator);
-    on_disk.put(&format!("{directory}/.nupkg.metadata"), b"{}");
+    on_disk.put(
+        &format!("{directory}/.nupkg.metadata"),
+        br#"{"version": 2, "contentHash": "AAAA", "source": null}"#,
+    );
 }
 
 /// A manifest with one output for each name in `files`. Its generator is the package of the same
 /// index in `packages`.
-fn from_packages(files: &[&str], packages: &[&str]) -> String {
+pub fn from_packages(files: &[&str], packages: &[&str]) -> String {
     let mut text = "version = 1\ndirectory = \"Gen\"\n".to_owned();
     for (file, package) in files.iter().zip(packages) {
         let package = format!("generator = {{ package = \"{package}\" }}");
@@ -1217,101 +1254,6 @@ fn a_generator_can_come_from_a_package() {
         let generated = fs::read(on_disk.path("obj/Generated/A.fs")).unwrap();
         assert_eq!(generated, expected);
     }
-}
-
-/// What a package folder contains for the package under test.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Installed {
-    No,
-    /// There is a file where the directory of the package's versions should be.
-    Blocked,
-    /// The package's directory is a broken link.
-    BrokenLink,
-    /// NuGet hasn't written `.nupkg.metadata`, so it may not have finished installing the package.
-    Partly,
-    Yes,
-}
-
-/// Doggerel only looks in the first folder that `project.assets.json` lists. The state of any other
-/// folder makes no difference.
-#[test]
-fn only_the_first_package_folder_is_used() {
-    use Installed::{Blocked, BrokenLink, No, Partly, Yes};
-    const STATES: [Installed; 5] = [No, Blocked, BrokenLink, Partly, Yes];
-    // The folders' order isn't alphabetical, because `serde_json` can sort them.
-    const FIRST: &str = "../b";
-    const SECOND: &str = "../a";
-    // A valid generator in the second folder shows whether it was used when the first can't be. An
-    // invalid one shows whether it was used when the first can be.
-    let seconds = STATES
-        .into_iter()
-        .flat_map(|state| [(state, &FIXTURE[..]), (state, b"not a generator")]);
-    for (second, second_generator) in seconds {
-        for first in STATES {
-            let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
-            let contents = [
-                (FIRST, first, &FIXTURE[..]),
-                (SECOND, second, second_generator),
-            ];
-            for (folder, state, generator) in contents {
-                match state {
-                    No => {}
-                    Blocked => on_disk.put(&format!("{folder}/some.plugin"), b""),
-                    BrokenLink => {
-                        fs::create_dir(on_disk.path(folder)).unwrap();
-                        let link = on_disk.path(&format!("{folder}/some.plugin"));
-                        symlink("missing", link).unwrap();
-                    }
-                    Partly | Yes => {
-                        install(&on_disk, folder, "Some.Plugin/1.0.0", generator);
-                        if state == Partly {
-                            let metadata = format!("{folder}/some.plugin/1.0.0/.nupkg.metadata");
-                            fs::remove_file(on_disk.path(&metadata)).unwrap();
-                        }
-                    }
-                }
-            }
-            let folders = [FIRST, SECOND].map(|folder| on_disk.path(folder));
-            let folders = [&*folders[0], &*folders[1]];
-            let project = on_disk.path("P.fsproj");
-            on_disk.put(ASSETS, &assets(&project, &folders, &["Some.Plugin/1.0.0"]));
-            if first == Yes {
-                assert_eq!(on_disk.done(), ["wrote Gen/A.fs"], "{second:?}");
-                continue;
-            }
-            let says = if first == Blocked {
-                "cannot read"
-            } else {
-                "version 1.0.0 of the package Some.Plugin is not installed"
-            };
-            for check in [true, false] {
-                let errors = on_disk.refused(check);
-                assert_eq!(errors.len(), 1, "{first:?} {second:?}: {errors:?}");
-                assert!(errors[0].contains(says), "{first:?} {second:?}: {errors:?}");
-            }
-        }
-    }
-}
-
-/// If the package folder can only be reached through the output directory, then creating that
-/// directory makes the package appear. That can't turn a successful run into a failing check,
-/// because Doggerel reports an error if it can't find the package.
-#[test]
-fn a_package_folder_may_be_reached_through_the_output_directory() {
-    let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
-    install(&on_disk, "cache", "Some.Plugin/1.0.0", &FIXTURE);
-    install(&on_disk, "fallback", "Some.Plugin/1.0.0", &FIXTURE);
-    let folders = ["Gen/../cache", "fallback"].map(|folder| on_disk.path(folder));
-    let folders = [&*folders[0], &*folders[1]];
-    let project = on_disk.path("P.fsproj");
-    on_disk.put(ASSETS, &assets(&project, &folders, &["Some.Plugin/1.0.0"]));
-    for check in [true, false] {
-        let errors = on_disk.refused(check);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("is not installed"), "{errors:?}");
-    }
-    fs::create_dir(on_disk.path("Gen")).unwrap();
-    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
 }
 
 /// Each reason why a package's generator can't be found has its own error.
@@ -1417,7 +1359,36 @@ fn a_package_path_with_an_unexpected_form_is_refused() {
         refused(&absolute, version, "invalid version");
     }
     let package = ["Some.Plugin/1.0.0"];
-    on_disk.put(ASSETS, &assets(&project, &[&absolute], &package));
+    let fallback = on_disk.path("../fallback");
+    fs::create_dir(&fallback).unwrap();
+    on_disk.put(ASSETS, &assets(&project, &[&absolute, &fallback], &package));
+    let restored = fs::read_to_string(on_disk.path(ASSETS)).unwrap();
+    for (from, to, says) in [
+        ("/packages/\"", "/x/../packages/\"", "contains `..`"),
+        ("/fallback/\"", "/x/../fallback/\"", "contains `..`"),
+        (
+            &*format!("{:?}", without_parents(&fallback).join("")),
+            "\"fallback\"",
+            "not an absolute path",
+        ),
+    ] {
+        let changed = restored.replace(from, to);
+        assert_ne!(changed, restored);
+        on_disk.put(ASSETS, changed.as_bytes());
+        for check in [true, false] {
+            let errors = on_disk.refused(check);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].contains(says), "{to}: {errors:?}");
+        }
+    }
+    on_disk.put(
+        ASSETS,
+        restored
+            .replace("\"packageFolders\": {", "\"packageFolders\": {}, \"x\": {")
+            .as_bytes(),
+    );
+    assert!(on_disk.refused(true)[0].contains("at least one key"));
+    on_disk.put(ASSETS, restored.as_bytes());
     on_disk.done();
 }
 
@@ -1437,6 +1408,12 @@ fn a_failed_restore_is_reported_once() {
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors[0].contains("Other.Plugin"), "{errors:?}");
     assert!(errors[1].contains("Some.Plugin"), "{errors:?}");
+    // A missing fallback folder isn't a problem with either package.
+    let fallback = on_disk.path("../fallback");
+    on_disk.put(ASSETS, &assets(&project, &[&folder, &fallback], &[]));
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("fallback folder"), "{errors:?}");
 }
 
 /// NuGet ignores the case of a package's name, so two spellings of it are one package. If there's
@@ -1516,8 +1493,7 @@ fn only_a_package_needs_the_manifest_to_be_named_after_a_project() {
 
 /// Puts each file that is read for a package into every state. Doggerel either uses the package or
 /// reports an error that names it, and never changes anything when it reports an error.
-///
-/// There is a second package folder, which also contains the package, but it's never used.
+/// `package_folders.rs` does the same for several package folders.
 #[test]
 fn every_state_of_a_packages_files_is_answered() {
     const PACKAGE: &str = "packages/some.plugin/1.0.0";
@@ -1527,11 +1503,8 @@ fn every_state_of_a_packages_files_is_answered() {
     let intact = || {
         let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
         install(&on_disk, "packages", "Some.Plugin/1.0.0", &FIXTURE);
-        install(&on_disk, "fallback", "Some.Plugin/1.0.0", &FIXTURE);
-        let folders = ["packages", "fallback"].map(|folder| on_disk.path(folder));
-        let folders = [&*folders[0], &*folders[1]];
-        let project = on_disk.path("P.fsproj");
-        let assets = assets(&project, &folders, &["Some.Plugin/1.0.0"]);
+        let (project, folder) = (on_disk.path("P.fsproj"), on_disk.path("packages"));
+        let assets = assets(&project, &[&folder], &["Some.Plugin/1.0.0"]);
         on_disk.put(ASSETS, &assets);
         on_disk
     };
@@ -1571,7 +1544,7 @@ fn every_state_of_a_packages_files_is_answered() {
                 match state {
                     State::Empty | State::Unreadable => None,
                     State::SymlinkLoop => Some("cannot read"),
-                    _ => Some("is not installed"),
+                    _ => Some("is not completely installed"),
                 }
             };
             match wrong {
