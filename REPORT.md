@@ -1,3 +1,49 @@
+# 2502, part 1: round 6 fixes, and the two facts
+
+**1. Was round 6's finding 1 a wrong name? No.** F# lets a friend
+`open Lib.M` (`module internal M`) and call `"".Test()` on its extension
+`type System.String with member s.Test() = 1`, with `--realsig+` and with
+`--realsig-` (both builds compile and pass; the test
+`an_extension_in_an_internal_module_is_hidden` builds that app). So under
+`--realsig+` the view showed something true that the claim leaves out;
+under `--realsig-` it hid it. It is now hidden, unmarked, under both, as the
+claim says.
+
+**2. What the view is worth over only withholding.** From F#'s own resolved
+uses (`uses-project`, told the assembly name), against the granting
+libraries' signatures (WoofWare.PawPrint and .App for PawPrint.Test;
+WoofWare.Expect for Expect.Test):
+
+| | PawPrint.Test | Expect.Test |
+|---|---|---|
+| uses F# binds to an internal module, type, exception, abbreviation, union case or module value (answered with the view, none if withholding) | **141** (29 modules, 112 module values) | **100** (50 modules, 50 module values) |
+| wrong answers that go away either way | 2 (`UnaryConstIlOp`) | 0 |
+| answered today and lost to a mark (round 4's count) | 0 | 0 |
+
+(No internal type, exception, abbreviation or union case is used in either
+project; all of the 241 are modules and their values. Names normalised for
+a module's `Module` suffix and generic arity; every use matched.)
+
+---
+
+Branch `claude/friends-see-internal-names-2502`, one commit **a03520710** on
+`origin/main` 4f38c3a8b. Answers Codex round 6 (ec2959ee6 = my 9ffb7b3b8).
+
+1. **Extension in `module internal M` (P2):** a module only friends see has
+   its extension members hidden (`hide_below`), unmarked (the module lists
+   extension names anyway). Test: F# accepts the friend's call under both
+   flags; the view hides it under both. Undone, the test fails.
+2. **`leaks` let any overload stand in (P2, test):** methods are matched by
+   name, staticness and parameters. Test: with two public constructors, one
+   made internal on the erased side is reported. Undone (by name only), the
+   test fails.
+
+Checks: fmt, workspace clippy, featureless clippy and strict rustdoc for
+borzoi-assembly, `cargo test -p borzoi-assembly --all-features`, the hostile
+table's tests. Not for review until you've spoken to the user.
+
+---
+
 # 2502, part 1: the friend view in the reader (round 5 fixes)
 
 Branch `claude/friends-see-internal-names-2502`, one commit **9ffb7b3b8** on
