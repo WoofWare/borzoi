@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generate::{Contents, Manifest, Source, Why, generate};
-use borzoi_generator::{Language, MAX_INPUT_BYTES, Refusal, Request, Value};
+use borzoi_generator::{Language, MAX_INPUT_BYTES, Refusal, Request, SkippedDirective, Value};
 use borzoi_generator_fixture::{Plan, file_of};
 use borzoi_print::print_impl_file;
 use proptest::prelude::*;
@@ -341,6 +341,22 @@ fn a_failure_says_what_and_where() {
         ),
         "{why:?}"
     );
+    // A directive that the host can't read, which also keeps the file from parsing.
+    let file = b"\n#light \"on\"\nmodule A\n";
+    let why = one(
+        &output("A.fs", &[("a", "light.fs")]),
+        &[("light.fs", file)],
+        "has `#light \"on\"` at byte 1, and the host can't give a generator the syntax tree of a \
+         file with that. It has no effect in F#, so delete it (it is light.fs:2)",
+    );
+    let refusal = Refusal::SkippedDirective {
+        input: "a".to_owned(),
+        directive: SkippedDirective::Light,
+        text: "#light \"on\"".to_owned(),
+        range: 1..12,
+    };
+    let about = Some("light.fs:2".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
     // One of the preprocessor.
     one(
         &output("A.fs", &[("a", "bad.fs")]),

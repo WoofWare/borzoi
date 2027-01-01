@@ -562,6 +562,15 @@ fn a_light_directive_inside_a_doc_block_declines() {
 }
 
 #[test]
+fn a_star_operator_in_a_block_comment_takes_the_block_before_it() {
+    let src = "module M\n/// lost\n(* a (*) b *)\nlet x = 1\n";
+    assert_attached(src, "x", &[]);
+    // A string in a comment is one token of it.
+    let src = "module M\n/// kept\n(* \"(*)\" *)\nlet x = 1\n";
+    assert_attached(src, "x", &[" kept"]);
+}
+
+#[test]
 fn a_parenthesised_tuple_postfix_argument_is_one_type_argument() {
     // `(int * string) T` applies `T` to one argument, so it is `T<'a>` and
     // keeps its doc; counting the tuple's two elements would decline it.

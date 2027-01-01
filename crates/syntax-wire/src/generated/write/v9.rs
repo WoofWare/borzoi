@@ -84,6 +84,7 @@ write_node!(v9::AttributesDecl = 19, |n| [list(n.attributes())]);
 write_node!(v9::AutoProperty = 20, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.expr().into_wire(),
     n.ident().into_wire(),
     n.is_static().into_wire(),
@@ -94,6 +95,7 @@ write_node!(v9::Binding = 21, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     n.ctor_self_id().into_wire(),
+    n.doc().into_wire(),
     n.expr().into_wire(),
     n.is_inline().into_wire(),
     n.is_mutable().into_wire(),
@@ -137,6 +139,7 @@ write_node!(v9::DynamicExpr = 36, |n| [
 ]);
 write_node!(v9::EnumCase = 37, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.operator_name().into_wire(),
     n.value().into_wire()
@@ -146,6 +149,7 @@ write_node!(v9::ExceptionDefnDecl = 39, |n| [
     n.abbrev_path().into_wire(),
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     list(n.members()),
     n.union_case().into_wire()
 ]);
@@ -161,6 +165,7 @@ write_node!(v9::ExternDecl = 42, |n| [
     n.access().into_wire(),
     list(n.args()),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.name().into_wire(),
     n.return_info().into_wire()
 ]);
@@ -199,6 +204,7 @@ write_node!(v9::GetSetAccessor = 49, |n| [
 write_node!(v9::GetSetMember = 50, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.getter().into_wire(),
     n.head_pat().into_wire(),
     n.is_static().into_wire(),
@@ -219,6 +225,7 @@ write_node!(v9::ImplicitCtor = 56, |n| [
     n.access().into_wire(),
     n.args().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.self_id().into_wire()
 ]);
 write_node!(v9::IndexRangeExpr = 57, |n| [
@@ -377,6 +384,7 @@ write_node!(v9::ModuleOrNamespace = 99, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
+    n.doc().into_wire(),
     n.is_anon().into_wire(),
     n.is_rec().into_wire(),
     n.kind().into_wire(),
@@ -396,6 +404,7 @@ write_node!(v9::NestedModuleDecl = 103, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
+    n.doc().into_wire(),
     n.is_rec().into_wire(),
     n.long_id().into_wire(),
     list(n.sig_decls())
@@ -459,6 +468,7 @@ write_node!(v9::RecordField = 122, |n| [
 ]);
 write_node!(v9::RecordFieldDecl = 123, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.is_mutable().into_wire(),
     n.ty().into_wire()
@@ -555,6 +565,7 @@ write_node!(v9::TypeDefn = 149, |n| [
     n.access().into_wire(),
     list(n.attributes()),
     list(n.constraints()),
+    n.doc().into_wire(),
     n.implicit_ctor().into_wire(),
     n.long_id().into_wire(),
     list(n.members()),
@@ -576,12 +587,14 @@ write_node!(v9::TypedPat = 153, |n| [
 ]);
 write_node!(v9::UnionCase = 154, |n| [
     list(n.attributes()),
+    n.doc().into_wire(),
     list(n.fields()),
     n.full_type().into_wire(),
     n.ident().into_wire(),
     n.operator_name().into_wire()
 ]);
 write_node!(v9::UnionCaseField = 155, |n| [
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.ty().into_wire()
 ]);
@@ -600,6 +613,7 @@ write_node!(v9::ValDecl = 158, |n| [
 write_node!(v9::ValField = 159, |n| [
     n.access().into_wire(),
     list(n.attributes()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.is_mutable().into_wire(),
     n.is_static().into_wire(),
@@ -609,6 +623,7 @@ write_node!(v9::ValSig = 160, |n| [
     n.access().into_wire(),
     n.active_pat_name().into_wire(),
     list(n.constraints()),
+    n.doc().into_wire(),
     n.ident().into_wire(),
     n.literal_value().into_wire(),
     n.ty().into_wire(),

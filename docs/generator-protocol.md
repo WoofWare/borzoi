@@ -44,8 +44,9 @@ included. `done` and `refuse` end the run.
 - **An answer is always one.** What the host cannot answer ends the run, and `step` is
   not called to hear of it. For any request, that is a file that the project does not declare
   for this output, or one that is longer than 64 MiB. For a syntax tree, it is also a file that is
-  not F#, one that is not UTF-8, one that does not parse, or one whose conditions ask about a
-  symbol that the project gives no value.
+  not F#, one that is not UTF-8, one that does not parse, one whose conditions ask about a
+  symbol that the project gives no value, or one with a [directive that the host can't
+  read](#directives-that-the-host-cant-read).
 - **A run ends.** A `need` of nothing but what has been answered is refused, and so is
   one after the 1024th call. A generator that needs many files asks for them together.
 
@@ -171,6 +172,9 @@ bytes of the input `schema`, and the file contains `{}`:
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.
 
+  The tree has the doc comments of the file's declarations
+  ([`syntax-wire.md`](syntax-wire.md#doc-comments)), and no other comments.
+
   If a file has neither a namespace nor a module declaration at its top, F# names its module
   after the file. A generator doesn't know that name, so it can't refer to what the file defines.
 
@@ -190,6 +194,26 @@ bytes of the input `schema`, and the file contains `{}`:
   large files can go over the limit [below](#a-generator-as-a-webassembly-module), even though each
   is shorter than 64 MiB. The Rust library in this repository copies each answer once, so it needs
   twice the size of all the answers.
+
+### Directives that the host can't read
+
+The compiler's lexer skips a few directives, so its parser never sees them. The host's lexer doesn't skip
+these yet, so the host's syntax tree of such a file could be wrong. The host refuses to give a generator
+the tree of a file that has one of them, and the error says which line it is on:
+
+| directive | what to do |
+| --- | --- |
+| `#light`, `#light "on"`, `#indent "on"` | Delete it. It has no effect in F# |
+| `#light "off"`, `#indent "off"` | Delete it. The compiler reports it as an error (FS1205). A file that uses the verbose syntax has to be rewritten to use indentation |
+| `#line 5` or `# 5 "a.fsy"`, if other text is before it on its line | Delete it, or move it to a line of its own |
+| a `#line` whose number the compiler can't read (FS1162), such as `#line 2147483648` | Delete it, or correct the number |
+
+A `#line` on a line of its own is fine, with spaces before it or not. So is anything in a string, a
+comment, or a branch that conditional compilation leaves out. The host gives the bytes of a file whatever
+directives it has.
+
+A later version of Doggerel may answer where this one refuses. That doesn't change any answer that a
+generator has had.
 
 ## A generator as a WebAssembly module
 

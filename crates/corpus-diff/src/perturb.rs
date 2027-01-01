@@ -17,7 +17,7 @@
 //! copy. They can also test identifiers containing non-ASCII characters by
 //! adding a [new module](appended_module) and checking its uses directly.
 
-use borzoi::xml_doc::source::doc_line_text;
+use borzoi_cst::doc_comment::line_text;
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 
 /// Replace `len` bytes of the original file starting at byte offset `at` with
@@ -135,7 +135,7 @@ fn substitutable_body(token: &borzoi_cst::syntax::SyntaxToken) -> Option<(usize,
     let len = text.len();
     match token.kind() {
         // Use the same test as hover so we preserve the text it displays.
-        SyntaxKind::LINE_COMMENT if doc_line_text(text).is_some() => None,
+        SyntaxKind::LINE_COMMENT if line_text(text).is_some() => None,
         SyntaxKind::LINE_COMMENT => Some((2.min(len), len)),
         SyntaxKind::BLOCK_COMMENT if len >= 4 => Some((2, len - 2)),
         SyntaxKind::STRING_LIT if len >= 2 && can_edit_string(token) => Some((1, len - 1)),
