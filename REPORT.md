@@ -33,7 +33,7 @@ most once per set, with at most 32 sets.
 ## Where it stands
 
 Branch `claude/references-over-symbol-sets-1254`, one commit (85fa871d)
-on main 822ce008 (step 4's merge). Product code: 606 lines added, 67
+on main 822ce008 (step 4's merge). Product code: 591 lines added, 60
 removed. Codex round 1's findings are fixed; ready for round 2.
 
 Checked on 60c2e971: fmt, workspace and featureless Clippy, strict
