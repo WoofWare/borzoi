@@ -52,7 +52,9 @@ walk-audit = ["test-support"]
 # file and entering state, and panics unless the two publish the same
 # `FileSurface` (`docs/resolve-what-a-request-reads-plan.md`, D3). On in this
 # crate's tests and the whole-project gate's, never in a build that serves
-# requests: it doubles the declaration walk.
+# requests: it doubles the declaration walk. A file that opens a library's
+# private union cases is also walked as if it had none, to check that they only
+# withdraw answers.
 surface-reference = []
 
 [dev-dependencies]

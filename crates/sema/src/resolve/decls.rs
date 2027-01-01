@@ -1587,6 +1587,9 @@ impl<'a> Resolver<'a> {
                         let assembly_ns_applies = has_reading
                             && self.assemblies.has_namespace(gp)
                             && !(project_readings_only && !project_ns);
+                        if has_reading && !assembly_ns_applies {
+                            self.pass_over_assembly_namespace(gp);
+                        }
                         let group = self.assembly_fold_group(gp, &handles, assembly_ns_applies);
                         if group.barrier() {
                             self.scope.open_generation += 1;
@@ -1667,6 +1670,7 @@ impl<'a> Resolver<'a> {
                             self.scope.assembly_open_prefixes.push(OpenedPrefix::new(
                                 self.assemblies.names(),
                                 pos,
+                                self.lexical.module_frame().step(),
                                 gp.clone(),
                             ));
                             if !(project_readings_only && !project_ns) {
@@ -1681,6 +1685,7 @@ impl<'a> Resolver<'a> {
                                 self.scope.explicit_open_prefixes.push(OpenedPrefix::new(
                                     self.assemblies.names(),
                                     pos,
+                                    self.lexical.module_frame().step(),
                                     gp.clone(),
                                 ));
                             }
@@ -1823,6 +1828,7 @@ impl<'a> Resolver<'a> {
                             self.scope.module_open_prefixes.push(OpenedPrefix::new(
                                 self.assemblies.names(),
                                 pos,
+                                self.lexical.module_frame().step(),
                                 gp.clone(),
                             ));
                             // A PROJECT module: neither assembly half applies, and
@@ -2039,7 +2045,8 @@ impl<'a> Resolver<'a> {
         // into the enclosing module. The frame is the innermost, so
         // `Lexical::module_frame` targets it for this module's exports.
         self.lexical.module_frames.push(self.lexical.scopes.len());
-        self.lexical.scopes.push(Frame::default());
+        let step = self.lexical.module_frame().step();
+        self.lexical.scopes.push(Frame::of_module(step));
         // Inside a `rec` block every binder the module declares is in scope
         // from its start, ahead of the walk reaching it.
         if self.scope.recursive_module_active {
