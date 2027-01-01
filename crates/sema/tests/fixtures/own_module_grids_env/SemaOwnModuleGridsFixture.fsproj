@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The library whose namespaces own_module_names_grid and
+       own_module_contest_grid (tests/all/) open. For the first, each namespace
+       declares every probed name, directly or in an `[<AutoOpen>]` module. For
+       the second, each has one way for a library to use a single name.
+
+       `Generated.fs` is NOT checked in: the grids generate it before this
+       project is built, so the library always matches the probes that use it. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaOwnModuleGridsFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+</Project>
