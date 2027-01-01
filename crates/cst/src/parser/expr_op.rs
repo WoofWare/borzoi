@@ -1411,12 +1411,14 @@ impl<'src> Parser<'src> {
         };
         match tok {
             Token::Op(s) => classify_op_text(s),
-            // The compare bucket. `Less(true)` / `Greater(true)` are the
-            // typar-bracket form (LexFilter promotes the bool); only the
-            // `false` variant is a binary compare.
+            // The compare bucket. `Less(true)` is the typar-bracket form
+            // (LexFilter promotes the bool), so only `Less(false)` is a binary
+            // compare. FCS's `declExpr GREATER declExpr` takes either `>`: a
+            // `>` that the lex filter split off a type application's closing
+            // one (`f<int>>x`) compares.
             Token::Equals => Some((30, 31)),
             Token::Less(false) => Some((30, 31)),
-            Token::Greater(false) => Some((30, 31)),
+            Token::Greater(_) => Some((30, 31)),
             Token::Dollar => Some((30, 31)),
             // `&&` is INFIX_AMP-style boolean conjunction (pars.fsy:355
             // `%left AMP AMP_AMP`). Bare `Token::Amp` is *intentionally
