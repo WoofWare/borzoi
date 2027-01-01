@@ -131,6 +131,7 @@ pub mod binder_completeness;
 pub mod entity_placement;
 pub mod fold_field;
 pub mod inference_demand;
+pub use crate::assembly_env::fsharp_core_names::FSHARP_CORE_NAMES;
 pub mod missing;
 pub mod names;
 pub mod unread_reference_rows;
