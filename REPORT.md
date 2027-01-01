@@ -2,13 +2,17 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its sixth review, once the branch under it has landed.** The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `af7b167a1`, on `claude/do-block-has-an-end-2124` (`63e89def7`), which is on `main` at `814728031`.
+**Ready for its sixth review, once the branch under it has landed.** The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `20ac526f7`, on the restarted `do` branch, `claude/a-do-block-ends-if-nothing-else-is-wrong-2124` (`373ae6228`), which is on `main` at `a8aefb162`.
+
+## The new base
+
+The `do` branch now only reports the first missing end, and only if the parser's rules find nothing else. That changes nothing here. No manifest moves, and the tables below have the same numbers against today's `main`, in 1,042,542 files. I didn't repeat the table with a continuation after every other line (302,892 files), the random searches or the subagent.
 
 ## Since the fifth review
 
 **The finding:** ` open System; let x = 1⏎ let y = 2⏎let z = 3` is accepted, and F# rejects it at both later `let`s.
 
-**`main` accepts ` open System; let x = 1⏎ let y = 2` too.** F# wants the second `let` further right than the first, and our layout filter doesn't know that. `main` only rejected the longer file for the `let z`, which is fine by itself. So this change isn't at fault, and the parser here is the same as in the last round.
+**`main` accepts ` open System; let x = 1⏎ let y = 2` too.** F# wants the second `let` further right than the first, and our layout filter doesn't know that. `main` only rejected the longer file for the `let z`, which is fine by itself. So this change isn't at fault, and this commit's parser changes are the same as in the last round.
 
 - **The commit message** has the smaller file, and says that a mistake which we miss already can lose its second error.
 - **Your property, against `main`:** 447,228 files where the first `let` follows `open …;`, `let …;`, an attribute or something else on its line, with 21 kinds of line after it and then a last `let`. 134 are newly accepted, and **`main` accepts all 134 without that last `let`.** 5,242 valid files are newly read right, and no valid file gets worse. 750 more valid ones are no longer rejected, but get another tree, as F# records their `use` as a `let` (known, see below).
@@ -171,8 +175,8 @@ On the pushed commit:
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,388 pass |
-| `borzoi-cst`: all other tests | 4,401 pass |
+| `borzoi-cst`: unit tests | 1,390 pass |
+| `borzoi-cst`: all other tests | 4,428 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
 
 The wider runs are older, on `9dddaa8f7`:
