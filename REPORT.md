@@ -1,8 +1,7 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (0234cee9),
-on today's main (870379e6). Round 5's findings are fixed; waiting for the user
-before round 6. The
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (0769f8a8),
+on today's main (870379e6). Round 6's findings are fixed; ready for round 7. The
 pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
@@ -25,8 +24,9 @@ alone).
 > under every set of values for those names. It answers only where every set gives
 > the same location:
 > - **No answer, and no single-file fallback,** where a set declines, gives
->   another location, or skips the code at the cursor, and on a line that starts
->   as an `#if`, `#elif`, `#else` or `#endif` does, a broken one included.
+>   another location, or skips the code at the cursor, and on any line that holds
+>   `#if`, `#elif`, `#else` or `#endif` (wider than the preprocessor, so broken
+>   directives are covered; it costs `let s = "#if"`).
 > - **The fallback, as before,** where the sets aren't tried, the file is a
 >   signature file or not compiled, or a set can't be read. That covers a set
 >   refused for another reason, or one whose resolution or inference ran over an
@@ -80,7 +80,7 @@ alone).
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> has had 5 rounds. Hover over the sets is its own later step (4c in the plan).
+> has had 6 rounds. Hover over the sets is its own later step (4c in the plan).
 
 ## What it does
 
@@ -138,6 +138,62 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 6
+
+Two findings, fixed in 0769f8a8.
+
+1. **The directive line, wider than the preprocessor.** `on_a_directive_line`
+   (in `semantic/symbol_sets.rs`) refuses a line that holds `#if`, `#elif`,
+   `#else` or `#endif` anywhere: in a comment or string too, whatever stands
+   before or after. The line runs between any `\n` or `\r`, and a byte inside
+   a character is refused. So the byte order mark before `#if(A.a)`, a
+   ` #elseX` in an inactive part, and a directive after code on its line
+   (#1335) are all covered. It costs an answer on `let s = "#if"`.
+   - **The claim's test**, `every_directive_token_is_on_a_refused_line`, is in
+     a module of its own (`symbol_sets/directive_lines.rs`) with its own census
+     (`directive_lines=source`) and manifest. It parses each text under two
+     symbol sets. Every byte of every `HASH_IF`, `HASH_ELIF`, `HASH_ELSE` and
+     `HASH_ENDIF` token must be on a refused line. Inputs: fixed texts and
+     every hostile source mutation of them, then generated texts of 22
+     directive-like lines (well-formed, broken, behind a byte order mark, in
+     comments and strings), joined by `\n`, `\r\n` or `\r`.
+   - **Undo check:** with the old start-of-line rule, it fails at byte 0 of
+     `\u{feff}#if`. A table test, `a_line_holding_a_directive_word_is_refused`,
+     lists the cases by hand.
+2. **The state test now needs an answer only the sets can give.** It counts
+   only a definition in the second file, which reads no `#if` name, at a
+   declaration in the first. The pool had no such first file, so the old count
+   was of answers the single file could give as well; now it has one. 19
+   comparisons include such an answer. Undo check: with the sets never tried,
+   the count is 0 and the test fails.
+
+### Other rules of the change's own for what the parser or preprocessor decides
+
+**None left in the product code.**
+- Skipped code is the parser's `INACTIVECODE` token.
+- A signature file is the fold's own `is_signature_file`.
+- A Compile item is located by the fold's own lookup (`first_item_named`,
+  shared with `index_of`).
+- Directive lines are the wider test above, not a copy of a rule.
+- Step 3's scan is the cst's own recogniser.
+
+**The tests had one:** `skipped_by_some_assignment`, which read the fixed
+cases' skipped lines off `#if`/`#else`/`#endif` by hand. It now asks the parser
+under each assignment for its `INACTIVECODE` tokens. Undo check: without the
+product's skipped-code check, the split path fails at 4:0.
+
+Two tests still ask whether a line starts with `#`:
+- the generated grid's "no answer on a line that starts with `#`", the
+  property you asked for;
+- the fixed cases' "no answer on a directive's line".
+
+Both are narrower than the product's test, so as properties they can't pass
+where the product fails.
+
+Both the new test module and the fixed cases parse raw, under chosen symbols,
+and read tokens' byte ranges. `crates/lsp/clippy.toml` bans both methods, so
+each site carries an `#[expect]` saying why.
 
 ## Codex round 5
 
@@ -472,12 +528,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 0234cee9: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 0769f8a8: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 0234cee9: the whole of `cargo test -p borzoi`,
+- Running on 0769f8a8: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
