@@ -219,6 +219,17 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         "a backticked module name of a hundred thousand two-byte characters",
     ),
     (
+        Dimension::LongRun,
+        AppendRun(
+            b"type T() =\n    [<A>] ",
+            b"\\",
+            20_000,
+            b" member val V = 1\n",
+        ),
+        "twenty thousand characters that start no token before a member: a lookahead for the \
+         keyword that starts again at each of them is quadratic",
+    ),
+    (
         Dimension::ByteOrderMark,
         Prepend("\u{feff}".as_bytes()),
         "a UTF-8 byte order mark, which is no part of the first token",
@@ -741,6 +752,11 @@ mod tests {
                 .into_bytes(),
                 format!("// {}\n", "\u{e9}".repeat(100_000)).into_bytes(),
                 format!("module ``{}`` =\n    let x = 1\n", "\u{e9}".repeat(100_000)).into_bytes(),
+                format!(
+                    "type T() =\n    [<A>] {} member val V = 1\n",
+                    "\\".repeat(20_000)
+                )
+                .into_bytes(),
             ])
         );
         let line_ends: BTreeSet<_> = alphabet()

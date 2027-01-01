@@ -220,9 +220,10 @@ const SNIPPET_DIRS: [&str; 2] = ["tests/all", "src/parser/tests"];
 const MAX_SNIPPET_LEN: usize = 160;
 
 /// What is inserted before a token: a line break to a column on each side of
-/// those a short snippet's contexts open, a closer LexFilter may swallow, and
-/// trivia the raw lookaheads must see through.
-const GAP_FILLS: [&str; 8] = [
+/// those a short snippet's contexts open, a closer LexFilter may swallow,
+/// trivia the raw lookaheads must see through, and a character that starts no
+/// token, on the token's line and on a line of its own at each kind of column.
+const GAP_FILLS: [&str; 14] = [
     "\n",
     "\n ",
     "\n   ",
@@ -231,6 +232,12 @@ const GAP_FILLS: [&str; 8] = [
     " ) ",
     " } ",
     " (* c *) ",
+    " ` ",
+    "\n`",
+    "\n`\n",
+    "\n`\n    ",
+    "\n    `\n",
+    "\n    `\n    ",
 ];
 
 /// The versions a damaged snippet is parsed at: the ends of the range, and
