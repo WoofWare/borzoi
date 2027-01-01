@@ -46,6 +46,7 @@ use super::{
     SdkPaths, SdkResolution, SdkResolveError, SdkResolver,
 };
 
+pub(crate) mod assembly_references;
 mod directory_build;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod executor;
@@ -1168,6 +1169,9 @@ struct State<'r> {
     toolset_sorts_compile_items: bool,
     /// Surfaced on [`ParsedProject::foreign_definitions`].
     foreign_definitions: crate::ForeignDefinitions,
+    /// A property that decides a build's references, and that the caller or the
+    /// environment gives the build.
+    reference_property_given: Option<&'static str>,
     /// Surfaced on [`ParsedProject::workload_definitions`].
     workload_definitions: crate::ForeignDefinitions,
     /// Surfaced on [`ParsedProject::sdk_files_imported_from_outside`].
@@ -1818,6 +1822,9 @@ impl<'r> State<'r> {
             entry_sdk_version_dir: None,
             toolset_sorts_compile_items: true,
             foreign_definitions: crate::ForeignDefinitions::default(),
+            reference_property_given: assembly_references::first_reference_property(
+                extra_properties.keys().chain(environment.keys()),
+            ),
             workload_definitions: crate::ForeignDefinitions::default(),
             sdk_files_imported_from_outside: BTreeSet::new(),
             compile_context: false,
@@ -2256,6 +2263,7 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let assembly_references = self.assembly_references();
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2335,6 +2343,7 @@ impl<'r> State<'r> {
             entry_sdk_version_dir: _,
             toolset_sorts_compile_items: _,
             foreign_definitions,
+            reference_property_given: _,
             workload_definitions,
             sdk_files_imported_from_outside,
             locally_overridable,
@@ -2634,6 +2643,7 @@ impl<'r> State<'r> {
             other_flags,
             target_name,
             property_reads,
+            assembly_references,
             foreign_definitions,
             workload_definitions,
             sdk_files_imported_from_outside,
