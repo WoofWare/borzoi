@@ -890,9 +890,10 @@ fn a_member_of_a_project_type_is_a_census_reason() {
     let env = primitive_env();
     let resolved = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
     let inferred = super::infer_file(&file, &resolved, &env, &crate::PrecedingTypes::default());
+    // `t.Y`, `f`, `g`.
     assert_eq!(
         inferred.incompleteness(),
-        [vec![], vec![Incomplete::ProjectTypeMember]]
+        [vec![], vec![], vec![Incomplete::ProjectTypeMember]]
     );
 }
 
