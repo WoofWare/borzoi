@@ -6227,6 +6227,130 @@ let private symbolIdentity (u: FSharpSymbolUse) =
        IsConstructor = isConstructor
        LogicalName = logicalName |}
 
+/// Whether `s` is a symbol the whole-list check compares, or a constructor
+/// of one: a type (an abbreviation included), a union case, a value or
+/// function of a module, or a constructor. An entity whose kind FCS can't
+/// tell is not.
+let private isNumberedDeclaration (s: FSharpSymbol) =
+    try
+        match s with
+        | :? FSharpEntity as e -> not e.IsNamespace && not e.IsFSharpModule
+        | :? FSharpUnionCase -> true
+        | :? FSharpMemberOrFunctionOrValue as v ->
+            v.IsConstructor
+            || (v.IsModuleValueOrMember
+                && (match v.DeclaringEntity with
+                    | Some e -> e.IsFSharpModule
+                    | None -> false))
+        | _ -> false
+    with _ ->
+        false
+
+/// The names of `e` and of each type its abbreviations name in turn
+/// (`type B = A` and `type A = T` give `B`, `A` and `T`).
+let private entityNames (e: FSharpEntity) : string list =
+    let rec go (e: FSharpEntity) (seen: string list) =
+        let seen = e.DisplayName :: seen
+        let next =
+            try
+                if e.IsFSharpAbbreviation && e.AbbreviatedType.HasTypeDefinition then
+                    Some e.AbbreviatedType.TypeDefinition
+                else
+                    None
+            with _ ->
+                None
+        match next with
+        | Some n when not (List.contains n.DisplayName seen) -> go n seen
+        | _ -> seen
+    go e []
+
+/// The names by which a declaration `s` could be meant: its own, and the
+/// names of the type a constructor belongs to or an abbreviation names
+/// ([`entityNames`]).
+let private lookupNames (s: FSharpSymbol) : string list =
+    let typeName =
+        try
+            match s with
+            | :? FSharpMemberOrFunctionOrValue as v when v.IsConstructor ->
+                v.DeclaringEntity |> Option.map entityNames |> Option.defaultValue []
+            | :? FSharpEntity as e -> entityNames e
+            | _ -> []
+        with _ ->
+            []
+    let logicalName =
+        match s with
+        | :? FSharpMemberOrFunctionOrValue as v -> Some v.LogicalName
+        | :? FSharpEntity as e -> Some e.LogicalName
+        | :? FSharpUnionCase as c -> Some c.Name
+        | _ -> None
+    List.distinct (s.DisplayName :: Option.toList logicalName @ typeName)
+
+/// A numbering of the declarations one project check holds that the
+/// whole-list check compares ([`isNumberedDeclaration`]), by F#'s own equality
+/// (`IsEffectivelySameAs`, by which `GetUsesOfSymbol` filters). The
+/// declarations in `uses` are numbered from 1 in order, a declaration equal
+/// to one already numbered taking its numbers. The result gives a symbol the
+/// numbers of the declarations it equals among those that could be meant by
+/// one of its names ([`lookupNames`]); a local, a parameter or a member gets
+/// none. F#'s equality isn't transitive (a constructor group equals both its
+/// type and the constructor's own value, which don't equal each other), so
+/// a symbol can equal two numbered declarations, and then it has both
+/// numbers. Each request makes its own numbering, so a resident child
+/// answers as a fresh one does.
+let private symbolNumbering (uses: FSharpSymbolUse[]) : FSharpSymbol -> int list =
+    let byName = System.Collections.Generic.Dictionary<string, ResizeArray<FSharpSymbol * int>>()
+    let candidates (s: FSharpSymbol) =
+        lookupNames s
+        |> List.collect (fun name ->
+            match byName.TryGetValue name with
+            | true, declared -> List.ofSeq declared
+            | false, _ -> [])
+    let numbersOf (s: FSharpSymbol) =
+        candidates s
+        |> List.filter (fun (d, _) -> d.IsEffectivelySameAs s)
+        |> List.map snd
+        |> List.distinct
+        |> List.sort
+    let mutable last = 0
+    for u in uses do
+        if u.IsFromDefinition && isNumberedDeclaration u.Symbol && List.isEmpty (numbersOf u.Symbol) then
+            last <- last + 1
+            for name in lookupNames u.Symbol do
+                match byName.TryGetValue name with
+                | true, declared -> declared.Add(u.Symbol, last)
+                | false, _ -> byName.[name] <- ResizeArray [ (u.Symbol, last) ]
+    numbersOf
+
+/// [`symbolNumbering`] computed without its lookup by name: every
+/// declaration it numbers is compared with every other, and with the symbol
+/// asked about. Quadratic, for testing the numbering.
+let private pairwiseSymbolNumbering (uses: FSharpSymbolUse[]) : FSharpSymbol -> int list =
+    let declared = ResizeArray<FSharpSymbol * int>()
+    let numbersOf (s: FSharpSymbol) =
+        declared
+        |> Seq.filter (fun (d, _) -> d.IsEffectivelySameAs s)
+        |> Seq.map snd
+        |> Seq.distinct
+        |> Seq.sort
+        |> List.ofSeq
+    let mutable last = 0
+    for u in uses do
+        if u.IsFromDefinition && isNumberedDeclaration u.Symbol && List.isEmpty (numbersOf u.Symbol) then
+            last <- last + 1
+            declared.Add(u.Symbol, last)
+    numbersOf
+
+/// One record of `symbol-numbers-check`: a use, and the numbers
+/// [`symbolNumbering`] and [`pairwiseSymbolNumbering`] give its symbol.
+let private symbolNumbersCheckUse (uses: FSharpSymbolUse[]) =
+    let byName = symbolNumbering uses
+    let pairwise = pairwiseSymbolNumbering uses
+    fun (u: FSharpSymbolUse) ->
+        {| SymbolName = u.Symbol.DisplayName
+           Range = u.Range
+           Numbers = byName u.Symbol
+           Pairwise = pairwise u.Symbol |}
+
 /// Normalise one symbol use to the JSON shape the sema differential consumes:
 /// the symbol's display name, the use range, whether it is the defining
 /// occurrence, the declaration range (`null` for an out-of-any-file symbol),
@@ -6234,7 +6358,7 @@ let private symbolIdentity (u: FSharpSymbolUse) =
 /// simple name and the symbol's full name (`null` when FCS cannot produce
 /// them). The latter two let the consumer match an assembly resolution without
 /// a usable in-file declaration range.
-let private projectSymbolUse (u: FSharpSymbolUse) =
+let private projectSymbolUse (numbering: (FSharpSymbol -> int list) option) (u: FSharpSymbolUse) =
     let declRange : objnull =
         match u.Symbol.DeclarationLocation with
         | Some r -> box r
@@ -6302,6 +6426,10 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
        Range = u.Range
        IsFromDefinition = u.IsFromDefinition
        DeclRange = declRange
+       SymbolNumbers =
+           (match numbering with
+            | Some number -> box (number u.Symbol)
+            | None -> null)
        Assembly = identity.Assembly
        FullName = identity.FullName
        SymbolKind = identity.SymbolKind
@@ -6469,7 +6597,7 @@ let private dumpUses (absolute: string) =
 
     let uses =
         checkResults.GetAllUsesOfAllSymbolsInFile()
-        |> Seq.map projectSymbolUse
+        |> Seq.map (projectSymbolUse None)
         |> Seq.toArray
 
     let payload = {| Uses = uses |}
@@ -7588,7 +7716,7 @@ let private checkProjectNow
 /// A use in no file cannot happen, since every use the check reports is in
 /// one of its sources, so one fails the request.
 let private projectCheckRecords
-    (projectUse: FSharpSymbolUse -> 'U)
+    (projectUse: FSharpSymbolUse[] -> FSharpSymbolUse -> 'U)
     (results: FSharpCheckProjectResults)
     (paths: string[])
     =
@@ -7599,8 +7727,10 @@ let private projectCheckRecords
         match Map.tryFind file diagnosticsByFile with
         | Some diagnostics -> diagnostics |> Array.map projectDiagnostic
         | None -> [||]
+    let allUses = results.GetAllUsesOfAllSymbols()
+    let projectUse = projectUse allUses
     let usesByFile =
-        results.GetAllUsesOfAllSymbols()
+        allUses
         |> Array.groupBy (fun u ->
             match files.Of u.FileName with
             | Some path -> path
@@ -7624,7 +7754,7 @@ let private checkedProjectRecords
     (checker: FSharpChecker)
     (projOpts: FSharpProjectOptions)
     (userOpName: string)
-    (projectUse: FSharpSymbolUse -> 'U)
+    (projectUse: FSharpSymbolUse[] -> FSharpSymbolUse -> 'U)
     (paths: string[])
     (inputsMayChange: bool)
     =
@@ -7674,7 +7804,8 @@ let private checkedProjectRecords
 /// `System.IO.FileSystem`, and the differential recorded a divergence for a
 /// resolution both sides had right. A caller whose refs merely *supplement* the
 /// SDK's (the fixture harnesses) must leave it off.
-let private usesProjectFiles
+let private usesProjectFilesAs
+    (projectUse: FSharpSymbolUse[] -> FSharpSymbolUse -> 'U)
     (checker: FSharpChecker)
     (paths: string[])
     (refArgs: string[])
@@ -7738,7 +7869,30 @@ let private usesProjectFiles
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectUse paths inputsMayChange
+
+/// [`usesProjectFilesAs`] with each record as `uses-project` gives it.
+let private usesProjectFiles =
+    usesProjectFilesAs (fun uses -> projectSymbolUse (Some (symbolNumbering uses)))
+
+/// `symbol-numbers-check`: read absolute source paths from stdin, one per
+/// line, in Compile order, check them as one project against the SDK's
+/// references, and print every use with the numbers [`symbolNumbering`]
+/// gives its symbol and those [`pairwiseSymbolNumbering`] gives it.
+let private dumpSymbolNumbersCheck () =
+    let paths =
+        let acc = ResizeArray<string>()
+        let mutable line = Console.In.ReadLine()
+        while not (isNull line) do
+            let p = (Option.ofObj line |> Option.defaultValue "").Trim()
+            if p <> "" then acc.Add(Path.GetFullPath p)
+            line <- Console.In.ReadLine()
+        acc.ToArray()
+    if Array.isEmpty paths then
+        failwith "fcs-dump symbol-numbers-check: no source files on stdin"
+    let checker = projectChecker ()
+    let payload = usesProjectFilesAs symbolNumbersCheckUse checker paths [||] false [||] [||] None true
+    Console.Out.Write(JsonSerializer.Serialize(payload, buildOptions ()))
 
 let private dumpUsesProject () =
     let paths =
@@ -8405,7 +8559,7 @@ let private respondGraphCheck (checker: FSharpChecker) (root: JsonElement) =
     // The records come from the whole-project check ([`projectCheckRecords`]),
     // the check FCS's compile agrees with; `Diagnostics` is every diagnostic
     // of that check, those in no file included.
-    let records = projectCheckRecords projectSymbolUse checkedResults graph.Check.Sources
+    let records = projectCheckRecords (fun uses -> projectSymbolUse (Some (symbolNumbering uses))) checkedResults graph.Check.Sources
     {| Files = records.Files
        Diagnostics = checkedResults.Diagnostics |> Array.map projectDiagnostic
        Referenced = referenced |}
@@ -9548,7 +9702,7 @@ let private signatureOf (v: FSharpMemberOrFunctionOrValue) : string =
 
 /// A `Uses` record of `checkCurrencies`.
 let private currencyUse (u: FSharpSymbolUse) =
-    let p = projectSymbolUse u
+    let p = projectSymbolUse None u
     // The logical name of a value FCS made that holds a position.
     let positioned : string option =
         match p.LogicalName with
@@ -10883,7 +11037,7 @@ let private fileBatchCore () =
                 | "uses" ->
                     let uses =
                         checkResults.GetAllUsesOfAllSymbolsInFile()
-                        |> Seq.map projectSymbolUse
+                        |> Seq.map (projectSymbolUse None)
                         |> Seq.toArray
                     JsonSerializer.Serialize({| Uses = uses |}, compact)
                 | "attrs" ->
@@ -11152,7 +11306,7 @@ let private xmlDocProjectFiles
                         switches
                 Array.concat [ switches; refArgs; defineArgs; langVersionArgs; assemblyNameArgs dir assemblyName ]
             UseScriptResolutionRules = false }
-    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" (fun _ -> projectXmlDocUse) paths inputsMayChange
 
 /// Resident source-XML-doc oracle. One JSON request per stdin line —
 /// `{ "paths": [<abs .fs/.fsi>…], "defines": [<sym>…], "langversion": <token|null>,
@@ -11511,6 +11665,9 @@ let private run (argv: string[]) : int =
         0
     | [| "uses-project" |] ->
         dumpUsesProject ()
+        0
+    | [| "symbol-numbers-check" |] ->
+        dumpSymbolNumbersCheck ()
         0
     | [| "uses-project-batch" |] ->
         usesProjectBatch ()
