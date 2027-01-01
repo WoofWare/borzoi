@@ -97,7 +97,7 @@ ConstraintIntersectionOnFlexibleTypes	8.0	-	parse	Diagnose	Kind(INTERSECTION_TYP
 WhileBang	8.0	fsharp@c3c01c991d17643700d343cee5c5a1e20c06ce03	parse	Diagnose	Kind(WHILE_BANG_EXPR)	live	pars.fsy=1	'while!' expression	
 ExtendedFixedBindings	8.0	fsharp@c3c01c991d17643700d343cee5c5a1e20c06ce03	check	-	Unmodelled(checker-only)	-	-	extended fixed bindings for byref and GetPinnableReference	
 PreferStringGetPinnableReference	8.0	fsharp@c3c01c991d17643700d343cee5c5a1e20c06ce03	check	-	Unmodelled(checker-only)	-	-	prefer String.GetPinnableReference in fixed bindings	
-NullnessChecking	9.0	-	lexfilter	Reshape	Kind(WITH_NULL_TYPE)	live	SyntaxTree/LexFilter.fs=1	nullness checking	Below 9.0 FCS's LexFilter does not relabel the `|` and its parse differs; we keep the maximal tree and report FS3350.
+NullnessChecking	9.0	-	lexfilter	Reshape	Kind(WITH_NULL_TYPE)+Positional(extern_null_span)	live	SyntaxTree/LexFilter.fs=1	nullness checking	Below 9.0 FCS's LexFilter does not relabel the `|` and its parse differs; we keep the maximal tree and report FS3350.
 ReuseSameFieldsInStructUnions	9.0	-	check	-	Unmodelled(checker-only)	-	-	Share underlying fields in a [<Struct>] discriminated union as long as they have same name and type	
 PreferExtensionMethodOverPlainProperty	9.0	-	check	-	Unmodelled(checker-only)	-	-	prefer extension method over plain property	
 WarningIndexedPropertiesGetSetSameType	9.0	-	check	-	Unmodelled(checker-only)	-	-	Indexed properties getter and setter must have the same type	

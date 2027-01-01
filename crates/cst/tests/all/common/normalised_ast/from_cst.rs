@@ -6,19 +6,20 @@ use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
     ActivePatName, AddressOfExpr, AppExpr, AppType, AsPat, AssignExpr, AstNode, Attribute,
     AttributeList, AutoPropertyKind, Binding, ConsExpr, ConstExpr, ConstPat, DotGetExpr,
-    DotIndexedGetExpr, DowncastExpr, DynamicExpr, EnumCase, ExceptionDefnDecl, Expr,
-    ExternCTypeBase, ExternCTypeSuffix, ExternDecl, FunExpr, GetSetAccessor, HashDirectiveDecl,
-    IdentExpr, IfThenElseExpr, ImplFile, ImplicitCtor, IndexRangeExpr, InlineIlExpr,
-    InterpStringExpr, InterpStringPart, JoinInExpr, LibraryOnlyFieldGetExpr, LongIdent,
-    LongIdentAppType, LongIdentExpr, LongIdentPat, LongIdentType, MatchBangExpr, MatchClause,
-    MatchExpr, MatchLambdaExpr, Measure, MeasureLitExpr, MeasureLitPat, MeasurePowerType,
-    MemberDefn, MemberLeading, MemberSig, MemberSigLeading, ModuleDecl, ModuleOrNamespace,
-    ModuleOrNamespaceKind, NamedPat, NewExpr, ObjExpr, OpenDecl, ParenExpr, ParenPat, Pat,
-    RationalConst, RecordExprItem, RecordField, RecordFieldDecl, RecordReprItem, SigDecl, SigFile,
-    StaticOptCondition, StaticOptimizationExpr, SyntaxKind, SyntaxNode, SyntaxToken, TraitCallExpr,
-    TupleExpr, TuplePat, TupleSegment, TupleType, TupleTypeExtensionHead, TyparConstraint,
-    TyparConstraintKind, TyparDecl, TyparDeclsForm, Type, TypeAppExpr, TypeDefn, TypeDefnRepr,
-    TypeTestExpr, TypedExpr, TypedPat, UnionCase, UnionCaseField, UpcastExpr, ValField, VarType,
+    DotIndexedGetExpr, DowncastExpr, DynamicExpr, EnumCase, ExceptionDefnDecl, Expr, ExternArg,
+    ExternCTypeBase, ExternCTypeSuffix, ExternDecl, ExternRet, FunExpr, GetSetAccessor,
+    HashDirectiveDecl, IdentExpr, IfThenElseExpr, ImplFile, ImplicitCtor, IndexRangeExpr,
+    InlineIlExpr, InterpStringExpr, InterpStringPart, JoinInExpr, LibraryOnlyFieldGetExpr,
+    LongIdent, LongIdentAppType, LongIdentExpr, LongIdentPat, LongIdentType, MatchBangExpr,
+    MatchClause, MatchExpr, MatchLambdaExpr, Measure, MeasureLitExpr, MeasureLitPat,
+    MeasurePowerType, MemberDefn, MemberLeading, MemberSig, MemberSigLeading, ModuleDecl,
+    ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NewExpr, ObjExpr, OpenDecl, ParenExpr,
+    ParenPat, Pat, RationalConst, RecordExprItem, RecordField, RecordFieldDecl, RecordReprItem,
+    SigDecl, SigFile, StaticOptCondition, StaticOptimizationExpr, SyntaxKind, SyntaxNode,
+    SyntaxToken, TraitCallExpr, TupleExpr, TuplePat, TupleSegment, TupleType,
+    TupleTypeExtensionHead, TyparConstraint, TyparConstraintKind, TyparDecl, TyparDeclsForm, Type,
+    TypeAppExpr, TypeDefn, TypeDefnRepr, TypeTestExpr, TypedExpr, TypedPat, UnionCase,
+    UnionCaseField, UpcastExpr, ValField, VarType,
 };
 
 use super::decode::*;
@@ -657,7 +658,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternArg::ty disagrees with c_type_base"
             );
-            let ty = extern_ctype(base, a.c_type_suffixes());
+            let ty = extern_ctype(base, a.c_type_suffixes(), extern_arg_nulls(&a));
             let inner = match a.name() {
                 Some(tok) => NormalisedPat::Named(strip_backticks(tok.text()).to_string()),
                 None => NormalisedPat::Wildcard,
@@ -698,7 +699,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 },
                 "ExternRet::ty disagrees with c_type_base"
             );
-            extern_ctype(base, r.c_type_suffixes())
+            extern_ctype(base, r.c_type_suffixes(), extern_ret_nulls(&r))
         })
         .unwrap_or_else(|| app_type(Vec::new()));
 
@@ -745,6 +746,30 @@ fn long_ident_segments(li: LongIdent) -> Vec<String> {
         .collect()
 }
 
+/// An `extern` argument's `| null`s. A parser without the `extern-nulls` marker
+/// feature, which `tools/cst-grid-base.sh` compiles these tests against, parses
+/// none.
+#[cfg(feature = "extern-nulls")]
+fn extern_arg_nulls(arg: &ExternArg) -> Vec<SyntaxToken> {
+    arg.nulls().collect()
+}
+
+#[cfg(not(feature = "extern-nulls"))]
+fn extern_arg_nulls(_: &ExternArg) -> Vec<SyntaxToken> {
+    Vec::new()
+}
+
+/// As [`extern_arg_nulls`], for the return type.
+#[cfg(feature = "extern-nulls")]
+fn extern_ret_nulls(ret: &ExternRet) -> Vec<SyntaxToken> {
+    ret.nulls().collect()
+}
+
+#[cfg(not(feature = "extern-nulls"))]
+fn extern_ret_nulls(_: &ExternRet) -> Vec<SyntaxToken> {
+    Vec::new()
+}
+
 /// An extern C type (`cType`) → FCS's `SynType.App` representation. Even a plain
 /// path is *App-wrapped* with no type args; the C-only suffix forms become the
 /// synthetic type applications FCS reports (`T&` → postfix `&<T>`, `T*` →
@@ -753,22 +778,28 @@ fn long_ident_segments(li: LongIdent) -> Vec<String> {
 fn extern_ctype(
     base: Option<ExternCTypeBase>,
     suffixes: impl IntoIterator<Item = ExternCTypeSuffix>,
+    nulls: impl IntoIterator<Item = SyntaxToken>,
 ) -> NormalisedType {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suffix {
         Byref,
         Pointer,
         Array,
+        Null,
     }
 
-    let suffixes: Vec<_> = suffixes
+    // The two accessors' tokens interleave in the source (`byte[] | null*`).
+    let mut placed: Vec<_> = suffixes
         .into_iter()
         .map(|suffix| match suffix {
-            ExternCTypeSuffix::Byref(_) => Suffix::Byref,
-            ExternCTypeSuffix::Pointer(_) => Suffix::Pointer,
-            ExternCTypeSuffix::Array(_) => Suffix::Array,
+            ExternCTypeSuffix::Byref(t) => (t, Suffix::Byref),
+            ExternCTypeSuffix::Pointer(t) => (t, Suffix::Pointer),
+            ExternCTypeSuffix::Array(t) => (t, Suffix::Array),
         })
+        .chain(nulls.into_iter().map(|t| (t, Suffix::Null)))
         .collect();
+    placed.sort_by_key(|(t, _)| t.text_range().start());
+    let suffixes: Vec<_> = placed.into_iter().map(|(_, suffix)| suffix).collect();
 
     let (mut ty, suffix_start) = if matches!(&base, Some(ExternCTypeBase::Void(_)))
         && suffixes.first() == Some(&Suffix::Pointer)
@@ -798,6 +829,12 @@ fn extern_ctype(
             Suffix::Byref => "&",
             Suffix::Pointer => "*",
             Suffix::Array => "[]",
+            Suffix::Null => {
+                ty = NormalisedType::WithNull {
+                    inner: Box::new(ty),
+                };
+                continue;
+            }
         };
         ty = NormalisedType::App {
             type_name: Box::new(NormalisedType::LongIdent(vec![name.to_string()])),

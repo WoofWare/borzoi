@@ -10,11 +10,14 @@
 //! PR 1 covered the core grammar with **plain-path** argument types (`int`,
 //! `string`, `System.IntPtr`, a bare `byref` path, …), `void`/typed returns,
 //! `opt_access`, and leading + argument attributes. PR 2 adds the C-type
-//! modifiers (`T&`, `T*`, `T[]`, `void*`).
+//! modifiers (`T&`, `T*`, `T[]`, `void*`). A grid crosses them, and `| null`,
+//! with the places a type stands.
 
-use crate::common::assert_asts_match;
-use borzoi_cst::parser::parse;
+use crate::common::{assert_asts_match, assert_verdicts_match_on, fcs_ast_batch, par_map};
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::{FileKind, ParseOptions, parse, parse_with_options};
 use borzoi_cst::syntax::{AstNode, ExternCTypeBase, ExternCTypeSuffix, ExternDecl};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
 fn extern_return_info(src: &str) -> borzoi_cst::syntax::ExternRet {
     parse(src)
@@ -44,6 +47,9 @@ fn extern_return_is_void_is_bare_void_only() {
         matches!(bare_void.c_type_base(), Some(ExternCTypeBase::Void(tok)) if tok.text() == "void")
     );
     assert_eq!(bare_void.c_type_suffixes().count(), 0);
+
+    // An error, whose tree still holds the `null`.
+    assert!(!extern_return_info("extern void | null Meh()\n").is_void());
 
     let void_ptr = extern_return_info("extern void* Read()\n");
     assert!(!void_ptr.is_void());
@@ -251,5 +257,110 @@ fn extern_non_ident_name_rejects() {
             "extern with a non-ident name must error (FCS does): {src:?}"
         );
         assert_eq!(p.root.text().to_string(), src, "lossless: {src:?}");
+    }
+}
+
+/// Every `cType` of FCS's grammar with up to three suffixes, `| null` among
+/// them, each `*`, `&` and `[]` after a space or not, wherever an `extern` has a type, and near misses. FCS decides each.
+#[test]
+fn an_externs_type_takes_every_run_of_suffixes() {
+    const BASES: &[&str] = &["int", "System.String", "void", "global.N.T", "T<int>", "'a"];
+    // A space before a suffix matters: FCS's lex filter takes the `&` of
+    // `null &x` for a prefix operator, and that of `null&x` and `null & x` not.
+    const SUFFIXES: &[&str] = &[
+        "*", " *", "&", " &", "[]", " []", " | null", " |null", " | T", "|",
+    ];
+    const PLACES: &[&str] = &[
+        "extern int f(TYPE)\n",
+        "extern int f(TYPE value)\n",
+        "extern int f(TYPEvalue)\n",
+        "extern int f([<A>] TYPE value, TYPE)\n",
+        "extern TYPE f(int value)\n",
+        "extern TYPEf(int value)\n",
+        "extern TYPE private f()\n",
+        "extern int f(\n    TYPE\n    value)\n",
+        "[<DllImport(\"x\")>] extern int f(int a, TYPE b)\n",
+    ];
+    let mut runs = vec![String::new()];
+    let mut last = runs.clone();
+    for _ in 0..3 {
+        last = last
+            .iter()
+            .flat_map(|run| SUFFIXES.iter().map(move |s| format!("{run}{s}")))
+            .collect();
+        runs.extend(last.iter().cloned());
+    }
+    let mut cells = Vec::new();
+    for place in PLACES {
+        for base in BASES {
+            for run in &runs {
+                let ty = format!("{base}{run}");
+                cells.push(format!(
+                    "module M\n{}let after = 1\n",
+                    place.replace("TYPE", &ty)
+                ));
+            }
+        }
+    }
+    let graded = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let parse = parse(source);
+        catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).map_err(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            message.lines().next().unwrap_or_default().to_owned()
+        })
+    });
+    let failures: Vec<&str> = graded
+        .iter()
+        .filter_map(|g| g.as_ref().err())
+        .map(String::as_str)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells differ from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing
+    // about the other verdict.
+    let accepted = graded.iter().filter(|g| matches!(g, Ok(true))).count();
+    assert!(
+        accepted > 0 && accepted < cells.len(),
+        "FCS accepts {accepted} of {} cells",
+        cells.len(),
+    );
+}
+
+/// Below F# 9 a `| null` is an error, reported over the type as it is
+/// elsewhere (`nullness_gate`).
+#[test]
+fn an_externs_null_is_gated_on_nullness_checking() {
+    let source = "extern string | null f([<A>] byte[] | null value, int)\n";
+    for (lang, spans) in [
+        (
+            LanguageVersion::V8_0,
+            &["string | null", "byte[] | null"][..],
+        ),
+        (LanguageVersion::V9_0, &[]),
+    ] {
+        let symbols = std::collections::HashSet::new();
+        let parse = parse_with_options(
+            source,
+            ParseOptions {
+                file_kind: FileKind::Impl,
+                symbols: &symbols,
+                lang,
+            },
+        );
+        let found: Vec<&str> = parse
+            .errors
+            .iter()
+            .map(|e| &source[e.span.clone()])
+            .collect();
+        assert_eq!(found, spans, "{lang}: {:?}", parse.errors);
     }
 }

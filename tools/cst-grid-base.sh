@@ -21,6 +21,13 @@ trap 'git -C "$repo" worktree remove --force "$scratch/base" >/dev/null 2>&1 || 
 git -C "$repo" worktree add --detach --quiet "$scratch/base" "$rev"
 rm -rf "$scratch/base/crates/cst/tests"
 cp -R "$tests" "$scratch/base/crates/cst/tests"
+# The tables that astgen generates from the facades' locks name every accessor,
+# so REV's library compiles only against its own.
+for table in facade_properties/matrix.rs syntax_wire/table.rs; do
+  if git -C "$repo" cat-file -e "$rev:crates/cst/tests/all/$table" 2>/dev/null; then
+    git -C "$scratch/base" checkout --quiet -- "crates/cst/tests/all/$table"
+  fi
+done
 mkdir "$scratch/out"
 
 # Other tests in the group check this checkout's fixes and fail over REV's

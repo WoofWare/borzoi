@@ -3335,6 +3335,9 @@ impl ExternArg {
     pub fn name(&self) -> Option<crate::syntax::SyntaxToken> {
         self.0.name()
     }
+    pub fn nulls(&self) -> impl Iterator<Item = crate::syntax::SyntaxToken> + '_ {
+        self.0.nulls()
+    }
     pub fn ty(&self) -> Option<LongIdent> {
         self.0.ty().and_then(LongIdent::from_union)
     }
@@ -3367,6 +3370,9 @@ impl ExternRet {
     }
     pub fn is_void(&self) -> bool {
         self.0.is_void()
+    }
+    pub fn nulls(&self) -> impl Iterator<Item = crate::syntax::SyntaxToken> + '_ {
+        self.0.nulls()
     }
     pub fn ty(&self) -> Option<LongIdent> {
         self.0.ty().and_then(LongIdent::from_union)
