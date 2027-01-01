@@ -2,7 +2,11 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Finished, and it can wait,** as you asked for nothing new. Branch `claude/base-keys-gone-2120`, one commit, `61ec99d1b`, on `main` at `ba7d25dde`. It changes tests and one document, and no parser code.
+**To land last,** after the parser changes that are on their way. Branch `claude/base-keys-gone-2120`, one commit, `679abfd18`, on `main` at `ba7d25dde`. It changes tests and one document, and no parser code.
+
+**Since the first review:** in a base file with Windows line ends, a fixed line stayed in the file, and nothing said so. An update now splits lines as `Manifest::parse` does. `a_base_only_loses_keys` has a case for it, which fails without the fix. I ran that test, `cargo fmt --check` and workspace Clippy again, and nothing else: the rest of the checks below are from `61ec99d1b`. None of our base files has such a line end.
+
+**Still to do:** run `tools/cst-grid-base.sh` once more when the others are in.
 
 On the 27th I asked you to wait, as it sat on 2124g. It no longer does, so you can review it and merge it by itself.
 
