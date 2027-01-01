@@ -10,13 +10,14 @@ use std::collections::BTreeSet;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleAbbrevDecl,
+    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, SyntaxKind, SyntaxNode,
+    TextRange, TypeDefn, TypeDefnRepr, UnionCase,
 };
 
-use super::contributors;
+use super::contributors::{self, BareNames};
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
-use super::model::ProjectItems;
+use super::model::{ProjectItems, type_access_names};
 use super::{
     abbrev_target_single_ident, attrs_auto_open, dropped_in_namespace,
     exception_named_like_core_attribute, id_text, is_type_augmentation,
@@ -25,6 +26,7 @@ use super::{
 use crate::assembly_env::AssemblyEnv;
 use crate::assembly_env::CustomOperationNames;
 use crate::binders::every_let_pattern_binder_name;
+use crate::qnof::QualifiedNameOfFile;
 
 /// The file's prescan facts; see the [module docs](self).
 #[derive(Debug)]
@@ -52,6 +54,10 @@ pub(super) struct Prescan {
     /// ([`FileContributions::custom_operations`](super::contributors::FileContributions::custom_operations)).
     /// Whole-file: F# reads a builder's operations off the completed type.
     pub(super) custom_operations: CustomOperationNames,
+    /// Whether F# may have the file in a namespace that its text doesn't say. A file
+    /// without a header is a module of the file's own name, so `Acme.Tests.fs` is in the
+    /// namespace `Acme`. We may not know the name, and then there may be one.
+    pub(super) in_an_unwritten_namespace: bool,
     /// The ranges of the file's declarations FCS drops unchecked
     /// ([`super::dropped_in_namespace`]), which the walk does not enter.
     pub(super) dropped_decls: HashSet<TextRange>,
@@ -62,7 +68,8 @@ pub(super) struct Prescan {
     /// satisfy must defer, because the tiered walk indexes neither
     /// later-in-file types (not yet walked) nor abbreviation targets.
     /// Over-approximate (an augmentation target counts too) — sound, since a
-    /// spurious match only defers.
+    /// spurious match only defers. A name that spells out a number of type
+    /// parameters is here without it too.
     pub(super) own_type_simple_names: HashSet<String>,
     /// Every nested project **module definition**'s simple name declared
     /// *anywhere in this file*, pre-scanned beside
@@ -77,6 +84,9 @@ pub(super) struct Prescan {
     /// remaining direction (a module in an unrelated container counts too) —
     /// sound, since a spurious match only defers.
     pub(super) own_module_simple_names: HashSet<String>,
+    /// Every name a module abbreviation (`module X = A.B`) declares anywhere in
+    /// this file, which is where one is in scope.
+    pub(super) own_module_abbreviations: HashSet<String>,
     /// Every **value binder** simple name introduced anywhere in the file —
     /// pre-scanned file-globally (like [`Self::own_type_simple_names`]) from the
     /// resolution-independent [`binders`](crate::binders) walk over every pattern,
@@ -92,6 +102,9 @@ pub(super) struct Prescan {
     /// over-approximate (a binder in a sibling scope the use cannot see counts
     /// too), which is sound — a spurious match only defers.
     pub(super) own_binder_simple_names: HashSet<String>,
+    /// Published as
+    /// [`FileContributions::bare_names`](crate::resolve::contributors::FileContributions::bare_names).
+    pub(super) bare_names: BareNames,
     /// The subset of [`Self::own_type_simple_names`] with a **generic**
     /// declaration anywhere in the file. FCS's attribute lookup is arity-0
     /// (`DefiniteEmpty`), so it skips a generic local type — an in-file
@@ -146,13 +159,19 @@ pub(super) struct Prescan {
 
 impl Prescan {
     /// The prescan of `file`, resolved after `preceding` against
-    /// `assemblies`.
+    /// `assemblies`. `name` is the file's in its project, if it is known.
     pub(super) fn of(
         file: &ImplFile,
+        name: Option<&QualifiedNameOfFile>,
         preceding: &ProjectItems,
         assemblies: &AssemblyEnv,
     ) -> Prescan {
+        let has_a_header = |m: ModuleOrNamespace| m.kind() != ModuleOrNamespaceKind::Anon;
+        let is_in_a_namespace =
+            |name: &QualifiedNameOfFile| super::implicit_module_path(name).len() != 1;
         let mut p = Prescan {
+            in_an_unwritten_namespace: !file.modules().all(has_a_header)
+                && name.is_none_or(is_in_a_namespace),
             declares_core_attribute_alias: declares_core_attribute_alias(file.syntax()),
             declares_custom_operation_alias: false,
             declares_slot_attribute_alias: false,
@@ -160,14 +179,16 @@ impl Prescan {
             dropped_decls: dropped_in_namespace(file),
             own_type_simple_names: HashSet::default(),
             own_module_simple_names: HashSet::default(),
+            own_module_abbreviations: HashSet::default(),
             own_binder_simple_names: HashSet::default(),
+            bare_names: BareNames::default(),
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),
             own_type_scoped: HashMap::default(),
             own_exception_simple_names: HashSet::default(),
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
-            extension_statics: BTreeSet::new(),
+            extension_statics: contributors::extension_statics(file.syntax()),
         };
         // EX-3 §2(d): pre-scan every type definition's simple name for the
         // attribute resolution's project-type guard. Whole-file and up front (not
@@ -180,15 +201,12 @@ impl Prescan {
             if custom_operations::type_defn_renames_custom_operation(&defn) {
                 p.declares_custom_operation_alias = true;
             }
-            if is_type_augmentation(&defn) {
-                let names = contributors::declared_identifiers(defn.syntax());
-                p.extension_statics.extend(names);
-            }
             if type_defn_renames_attribute(&defn, crate::assembly_env::SLOT_ATTRIBUTE_NAMES) {
                 p.declares_slot_attribute_alias = true;
             }
             if let Some(name) = defn.long_id().and_then(|li| li.idents().last()) {
-                p.own_type_simple_names.insert(id_text(&name).to_string());
+                p.own_type_simple_names
+                    .extend(type_access_names(&id_text(&name)).map(str::to_string));
                 if !is_type_augmentation(&defn) {
                     let arity = defn.typar_decls().map_or(0, |t| t.typars().count());
                     let scoped = arity > 0
@@ -240,7 +258,8 @@ impl Prescan {
         // FCS would bind (codex on stage 4).
         for exn in file.syntax().descendants_of::<ExceptionDefnDecl>() {
             if let Some(name) = exn.union_case().and_then(|c| c.ident()) {
-                p.own_type_simple_names.insert(id_text(&name).to_string());
+                p.own_type_simple_names
+                    .extend(type_access_names(&id_text(&name)).map(str::to_string));
                 p.own_exception_simple_names
                     .insert(id_text(&name).to_string());
                 *p.own_type_decl_counts
@@ -285,13 +304,8 @@ impl Prescan {
         // would wrong-target uses inside.
         //
         // Whole-file and order-independent like the type pre-scan above.
+        p.own_module_simple_names = nested_module_names(file.syntax());
         for nm in file.syntax().descendants_of::<NestedModuleDecl>() {
-            // A nested header is written `module X`; `long_id` is dotted only on a
-            // malformed one, where the last segment is still the module the body
-            // hangs off.
-            if let Some(name) = nm.long_id().and_then(|li| li.idents().last()) {
-                p.own_module_simple_names.insert(id_text(&name).to_string());
-            }
             // An in-file attribute hit on a type or exception declared
             // directly inside an [<AutoOpen>] module must defer (AO-2).
             // The import contests it across blocks the block-scoped shadow
@@ -320,6 +334,12 @@ impl Prescan {
                 }
             }
         }
+        for abbreviation in file.syntax().descendants_of::<ModuleAbbrevDecl>() {
+            if let Some(name) = abbreviation.ident().and_then(|li| li.idents().next()) {
+                p.own_module_abbreviations
+                    .insert(id_text(&name).to_string());
+            }
+        }
         // Every value-binder simple name in the file — the constructor fallback's
         // "not-a-value" oracle ([`Resolver::own_binder_simple_names`]). Every
         // pattern goes through the resolution-independent [`pattern_names`] walk,
@@ -338,6 +358,12 @@ impl Prescan {
                 file.syntax(),
                 assemblies.names(),
             ));
+        let alias_declared =
+            p.declares_core_attribute_alias || preceding.core_attribute_alias_declared;
+        p.bare_names = BareNames::of(file.syntax(), assemblies.names(), |attrs| {
+            let aliases = assemblies.core_attribute_aliases();
+            contributors::attributes_may_auto_open(alias_declared, aliases, attrs)
+        });
         // An `extern` prototype is the one value-namespace binder with no pattern for
         // the walk above to reach: its name is a `LongIdent`, and the decl arm
         // deliberately does not intern it as a usable value. Both halves of the
@@ -391,6 +417,18 @@ impl Prescan {
         }
         p
     }
+}
+
+/// The simple name of every nested module that the file rooted at `root`, an
+/// implementation or a signature, defines.
+pub(super) fn nested_module_names(root: &SyntaxNode) -> HashSet<String> {
+    // A nested header is written `module X`; `long_id` is dotted only on a
+    // malformed one, where the last segment is still the module the body
+    // hangs off.
+    root.descendants_of::<NestedModuleDecl>()
+        .filter_map(|nm| nm.long_id().and_then(|li| li.idents().last()))
+        .map(|name| id_text(&name).to_string())
+        .collect()
 }
 
 /// Whether the file rooted at `root`, an implementation or a signature,

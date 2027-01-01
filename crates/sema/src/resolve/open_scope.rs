@@ -17,6 +17,7 @@
 
 use std::rc::Rc;
 
+use crate::assembly_env::library_names::CanonicalPath;
 use crate::hash::{HashMap, HashSet};
 use crate::names::{NameTable, PathId, PathKey};
 
@@ -67,6 +68,10 @@ pub(super) struct OpenScope {
     /// incomplete prefix goes opaque instead (review round 9). Same block scoping as
     /// [`Self::open_shortening_prefixes`].
     pub(super) incomplete_open_prefixes: Vec<Vec<String>>,
+    /// The path that each `open` in scope writes, without any `global.`. Only a
+    /// lookup past an opened project module goes by these ([`Resolver::reach`]).
+    /// Same block scoping as [`Self::open_shortening_prefixes`].
+    pub(super) written_opens: Vec<CanonicalPath>,
     /// Every in-scope **explicit namespace `open`** (project or assembly — the
     /// kinds that do *not* set an opaque/unmodelled flag and so reach the same-file
     /// module-qualified classifier), as `(source position, canonical opened
@@ -307,6 +312,7 @@ impl OpenScope {
             imports,
             open_shortening_prefixes: shortening,
             incomplete_open_prefixes: Vec::new(),
+            written_opens: Vec::new(),
             explicit_open_prefixes: Vec::new(),
             module_open_prefixes: Vec::new(),
             assembly_open_prefixes: Vec::new(),
@@ -483,7 +489,7 @@ fn merge_auto_open_shadow(
 /// visits in source order); leaving the scope is the only way down, and that
 /// is [`OpenScope::leave`]'s doing, not this type's.
 ///
-/// The three parts are independent: no part implies another. In particular
+/// The parts are independent: no part implies another. In particular
 /// `value` does **not** imply `dotted`, because the
 /// [`Resolver::open_imports_project_values`] fallback raises `value` alone, so
 /// every read site that must defer under either asks
@@ -507,11 +513,12 @@ pub(super) struct OpenOpacityState {
     /// values, so it does **not** set this.
     value: bool,
     /// Which opens in scope could supply a *dotted-path head* we do not model
-    /// (see [`DottedOpacity`]). While [`DottedOpacity::any`] holds, the
-    /// dotted-path gate in [`resolve_long_ident`](Resolver::resolve_long_ident)
-    /// leaves such a head unresolved rather than risk routing it to a
-    /// colliding cross-file / referenced-assembly path (correctness over
-    /// availability). Unlike `opaque_value_open` it does **not** make
+    /// (see [`DottedOpacity`]). The dotted-path gate in
+    /// [`resolve_long_ident`](Resolver::resolve_long_ident) leaves a head one
+    /// of them may supply ([`Resolver::expression_scope`]) unresolved
+    /// rather than risk routing it to a colliding cross-file /
+    /// referenced-assembly path (correctness over availability). Unlike
+    /// `opaque_value_open` it does **not** make
     /// [`lookup`](Resolver::lookup) skip opened entries — an opened module's bare
     /// values are modelled and must resolve. Save/restored across nested
     /// modules.
@@ -529,6 +536,11 @@ pub(super) struct OpenOpacityState {
     /// stays conservative. Monotonic: an open is in scope for the decls after it,
     /// which we visit in source order.
     unmodelled: bool,
+    /// `true` once the text may declare something that the tree does not show
+    /// ([`Resolver::declarations_read_through`]), or an `open` is in scope that names what
+    /// it opens by a module abbreviation. Only what is read past an enumerable project
+    /// module asks, and is not read then ([`Resolver::reach`]).
+    unread: bool,
 }
 
 impl OpenOpacityState {
@@ -545,6 +557,16 @@ impl OpenOpacityState {
     /// Add an enumerable project module to [`Self::dotted`].
     pub(super) fn add_dotted_project_module(&mut self, module: Vec<String>) {
         self.dotted.add_project_module(module);
+    }
+
+    /// Raise [`Self::unread`].
+    pub(super) fn raise_unread(&mut self) {
+        self.unread = true;
+    }
+
+    /// Whether something may be in scope that the walk does not know of.
+    pub(super) fn has_unread(&self) -> bool {
+        self.unread
     }
 
     /// Raise [`Self::unmodelled`].
@@ -578,6 +600,19 @@ impl OpenOpacityState {
     /// Whether any open in scope leaves anything unknowable.
     pub(super) fn any(&self) -> bool {
         self.value || self.dotted.any() || self.unmodelled
+    }
+
+    /// Whether an enumerable project module ([`DottedOpacity::project_modules`])
+    /// is open.
+    pub(super) fn enumerable_project_module_open(&self) -> bool {
+        !self.dotted.project_modules().is_empty()
+    }
+
+    /// [`Self::bare_or_dotted_heads_unknowable`], but for the enumerable
+    /// project modules, which [`Resolver::expression_scope`] asks
+    /// about by name.
+    pub(super) fn heads_unknowable_beyond_enumerable_project_modules(&self) -> bool {
+        self.value || self.dotted.beyond_project_modules()
     }
 
     /// Whether any open in scope leaves something unknowable beyond the

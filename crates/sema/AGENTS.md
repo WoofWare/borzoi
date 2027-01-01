@@ -33,6 +33,17 @@ and a BCL environment with each row's status pinned; the FCS-graded grids,
 `resolve_corpus_diff` and the whole-project gate run the same check on
 every cell and file. A binding construct the walk does not know about
 starts as a row in that table, not a review finding.
+An `open` of one of the project's own modules can hide any library name, because
+the module may declare that name too. Past one, a library's name is answered only
+where no file of the project declares it, and where the references have just one
+thing that it can be in all that the file's `open`s can reach
+(`resolve/opened_modules.rs`, `assembly_env/sole.rs`). Of a type in an F# library,
+only a union's cases are answered there. Our index of a library doesn't list the
+members of its types, so a static member such as `Async.Sleep` gets no answer. That
+is a known limit and not a review finding. Four groups in `tests/all/` hold all this
+to FCS: `own_module_names_grid` for what the project may declare,
+`own_module_contest_grid` and `own_module_cases` for what the libraries may hold,
+and `own_module_damage_grid` for files with a syntax error.
 Every range sema records or looks up is FCS's, so a token's range is read
 through `borzoi_sema::FcsRange::fcs_range`, and `clippy.toml` bans
 `SyntaxToken::text_range` in sema and the LSP. They differ only for the
