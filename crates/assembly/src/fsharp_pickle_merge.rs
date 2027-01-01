@@ -1512,6 +1512,8 @@ fn physical_claim_slot_matches(m: &PhysicalMethod, name: &str, shape: ClaimShape
 
 /// Whether a projected member occupies the claim slot `(name, shape)`.
 fn claim_slot_matches(slot: &Option<Member>, name: &str, shape: ClaimShape) -> bool {
+    #[cfg(test)]
+    tests::SLOTS_READ.with(|n| n.set(n.get() + 1));
     let Some(Member::Method(m)) = slot else {
         return false;
     };
@@ -1642,7 +1644,8 @@ struct ValFacts {
 /// fact rather than guessing which val owns which MethodDef — the same
 /// conservative posture the retired `should_flag_extension` /
 /// `resolve_member_source_name` overlays took for their same-arity residual
-/// (`docs/fcs-divergences.md`).
+/// (`docs/fcs-divergences.md`). Where the vals disagree on the F# name,
+/// [`recorded_claims`] may still know each one's method.
 struct GroupFacts {
     source_name: Option<Option<String>>,
     extension: Option<bool>,
@@ -1654,6 +1657,116 @@ struct GroupFacts {
     xml_doc_sig: Option<Option<String>>,
     typar_constraints: Option<Option<Vec<FSharpConstraints>>>,
     use_facts: Option<crate::model::ValFacts>,
+}
+
+impl GroupFacts {
+    /// The facts of a val that is alone in its group.
+    fn of_one(facts: ValFacts) -> Self {
+        GroupFacts {
+            source_name: Some(facts.source_name),
+            extension: Some(facts.instance_extension),
+            fsharp_extension: Some(facts.fsharp_extension),
+            target_typars: Some(facts.target_typars),
+            definition_range: Some(facts.definition_range),
+            arg_group_count: Some(facts.arg_group_count),
+            curried: Some(facts.curried),
+            xml_doc_sig: Some(facts.xml_doc_sig),
+            typar_constraints: Some(facts.typar_constraints),
+            use_facts: Some(facts.use_facts),
+        }
+    }
+}
+
+/// The method of each val in the claim groups whose vals have different F#
+/// names, for the groups where the methods say which is whose: the val's
+/// position in `target` and the method's token. A val that isn't here claims
+/// its method by its group.
+///
+/// Name and shape don't tell such vals apart. But fsc gives every method that
+/// `[<CompiledName>]` renames a `[CompilationSourceName]` with its F# name, as
+/// the last one it has. So if every val of the group is a renamed function,
+/// each one's own method records its name. Any other method that records the
+/// name too, because F# code wrote the attribute by hand, makes two. If each
+/// name is recorded once, then it is by the val's own method.
+///
+/// It takes the whole group or none of it. A group with an extension member is
+/// left out: fsc can rename one without the attribute. So is one with a function
+/// that isn't renamed, whose method could record another's name.
+///
+/// Only the public vals are here. A reference assembly can lack the method of
+/// another, and then the one method that records its name can be a stranger's.
+fn recorded_claims(
+    target: &ModuleMemberTarget,
+    groups: &HashMap<(&str, ClaimShape), GroupFacts>,
+    methods: &[(u32, &PhysicalMethod)],
+    pool: &[Option<Member>],
+) -> HashMap<usize, u32> {
+    // Each of these is made once, so that the work grows with the module's size
+    // and no faster, however many vals share a name.
+    let mut recording: HashMap<(&str, &str), Vec<u32>> = HashMap::new();
+    for (token, m) in methods {
+        if let Some(recorded) = &m.recorded_name {
+            let names = (m.name.as_str(), recorded.as_str());
+            recording.entry(names).or_default().push(*token);
+        }
+    }
+    let projected: HashMap<u32, &Option<Member>> = (pool.iter())
+        .filter_map(|slot| Some((token_of(slot)?, slot)))
+        .collect();
+    let mut vals: HashMap<(&str, ClaimShape), Vec<(usize, &ModuleMemberVal)>> = HashMap::new();
+    for (at, v) in target
+        .vals
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| !v.is_literal)
+    {
+        let group = (v.il_name(), claim_shape(v));
+        vals.entry(group).or_default().push((at, v));
+    }
+
+    let mut out = HashMap::new();
+    for (&(name, shape), facts) in groups {
+        // A val of an unknown shape could own any method of the name.
+        if facts.source_name.is_some()
+            || !matches!(shape, ClaimShape::Function(_))
+            || vals.contains_key(&(name, ClaimShape::Unknown))
+        {
+            continue;
+        }
+        let claims: Option<Vec<Option<(usize, u32)>>> = vals[&(name, shape)]
+            .iter()
+            .map(|&(at, v)| {
+                if v.is_member || v.logical_name == name {
+                    return None;
+                }
+                if !v.is_public {
+                    return Some(None);
+                }
+                let &[token] = recording.get(&(name, v.logical_name.as_str()))?.as_slice() else {
+                    return None;
+                };
+                let slot = projected.get(&token)?;
+                claim_slot_matches(slot, name, shape).then_some(Some((at, token)))
+            })
+            .collect();
+        let claims: Vec<(usize, u32)> = claims.unwrap_or_default().into_iter().flatten().collect();
+        // Two vals of one name would claim one method.
+        let distinct: std::collections::HashSet<u32> = claims.iter().map(|&(_, t)| t).collect();
+        if distinct.len() == claims.len() {
+            out.extend(claims);
+        }
+    }
+    out
+}
+
+/// The metadata token of a projected member, if it is a method.
+fn token_of(slot: &Option<Member>) -> Option<u32> {
+    #[cfg(test)]
+    tests::SLOTS_READ.with(|n| n.set(n.get() + 1));
+    match slot {
+        Some(Member::Method(m)) => Some(m.metadata_token),
+        _ => None,
+    }
 }
 
 /// Rebuild `ecma`'s member list from the module's pickled vals — the Slice C
@@ -1720,18 +1833,7 @@ fn rebuild_module_member_list(
                     g.use_facts = None;
                 }
             })
-            .or_insert(GroupFacts {
-                source_name: Some(facts.source_name),
-                extension: Some(facts.instance_extension),
-                fsharp_extension: Some(facts.fsharp_extension),
-                target_typars: Some(facts.target_typars),
-                definition_range: Some(facts.definition_range),
-                arg_group_count: Some(facts.arg_group_count),
-                curried: Some(facts.curried),
-                xml_doc_sig: Some(facts.xml_doc_sig),
-                typar_constraints: Some(facts.typar_constraints),
-                use_facts: Some(facts.use_facts),
-            });
+            .or_insert_with(|| GroupFacts::of_one(facts));
     }
 
     let mut pool: Vec<Option<Member>> = std::mem::take(&mut ecma.members)
@@ -1766,12 +1868,26 @@ fn rebuild_module_member_list(
             ((name, shape), n)
         })
         .collect();
+    let methods: Vec<(u32, &PhysicalMethod)> = ecma
+        .method_def_tokens
+        .iter()
+        .filter_map(|t| Some((*t, physical.get(t)?)))
+        .collect();
+    let recorded = recorded_claims(target, &groups, &methods, &pool);
+    // The vals in `recorded` have their methods from the start, and no other val
+    // can claim one.
+    let at_token: HashMap<u32, usize> = (pool.iter().enumerate())
+        .filter_map(|(i, slot)| Some((token_of(slot)?, i)))
+        .collect();
+    let mut own: HashMap<usize, Member> = (recorded.iter())
+        .filter_map(|(&at, token)| Some((at, pool[at_token[token]].take()?)))
+        .collect();
     let mut members = Vec::new();
     // Per slot whose vals carry different doc keys, the positions in `members`
     // of the methods they claimed, which are paired with the keys once every
     // val has claimed (see the key's stamp below).
     let mut unpaired: HashMap<(&str, ClaimShape), Vec<usize>> = HashMap::new();
-    for v in &target.vals {
+    for (at, v) in target.vals.iter().enumerate() {
         // A `[<Literal>]` val compiles to a **static literal field**, not a method:
         // it claims that field. FCS brings it into scope (fsi: `open M` then bare
         // `LitVal` compiles), so a module without it would hide a bare name no
@@ -1827,7 +1943,10 @@ fn rebuild_module_member_list(
             };
             matches!(m.access, Access::Public) == v.is_public
         };
+        let own_method = own.remove(&at);
+        let is_own = own_method.is_some();
         let claimed = match shape {
+            _ if is_own => None,
             // No representation to match on: claim by name only when that
             // is unambiguous, mirroring the under-set posture below.
             ClaimShape::Unknown => {
@@ -1842,9 +1961,9 @@ fn rebuild_module_member_list(
                 .position(|s| matches_slot(s) && accessibility_matches(s))
                 .or_else(|| pool.iter().position(matches_slot)),
         };
-        match claimed {
-            Some(i) => {
-                let Some(Member::Method(mut m)) = pool[i].take() else {
+        match own_method.or_else(|| pool[claimed?].take()) {
+            Some(claimed) => {
+                let Member::Method(mut m) = claimed else {
                     unreachable!("matches_slot only selects occupied Method slots");
                 };
                 // The val's argument-group count is the authoritative value/function
@@ -1863,7 +1982,8 @@ fn rebuild_module_member_list(
                 // val the merge claimed — which is what lets a consumer split a
                 // parameterized active pattern's arguments, and lets the overload
                 // engine commit where it previously had to defer.
-                let facts = &groups[&(name, shape)];
+                let own_facts = is_own.then(|| GroupFacts::of_one(val_facts(v)));
+                let facts = own_facts.as_ref().unwrap_or(&groups[&(name, shape)]);
                 m.arg_group_count = facts.arg_group_count.flatten();
                 // The val's type parameters' F#-only constraints, which have no
                 // IL encoding, and whether its type mentions a unit of measure,
@@ -1924,9 +2044,11 @@ fn rebuild_module_member_list(
                 // a guess the key's parameter types cannot always settle (fsc's
                 // array-rank spelling changed across versions). A refused method
                 // of the slot's name vetoes it too.
-                let unambiguous = slot_candidates.get(&(name, shape))
-                    == vals_per_slot.get(&(name, shape))
-                    && !refused.contains(name);
+                //
+                // A val whose own method is known needs neither.
+                let unambiguous = is_own
+                    || slot_candidates.get(&(name, shape)) == vals_per_slot.get(&(name, shape))
+                        && !refused.contains(name);
                 m.xml_doc_sig = match &facts.xml_doc_sig {
                     Some(key) => key.clone().filter(|k| {
                         unambiguous
@@ -1970,15 +2092,19 @@ fn rebuild_module_member_list(
             }),
         }
     }
-    // Pair each disagreeing group's keys with the methods its vals claimed,
-    // when every val of the slot claimed one, every val is documented, and the
+    // Pair each disagreeing group's keys with the methods its vals claimed, but for
+    // the vals in `recorded`, when every other val of the slot claimed one, every val is documented, and the
     // methods' signatures force which key is whose (`doc_id::pair_keys_by_fit`).
     for ((name, shape), claimed) in unpaired {
         let Some(keys) = target
             .vals
             .iter()
-            .filter(|v| !v.is_literal && v.il_name() == name && claim_shape(v) == shape)
-            .map(|v| v.xml_doc_sig.as_deref().map(|k| (k, v.measure_typars)))
+            .enumerate()
+            .filter(|(at, v)| {
+                let in_slot = !v.is_literal && v.il_name() == name && claim_shape(v) == shape;
+                in_slot && !recorded.contains_key(at)
+            })
+            .map(|(_, v)| v.xml_doc_sig.as_deref().map(|k| (k, v.measure_typars)))
             .collect::<Option<Vec<(&str, usize)>>>()
         else {
             continue;
@@ -4151,6 +4277,10 @@ pub(crate) struct PhysicalMethod {
     /// two getters renamed to one name give one property backed by the
     /// first, and a second getter that backs nothing.
     pub(crate) accessor_of: Option<String>,
+    /// The F# name that the method records for itself, in its last
+    /// `[CompilationSourceName]`. F# code can write one that isn't true: see
+    /// [`recorded_claims`].
+    pub(crate) recorded_name: Option<String>,
 }
 
 /// Every `MethodDef` of an image, by token.
@@ -4680,6 +4810,13 @@ fn _doc_uses(_e: &PickledEntity, _t: &PickledType) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many projected members [`claim_slot_matches`] and [`token_of`] have
+        /// looked at.
+        pub(super) static SLOTS_READ: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+    }
     use crate::fsharp_pickle::model::{
         CcuRef, FSharpTyparConstraint, IsType, Measure, Nullness, PickledAccess,
         PickledArgReprInfo, PickledCPath, PickledConst, PickledExnRepr, PickledHeader,
@@ -6145,6 +6282,14 @@ mod tests {
     /// its ECMA counterpart carrying the given members; returns the entity
     /// after [`apply_module_member_projection`] rebuilt its member list.
     fn run_member_projection(vals: Vec<PickledVal>, members: Vec<Member>) -> Entity {
+        run_member_projection_with(vals, members, &PhysicalMethods::new())
+    }
+
+    fn run_member_projection_with(
+        vals: Vec<PickledVal>,
+        members: Vec<Member>,
+        physical: &PhysicalMethods,
+    ) -> Entity {
         let val_indices: Vec<u32> = (0..vals.len() as u32).collect();
         let module = make_entity("M", PickledTyconRepr::NoRepr, module_with_vals(val_indices));
         let mut ns_modul = empty_modul_typ();
@@ -6158,10 +6303,10 @@ mod tests {
         let mut entities = vec![{
             let mut e = make_ecma_entity(vec!["NS"], "M", EntityKind::Module);
             e.members = members;
+            e.method_def_tokens = physical.keys().copied().collect();
             e
         }];
-        apply_module_member_projection(&mut entities, &ccu, &PhysicalMethods::new())
-            .expect("member projection");
+        apply_module_member_projection(&mut entities, &ccu, physical).expect("member projection");
         entities.into_iter().next().expect("one entity")
     }
 
@@ -6962,6 +7107,297 @@ mod tests {
         }
     }
 
+    /// Two vals compile to `Shared`, beside at most one method that the
+    /// signature hides, over every kind of val, every name that a method could
+    /// record without the compiler's say, and every order of the methods.
+    ///
+    /// Each public val that gets its F# name has its own method, and no other
+    /// method gets one. All that would make it a guess leaves the group as it
+    /// is without the recorded names.
+    #[test]
+    fn a_recorded_name_gives_a_val_its_own_method_or_changes_nothing() {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Kind {
+            /// `[<CompiledName("Shared")>] let f …`: fsc records its name.
+            Renamed,
+            /// `member x.f …` of a type, which fsc needn't record.
+            Extension,
+            /// `let Shared …`, which fsc doesn't record.
+            Plain,
+            /// As `Renamed`, and private.
+            Private,
+            /// As `Private`, in a reference assembly that lacks its method.
+            Missing,
+        }
+        const KINDS: [Kind; 5] = [
+            Kind::Renamed,
+            Kind::Extension,
+            Kind::Plain,
+            Kind::Private,
+            Kind::Missing,
+        ];
+        const WRITTEN: [Option<&str>; 4] = [None, Some("first"), Some("second"), Some("other")];
+
+        let val = |kind: Kind, name: &str| {
+            let mut val = match kind {
+                Kind::Renamed | Kind::Private | Kind::Missing => {
+                    ext_test_val_arity(Some("Shared"), 0, None, &[1])
+                }
+                Kind::Extension => ext_test_val_arity(
+                    Some("Shared"),
+                    VAL_FLAGS_IS_EXTENSION_MEMBER,
+                    Some(true),
+                    &[1, 0],
+                ),
+                Kind::Plain => ext_test_val_arity(None, 0, None, &[1]),
+            };
+            val.logical_name = match kind {
+                Kind::Plain => "Shared".to_string(),
+                _ => name.to_string(),
+            };
+            if matches!(kind, Kind::Private | Kind::Missing) {
+                val.access = vec![PickledCPath {
+                    scope: PickledILScopeRef::Local,
+                    path: vec![("M".to_string(), IsType::ModuleOrType)],
+                }];
+            }
+            val
+        };
+        // The types of the parameter of each val's method, and the last a hidden
+        // one's.
+        const PARAMETERS: [(Primitive, &str); 3] = [
+            (Primitive::I4, "System.Int32"),
+            (Primitive::String, "System.String"),
+            (Primitive::I8, "System.Int64"),
+        ];
+        // The members, and the names of those left out.
+        let project = |vals: Vec<PickledVal>,
+                       methods: &[(u32, Option<&str>)],
+                       not_public: [bool; 3],
+                       recorded: bool| {
+            let members = methods
+                .iter()
+                .map(|&(token, _)| {
+                    let Member::Method(mut m) = make_ecma_method_arity("Shared", 1) else {
+                        unreachable!("make_ecma_method_arity builds a method")
+                    };
+                    m.metadata_token = token;
+                    let (ty, _) = PARAMETERS[token as usize];
+                    m.signature.parameters[0].ty = TypeRef::Primitive(ty);
+                    if not_public[token as usize] {
+                        m.access = Access::Internal;
+                    }
+                    Member::Method(m)
+                })
+                .collect();
+            let physical = methods
+                .iter()
+                .map(|&(token, name)| {
+                    let method = PhysicalMethod {
+                        name: "Shared".to_string(),
+                        params: Some(1),
+                        is_static: true,
+                        accessor_of: None,
+                        recorded_name: name.filter(|_| recorded).map(str::to_string),
+                    };
+                    (token, method)
+                })
+                .collect();
+            let entity = run_member_projection_with(vals, members, &physical);
+            let members: Vec<MethodLike> = entity
+                .members
+                .into_iter()
+                .map(|m| match m {
+                    Member::Method(m) => *m,
+                    _ => panic!("module members are methods"),
+                })
+                .collect();
+            let skipped: Vec<String> = entity.skipped_members.into_iter().map(|s| s.name).collect();
+            (members, skipped)
+        };
+
+        let (mut told_apart, mut left, mut documented) = (0, 0, 0);
+        for (first, second) in KINDS.into_iter().cartesian(KINDS) {
+            for (names, hidden) in [["first", "second"], ["first", "first"]]
+                .into_iter()
+                .cartesian([None].into_iter().chain(WRITTEN.map(Some)))
+            {
+                for (one, two) in WRITTEN.into_iter().cartesian(WRITTEN) {
+                    // fsc's own attribute is the last, whatever the code writes.
+                    let records = |kind: Kind, name, written| match kind {
+                        Kind::Renamed | Kind::Private => Some(Some(name)),
+                        Kind::Extension | Kind::Plain => Some(written),
+                        Kind::Missing => None,
+                    };
+                    let kinds = [first, second];
+                    let own = [
+                        records(first, names[0], one),
+                        records(second, names[1], two),
+                    ];
+                    let mut methods: Vec<(u32, Option<&str>)> = (0..)
+                        .zip(own)
+                        .filter_map(|(token, records)| Some((token, records?)))
+                        .collect();
+                    methods.extend(hidden.map(|name| (2, name)));
+                    let not_public = [first == Kind::Private, second == Kind::Private, true];
+                    for turn in 0..methods.len() {
+                        methods.rotate_left(1);
+                        for reversed in [false, true] {
+                            if reversed {
+                                methods.reverse();
+                            }
+                            let vals = || {
+                                let mut vals = vec![val(first, names[0]), val(second, names[1])];
+                                for (val, (_, parameter)) in vals.iter_mut().zip(PARAMETERS) {
+                                    val.xmldoc_sig = format!("M:NS.M.Shared({parameter})");
+                                }
+                                vals
+                            };
+                            let with = project(vals(), &methods, not_public, true);
+                            let without = project(vals(), &methods, not_public, false);
+                            let case = format!(
+                                "{first:?} {}, {second:?} {}, methods {methods:?}, turn {turn}",
+                                names[0], names[1]
+                            );
+                            let recording =
+                                |name| methods.iter().filter(|(_, n)| *n == Some(name)).count();
+                            let public: Vec<usize> =
+                                (0..2).filter(|&i| kinds[i] == Kind::Renamed).collect();
+                            let certain = !public.is_empty()
+                                && !kinds.contains(&Kind::Extension)
+                                && !kinds.contains(&Kind::Plain)
+                                && names[0] != names[1]
+                                && public.iter().all(|&i| recording(names[i]) == 1);
+                            if certain {
+                                // No other method has an F# name.
+                                let mut named: Vec<(u32, &str)> = with
+                                    .0
+                                    .iter()
+                                    .filter_map(|m| {
+                                        Some((m.metadata_token, m.source_name.as_deref()?))
+                                    })
+                                    .collect();
+                                named.sort();
+                                let own: Vec<(u32, &str)> =
+                                    public.iter().map(|&i| (i as u32, names[i])).collect();
+                                assert_eq!(named, own, "{case}");
+                                // Every fact that a val's own method has without the
+                                // recorded names, it keeps.
+                                for before in without.0.iter().filter(|m| m.metadata_token < 2) {
+                                    let after = (with.0.iter())
+                                        .find(|m| m.metadata_token == before.metadata_token)
+                                        .unwrap_or_else(|| panic!("{case}: lost a method"));
+                                    let kept = |before: bool, same: bool| !before || same;
+                                    assert!(
+                                        kept(
+                                            before.xml_doc_sig.is_some(),
+                                            before.xml_doc_sig == after.xml_doc_sig,
+                                        ) && kept(
+                                            before.source_name.is_some(),
+                                            before.source_name == after.source_name,
+                                        ) && kept(
+                                            before.arg_group_count.is_some(),
+                                            before.arg_group_count == after.arg_group_count,
+                                        ) && kept(
+                                            matches!(before.arg_groups, ArgGroups::Read(_)),
+                                            before.arg_groups == after.arg_groups,
+                                        ) && kept(
+                                            matches!(
+                                                before.val_facts,
+                                                crate::model::ValFacts::Read(_)
+                                            ),
+                                            before.val_facts == after.val_facts,
+                                        ),
+                                        "{case}: {before:?} became {after:?}"
+                                    );
+                                    documented += usize::from(before.xml_doc_sig.is_some());
+                                }
+                                told_apart += 1;
+                            } else {
+                                assert_eq!(with, without, "{case}");
+                                left += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(told_apart > 100, "{told_apart}");
+        assert!(left > 1000, "{left}");
+        assert!(documented > 100, "{documented}");
+    }
+
+    /// Public vals that record their names beside as many private ones whose
+    /// methods are missing. Each missing one looks through the whole pool, as it
+    /// does where no method records a name, and the recorded ones add nothing.
+    #[test]
+    fn recorded_names_cost_no_more_than_the_search_without_them() {
+        let steps = |n: u32, recorded: bool| {
+            let mut vals = Vec::new();
+            for i in 0..2 * n {
+                let mut val = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
+                val.logical_name = format!("f{i}");
+                if i >= n {
+                    val.access = vec![PickledCPath {
+                        scope: PickledILScopeRef::Local,
+                        path: vec![("M".to_string(), IsType::ModuleOrType)],
+                    }];
+                }
+                vals.push(val);
+            }
+            let members = (0..n)
+                .map(|token| {
+                    let Member::Method(mut m) = make_ecma_method_arity("Shared", 1) else {
+                        unreachable!("make_ecma_method_arity builds a method")
+                    };
+                    m.metadata_token = token;
+                    Member::Method(m)
+                })
+                .collect();
+            let physical = (0..n)
+                .map(|token| {
+                    let method = PhysicalMethod {
+                        name: "Shared".to_string(),
+                        params: Some(1),
+                        is_static: true,
+                        accessor_of: None,
+                        recorded_name: recorded.then(|| format!("f{token}")),
+                    };
+                    (token, method)
+                })
+                .collect();
+            SLOTS_READ.with(|read| read.set(0));
+            let entity = run_member_projection_with(vals, members, &physical);
+            let named = (entity.members.iter())
+                .filter(|m| matches!(m, Member::Method(m) if m.source_name.is_some()))
+                .count();
+            assert_eq!(named, if recorded { n as usize } else { 0 });
+            SLOTS_READ.with(|read| read.get())
+        };
+        for n in [20, 40, 80] {
+            let (with, without) = (steps(n, true), steps(n, false));
+            assert!(
+                with <= without + 4 * n as usize,
+                "{n}: {with} steps, and {without}"
+            );
+        }
+        // Each of the missing reads every slot, twice: quadratic, and not cubic.
+        assert!(steps(80, true) <= 5 * steps(40, true));
+    }
+
+    /// Every pair of an item of `self` and one of `other`.
+    trait Cartesian: Iterator + Sized {
+        fn cartesian<B: IntoIterator + Clone>(self, other: B) -> Vec<(Self::Item, B::Item)>
+        where
+            Self::Item: Clone,
+        {
+            self.flat_map(|a| other.clone().into_iter().map(move |b| (a.clone(), b)))
+                .collect()
+        }
+    }
+
+    impl<I: Iterator> Cartesian for I {}
+
     /// Definition ranges ride the claim like source names: preferred from the
     /// pickled pair's `DefinitionRange` component (`other_range` — the
     /// implementation range, not the possibly-`.fsi` `val_range`), stamped on
@@ -7128,6 +7564,7 @@ mod tests {
                         params: Some(*params),
                         is_static: true,
                         accessor_of: None,
+                        recorded_name: None,
                     },
                 )
             })
@@ -7301,6 +7738,7 @@ mod tests {
                             params: Some(item.params.len()),
                             is_static: item.is_static,
                             accessor_of: None,
+                            recorded_name: None,
                         },
                     )
                 })
@@ -7424,6 +7862,7 @@ mod tests {
                             params: Some(arity),
                             is_static: true,
                             accessor_of: None,
+                            recorded_name: None,
                         },
                     )
                 })
@@ -7591,6 +8030,7 @@ mod tests {
                             params: Some(il_arity(item)),
                             is_static: item.is_static,
                             accessor_of: None,
+                            recorded_name: None,
                         },
                     )
                 })
@@ -9354,6 +9794,7 @@ mod tests {
                             params: Some(item.params.len()),
                             is_static: item.is_static,
                             accessor_of: None,
+                            recorded_name: None,
                         },
                     )
                 })
@@ -9483,6 +9924,7 @@ mod tests {
                 params: Some(2),
                 is_static: true,
                 accessor_of: None,
+                recorded_name: None,
             },
         )]
         .into_iter()
@@ -9569,6 +10011,7 @@ mod tests {
             params: Some(params),
             is_static,
             accessor_of: None,
+            recorded_name: None,
         };
         // HashMap order varies per map, so one run may pass by luck.
         for _ in 0..64 {

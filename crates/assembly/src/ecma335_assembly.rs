@@ -776,6 +776,7 @@ impl Ecma335Assembly {
                         params: m.signature.as_ref().ok().map(|s| s.parameters.len()),
                         is_static: m.is_static,
                         accessor_of: accessor_of.get(&(i as u32)).map(|p| p.to_string()),
+                        recorded_name: self.last_recorded_name(&m.attributes),
                     },
                 );
             }
@@ -1333,6 +1334,25 @@ impl Ecma335Assembly {
                 detail: format!("CompilationSourceNameAttribute unexpected ctor args: {other:?}"),
             }),
         }
+    }
+
+    /// The F# name in the last `[CompilationSourceName]` of `attributes`, or
+    /// `None` if there is none or it doesn't decode.
+    ///
+    /// F# code can write the attribute by hand. The compiler adds its own to
+    /// each method that `[<CompiledName>]` renames, after every one that the
+    /// code has (`IlxGen.fs`, `GenMethodForBinding`).
+    fn last_recorded_name(&self, attributes: &[RawAttribute]) -> Option<String> {
+        let last = self
+            .find_attributes(
+                attributes,
+                "Microsoft.FSharp.Core",
+                "CompilationSourceNameAttribute",
+            )
+            .last()?;
+        self.detect_compilation_source_name(std::slice::from_ref(last))
+            .ok()
+            .flatten()
     }
 
     /// The F# module source name for a `[CompilationRepresentation(ModuleSuffix)]`
