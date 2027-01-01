@@ -7,8 +7,8 @@
 use super::Error;
 use super::ids::TypeDefId;
 use super::manifest::{
-    AssemblyIdentity, ManifestResource, RawTypeForwarder, read_assembly, read_assembly_refs,
-    read_resources, read_type_forwarders,
+    AssemblyIdentity, ManifestResource, RawTypeForwarder, has_types_in_other_files, read_assembly,
+    read_assembly_refs, read_resources, read_type_forwarders,
 };
 use super::metadata::MetadataFile;
 use super::model::{MemberRef, RawAttribute, TypeDef, TypeRef};
@@ -41,6 +41,9 @@ pub(crate) struct Image {
     pub(crate) resources: Vec<ManifestResource>,
     /// Top-level types that this assembly forwards to another assembly.
     pub(crate) type_forwarders: Vec<RawTypeForwarder>,
+    /// Whether the assembly has types that another of its files defines, and
+    /// [`Self::type_defs`] doesn't have.
+    pub(crate) has_types_in_other_files: bool,
     /// How many bytes the parse copied or decoded out of the heaps and the
     /// embedded resources, all charged to its copy budget
     /// ([`super::metadata::copy_budget`]).
@@ -58,6 +61,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
     let references = read_assembly_refs(&tables)?;
     let resources = read_resources(&tables, &md)?;
     let type_forwarders = read_type_forwarders(&tables)?;
+    let has_types_in_other_files = has_types_in_other_files(&tables)?;
     // `read_types` builds its own `Tables` (cheap — strides/offsets only) and
     // owns the type/member/attribute walk, returning the assembly-row attributes
     // alongside the type slice.
@@ -73,6 +77,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
         member_refs: types.member_refs,
         resources,
         type_forwarders,
+        has_types_in_other_files,
         charged_bytes: md.charged_bytes(),
     })
 }

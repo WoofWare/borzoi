@@ -41,6 +41,17 @@ pub struct ExistenceIndex {
     /// Possible extension members from both sources. If [`Self::pickle`] is
     /// [`PickleLayer::Unreadable`], this list covers only .NET metadata.
     pub extensions: Vec<ExtensionRow>,
+    /// Whether F# may find types in the assembly that are neither in its
+    /// metadata nor in its F# signature. That is so
+    ///
+    /// - if it may be a type provider's, which gives F# types and namespaces
+    ///   while it compiles a project;
+    /// - if it has types in other files than its main one, which is all that the
+    ///   reader reads; or
+    /// - if it has an attribute that the reader can't identify. That may be the
+    ///   one which marks a type provider, or the one which says that there is an
+    ///   F# signature.
+    pub may_have_unlisted_types: bool,
 }
 
 /// Which layer of the index a row comes from.

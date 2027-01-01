@@ -10582,10 +10582,19 @@ let private ilExtensionMethodRows (md: System.Reflection.Metadata.MetadataReader
                      UnreadableAttribute = unreadable }
            | false, _ -> () |]
 
+/// What an assembly's manifest says of it. `FSharp` is whether it carries
+/// `FSharpInterfaceDataVersionAttribute`. `MayHaveUnlistedTypes` is whether it
+/// has types in another file, carries `TypeProviderAssemblyAttribute`, or carries
+/// an attribute whose type has no name ([`ilAttributeTypeName`]) or a dot in it.
+type private IlAssemblyMarks =
+    { FSharp: bool
+      MayHaveUnlistedTypes: bool }
+
 /// Every `TypeDefinition` row of the assembly at `path`, `<Module>` and nested
-/// types included, and its extension universe ([`ilExtensionMethodRows`]),
-/// read with `System.Reflection.Metadata`: a reader independent of FCS's.
-let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * bool =
+/// types included, its extension universe ([`ilExtensionMethodRows`]) and its
+/// marks, read with `System.Reflection.Metadata`: a reader independent of
+/// FCS's.
+let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * IlAssemblyMarks =
     use stream = File.OpenRead path
     use pe = new System.Reflection.PortableExecutable.PEReader(stream)
     let md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader pe
@@ -10602,11 +10611,24 @@ let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow
                AutoOpen = has "Microsoft.FSharp.Core" "AutoOpenAttribute"
                Extension = has "System.Runtime.CompilerServices" "ExtensionAttribute"
                UnreadableAttribute = names |> List.exists Option.isNone } |]
-    let hasFSharpMarker =
-        md.GetAssemblyDefinition().GetCustomAttributes()
-        |> Seq.exists (fun ca ->
-            ilAttributeTypeName md ca = Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
-    rows, ilExtensionMethodRows md, hasFSharpMarker
+    let attributes =
+        [ for ca in md.GetAssemblyDefinition().GetCustomAttributes() -> ilAttributeTypeName md ca ]
+    let mayBeProvider (ns: string, name: string) =
+        name.Contains '.' || (ns, name) = ("Microsoft.FSharp.Core.CompilerServices", "TypeProviderAssemblyAttribute")
+    // The table has the types that the assembly forwards to another too, and those are
+    // marked. A nested type's row names the row of the type around it.
+    let hasTypesElsewhere =
+        md.ExportedTypes
+        |> Seq.map md.GetExportedType
+        |> Seq.exists (fun t ->
+            t.Implementation.Kind <> System.Reflection.Metadata.HandleKind.ExportedType
+            && int t.Attributes &&& 0x00200000 = 0)
+    let marks =
+        { FSharp =
+            attributes
+            |> List.contains (Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
+          MayHaveUnlistedTypes = hasTypesElsewhere || attributes |> List.exists (Option.forall mayBeProvider) }
+    rows, ilExtensionMethodRows md, marks
 
 /// FCS's view of `asm` for the `assembly-entities` kind: every entity at
 /// every accessibility ([`collectAssemblyEntityRows`]) and, of an F# assembly,
@@ -10648,13 +10670,18 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
                ReadErrors = [||] |}
     let il =
         try
-            let rows, extensionMethods, hasFSharpMarker = ilTypeDefRows absolute
+            let rows, extensionMethods, marks = ilTypeDefRows absolute
             {| Error = (null: string | null)
                Rows = rows
-               HasFSharpMarker = hasFSharpMarker
+               HasFSharpMarker = marks.FSharp
+               MayHaveUnlistedTypes = marks.MayHaveUnlistedTypes
                ExtensionMethods = extensionMethods |}
         with ex ->
-            {| Error = ex.Message; Rows = [||]; HasFSharpMarker = false; ExtensionMethods = [||] |}
+            {| Error = ex.Message
+               Rows = [||]
+               HasFSharpMarker = false
+               MayHaveUnlistedTypes = false
+               ExtensionMethods = [||] |}
     {| File = absolute; Fcs = fcs; Il = il |}
 
 /// A `referenced` request's answer: `{ op, projects, check, target }`, where

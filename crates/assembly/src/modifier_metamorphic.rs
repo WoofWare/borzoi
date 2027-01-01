@@ -292,6 +292,7 @@ fn decorate_image(image: &mut Image, modifier: CustomMod, scope: Scope) {
         // Name-only rows (namespace/name/target-assembly strings): no
         // signature to decorate.
         type_forwarders: _,
+        has_types_in_other_files: _,
         // A count, not a signature.
         charged_bytes: _,
     } = image;
