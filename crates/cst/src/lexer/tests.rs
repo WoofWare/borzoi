@@ -128,6 +128,41 @@ fn separators_in_numeric_literals() {
     assert_eq!(toks("1_0e1_0"), vec![Token::Float64("1_0e1_0")]);
 }
 
+/// A non-ASCII decimal digit, such as `٣` (U+0663 ARABIC-INDIC DIGIT THREE),
+/// starts and continues a numeric literal just as `0`-`9` do, because
+/// `lex.fsl`'s `digit` is any BMP character in `\Nd` (#1346). Hexadecimal,
+/// octal and binary digits are still ASCII only.
+#[test]
+fn non_ascii_decimal_digits_are_digits() {
+    assert_eq!(
+        lex("\u{663}").collect::<Vec<_>>(),
+        vec![(Ok(Token::Int("\u{663}")), 0..2)]
+    );
+    assert_eq!(toks("1\u{663}"), vec![Token::Int("1\u{663}")]);
+    assert_eq!(toks("\u{663}x"), vec![Token::MalformedNumeric("\u{663}x")]);
+    assert_eq!(toks("\u{663}I"), vec![Token::BigNum("\u{663}I")]);
+    assert_eq!(
+        toks("\u{663}_\u{663}I"),
+        vec![Token::BigNum("\u{663}_\u{663}I")]
+    );
+    assert_eq!(
+        toks("1.\u{663}e\u{663}"),
+        vec![Token::Float64("1.\u{663}e\u{663}")]
+    );
+    assert_eq!(toks("\u{663}m"), vec![Token::Decimal("\u{663}m")]);
+    assert_eq!(toks("\u{663}y"), vec![Token::IntSuffixed("\u{663}y")]);
+    assert_eq!(
+        toks("\u{663}..1"),
+        vec![Token::IntDotDot("\u{663}.."), Token::Int("1")]
+    );
+    // Hexadecimal digits are ASCII only, so the `٣` after `0x1` is an
+    // identifier character, and makes the literal malformed.
+    assert_eq!(
+        toks("0x1\u{663}"),
+        vec![Token::MalformedNumeric("0x1\u{663}")]
+    );
+}
+
 #[test]
 fn radix_suffix_respects_base() {
     // `0b102uy` and `0o9L` are not valid binary/octal literals — the digit
@@ -987,6 +1022,41 @@ fn long_runs_do_not_overflow_the_stack() {
                 usize::from(parsed.root.text().len()),
                 source.len(),
                 "{shape:?} with {run:?}"
+            );
+        }
+    }
+}
+
+/// Check that a run of 25,000 digits, ASCII or not, lexes and parses without
+/// overflowing the stack. We try every numeric shape, on lines with and
+/// without a `#` (a directive's or a flexible type's), and after `٣'`, where
+/// the run is the end of a malformed literal. The test runs on its own
+/// thread, whose stack would overflow if the lexer made a call per digit.
+#[test]
+fn long_runs_of_digits_do_not_overflow_the_stack() {
+    const SHAPES: &[&str] = &[
+        "let x = {D}\n",
+        "let x = 1{D}\n",
+        "let x = {D}I\n",
+        "let x = 1.{D}e{D}\n",
+        "let x = {D}x\n",
+        "let x = \u{663}'{D}\n",
+        "#foo {D}\nlet x = 0\n",
+        "#foo 1{D} \"hi\"\nlet x = 0\n",
+        "#foo {D} {D} ;; let y = 1\n",
+        "# {D}\nlet x = 0\n",
+        "#{D}\nlet x = 0\n",
+        "let f (x: #seq<int>) = {D}\n",
+        "#if A\nlet x = {D}\n#endif\n",
+    ];
+    for digit in ["1", "\u{663}", "\u{ff11}", "1_\u{663}"] {
+        for shape in SHAPES {
+            let source = shape.replace("{D}", &digit.repeat(25_000));
+            let parsed = crate::parser::parse(&source);
+            assert_eq!(
+                usize::from(parsed.root.text().len()),
+                source.len(),
+                "{shape:?} with {digit:?}"
             );
         }
     }

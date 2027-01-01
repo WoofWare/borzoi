@@ -88,7 +88,9 @@ const GAPS: &[&str] = &[
 
 /// A number of each kind: the `INT32`s F# takes, integers with other
 /// suffixes, big integers, floats, decimals, hex floats, `..`, a folded
-/// sign, a value its type can't hold, and a malformed number.
+/// sign, a value its type can't hold, a malformed number, and two with a
+/// non-ASCII digit: a big integer, which F# keeps as text with no error of its
+/// own, and an `int64`, whose value F# can't read.
 const NUMBERS: &[&str] = &[
     "1",
     "1l",
@@ -108,6 +110,8 @@ const NUMBERS: &[&str] = &[
     "128y",
     "1e",
     "2147483648",
+    "\u{663}I",
+    "\u{663}L",
 ];
 
 /// What follows the number.
@@ -338,8 +342,8 @@ const FULL_EXPECTED: &[(&str, usize)] = &[
     ("a tab before the number", 3424),
     ("after `1l`", 1272),
     ("after `do`", 1184),
-    ("after `light` or `indent`", 7810),
-    ("on a later line", 4704),
+    ("after `light` or `indent`", 8022),
+    ("on a later line", 5056),
     ("our error alone", 2800),
 ];
 
@@ -487,3 +491,106 @@ fn check_grid(grid: &Grid, expected: &[(&str, usize)]) {
     let expected: BTreeMap<&str, usize> = expected.iter().copied().collect();
     assert_eq!(counts, expected, "the classes' counts moved");
 }
+
+/// Directives whose lines hold a number with a non-ASCII digit: every head of
+/// the grid, and the directives the preprocessor reads itself.
+const NON_ASCII_HEADS: &[&str] = &[
+    "#foo",
+    "#light",
+    "#indent",
+    "#light \"on\"",
+    "#indent \"off\"",
+    "#r \"a.dll\"",
+    "#r",
+    "#foo \"s\"",
+    "#foo \"s\"B",
+    "#foo 1",
+    "#foo 1l",
+    "#foo x",
+    "#foo type",
+    "#foo do",
+    "#",
+    "# foo",
+    "#line",
+    "#line 1",
+    "#nowarn",
+    "#nowarn \"40\"",
+];
+
+/// A number of each kind with a non-ASCII digit.
+const NON_ASCII_NUMBERS: &[&str] = &[
+    "\u{663}",
+    "\u{663}I",
+    "\u{663}N",
+    "\u{663}L",
+    "\u{663}uy",
+    "1.\u{663}",
+    "\u{663}m",
+    "\u{663}.0f",
+    "-\u{663}I",
+];
+
+/// On a directive's line, a number with a non-ASCII digit is an error in F#,
+/// and in ours: the number has a lexical error of its own, or (a big
+/// integer) it isn't an argument F# takes. So every such file is rejected, by
+/// both, whatever the directive and whatever comes before the number. The
+/// exception is `#light` with a string after it (`#light "on"`), which F#'s
+/// lexer reads itself, so that what follows is code. There we keep the
+/// differences `3I` has too (#2459), pinned in [`LIGHT_ON_DIFFERENCES`].
+#[test]
+fn a_directive_line_with_a_non_ascii_number_is_rejected() {
+    let mut cells = Vec::new();
+    for (kind, contexts) in [
+        (FileKind::Impl, IMPL_CONTEXTS),
+        (FileKind::Sig, SIG_CONTEXTS),
+    ] {
+        for &context in contexts {
+            for &head in NON_ASCII_HEADS {
+                for &number in NON_ASCII_NUMBERS {
+                    for ending in ["\n", " \"s\"\n", ""] {
+                        cells.push((kind, head, format!("{context}{head} {number}{ending}")));
+                    }
+                }
+            }
+        }
+    }
+    let graded = par_map(cells.len(), |i| {
+        let (kind, _, source) = &cells[i];
+        let tmp = temp_source(source, *kind);
+        let fcs_rejects = fcs_parse_had_errors(&fcs_ast_batch_at(tmp.path(), "preview"));
+        let we_reject = !parse_at(source, *kind).errors.is_empty();
+        (fcs_rejects, we_reject)
+    });
+    let mut not_rejected = Vec::new();
+    let mut light_on: BTreeMap<&str, usize> = BTreeMap::new();
+    for ((kind, head, source), (fcs_rejects, we_reject)) in cells.iter().zip(graded) {
+        if *head == "#light \"on\"" {
+            match (fcs_rejects, we_reject) {
+                (true, false) => *light_on.entry("F# rejects, we accept").or_default() += 1,
+                (false, true) => *light_on.entry("F# accepts, we reject").or_default() += 1,
+                _ => {}
+            }
+        } else if !(fcs_rejects && we_reject) {
+            not_rejected.push(format!(
+                "{kind:?} {source:?}: F# rejects: {fcs_rejects}, we reject: {we_reject}"
+            ));
+        }
+    }
+    assert!(
+        not_rejected.is_empty(),
+        "{} of {} files are not rejected by both:\n{}",
+        not_rejected.len(),
+        cells.len(),
+        not_rejected.join("\n")
+    );
+    let expected: BTreeMap<&str, usize> = LIGHT_ON_DIFFERENCES.iter().copied().collect();
+    assert_eq!(
+        light_on, expected,
+        "the differences after `#light \"on\"` moved"
+    );
+}
+
+/// After `#light "on"`, the files where our verdict differs from F#'s, as it
+/// does for `3I` (#2459).
+const LIGHT_ON_DIFFERENCES: &[(&str, usize)] =
+    &[("F# accepts, we reject", 15), ("F# rejects, we accept", 9)];

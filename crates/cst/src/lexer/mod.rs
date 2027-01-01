@@ -328,11 +328,12 @@ pub enum Token<'a> {
     QuotedIdent(&'a str),
 
     // ---- numeric literals ---------------------------------------------------
-    // Logos finds where a numeric literal starts, as an `Int` over a run of
-    // ASCII digits; the driver ([`interp::InterpDriver`]) then reads the whole
-    // lexeme from there with `numeric::scan_numeric`, FCS's longest match
-    // over `lex.fsl`'s numeric rules, and emits the variant below it lexes to.
-    // So no other numeric variant has a regex.
+    // Logos only finds where a numeric literal starts: an `Int` over a run of
+    // decimal digits (any BMP `\Nd` character). The driver
+    // ([`interp::InterpDriver`]) then reads the whole literal from there with
+    // `numeric::scan_numeric`, which takes F#'s longest match over all of
+    // `lex.fsl`'s numeric rules, and emits the variant below that it finds. So
+    // no other numeric variant has a regex.
     /// `0xCAFEBABE`, `0b1010`, `0o755` (`xint`).
     XInt(&'a str),
 
@@ -363,8 +364,9 @@ pub enum Token<'a> {
     /// starts with `IntDotDot("1..")`, followed by `Int("10")`.
     IntDotDot(&'a str),
 
-    /// A decimal integer with no suffix.
-    #[regex(r"[0-9]+")]
+    /// A decimal integer with no suffix. Its digits are any BMP decimal
+    /// digits (`\Nd`), as in F#.
+    #[regex(r"[\p{Nd}&&\x{0}-\x{FFFF}]+")]
     Int(&'a str),
 
     /// A malformed number such as `1foo`, `0x1Lfoo` or `1_`. The parser
