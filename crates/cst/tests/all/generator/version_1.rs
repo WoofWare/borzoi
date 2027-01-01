@@ -11,7 +11,7 @@ use std::path::Path;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::FileKind;
 use borzoi_generate::{Contents, Manifest, generate};
-use borzoi_generator::{Declared, Input, Language, Output, Request, SourceFile, Table, Value, run};
+use borzoi_generator::{Declared, Input, InputFile, Language, Output, Request, Table, Value, run};
 
 use borzoi_oracle_harness::manifest;
 
@@ -109,18 +109,26 @@ fn messages() -> (Input, BTreeMap<&'static str, Output>) {
         ("".to_owned(), Value::List(list)),
         ("flag".to_owned(), Value::Boolean(true)),
     ]);
-    let file = SourceFile {
-        text: include_str!("version_1/Source.fs").to_owned(),
-        kind: FileKind::Impl,
+    let file = InputFile {
+        contents: include_bytes!("version_1/Source.fs").to_vec(),
+        kind: Some(FileKind::Impl),
+    };
+    // Not UTF-8, and it has a byte-order mark and the ends of lines of Windows.
+    let bytes = InputFile {
+        contents: b"\xef\xbb\xbf{\r\n}\0\xff".to_vec(),
+        kind: None,
     };
     let declared = Declared {
-        files: BTreeMap::from([("source".to_owned(), file)]),
+        files: BTreeMap::from([("source".to_owned(), file), ("bytes".to_owned(), bytes)]),
         symbols: BTreeMap::new(),
     };
-    let mut asks = Language::ALL.map(|language| Request::SyntaxTree {
+    let trees = Language::ALL.map(|language| Request::SyntaxTree {
         input: "source".to_owned(),
         language,
     });
+    let input = "bytes".to_owned();
+    let mut asks = Vec::from(trees);
+    asks.push(Request::FileBytes { input });
     let need = Output::Need(asks[0].clone(), asks[1..].to_vec());
     let refuse = Output::Refuse("no «record»".to_owned());
     let inputs = RefCell::new(Vec::new());

@@ -1,5 +1,5 @@
-//! A source generator asks its host for F# syntax trees and returns a
-//! generated F# file. This crate defines the messages they exchange.
+//! A source generator asks its host about the files that a project gives it,
+//! and returns a generated F# file. This crate defines the messages they exchange.
 //!
 //! For example, suppose a generator needs the syntax tree of a file that
 //! the project calls `source` in its manifest.
@@ -13,6 +13,9 @@
 //! 4. The generator can now return [`Output::Done`] with the generated file.
 //!    It can also request more inputs or use [`Output::Refuse`] to explain
 //!    why it can't generate the file.
+//!
+//! An input doesn't have to be F#. For example, a generator can use
+//! [`Request::FileBytes`] to get the contents of a JSON file.
 //!
 //! Each call starts from scratch. The host supplies every answer so far,
 //! and the generator must produce the same [`Output`] for the same [`Input`].
@@ -45,7 +48,7 @@ use std::collections::BTreeMap;
 
 #[cfg(feature = "host")]
 pub use host::{
-    COMPILED, Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run,
+    COMPILED, Declared, InputFile, MAX_INPUT_BYTES, MAX_ROUNDS, Refusal, SyntaxErrors, run,
 };
 #[cfg(all(feature = "host", feature = "test-support"))]
 pub use migrate::{Step, call};
@@ -119,6 +122,12 @@ pub enum Request {
         input: String,
         /// Which version of F# to use when parsing the file.
         language: Language,
+    },
+    /// Return the contents of a file, which can be of any kind. The answer is
+    /// exactly the bytes of the file, including any byte-order mark.
+    FileBytes {
+        /// The input name, such as `schema`. The project maps it to a file.
+        input: String,
     },
 }
 

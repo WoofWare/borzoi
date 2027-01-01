@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
-use borzoi_generator::{Declared, Module, Refusal, SourceFile, Table, Value, run};
+use borzoi_generator::{Declared, InputFile, Module, Refusal, Table, Value, run};
 use borzoi_print::version::V4_6;
 use borzoi_print_wire::File;
 use borzoi_remove_options::step;
@@ -42,9 +42,12 @@ fn generated_under(
     text: &str,
     kind: FileKind,
 ) -> Result<File, Refusal> {
-    let text = text.to_owned();
+    let file = InputFile {
+        contents: text.into(),
+        kind: Some(kind),
+    };
     let declared = Declared {
-        files: BTreeMap::from([("source".to_owned(), SourceFile { text, kind })]),
+        files: BTreeMap::from([("source".to_owned(), file)]),
         symbols,
     };
     let both = |input: &[u8]| {

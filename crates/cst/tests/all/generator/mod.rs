@@ -51,6 +51,9 @@ fn request_of(value: &Value) -> Request {
                 other => panic!("the crate has no F# {other}"),
             },
         },
+        "file-bytes" => Request::FileBytes {
+            input: value["input"].text().to_owned(),
+        },
         other => panic!("the crate has no request {other}"),
     }
 }
@@ -236,7 +239,7 @@ fn variants_of_the_grammar() -> BTreeSet<String> {
 #[test]
 fn the_messages_drawn_reach_every_variant_of_the_grammar() {
     let wanted = variants_of_the_grammar();
-    assert!(wanted.contains("syntax-tree"));
+    assert!(wanted.contains("syntax-tree") && wanted.contains("file-bytes"));
     for name in ["Input", "Output"] {
         let mut runner = TestRunner::deterministic();
         let mut seen = BTreeSet::new();
@@ -298,6 +301,14 @@ fn the_documents_examples_are_as_it_says() {
     };
     let output = Output::Need(request, Vec::new());
     assert_eq!(example(schema::DOCUMENT, "output"), output.write());
+    let request = Request::FileBytes {
+        input: "schema".to_owned(),
+    };
+    let answered = Input {
+        parameters: Table::new(),
+        answers: BTreeMap::from([(request, b"{}".to_vec())]),
+    };
+    assert_eq!(example(schema::DOCUMENT, "answered"), answered.write());
 }
 
 /// The version, then each of `parts`, a string as the format writes it.
@@ -312,10 +323,10 @@ fn message_of(parts: &[&[u8]]) -> Vec<u8> {
 fn an_unknown_kind_is_refused_by_name() {
     let table: [(&[&[u8]], &str, &str, &str); 3] = [
         (
-            &[b"\x04need\x01", b"\x0afile-bytes", b"\x04a.fs"],
+            &[b"\x04need\x01", b"\x07type-of", b"\x04a.fs"],
             "Request",
-            "file-bytes",
-            "no kind of request is known by the name \"file-bytes\"",
+            "type-of",
+            "no kind of request is known by the name \"type-of\"",
         ),
         (
             &[b"\x05defer", b"\x00"],

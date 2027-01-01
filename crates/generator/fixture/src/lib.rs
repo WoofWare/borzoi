@@ -1,8 +1,8 @@
 //! A configurable source generator for testing the host.
 //!
-//! A test supplies a [`Plan`] that tells [`step`] which syntax trees to request
-//! from the host. The generator produces the same F# file whether it requests
-//! all the trees at once or asks for them one at a time.
+//! A test supplies a [`Plan`] that tells [`step`] which syntax trees and which
+//! files' bytes to request from the host. The generator produces the same F# file
+//! whether it makes all the requests at once or one at a time.
 //!
 //! The tests run [`step`] both natively and in WebAssembly and compare the
 //! bytes returned by each call.
@@ -13,13 +13,13 @@ use borzoi_print::version::V9_0;
 
 /// The requests a generator makes and how it uses the answers.
 ///
-/// For example, suppose the generator needs the syntax trees for four files,
+/// For example, suppose the generator needs the answers to four requests,
 /// A, B, C and D. With `rounds = vec![1, 2]` and `again = false`, it requests
 /// A first, then B and C together, then D. With `again = true`, the second
-/// round includes A, B and C, and the third includes all four files.
+/// round includes A, B and C, and the third includes all four.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    /// The syntax trees to request, in order. Requests may repeat.
+    /// The requests to make, in order. They may repeat.
     pub asks: Vec<Request>,
     /// How many entries of [`Self::asks`] to take in each round. Supply a
     /// nonempty list of positive numbers. The generator repeats the sequence
@@ -32,6 +32,9 @@ pub struct Plan {
     /// An extra value to include in the generated file's first hash.
     pub rest: Value,
 }
+
+/// What a [`Plan`]'s line has in place of a language, for a request for a file's bytes.
+const BYTES: &str = "bytes";
 
 impl Plan {
     /// Encodes this plan for [`step`]. Pass the table as [`Input::parameters`].
@@ -60,9 +63,13 @@ impl Plan {
     /// The number of nested expressions, and then a line for each request.
     fn lines(&self) -> String {
         let mut text = self.nested.to_string();
-        for Request::SyntaxTree { input, language } in &self.asks {
+        for ask in &self.asks {
+            let (kind, input) = match ask {
+                Request::SyntaxTree { input, language } => (language.name(), input),
+                Request::FileBytes { input } => (BYTES, input),
+            };
             assert!(!input.contains('\n'), "{input:?} has a line break");
-            text.push_str(&format!("\n{} {input}", language.name()));
+            text.push_str(&format!("\n{kind} {input}"));
         }
         text
     }
@@ -77,9 +84,12 @@ impl Plan {
         let again = lines.next()?.parse().ok()?;
         let nested = lines.next()?.parse().ok()?;
         let parse_request = |line: &str| {
-            let (name, input) = line.split_once(' ')?;
-            let language = Language::ALL.into_iter().find(|l| l.name() == name)?;
+            let (kind, input) = line.split_once(' ')?;
             let input = input.to_owned();
+            if kind == BYTES {
+                return Some(Request::FileBytes { input });
+            }
+            let language = Language::ALL.into_iter().find(|l| l.name() == kind)?;
             Some(Request::SyntaxTree { input, language })
         };
         Some(Plan {

@@ -34,8 +34,9 @@ A key that is not here is refused, and so is a value of another kind than its ke
 | `symbols` | Optional. For each conditional compilation symbol, whether it is defined |
 | `output` | Any number of generated files |
 
-`COMPILED` is defined in every file that F# compiles, and is not given in `symbols`. An input
-that asks about any other symbol that is not given is refused when it is read.
+`COMPILED` is defined in every file that F# compiles, and is not given in `symbols`. If a generator
+asks for the syntax tree of an input that asks about any other symbol that is not given, that is
+an error.
 
 Of each `output`:
 
@@ -43,7 +44,7 @@ Of each `output`:
 | --- | --- |
 | `file` | What it is called, in `directory`. No two outputs are one file |
 | `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`). This is either the path of the module, or `{ package = "…" }` to use the generator from a NuGet package (see [below](#a-generator-from-a-package)) |
-| `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
+| `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it. It doesn't have to be F# (see [below](#an-input-that-is-not-f)) |
 | `parameters` | Optional. A table of settings for the generator (see [below](#parameters)). It is empty by default |
 
 ### Parameters
@@ -129,12 +130,39 @@ with a different one that has the same name and version, Doggerel uses the repla
 A package's name can contain ASCII letters, digits and `_`, with a single `.` or `-` between
 words, and can be at most 100 bytes long. As in NuGet, the case of the letters doesn't matter.
 
+## An input that is not F#
+
+An input can be any file. For example, a generator might make an HTTP client from a JSON file that
+describes the server:
+
+```toml
+[[output]]
+file = "Client.fs"
+generator = "generators/client.wasm"
+
+[output.inputs]
+schema = "api.json"
+```
+
+It's up to the generator what it does with an input. It can ask for the contents of any file, which
+it is given exactly as they are on disk. It can also ask for the syntax tree of an F# file, which is
+one whose name ends in `.fs` or `.fsi`. If a generator asks for the syntax tree of `api.json`,
+Doggerel reports an error that names the file. The entries in `symbols` only affect syntax trees.
+
+If a generator asks for a file that is longer than 64 MiB, Doggerel reports an error that names it.
+Everything that a generator asks for also has to fit in its memory together, which is limited to
+256 MiB (`docs/generator-protocol.md` has the details).
+
+`api.json` doesn't have to be an item in the project. If the project [uses the MSBuild
+step](#in-a-build), then changing `api.json` is enough for the next build to generate `Client.fs` again.
+
 ## An output made from another
 
 An input whose path starts with that of `directory` is another output, and is named as the
 outputs are, with `directory` before it: `Generated/Client.fs`. One that is no output is
 refused, and so is a generator whose path starts so. The input's contents are what is
-generated for it, and not what is on disk.
+generated for it, and not what is on disk, whether the generator asks for its syntax tree or its
+bytes.
 
 Any other input is a file to be read. One that leads into `directory` all the same, by a link,
 by leaving the project and coming back, or by a spelling that the system takes for the

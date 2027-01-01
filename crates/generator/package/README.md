@@ -1,9 +1,9 @@
 # WoofWare.Doggerel
 
-Doggerel is a source generator for F#: it creates F# source files based on other F# files in
-your project. You list the files to generate in a manifest next to the project file.
+Doggerel is a source generator for F#: it creates F# source files based on other files in
+your project, which can be F# or anything else, such as JSON. You list the files to generate in a manifest next to the project file.
 Each one is produced by a *generator*, which is a WebAssembly module. Generators are sandboxed:
-a generator can read the syntax trees of the files you give it, and nothing else.
+a generator can read the files you give it, and nothing else.
 
 **This is an early version.** Any release may change the manifest format. However, upgrading Doggerel
 doesn't stop your generators from working: one that was built for Doggerel 0.2 or later also works

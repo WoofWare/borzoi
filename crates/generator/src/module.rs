@@ -188,8 +188,8 @@ const STEP: &str = "step";
 impl Module {
     /// Loads a generator from a binary WebAssembly module. The module must
     /// export `memory` and two functions, `allocate(i32) -> i32` and
-    /// `step(i32, i32) -> i64`, and say which version of the protocol it uses. See `docs/generator-protocol.md` for the
-    /// calling convention.
+    /// `step(i32, i32) -> i64`, and say which version of the protocol it uses.
+    /// See `docs/generator-protocol.md` for the calling convention.
     ///
     /// # Errors
     ///
