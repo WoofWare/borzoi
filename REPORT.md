@@ -2,9 +2,39 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fifth review, once the branch under it has landed.** Branch `claude/raw-let-is-no-body-2275`, one commit, `a34596b6b`, on `claude/do-block-has-an-end-2124` (`fcb04d7c3`), which is on `main` at `814728031`. It merges cleanly with `e8f93181b`, the newest.
+**Ready for its sixth review, once the branch under it has landed.** The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `af7b167a1`, on `claude/do-block-has-an-end-2124` (`63e89def7`), which is on `main` at `814728031`.
 
-**Since `5d4a28dc1`:** only rebased, onto that `main` and the fixes from the second and third reviews of the `do` branch. Nothing in the commit's own diff has changed.
+## Since the fifth review
+
+**The finding:** ` open System; let x = 1⏎ let y = 2⏎let z = 3` is accepted, and F# rejects it at both later `let`s.
+
+**`main` accepts ` open System; let x = 1⏎ let y = 2` too.** F# wants the second `let` further right than the first, and our layout filter doesn't know that. `main` only rejected the longer file for the `let z`, which is fine by itself. So this change isn't at fault, and the parser here is the same as in the last round.
+
+- **The commit message** has the smaller file, and says that a mistake which we miss already can lose its second error.
+- **Your property, against `main`:** 447,228 files where the first `let` follows `open …;`, `let …;`, an attribute or something else on its line, with 21 kinds of line after it and then a last `let`. 134 are newly accepted, and **`main` accepts all 134 without that last `let`.** 5,242 valid files are newly read right, and no valid file gets worse. 750 more valid ones are no longer rejected, but get another tree, as F# records their `use` as a `let` (known, see below).
+- **The same property as a test:** `a_last_let_hides_no_mistake`. A test can't ask `main`, so it asks whether we miss the mistake without the last `let` as well, in 8,208 files. It leaves out modules that `=` opens, as the rule of this change doesn't apply there. No part of the change can be undone to make it fail; it only guards against a new kind.
+
+**Issue text for the older mistake:**
+
+> TITLE: Keep a `let` open if it isn't the first on its line
+>
+> F# rejects these two files with FS0058, and we accept them:
+>
+> ```fsharp
+> [<A>] let x = 1
+> let y = 2
+> ```
+>
+> ```fsharp
+> open System; let x = 1
+> let y = 2
+> ```
+>
+> A `let` that comes after something else on its line isn't a "block `let`" for F#'s layout filter (`CtxtLetDecl(false, _)`). Its offside rule for a `let` only matches `CtxtLetDecl(true, _)`. So such a `let` stays open, and a later `let`, `type` or expression that starts left of it gets FS0058. `open` doesn't.
+>
+> Our filter closes both kinds: the arm for `Context::LetDecl` in `lexfilter/offside_pops.rs` also pops the context if `block_let` is false. It then puts in a separator that F# doesn't have.
+>
+> The fix may be one more condition on that arm. I haven't tried it. It changes the tokens of broken files too, so manifests may move.
 
 ## Since the fourth review
 
@@ -141,8 +171,8 @@ On the pushed commit:
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,387 pass |
-| `borzoi-cst`: all other tests | 4,400 pass |
+| `borzoi-cst`: unit tests | 1,388 pass |
+| `borzoi-cst`: all other tests | 4,401 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
 
 The wider runs are older, on `9dddaa8f7`:
@@ -208,7 +238,7 @@ The new test lists the rest, such as a `let` with attributes in `begin … end`.
 ## Verification
 
 - In a table of 34,320 generated files, 684 valid ones are newly read right. No valid file that we read right before is lost, and no invalid one is newly accepted. The same goes for 509,000 files with `: unit`, `then g()` or `, 2` added to these.
-- A file with another mistake that we already miss can now be accepted, as its second `let` was all that we rejected. One source in our tests does that: `module A =⏎    ;;⏎    let x = 1⏎let z = 3`.
+- A file with another mistake that we already miss can now be accepted, as its second `let` was all that we rejected. One source in our tests does that: `module A =⏎    ;;⏎    let x = 1⏎let z = 3`. ` open System; let x = 1⏎ let y = 2⏎let z = 3` is another, and `main` accepts it without the `let z`. `a_last_let_hides_no_mistake` checks that for 8,208 files.
 - `what_follows_a_let_with_no_separator` compares 1,295 files with F#: each kind of expression and definition, in each place. The readings that are still wrong are written down by place.
 - About 1,100 lines leave the recovery manifests: declarations in broken files that we now keep. 21 come, all `let`s that we lose after a `;;` in broken files.
 - A random search over 19.2 million edited and composed files found no valid file that we read right before and read wrong now. 34 valid ones go from a wrong tree to rejected.
