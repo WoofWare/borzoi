@@ -8,6 +8,9 @@
 # The grids run from this checkout's test code over REV's parser, so a grid
 # added or widened here is graded on both parsers alike.
 #
+# If this checkout's parser is better than REV's somewhere, the grids fail until
+# you run them with BORZOI_UPDATE_MANIFESTS=1, which takes those cells out again.
+#
 #   bash tools/cst-grid-base.sh [REV]
 set -euo pipefail
 

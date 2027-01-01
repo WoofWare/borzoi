@@ -76,9 +76,9 @@ const SURROUNDS: &[(&str, &str)] = &[
 /// after `{ a = b }` and loses the second, and a `;` that starts a line,
 /// after which `main` loses the `let` on it. Keeping the indented `let` that
 /// a broken record lost on `main` reaches the first; the second is lost
-/// after `{ a = b; c = }` as after `{ a = b }`. A loss in a cell with one of
-/// these followers that `main` does not have, of the shape
-/// [`issue_1493_loss`] writes, is pinned in `record_field_grid.accepted.txt`.
+/// after `{ a = b; c = }` as after `{ a = b }`. The losses in cells with these
+/// followers that came with that, of the shape [`issue_1493_loss`] writes, are
+/// pinned in `record_field_grid.accepted.txt`.
 const ISSUE_1493_FOLLOWERS: [&str; 2] = [
     "    let z = 2\n    let w = 3\nlet q = 4\n",
     "  ; let z = 2\nlet y = 3\n",

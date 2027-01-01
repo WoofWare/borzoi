@@ -346,9 +346,8 @@ fn operator_field_names_whole_and_cut_short() {
     // First, so that a run over `main`'s parser (`tools/cst-grid-base.sh`)
     // records its base before the checks below stop it.
     check_no_worse_than_base("operator_field_grid", &entries, &[]);
-    // Code FCS accepts must be read as FCS reads it, whatever `main` does: the
-    // base holds such cells from before these names were read, and neither it
-    // nor a regenerated manifest may let one back in.
+    // Code FCS accepts must be read as FCS reads it, whatever `main` does:
+    // neither the base file nor a regenerated manifest may let one in.
     let misread: Vec<String> = cells
         .iter()
         .zip(&graded)

@@ -353,7 +353,10 @@ The recovery fixes in this change:
   Neither grid may diverge where the parser on `main` agrees with FCS: each
   divergent key must be in the grid's `.base.txt`, which
   `tools/cst-grid-base.sh` regenerates by running the grid over `main`'s
-  parser. That is a hard assertion; no environment variable rewrites it. The
+  parser. That is a hard assertion: an update run puts no key in it.
+  A key that no longer diverges fails too, as it would excuse a later change for
+  diverging there again. Regenerating the manifest takes it out of the base, so
+  a parser change shrinks the bases of the grids it improves. The
   exceptions are listed, each with its reason, in `DEBRIS_GRID_ACCEPTED`:
   six after an unclosed `begin` (`_ foo begin )`, `;`, `=`, each with and
   without an indented `let` after it), where the `begin` stays open, LexFilter
