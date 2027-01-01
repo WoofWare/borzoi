@@ -1,7 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (1721437e),
-on today's main (870379e6). Round 4's findings are fixed; ready for round 5. The
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (0234cee9),
+on today's main (870379e6). Round 5's findings are fixed; waiting for the user
+before round 6. The
 pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
@@ -24,11 +25,12 @@ alone).
 > under every set of values for those names. It answers only where every set gives
 > the same location:
 > - **No answer, and no single-file fallback,** where a set declines, gives
->   another location, or skips the code at the cursor, and on an `#if`, `#elif`,
->   `#else` or `#endif` line.
+>   another location, or skips the code at the cursor, and on a line that starts
+>   as an `#if`, `#elif`, `#else` or `#endif` does, a broken one included.
 > - **The fallback, as before,** where the sets aren't tried, the file is a
 >   signature file or not compiled, or a set can't be read. That covers a set
->   refused for another reason, or one whose references failed for a moment,
+>   refused for another reason, or one whose resolution or inference ran over an
+>   env that failed for a moment,
 >   which the next request tries again.
 >
 > Hover isn't answered over the sets. In an implementation file where they are
@@ -78,7 +80,7 @@ alone).
 >
 > This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
 > hover, 5 Codex rounds) as definition alone, after an independent review. It
-> has had 4 rounds so far; this is the fifth. Hover over the sets is its own later step (4c in the plan).
+> has had 5 rounds. Hover over the sets is its own later step (4c in the plan).
 
 ## What it does
 
@@ -136,6 +138,65 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 5
+
+Two findings, fixed in 0234cee9. It's pushed, and I'm waiting for the user's
+answer before any review, as you asked.
+
+1. **A broken directive line.** `LocatedFile::reads` now asks about the whole
+   line, not the token at the cursor. No answer is given on a line whose first
+   token is `#` followed directly by `if`, `elif`, `else` or `endif`, with no
+   more of a name after it, whatever comes next (`on_conditional_directive_line`).
+   That covers `#if(A.a)`, and the well-formed directives too, so the token
+   kinds came out of the check.
+   - **Why not "no sets for a file with a directive error"?** It would need the
+     error carried into the rule. Its cost in the 51 would need the clones
+     again to check. The line check needs neither.
+   - **Tests:** `a_broken_directive_line_is_not_answered` (`#if(A.a)` at every
+     character, against every assignment), and a table test of the line check
+     at every byte: `#ifdef`, `#iff`, `#endif_x`, `#load` and a `#if` in the
+     middle of a line are not directive lines.
+   - **Undo check:** without the line check, both the broken line and the
+     split path fail.
+2. **The inference fold's failure for a moment.** `fold_definition` now
+   returns, beside its answer, whether the inference fold it asked ran over an
+   env a transient failure left incomplete. The loop then falls back, as it
+   does for the resolution. Test:
+   `an_inference_that_failed_transiently_is_tried_again`, through a test-only
+   switch (`transient_inferences`). With the failure, the request falls back.
+   The next request answers over the sets again: none, since without an SDK's
+   assemblies the inference finds no member of a source type. Undo check:
+   without the check, the first request answers over the sets, and the test
+   fails.
+
+   **Any other fold in one request that could fail unseen?** No. A request
+   over the sets builds envs in two places: the resolution, whose `retryable`
+   the loop checks, and the inference, now checked too. Locating the file
+   under each set only parses. Going to a referenced assembly's source reads
+   its PDB, which can fail, but that answers nothing rather than something
+   wrong, and it builds no env.
+
+## Step 5, in ten lines
+
+- **What a user gets:** find-references, document and workspace symbols,
+  semantic tokens and completion in the same projects (51 of 71), where today
+  they see one file alone.
+- **The rule per request** is the plan's table:
+  - references: the same set of locations under every set, else none;
+  - symbols and completion: the same list, else none for the file;
+  - semantic tokens: token by token, with nothing where the sets differ.
+- **What it rests on:** step 4's loop and its answers over each set, the
+  sets' folds (steps 1 and 3), and the inference fold per set for completion
+  and tokens.
+- **What's new:**
+  - references run over the whole project under every set, so their cost is
+    sets × files folded. The limit already bounds that.
+  - workspace symbols run over every project, so a cache per set is needed.
+- **Its test** is the same as step 4's: each answer equals a server told
+  every assignment, at every position of generated projects.
+- **The risk** is where lists are compared: an order or a duplicate that
+  differs by set is a disagreement, so each list is compared as a set.
 
 ## Codex round 4
 
@@ -411,12 +472,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 1721437e: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 0234cee9: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 1721437e: the whole of `cargo test -p borzoi`,
+- Running on 0234cee9: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
