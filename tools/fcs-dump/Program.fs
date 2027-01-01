@@ -11410,6 +11410,36 @@ let private dumpParserTables () =
     out.WriteLine("names terminals " + String.concat " " terminals)
     out.WriteLine("names nonterminals " + String.concat " " nonterminals)
 
+/// The `fsc-options` mode: what the compiler's option parser makes of each
+/// argument list in the JSON file at `path` (an array of arrays of strings).
+/// The compiler service parses them with fsc's own options, less those that
+/// print something and exit.
+let private dumpFscOptions (path: string) =
+    let checker = liveChecker (FSharpChecker.Create())
+    use document = JsonDocument.Parse(readRegularText path)
+
+    let answers =
+        strictArray "the file" document.RootElement
+        |> List.map (fun arguments ->
+            let arguments =
+                strictArray "an argument list" arguments
+                |> List.map (fun argument ->
+                    match argument.GetString() with
+                    | null -> failwith "an argument is null"
+                    | argument -> argument)
+
+            let options, diagnostics = checker.GetParsingOptionsFromCommandLineArgs arguments
+
+            {| Defines = options.ConditionalDefines
+               LangVersion = options.LangVersionText
+               SourceFiles = options.SourceFiles
+               Errors =
+                diagnostics
+                |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+                |> List.map (fun d -> d.ErrorNumber) |})
+
+    printfn "%s" (JsonSerializer.Serialize answers)
+
 /// Run the mode `argv` names.
 let private run (argv: string[]) : int =
     match argv with
@@ -11421,6 +11451,9 @@ let private run (argv: string[]) : int =
     | _ when argv.Length > 2 && argv.[0] = "ast" ->
         let defines = argv.[2..] |> Array.toList
         dumpAst (Path.GetFullPath argv.[1]) defines
+        0
+    | [| "fsc-options"; path |] ->
+        dumpFscOptions (Path.GetFullPath path)
         0
     | [| "ast-batch" |] ->
         dumpAstBatch ()
