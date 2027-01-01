@@ -208,9 +208,50 @@ impl<'a> Resolver<'a> {
     pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
         let written: Vec<_> = segments.iter().map(id_text).collect();
         let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
-        self.assemblies
-            .existence()
-            .a_module_may_take_the_path(&written)
+        self.an_abbreviation_may_reach_a_library(&written)
+            || self
+                .assemblies
+                .existence()
+                .a_module_may_take_the_path(&written)
+    }
+
+    /// Whether a referenced assembly that we read may have an expression's
+    /// dotted path that the project has too, so that F# may use the assembly's
+    /// (#2476)
+    /// ([`ExistenceSet::a_read_library_may_have`](crate::assembly_env::existence::ExistenceSet)).
+    pub(super) fn a_read_library_may_have(&self, segments: &[SyntaxToken]) -> bool {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        self.an_abbreviation_may_reach_a_library(&written)
+            || self
+                .assemblies
+                .existence()
+                .a_read_library_may_have(&written)
+    }
+
+    /// Whether the first name of the path `written` may be an abbreviation of a
+    /// referenced assembly's module that has the path. It may if the file
+    /// abbreviates some module by that name, and an assembly has the next name
+    /// in a module called by the last name of what is abbreviated. We don't
+    /// look for that module, nor at which abbreviations are in scope. Where
+    /// what is abbreviated is one name, which the file abbreviates too, the
+    /// next name in any F# assembly is enough. The names after the next one can
+    /// be members of a value, which no F# assembly need have.
+    fn an_abbreviation_may_reach_a_library(&self, written: &[&str]) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        let existence = self.assemblies.existence();
+        let abbreviated = &self.index.abbreviated_modules;
+        abbreviated
+            .get(*head)
+            .into_iter()
+            .flatten()
+            .any(|module| match module.as_slice() {
+                [] => false,
+                [one] if abbreviated.contains_key(one) => existence.an_fsharp_library_has(next),
+                [.., last] => existence.a_read_library_may_have(&[last, next]),
+            })
     }
 
     /// The one owner a reading may commit, or `None` when the owners are
