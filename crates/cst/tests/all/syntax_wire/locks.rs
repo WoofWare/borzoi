@@ -17,7 +17,7 @@ fn ty_of(shape: &Shape) -> Option<Ty> {
     let elem = match shape.elem() {
         Elem::Node(name) | Elem::Enum(name) => Ty::Ref(name.clone()),
         Elem::Value(name) => Ty::Value(name.clone()),
-        Elem::Token | Elem::StaticStr => Ty::Text,
+        Elem::Token | Elem::StaticStr | Elem::String => Ty::Text,
         Elem::Bool => Ty::Bool,
         Elem::Usize => Ty::U32,
         Elem::I32 => Ty::I32,

@@ -11,6 +11,9 @@ module private Nested =
     [<Literal>]
     let Name = "a \"name\" é"
 
+/// A point, with a name for each part.
+///
+///   Indented, "quoted" and <b>not</b> é.
 [<Struct ; CustomEquality ; NoComparison>]
 type Point<'a when 'a : equality> =
     {
@@ -25,6 +28,7 @@ type Point<'a when 'a : equality> =
 type Shape =
     | Circle of radius : float
     | Square of float * float
+    /// <summary>Nothing.</summary>
     | Empty
 
     static member Default = Empty

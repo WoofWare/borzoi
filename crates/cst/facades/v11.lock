@@ -466,6 +466,7 @@ accessor	AttributeList	attributes	iter node Attribute	union.attributes
 accessor	AttributesDecl	attributes	iter node AttributeList	union.attributes
 accessor	AutoProperty	access	option token	union.access
 accessor	AutoProperty	attributes	iter node AttributeList	union.attributes
+accessor	AutoProperty	doc	option string	union.doc
 accessor	AutoProperty	expr	option enum Expr	union.expr
 accessor	AutoProperty	ident	option token	union.ident
 accessor	AutoProperty	is_static	bool	union.is_static
@@ -474,6 +475,7 @@ accessor	AutoProperty	ty	option enum Type	union.ty
 accessor	Binding	access	option token	union.access
 accessor	Binding	attributes	iter node AttributeList	union.attributes
 accessor	Binding	ctor_self_id	option token	union.ctor_self_id
+accessor	Binding	doc	option string	union.doc
 accessor	Binding	expr	option enum Expr	union.expr
 accessor	Binding	is_inline	bool	union.is_inline
 accessor	Binding	is_mutable	bool	union.is_mutable
@@ -503,6 +505,7 @@ accessor	DowncastExpr	ty	option enum Type	union.ty
 accessor	DynamicExpr	arg	option enum Expr	union.arg
 accessor	DynamicExpr	lhs	option enum Expr	union.lhs
 accessor	EnumCase	attributes	iter node AttributeList	union.attributes
+accessor	EnumCase	doc	option string	union.doc
 accessor	EnumCase	ident	option token	union.ident
 accessor	EnumCase	operator_name	option (static-str, text-range)	union.operator_name
 accessor	EnumCase	value	option enum Expr	union.value
@@ -510,6 +513,7 @@ accessor	EnumRepr	cases	iter node EnumCase	union.cases
 accessor	ExceptionDefnDecl	abbrev_path	option node LongIdent	union.abbrev_path
 accessor	ExceptionDefnDecl	access	option token	union.access
 accessor	ExceptionDefnDecl	attributes	iter node AttributeList	union.attributes
+accessor	ExceptionDefnDecl	doc	option string	union.doc
 accessor	ExceptionDefnDecl	members	iter enum MemberDefn	union.members
 accessor	ExceptionDefnDecl	union_case	option node UnionCase	union.union_case
 accessor	ExprDecl	expr	option enum Expr	union.expr
@@ -521,6 +525,7 @@ accessor	ExternArg	ty	option node LongIdent	union.ty
 accessor	ExternDecl	access	option token	union.access
 accessor	ExternDecl	args	iter node ExternArg	union.args
 accessor	ExternDecl	attributes	iter node AttributeList	union.attributes
+accessor	ExternDecl	doc	option string	union.doc
 accessor	ExternDecl	name	option node LongIdent	union.name
 accessor	ExternDecl	return_info	option node ExternRet	union.return_info
 accessor	ExternRet	c_type_base	option value ExternCTypeBase	union.c_type_base
@@ -548,6 +553,7 @@ accessor	GetSetAccessor	is_get	bool	union.is_get
 accessor	GetSetAccessor	return_type	option enum Type	union.return_type
 accessor	GetSetMember	access	option token	union.access
 accessor	GetSetMember	attributes	iter node AttributeList	union.attributes
+accessor	GetSetMember	doc	option string	union.doc
 accessor	GetSetMember	getter	option node GetSetAccessor	union.getter
 accessor	GetSetMember	head_pat	option node LongIdentPat	union.head_pat
 accessor	GetSetMember	is_static	bool	union.is_static
@@ -563,6 +569,7 @@ accessor	ImplFile	modules	iter node ModuleOrNamespace	union.modules
 accessor	ImplicitCtor	access	option token	union.access
 accessor	ImplicitCtor	args	option enum Pat	union.args
 accessor	ImplicitCtor	attributes	iter node AttributeList	union.attributes
+accessor	ImplicitCtor	doc	option string	union.doc
 accessor	ImplicitCtor	self_id	option token	union.self_id
 accessor	IndexRangeExpr	lower	option enum Expr	union.lower
 accessor	IndexRangeExpr	upper	option enum Expr	union.upper
@@ -660,6 +667,7 @@ accessor	ModuleAbbrevDecl	long_id	option node LongIdent	union.long_id
 accessor	ModuleOrNamespace	access	option token	union.access
 accessor	ModuleOrNamespace	attributes	iter node AttributeList	union.attributes
 accessor	ModuleOrNamespace	decls	iter enum ModuleDecl	union.decls
+accessor	ModuleOrNamespace	doc	option string	union.doc
 accessor	ModuleOrNamespace	is_anon	bool	union.is_anon
 accessor	ModuleOrNamespace	is_rec	bool	union.is_rec
 accessor	ModuleOrNamespace	kind	value ModuleOrNamespaceKind	union.kind
@@ -673,6 +681,7 @@ accessor	NamedPat	ident	option token	union.ident
 accessor	NestedModuleDecl	access	option token	union.access
 accessor	NestedModuleDecl	attributes	iter node AttributeList	union.attributes
 accessor	NestedModuleDecl	decls	iter enum ModuleDecl	union.decls
+accessor	NestedModuleDecl	doc	option string	union.doc
 accessor	NestedModuleDecl	is_rec	bool	union.is_rec
 accessor	NestedModuleDecl	long_id	option node LongIdent	union.long_id
 accessor	NestedModuleDecl	sig_decls	iter enum SigDecl	union.sig_decls
@@ -715,6 +724,7 @@ accessor	RecordExpr	items	iter enum RecordExprItem	union.items
 accessor	RecordField	field_name	option node LongIdent	union.field_name
 accessor	RecordField	value	option enum Expr	union.value
 accessor	RecordFieldDecl	attributes	iter node AttributeList	union.attributes
+accessor	RecordFieldDecl	doc	option string	union.doc
 accessor	RecordFieldDecl	ident	option token	union.ident
 accessor	RecordFieldDecl	is_mutable	bool	union.is_mutable
 accessor	RecordFieldDecl	ty	option enum Type	union.ty
@@ -779,6 +789,7 @@ accessor	TypeAppExpr	type_args	vec enum Type	union.type_args
 accessor	TypeDefn	access	option token	union.access
 accessor	TypeDefn	attributes	iter node AttributeList	union.attributes
 accessor	TypeDefn	constraints	iter node TyparConstraint	union.constraints
+accessor	TypeDefn	doc	option string	union.doc
 accessor	TypeDefn	implicit_ctor	option node ImplicitCtor	union.implicit_ctor
 accessor	TypeDefn	long_id	option node LongIdent	union.long_id
 accessor	TypeDefn	members	iter enum MemberDefn	union.members
@@ -792,10 +803,12 @@ accessor	TypedExpr	ty	option enum Type	union.ty
 accessor	TypedPat	pat	option enum Pat	union.pat
 accessor	TypedPat	ty	option enum Type	union.ty
 accessor	UnionCase	attributes	iter node AttributeList	union.attributes
+accessor	UnionCase	doc	option string	union.doc
 accessor	UnionCase	fields	iter node UnionCaseField	union.fields
 accessor	UnionCase	full_type	option enum Type	union.full_type
 accessor	UnionCase	ident	option token	union.ident
 accessor	UnionCase	operator_name	option (static-str, text-range)	union.operator_name
+accessor	UnionCaseField	doc	option string	union.doc
 accessor	UnionCaseField	ident	option token	union.ident
 accessor	UnionCaseField	ty	option enum Type	union.ty
 accessor	UnionRepr	access	option token	union.access
@@ -806,6 +819,7 @@ accessor	ValDecl	attributes	iter node AttributeList	union.attributes
 accessor	ValDecl	val_sig	option node ValSig	union.val_sig
 accessor	ValField	access	option token	union.access
 accessor	ValField	attributes	iter node AttributeList	union.attributes
+accessor	ValField	doc	option string	union.doc
 accessor	ValField	ident	option token	union.ident
 accessor	ValField	is_mutable	bool	union.is_mutable
 accessor	ValField	is_static	bool	union.is_static
@@ -813,6 +827,7 @@ accessor	ValField	ty	option enum Type	union.ty
 accessor	ValSig	access	option token	union.access
 accessor	ValSig	active_pat_name	option node ActivePatName	union.active_pat_name
 accessor	ValSig	constraints	iter node TyparConstraint	union.constraints
+accessor	ValSig	doc	option string	union.doc
 accessor	ValSig	ident	option token	union.ident
 accessor	ValSig	literal_value	option enum Expr	union.literal_value
 accessor	ValSig	ty	option enum Type	union.ty

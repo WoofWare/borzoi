@@ -48,6 +48,7 @@ AttributeList::attributes
 AttributesDecl::attributes
 AutoProperty::access
 AutoProperty::attributes
+AutoProperty::doc
 AutoProperty::expr
 AutoProperty::ident
 AutoProperty::is_static
@@ -56,6 +57,7 @@ AutoProperty::ty
 Binding::access
 Binding::attributes
 Binding::ctor_self_id
+Binding::doc
 Binding::expr
 Binding::is_inline
 Binding::is_mutable
@@ -83,6 +85,7 @@ DowncastExpr::ty
 DynamicExpr::arg
 DynamicExpr::lhs
 EnumCase::attributes
+EnumCase::doc
 EnumCase::ident
 EnumCase::operator_name
 EnumCase::value
@@ -90,6 +93,7 @@ EnumRepr::cases
 ExceptionDefnDecl::abbrev_path
 ExceptionDefnDecl::access
 ExceptionDefnDecl::attributes
+ExceptionDefnDecl::doc
 ExceptionDefnDecl::members
 ExceptionDefnDecl::union_case
 ExprDecl::expr
@@ -101,6 +105,7 @@ ExternArg::ty
 ExternDecl::access
 ExternDecl::args
 ExternDecl::attributes
+ExternDecl::doc
 ExternDecl::name
 ExternDecl::return_info
 ExternRet::c_type_base
@@ -126,6 +131,7 @@ GetSetAccessor::body
 GetSetAccessor::return_type
 GetSetMember::access
 GetSetMember::attributes
+GetSetMember::doc
 GetSetMember::getter
 GetSetMember::head_pat
 GetSetMember::is_static
@@ -141,6 +147,7 @@ ImplFile::modules
 ImplicitCtor::access
 ImplicitCtor::args
 ImplicitCtor::attributes
+ImplicitCtor::doc
 ImplicitCtor::self_id
 IndexFromEndExpr::expr
 IndexRangeExpr::lower
@@ -233,6 +240,7 @@ ModuleAbbrevDecl::long_id
 ModuleOrNamespace::access
 ModuleOrNamespace::attributes
 ModuleOrNamespace::decls
+ModuleOrNamespace::doc
 ModuleOrNamespace::is_rec
 ModuleOrNamespace::kind
 ModuleOrNamespace::long_id
@@ -245,6 +253,7 @@ NamedPat::ident
 NestedModuleDecl::access
 NestedModuleDecl::attributes
 NestedModuleDecl::decls
+NestedModuleDecl::doc
 NestedModuleDecl::is_rec
 NestedModuleDecl::long_id
 NestedModuleDecl::sig_decls
@@ -286,6 +295,7 @@ RecordExpr::items
 RecordField::field_name
 RecordField::value
 RecordFieldDecl::attributes
+RecordFieldDecl::doc
 RecordFieldDecl::ident
 RecordFieldDecl::is_mutable
 RecordFieldDecl::ty
@@ -351,6 +361,7 @@ TypeAppExpr::type_args
 TypeDefn::access
 TypeDefn::attributes
 TypeDefn::constraints
+TypeDefn::doc
 TypeDefn::implicit_ctor
 TypeDefn::long_id
 TypeDefn::members
@@ -365,10 +376,12 @@ TypedExpr::ty
 TypedPat::pat
 TypedPat::ty
 UnionCase::attributes
+UnionCase::doc
 UnionCase::fields
 UnionCase::full_type
 UnionCase::ident
 UnionCase::operator_name
+UnionCaseField::doc
 UnionCaseField::ident
 UnionCaseField::ty
 UnionRepr::access
@@ -379,6 +392,7 @@ ValDecl::attributes
 ValDecl::val_sig
 ValField::access
 ValField::attributes
+ValField::doc
 ValField::ident
 ValField::is_mutable
 ValField::is_static
@@ -386,6 +400,7 @@ ValField::ty
 ValSig::access
 ValSig::active_pat_name
 ValSig::constraints
+ValSig::doc
 ValSig::ident
 ValSig::literal_value
 ValSig::ty
