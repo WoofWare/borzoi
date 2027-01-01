@@ -1,99 +1,89 @@
-# #2473, Codex round 2: one place knows a module's names
+# #2473, Codex round 3: one judge of attributes
 
-Branch `claude/own-modules-that-open-themselves-2473`: one commit, `ee0a33f`, on
-`origin/main` `26fa99d`.
+Branch `claude/own-modules-that-open-themselves-2473`: one commit, `e64baae`, on
+`origin/main` `6688e48`.
 
-## What changed for round 2
+## What changed for round 3
 
-1. **Names with a bar (finding 1) and parameters (finding 2).** The names a
-   module declares now come from the collectors `decls_contribution` uses. I
-   took them out into free functions that both call:
-   - `let_decl_names`: binders without parameters, and active patterns' cases
-     from `ActivePatName::case_tokens()`;
-   - `type_case_names`: union cases, operator-named cases, and the case of
-     `type T = Nn`.
+- **Findings 1 and 2: one judge.** The pre-scan no longer decides whether an
+  attribute opens anything. For each module declared directly in a module
+  with attributes, it records:
+  - the lender's attribute spellings as written (`attribute_spellings`);
+  - what the module holds: its names, plus the spellings of each module and
+    type in it that has attributes.
 
-   `decls_contribution` and `type_names` now call them too. On top of those,
-   the lent modules add the names of types, modules, module abbreviations,
-   exceptions, `extern`s and `val`s (with a `val` active pattern's cases).
-   The `|` split is gone.
-2. **Quadratic error scan (finding 3).** Each file works out once which modules
-   hold an error, walking from each error node outwards and stopping at a
-   module already marked.
-3. **Scaling probes (finding 4).** Both shapes now parse.
-   - `lent_modules` repeats `module A{i}` inside one `[<AutoOpen>] module L =`.
-   - `dotted_names_through_lent_modules` repeats an `[<AutoOpen>] module L{i}`
-     holding `module A{i}`, followed by `let b{i} = A{i}.a` outside it.
-   - A new test, `every_shape_parses_without_errors`, holds every shape (old
-     and new) to that. It found that the existing `namespace_module_lets`
-     didn't parse either: the harness put its `let` prelude before
-     `namespace N`. The prelude now stays out of a shape that starts with
-     `namespace`, as it did for `module`.
-   - A second new test, `the_dotted_names_through_lent_modules_reach_the_check`,
-     checks the dotted names decline with `ProjectAutoOpenShadow`.
-4. **The property.** For every lent module the grid generates, the names we
-   collect (`ResolvedProject::lent_module_names`, test-support) must equal the
-   names FCS records definitions of directly in that module, with a union case
-   read through its type, unless we say "any name". The lent `Array` now also
-   declares ``` ``length|width`` ```, and `Array.length` must still be answered.
-   - Undoing the parameter filter: the property fails, listing `f`, `x` and `a`
-     that F# doesn't declare.
+  At lookup, the resolver asks `may_auto_open`'s own rule (factored as
+  `may_auto_open_spelled`) of those spellings. It asks for the lender, and
+  for the attributed things inside. Only one that may open itself makes the
+  lent module hold any name.
+  - So `[<AO>]`, an alias, now lends.
+  - A `[<RequireQualifiedAccess>] module Extras` inside costs nothing.
+  - Nothing else in the change looks at attributes.
+- **Finding 3: the property.** The names property now requires every lent
+  module to be found for each lender that lends, and none for `NotAutoOpen`.
+- **The attribute dimension.** A new test, `every_attribute_cell_agrees_with_fcs`,
+  crosses the attribute on the lender and on `Extras` (a module in the lent
+  `Array`, declaring `length`): none, `AutoOpen`, `[<AO>]` with
+  `type AO = AutoOpenAttribute` in the project, and `RequireQualifiedAccess`.
+  It probes `Array.map` (which the lent `Array` declares) and `Array.length`
+  (which it doesn't). That is 32 cells, all agreeing with FCS.
+  - Where neither attribute can open, both must be answered.
+  - With `AutoOpen` on the lender and `RequireQualifiedAccess` on `Extras`,
+    `Array.length` must be answered.
+  - A declared alias makes every written attribute name untrusted, so the
+    alias is declared only in the cells that write it, and those cells only
+    must not be wrong.
+- **Not covered:** "an alias that wasn't decoded" (a library's alias whose
+  signature we couldn't read). I have no fixture that produces one. The
+  project alias exercises the same rule (`attribute_spellings_trusted`).
 
-## How I know
+## Undoing each part
 
-- **`self_opening_module_grid`**: 86 cells, plus the names property, all
-  agreeing with FCS.
-- **`dotted_head_order_grid`, `tier_order_diff`, `tier_order_replay`,
-  `resolve_fsharp_abbrev`**: unchanged from round 1.
-- **The harness change:** the tests that build these cases
-  (`fcs_record_stack_bound`, `parser_tree_height`, sema's and lsp's
-  `walk_stack_bound`) pass.
+- Judging nested attributes by "has any attribute": `AutoOpen/RequireQualifiedAccess/Array.length`
+  must answer, and doesn't.
+- Judging the lender by the spelling `AutoOpen` alone: 4 wrong answers
+  (`Alias/*/Array.map` names FSharp.Core's; F# names the project's).
 
-## Cost on the corpora
+## Cost on real projects, against today's main
 
-None measured, as in round 1:
+In the pinned project corpus (the gate's projects): **no right answer and no
+wrong answer goes**. It answers 26,729 uses (18,485 project, 8,244
+assembly), exactly as main does, with no manifest movement.
 
-- `resolve-corpus` 22,894 matches (main's figure today);
-- inference 25,404 / 20,275, with main's manifest;
-- the pinned project corpus 26,729 answers, with no manifest movement.
+In the compiler-repository corpus, `resolve-corpus` has 22,894 matches and
+`infer-corpus-dump` 25,404 / 20,275 commits, both main's figures with main's
+manifests.
+
+I have no other projects here. FsToolkit.ErrorHandling and the other-authors
+projects are with the session the coordinator named.
 
 ## Checks
 
-On the commit before the last rebase (on `2aa34f2`), passed:
+On the round's commit (on `ee4d067`), passed:
 
 - fmt;
 - workspace clippy;
 - featureless sema clippy;
-- strict rustdoc for sema without features;
+- strict rustdoc for sema, both ways;
 - `hostile::`;
 - `cargo test -p borzoi-oracle-harness`;
-- `cargo test -p borzoi-sema` (2,321 tests);
+- `cargo test -p borzoi-sema` (2,328 tests);
 - sweeps `resolve-corpus`, `infer-corpus-dump`, `attr-resolution` and
   `auto-open-member`;
 - `project-corpus-gate.sh resolution`.
 
-Failed, then fixed: strict rustdoc with all features. A public test-support
-doc linked a private type. I reworded it, and reran rustdoc both ways.
-
-After rebasing onto `26fa99d`, passed:
+After rebasing onto `6688e48`, passed:
 
 - fmt and workspace clippy;
-- the moved groups (80 passed);
+- the groups this change moves (81 passed);
 - `resolve-corpus` and `infer-corpus-dump`.
 
 Left to CI: the full sema and lsp tests on the final commit, the other
 sweeps, and the rest of the project gate.
 
-## What it doesn't claim
-
-As in round 1:
+## As before
 
 - scope and the order of opens are ignored;
 - only the next name is checked;
 - the easy certain case isn't done;
 - patterns are untouched.
-
-## Note
-
-The shared build folder had grown to 36 GB and the disk was down to 3.6 GB
-free, so I ran `cargo clean` on it.
