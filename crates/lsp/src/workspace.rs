@@ -3293,7 +3293,9 @@ fn resolve_node_uncached(
                 .and_modify(|k| {
                     // Two references to one target within a branch:
                     // the transparent one wins (its flow happens
-                    // regardless of the other's exclusion).
+                    // regardless of the other's exclusion). Where the
+                    // target is asked for in another build, every
+                    // reference to it says so already.
                     if kind == EdgeKind::Full {
                         *k = EdgeKind::Full;
                     }
@@ -3335,20 +3337,21 @@ fn resolve_node_uncached(
         };
         any_suppressed |= references_suppressed(&branch);
         any_incomplete |= references_incomplete(&branch, purpose, is_entry);
-        let branch_kinds = by_target(
-            &mut edges_of(&branch, purpose, is_entry)
-                .into_iter()
-                .map(|e| (e.target, e.kind)),
-        );
+        let branch_edges = edges_of(&branch, purpose, is_entry);
+        let branch_kinds = by_target(&mut branch_edges.iter().map(|e| (e.target.clone(), e.kind)));
         intersection_short |= branch_kinds != baseline;
-        surviving.retain_mut(|e| match branch_kinds.get(&e.target) {
-            None => false,
-            Some(EdgeKind::Full) => true,
-            Some(EdgeKind::OutputOnly) => {
-                e.kind = EdgeKind::OutputOnly;
+        surviving.retain_mut(|e| match (e.kind, branch_kinds.get(&e.target)) {
+            // An edge that only takes a target away is kept: the build may
+            // be the one of the framework that has it.
+            (EdgeKind::OtherBuild, _) => true,
+            (_, None) => false,
+            (_, Some(EdgeKind::Full)) => true,
+            (_, Some(&kind @ (EdgeKind::OutputOnly | EdgeKind::OtherBuild))) => {
+                e.kind = kind;
                 true
             }
         });
+        surviving = with_other_builds(surviving, branch_edges);
         // Deliberately no early exit once `surviving` empties. The
         // loop is no longer collecting edges by then, but it is still
         // collecting the *suppression* signal, and a later branch
@@ -3463,6 +3466,49 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
             })
         })
         .collect()
+}
+
+/// `surviving`, with each [`EdgeKind::OtherBuild`] edge of `branch` that it
+/// lacks put in, where the document has it. Both hold edges of one project, for
+/// different target frameworks.
+fn with_other_builds(surviving: Vec<Edge>, branch: Vec<Edge>) -> Vec<Edge> {
+    let key = |e: &Edge| (e.target.clone(), e.span.start, e.span.end);
+    let in_branch: HashSet<_> = branch.iter().map(key).collect();
+    let mut still_to_come = HashMap::new();
+    for e in &surviving {
+        *still_to_come.entry(key(e)).or_insert(0usize) += 1;
+    }
+    let mut out = Vec::with_capacity(surviving.len());
+    let mut surviving = surviving.into_iter().peekable();
+    for e in branch {
+        let this = key(&e);
+        match still_to_come.get_mut(&this) {
+            // Both have it. What `surviving` has before it comes first.
+            Some(count @ 1..) => {
+                *count -= 1;
+                for s in surviving.by_ref() {
+                    let found = key(&s) == this;
+                    out.push(s);
+                    if found {
+                        break;
+                    }
+                }
+            }
+            _ if e.kind == EdgeKind::OtherBuild => {
+                // Where neither list has an edge of the other's nearby, the
+                // place in the document decides.
+                while let Some(s) = surviving
+                    .next_if(|s| !in_branch.contains(&key(s)) && s.span.start < e.span.start)
+                {
+                    out.push(s);
+                }
+                out.push(e);
+            }
+            _ => {}
+        }
+    }
+    out.extend(surviving);
+    out
 }
 
 /// What a `<ProjectReference>` contributes to the consumer's **compile**
@@ -3630,6 +3676,9 @@ pub(crate) fn compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileC
         None => (false, false),
         Some(EdgeKind::OutputOnly) => (true, false),
         Some(EdgeKind::Full) => (true, true),
+        Some(EdgeKind::OtherBuild) => {
+            unreachable!("a reference's own metadata names no edge of another build")
+        }
     };
     let exact = output_item_type_inert && reaches.iter().all(|&r| r == reach_of(edge));
     // Followed no further than the literal reading allows: where the build
@@ -3670,6 +3719,9 @@ fn literal_ceiling(item: &ResolvedItem, is_entry: bool, fsharp: bool) -> Option<
 fn meet(a: Option<EdgeKind>, b: Option<EdgeKind>) -> Option<EdgeKind> {
     match (a, b) {
         (None, _) | (_, None) => None,
+        (Some(EdgeKind::OtherBuild), _) | (_, Some(EdgeKind::OtherBuild)) => {
+            Some(EdgeKind::OtherBuild)
+        }
         (Some(EdgeKind::OutputOnly), _) | (_, Some(EdgeKind::OutputOnly)) => {
             Some(EdgeKind::OutputOnly)
         }
@@ -3745,6 +3797,13 @@ impl CompileContribution {
     /// it.
     const UNKNOWN: Self = Self {
         edge: None,
+        exact: false,
+    };
+
+    /// The build may use another build of the target than the one we would
+    /// read, so nothing may add the target ([`EdgeKind::OtherBuild`]).
+    pub(crate) const OTHER_BUILD: Self = Self {
+        edge: Some(EdgeKind::OtherBuild),
         exact: false,
     };
 
@@ -8060,6 +8119,167 @@ mod tests {
         );
     }
 
+    /// An entry that asks for another build of C, by any of the names that can,
+    /// has no node for C. That holds whether it also references C plainly or
+    /// gets it through Mid, in either order, however C is spelt, and if only
+    /// one of its frameworks asks. If Mid asks, C stays: MSBuild builds C for
+    /// the entry in the ordinary way. It stays too if the build uses nothing of
+    /// the reference that asks.
+    #[test]
+    fn a_target_asked_for_in_another_build_is_left_out_everywhere() {
+        const PLAIN: &str = r#"<ProjectReference Include="../C/C.fsproj" />"#;
+        const MID: &str = r#"<ProjectReference Include="../Mid/Mid.fsproj" />"#;
+        const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
+        const TWO: &str = "<TargetFrameworks>net10.0;net8.0</TargetFrameworks>";
+        for name in [
+            "BuildReference",
+            "Targets",
+            "SetConfiguration",
+            "SetPlatform",
+            "SetTargetFramework",
+            "AdditionalProperties",
+            "UndefineProperties",
+            "Properties",
+            "GlobalPropertiesToRemove",
+            "SkipGetTargetFrameworkProperties",
+        ] {
+            let asks = format!(r#"<ProjectReference Include="../C/C.fsproj" {name}="x" />"#);
+            let spelt = asks.replace("../C/", "../A/.././C/");
+            let unused = asks.replace("/>", r#"ReferenceOutputAssembly="false" />"#);
+            let gated = |tfm: &str| {
+                asks.replace(
+                    "/>",
+                    &format!(r#"Condition="'$(TargetFramework)' == '{tfm}'" />"#),
+                )
+            };
+            for (tfms, entry, mid, has_c) in [
+                (ONE, asks.clone(), PLAIN, false),
+                (ONE, format!("{PLAIN}{asks}"), PLAIN, false),
+                (ONE, format!("{asks}{PLAIN}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{spelt}"), PLAIN, false),
+                (ONE, format!("{MID}{asks}"), PLAIN, false),
+                (ONE, format!("{asks}{MID}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{MID}{asks}"), PLAIN, false),
+                (ONE, format!("{PLAIN}{MID}"), &*asks, true),
+                (ONE, MID.to_string(), &*format!("{asks}{PLAIN}"), true),
+                (ONE, format!("{unused}{MID}"), PLAIN, true),
+                (TWO, format!("{MID}{}", gated("net10.0")), PLAIN, false),
+                (TWO, format!("{MID}{}", gated("net8.0")), PLAIN, false),
+                (TWO, format!("{PLAIN}{}", gated("net8.0")), PLAIN, false),
+                (TWO, format!("{PLAIN}{MID}"), PLAIN, true),
+            ] {
+                let tmp = TempDir::new().unwrap();
+                let project = |properties: &str, items: &str| {
+                    format!(
+                        "<Project><PropertyGroup>{properties}</PropertyGroup>\
+                         <ItemGroup>{items}</ItemGroup></Project>"
+                    )
+                };
+                let a = tmp.path().join("A/A.fsproj");
+                let c = tmp.path().join("C/C.fsproj");
+                write_file(&a, &project(tfms, &entry));
+                write_file(&tmp.path().join("Mid/Mid.fsproj"), &project(ONE, mid));
+                write_file(&c, &project(ONE, ""));
+                let ws = Workspace::default();
+                let graph =
+                    ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+                let case = format!("{tfms} {entry}, Mid: {mid}");
+                let paths = node_paths(&graph);
+                assert_eq!(paths.contains(&lexically_normalize(&c)), has_c, "{case}");
+                assert_eq!(
+                    graph.nodes[0].references_incomplete, !has_c,
+                    "the entry says whether something is missing: {case}"
+                );
+            }
+        }
+    }
+
+    /// The entry's whole list of references, for one, two and three frameworks
+    /// when we don't know which one is built. Each reference to another build
+    /// stands in it once, in the order of the document, even if only one of the
+    /// frameworks has it. A plain reference stays if all of them have it.
+    #[test]
+    fn a_multi_target_entry_lists_each_reference_once_and_in_order() {
+        let all = ["net10.0", "net9.0", "net8.0"];
+        // Which frameworks have each of three references to another build.
+        let having: [&[&str]; 5] = [&all, &all[..1], &all[1..2], &all[2..], &[]];
+        for count in 1..=3 {
+            let tfms = &all[..count];
+            for choice in 0..having.len().pow(3) {
+                let pick = |place: usize| having[choice / place % having.len()];
+                let (x, y, z) = (pick(1), pick(5), pick(25));
+                let condition = |tfms: &[&str]| {
+                    let tests: Vec<String> = (tfms.iter())
+                        .map(|tfm| format!("'$(TargetFramework)' == '{tfm}'"))
+                        .collect();
+                    if tests.is_empty() {
+                        "false".to_owned()
+                    } else {
+                        tests.join(" or ")
+                    }
+                };
+                let other = |name: &str, tfms: &[&str]| {
+                    format!(
+                        r#"<ProjectReference Include="../{name}/{name}.fsproj" SetPlatform="x" Condition="{}" />"#,
+                        condition(tfms)
+                    )
+                };
+                let plain = |name: &str| {
+                    format!(r#"<ProjectReference Include="../{name}/{name}.fsproj" />"#)
+                };
+                let items = [
+                    // Side by side, so that nothing between them tells the order.
+                    other("X", x),
+                    other("Z", z),
+                    plain("P"),
+                    plain("Y"),
+                    plain("Q"),
+                    other("Y", y),
+                ];
+                let text = format!(
+                    "<Project><PropertyGroup><TargetFrameworks>{}</TargetFrameworks></PropertyGroup>\
+                     <ItemGroup>{}</ItemGroup></Project>",
+                    tfms.join(";"),
+                    items.concat()
+                );
+                let tmp = TempDir::new().unwrap();
+                let a = tmp.path().join("A/A.fsproj");
+                write_file(&a, &text);
+                for name in ["X", "P", "Y", "Q", "Z"] {
+                    write_file(
+                        &tmp.path().join(format!("{name}/{name}.fsproj")),
+                        &fsproj_with_refs(&[]),
+                    );
+                }
+                let ws = Workspace::default();
+                let graph =
+                    ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+                let has = |having: &[&str]| tfms.iter().any(|tfm| having.contains(tfm));
+                let y_kind = if has(y) {
+                    EdgeKind::OtherBuild
+                } else {
+                    EdgeKind::Full
+                };
+                let want: Vec<(&str, EdgeKind)> = [
+                    (has(x), &items[0], EdgeKind::OtherBuild),
+                    (has(z), &items[1], EdgeKind::OtherBuild),
+                    (true, &items[2], EdgeKind::Full),
+                    (true, &items[3], y_kind),
+                    (true, &items[4], EdgeKind::Full),
+                    (has(y), &items[5], EdgeKind::OtherBuild),
+                ]
+                .into_iter()
+                .filter(|(there, ..)| *there)
+                .map(|(_, item, kind)| (item.as_str(), kind))
+                .collect();
+                let got: Vec<(&str, EdgeKind)> = (graph.nodes[0].references.iter())
+                    .map(|edge| (&text[edge.span.clone()], edge.kind))
+                    .collect();
+                assert_eq!(got, want, "{text}");
+            }
+        }
+    }
+
     /// #1181, on an unseeded multi-target entry, where a blocked edge degrades
     /// to the target's output: an edge one TFM demotes to `OutputOnly` loses
     /// what flows through it under the other TFM, so the node is incomplete;
@@ -8308,6 +8528,9 @@ mod tests {
                 None => (false, false),
                 Some(EdgeKind::OutputOnly) => (true, false),
                 Some(EdgeKind::Full) => (true, true),
+                Some(EdgeKind::OtherBuild) => {
+                    unreachable!("a reference's own metadata names no edge of another build")
+                }
             };
             Reach::Refs {
                 output,

@@ -2359,3 +2359,156 @@ fn a_target_naming_the_transitive_policy_leaves_it_unknown() {
     assert!(only_in(&ours, &theirs).is_empty(), "we fabricate nothing");
     assert!(incomplete);
 }
+
+/// Each name that can make MSBuild use another build of a reference, a value
+/// for it, and the Lib that App is then really compiled against, if any. App
+/// also gets Lib plainly, through Mid. `SetTargetFramework` is the shape of the
+/// F# compiler's own `FSharp.Compiler.Service.Tests`.
+const OTHER_BUILDS: &[(&str, &str, Option<&str>)] = &[
+    ("BuildReference", "false", None),
+    ("Targets", "Clean", None),
+    (
+        "SetConfiguration",
+        "Configuration=Release",
+        Some("Lib/bin/Release/net10.0/Lib.dll"),
+    ),
+    (
+        "SetPlatform",
+        "Platform=x64",
+        Some("Lib/bin/x64/Debug/net10.0/Lib.dll"),
+    ),
+    (
+        "SetTargetFramework",
+        "TargetFramework=net8.0",
+        Some("Lib/bin/Debug/net8.0/Lib.dll"),
+    ),
+    (
+        "AdditionalProperties",
+        "Configuration=Release",
+        Some("Lib/bin/Release/net10.0/Lib.dll"),
+    ),
+    ("UndefineProperties", "TargetFramework", None),
+    ("Properties", "Configuration=Release", None),
+    ("GlobalPropertiesToRemove", "TargetFramework", None),
+    ("SkipGetTargetFrameworkProperties", "true", None),
+];
+
+/// Where App asks for another build of Lib, every reference that we list is one
+/// of the real build's. Lib's ordinary build is on disk, as a user's own build
+/// of Lib leaves it, and we must not read that one just because Mid leads to it.
+/// The first row asks for nothing, and there both sides agree.
+#[test]
+fn fsharp_references_to_another_build_match_msbuild() {
+    const ORDINARY: &str = "Lib/bin/Debug/net10.0/Lib.dll";
+    let root = fixture_root("fs-other-build");
+    let write = |dir: &Path, name: &str, properties: &str, references: &str| {
+        let dir = dir.join(name);
+        std::fs::create_dir_all(&dir).expect("create the project's directory");
+        std::fs::write(
+            dir.join("Code.fs"),
+            format!("module {name}\n\nlet marker = 1\n"),
+        )
+        .expect("write the source");
+        let path = dir.join(format!("{name}.fsproj"));
+        std::fs::write(
+            &path,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup>\
+                 <ItemGroup><Compile Include=\"Code.fs\" />{references}</ItemGroup></Project>"
+            ),
+        )
+        .expect("write the project");
+        path
+    };
+    let write_lib = |dir: &Path| {
+        let properties = "<TargetFrameworks>net8.0;net10.0</TargetFrameworks>\
+                          <Platforms>AnyCPU;x64</Platforms>";
+        write(dir, "Lib", properties, "")
+    };
+    let prebuilt = root.join("prebuilt");
+    build_entry(&write_lib(&prebuilt));
+
+    let rows: Vec<_> = std::iter::once(("", "", Some(ORDINARY)))
+        .chain(OTHER_BUILDS.iter().copied())
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let check = |at: usize| -> Result<(), String> {
+        let (name, value, expected) = rows[at];
+        let dir = root.join(format!("row{at}"));
+        write_lib(&dir);
+        let one = "<TargetFramework>net10.0</TargetFramework>";
+        let lib = "<ProjectReference Include=\"../Lib/Lib.fsproj\" />";
+        write(&dir, "Mid", one, lib);
+        let asks = if name.is_empty() {
+            String::new()
+        } else {
+            lib.replace("/>", &format!("{name}=\"{value}\" />"))
+        };
+        let app = write(
+            &dir,
+            "App",
+            one,
+            &format!("{asks}<ProjectReference Include=\"../Mid/Mid.fsproj\" />"),
+        );
+        for file in ["Lib.dll", "Lib.pdb"] {
+            let to = dir.join(ORDINARY).with_file_name(file);
+            std::fs::create_dir_all(to.parent().unwrap()).expect("create Lib's output directory");
+            std::fs::copy(prebuilt.join(ORDINARY).with_file_name(file), to)
+                .expect("copy Lib's ordinary build");
+        }
+        let (theirs, ours) = both_references(&app);
+        let libs = |side: &BTreeSet<Reference>| -> Vec<PathBuf> {
+            let dir = crate::common::host_fs::canonicalize(&dir).expect("the row's directory");
+            side.iter()
+                .filter(|reference| reference.identity.name == "Lib")
+                .filter_map(|reference| reference.file.as_ref())
+                .map(|file| {
+                    file.strip_prefix(&dir)
+                        .expect("Lib is in the row")
+                        .to_owned()
+                })
+                .collect()
+        };
+        let expected: Vec<PathBuf> = expected.map(PathBuf::from).into_iter().collect();
+        if libs(&theirs) != expected {
+            return Err(format!("the build has {:?}", libs(&theirs)));
+        }
+        let extra = only_in(&ours, &theirs);
+        if !extra.is_empty() {
+            return Err(format!("we list what the build doesn't have: {extra:?}"));
+        }
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        let incomplete = graph.nodes[0].references_incomplete;
+        if name.is_empty() {
+            compare_references(&theirs, &ours)?;
+        }
+        if incomplete == name.is_empty() {
+            return Err(format!("we call the list incomplete: {incomplete}"));
+        }
+        Ok(())
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if at >= rows.len() {
+                        break;
+                    }
+                    if let Err(why) = check(at) {
+                        let row = format!("{:?}: {why}", rows[at].0);
+                        failures.lock().expect("no row panics here").push(row);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().expect("no row panics here");
+    assert!(failures.is_empty(), "{failures:#?}");
+}

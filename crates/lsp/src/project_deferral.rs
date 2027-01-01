@@ -19,6 +19,7 @@ use borzoi_verdict::Verdict;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 
 /// How many causes a single capability's explanation renders before summarising
@@ -205,16 +206,27 @@ impl<'a> ProjectEvaluation<'a> {
     /// [`Self::transitive_policy`] (`workspace::under_transitive_policy`). The
     /// compile walk follows these edges, and [`Self::inexact_references`]
     /// reads their exactness, so the two cannot disagree.
+    ///
+    /// Every entry edge to one of [`Self::other_builds`] is an
+    /// [`EdgeKind::OtherBuild`](crate::project_graph::EdgeKind::OtherBuild).
     pub(crate) fn contributions(
         &self,
         is_entry: bool,
     ) -> Vec<(&'a ResolvedItem, crate::workspace::CompileContribution)> {
         use crate::project_graph::{ProjectKind, classify};
         let policy = is_entry.then(|| self.transitive_policy());
+        let other_builds = if is_entry {
+            self.other_builds()
+        } else {
+            HashSet::new()
+        };
         self.kept_references()
             .unwrap_or_default()
             .iter()
             .map(|item| {
+                if other_builds.contains(&target_key(item)) {
+                    return (item, crate::workspace::CompileContribution::OTHER_BUILD);
+                }
                 let main = crate::workspace::compile_edge_kind(item, is_entry);
                 let contribution = match policy {
                     Some(policy) => crate::workspace::under_transitive_policy(
@@ -226,6 +238,33 @@ impl<'a> ProjectEvaluation<'a> {
                 };
                 (item, contribution)
             })
+            .collect()
+    }
+
+    /// The projects that the entry may ask MSBuild for another build of: those
+    /// that one of its references leads to with metadata such as
+    /// `SetTargetFramework` ([`ResolvedItem::unmodelled_reference_metadata`]).
+    /// MSBuild may pass the compiler that build, even where a plain reference
+    /// or another project leads to the same one. We don't know which build it
+    /// is, so we leave the project out however it's reached. A reference that
+    /// the build uses nothing of doesn't count.
+    ///
+    /// **Not claimed:** that nothing else changes which build of a reference
+    /// MSBuild uses. We don't look for:
+    ///
+    /// - properties, targets and items that steer how references are built,
+    ///   such as `NuGetTargetMoniker`, or a target that changes the
+    ///   `ProjectReference` items;
+    /// - a reference that we couldn't read, which may be a second one to a
+    ///   project that we have;
+    /// - two references to one project that differ in `ExcludeAssets` or the
+    ///   other asset lists, of which restore reads only one;
+    /// - other metadata that a task may read, such as `ResolveableAssembly`.
+    fn other_builds(&self) -> HashSet<PathKey> {
+        (self.kept_references().unwrap_or_default().iter())
+            .filter(|item| item.unmodelled_reference_metadata)
+            .filter(|item| !crate::workspace::compile_edge_kind(item, true).exact)
+            .map(target_key)
             .collect()
     }
 
@@ -280,6 +319,11 @@ impl<'a> ProjectEvaluation<'a> {
             policy
         }
     }
+}
+
+/// The project that a reference leads to, as the project graph identifies it.
+fn target_key(item: &ResolvedItem) -> PathKey {
+    path_dedup_key(&lexically_normalize(&item.include))
 }
 
 /// The property the entry's transitive policy is read from
