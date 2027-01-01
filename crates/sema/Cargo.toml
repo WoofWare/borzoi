@@ -56,6 +56,9 @@ walk-audit = ["test-support"]
 surface-reference = []
 
 [dev-dependencies]
+# What a library's source wrote on each method (`test_support::method_descriptions`),
+# for `tests/all/shared_compiled_names_diff.rs`.
+borzoi-assembly = { workspace = true, features = ["test-support"] }
 borzoi-oracle-harness.workspace = true
 # `cargo tree`, which `tests/all/measured_builds.rs` asks for the features
 # this crate's examples build with.

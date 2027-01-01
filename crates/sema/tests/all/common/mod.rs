@@ -2956,6 +2956,29 @@ pub fn ensure_signature_attrs_fixture_built(signature: &str, source: &str) -> &'
         .as_path()
 }
 
+/// Build the library whose functions share compiled names
+/// (`tests/fixtures/shared_compiled_names_env`, `SharedCompiledNames.dll`)
+/// once per test binary and return the path of its `.dll`.
+pub fn ensure_shared_compiled_names_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/shared_compiled_names_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(
+                &project,
+                "dotnet build the library of shared compiled names",
+            );
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SharedCompiledNames.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.

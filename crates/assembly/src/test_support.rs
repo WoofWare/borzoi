@@ -17,6 +17,7 @@ pub mod debug_file;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::reader::{EnumWidths, FixedArg};
 use crate::{
     AbbreviationTarget, Access, AssemblyProjectionSkips, CompilerFeatureRequired, DefaultMember,
     EcmaView, Entity, EntityKind, Event, Experimental, ImportError, Member, MethodLike,
@@ -129,6 +130,38 @@ pub fn type_attribute_blobs<'a>(
         .unwrap_or_else(|| panic!("no type {namespace:?}.{name:?}"));
     assert!(types.next().is_none(), "two types {namespace:?}.{name:?}");
     ty.attributes.iter().map(|a| a.blob.bytes()).collect()
+}
+
+/// The text in the `[<Description>]` of each method that has one, by the
+/// method's metadata token.
+///
+/// A compiler writes the attribute on the method of the function that it is written
+/// on in the source, so a library made for a test can say whose each method is.
+///
+/// # Panics
+///
+/// Panics if an attribute of a method can't be read.
+pub fn method_descriptions(view: &crate::Ecma335Assembly) -> BTreeMap<u32, String> {
+    let image = view.image();
+    let mut out = BTreeMap::new();
+    for method in image.type_defs.iter().flat_map(|t| &t.methods) {
+        for raw in &method.attributes {
+            let owner = image.attribute_owning_type(raw).expect("its type");
+            if (&*owner.namespace, &*owner.name)
+                != ("System.ComponentModel", "DescriptionAttribute")
+            {
+                continue;
+            }
+            let decoded = image
+                .decode_attribute(raw, &EnumWidths::new())
+                .expect("a description");
+            let [FixedArg::String(Some(text))] = decoded.fixed_args.as_slice() else {
+                panic!("{decoded:?}");
+            };
+            out.insert(method.token, text.clone());
+        }
+    }
+    out
 }
 
 /// Return the raw assembly-level attribute values in metadata order.
