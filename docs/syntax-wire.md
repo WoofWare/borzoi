@@ -64,7 +64,59 @@ What a facade's accessors answer is written as it is, but for this:
   `ActivePatName`'s `name_range`, has no field, and one that answers with a name
   and its range has the name for its field.
 
-No comment is here, and that includes doc comments.
+A comment is not here, unless it is the doc comment of a declaration.
+
+### Doc comments
+
+The field `doc` is the text of the `///` comment on a declaration, or nothing if it has none. These nodes
+have it:
+
+| node | what it is |
+| --- | --- |
+| `ModuleOrNamespace`, `NestedModuleDecl` | a module. F# ignores a comment on a namespace, so a namespace has none |
+| `TypeDefn` | a type, or an extension of one |
+| `ExceptionDefnDecl` | an exception. Its `union_case` has none |
+| `Binding` | a `let` or `use`. Each binding after an `and` has its own. Also a member, in the field `binding` of a `MemberMethod` |
+| `GetSetMember`, `AutoProperty` | a property with accessors, or a `member val` |
+| `ValSig` | an abstract slot, or a `val` or a member in a signature file. It is the field `val_sig` of those |
+| `ImplicitCtor` | the constructor in a type's header |
+| `ExternDecl` | an `extern` |
+| `RecordFieldDecl`, `ValField`, `UnionCaseField` | a field of a record, a class or struct, or a union case |
+| `UnionCase`, `EnumCase` | a case of a union or an enum |
+
+For example, `Get` has the doc ``Gets the value.\n\nThere may be none.`` here:
+
+```fsharp
+type IStore =
+    /// Gets the value.
+    ///
+    /// There may be none.
+    [<Obsolete>]
+    abstract Get : string -> string option
+```
+
+The text is the lines of the comment, with a `\n` between each two. Each line is without the `///`, and
+without one space after that if there is one. A comment of one empty line is the empty string.
+
+The `DocText` and `DocXml` of the [print tree](print-wire.md) have the same form, so a generator can copy
+a comment to what it generates. Find the first line that isn't empty or only spaces. If it starts with `<`,
+after any spaces, use `DocXml`, and otherwise `DocText`. Neither of them allows a text that is only white
+space, or one with certain control characters. So the generator has to leave out a comment like that, or
+refuse the file.
+
+The tree has a comment wherever F# attaches one, and nowhere else. So these have no effect:
+
+- a comment after the declaration's attributes, or after its first keyword. But if there is none before
+  an `and`, then one just after it counts;
+- a comment on something that isn't in the table above, such as a parameter, a `let!` or an `open`;
+- the lines of a comment before an ordinary comment, if there are more `///` lines after that;
+- a comment that starts with `////` or with `(**`.
+
+Blank lines, ordinary comments and `#line`, `#if` or `#nowarn` directives can be between a comment and its
+declaration.
+
+If a declaration is in the syntax that an [`Unsupported`](#syntax-that-the-version-doesnt-have) stands for,
+then the tree doesn't have its comment either.
 
 ### The accessors of a property
 
@@ -124,8 +176,8 @@ It has two fields:
 - `identifiers` is every identifier in the source that the `Unsupported` stands for, once each, in the
   order of their first appearance. They are written as in the source, so some have double backticks.
   Words such as `get` that F# only treats specially in some places are included, and the name of a
-  type parameter is there without its `'` or `^`. Keywords, operators, comments and the inactive
-  branches of an `#if` are not.
+  type parameter is there without its `'` or `^`. Keywords, operators, comments (doc comments too) and
+  the inactive branches of an `#if` are not.
 - `what` says what the syntax is, for a person to read. You can put it in the reason when you refuse.
   It can change in any release, so a program shouldn't look at what it says.
 
@@ -154,7 +206,8 @@ If a file has syntax that the version doesn't have, and nothing around it that c
 `Unsupported`, then it has no wire. An example is a new modifier on the module at the top of the file.
 
 A file whose parse has an error has no wire. The host refuses to answer with it,
-and says what the errors are.
+and says what the errors are. It also refuses a file with [a directive that it can't
+read](generator-protocol.md#directives-that-the-host-cant-read), or with a line that is too long.
 
 ## Why a list of nodes
 
@@ -188,8 +241,8 @@ These are the schemas, and the versions of F# that each is for:
 
 | F# | schema | digest |
 | --- | --- | --- |
-| 4.6, 4.7 | `v4_6.txt` | `0xfc9ea97321afdcfa` |
-| 5.0, 6.0, 7.0 | `v5.txt` | `0xeb18ab9084d1a23d` |
-| 8.0 | `v8.txt` | `0x67e6c82d29bf81c7` |
-| 9.0, 10.0 | `v9.txt` | `0x10ff212950ad0fc8` |
-| 11.0 | `v11.txt` | `0xbedff1e9bc8dd811` |
+| 4.6, 4.7 | `v4_6.txt` | `0xf6800457ecb14908` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xd000cf97e30468df` |
+| 8.0 | `v8.txt` | `0xff21f4e4dedd841d` |
+| 9.0, 10.0 | `v9.txt` | `0x68a7eb3c332e926e` |
+| 11.0 | `v11.txt` | `0x362ff5ef407f73b7` |

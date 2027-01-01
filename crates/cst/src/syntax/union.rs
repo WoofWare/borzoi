@@ -11,6 +11,7 @@
 // Keep public declarations in the generated modules and accessors here
 // as pub fn (&self) with return types supported by tools/astgen/src/shape.rs.
 use super::{AstNode, SyntaxKind, SyntaxNode, SyntaxToken};
+use crate::doc_comment;
 
 pub use super::generated::union_decls::*;
 pub use super::generated::union_exprs::*;
@@ -132,6 +133,13 @@ impl SigFile {
 }
 
 impl ModuleOrNamespace {
+    /// The text of the module's doc comment. See [`Binding::doc`] for what is in
+    /// it. F# forgets a comment on a namespace, so a namespace has none.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ModuleOrNamespace::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The access modifier on the module itself, such as `internal` in
     /// `module internal M`.
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -270,6 +278,13 @@ impl TupleTypeExtensionHead {
 }
 
 impl TypeDefn {
+    /// The text of the type's doc comment, or of the one on an extension of it.
+    /// See [`Binding::doc`] for what is in it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("TypeDefn::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The access modifier before the type name. For example,
     /// `type internal T = private { X: int }` returns `internal` here and
     /// `private` from [`RecordRepr::access`].
@@ -583,6 +598,13 @@ impl RecordSpreadDecl {
 }
 
 impl RecordFieldDecl {
+    /// The text of the field's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("RecordFieldDecl::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// Attribute lists attached to this field.
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("RecordFieldDecl::attributes");
@@ -630,6 +652,14 @@ impl UnionRepr {
 }
 
 impl UnionCase {
+    /// The text of the case's doc comment. See [`Binding::doc`] for what is in it.
+    /// The case of an exception has none, as its comment is the
+    /// [`ExceptionDefnDecl`]'s.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("UnionCase::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// Attribute lists on this case, as in `type T = | [<A>] X`.
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("UnionCase::attributes");
@@ -690,6 +720,13 @@ fn operator_case_name(node: &SyntaxNode) -> Option<(&'static str, crate::syntax:
 }
 
 impl UnionCaseField {
+    /// The text of the field's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("UnionCaseField::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The name `x` in `x : T`. An unnamed field such as `T` has no name.
     pub fn ident(&self) -> Option<SyntaxToken> {
         accessor!("UnionCaseField::ident");
@@ -716,6 +753,12 @@ impl EnumRepr {
 }
 
 impl EnumCase {
+    /// The text of the case's doc comment. See [`Binding::doc`] for what is in it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("EnumCase::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// Attribute lists on the enum case, as in `type E = | [<A>] A = 0`.
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("EnumCase::attributes");
@@ -967,6 +1010,13 @@ impl MemberSig {
 }
 
 impl ValSig {
+    /// The text of the doc comment on the abstract slot, `val` or signature of a
+    /// member that this is part of. See [`Binding::doc`] for what is in it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ValSig::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The modifier before the name in `val internal x : int`. For a
     /// constructor signature use [`MemberSig::access`].
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -1096,6 +1146,13 @@ impl MemberDo {
 }
 
 impl ValField {
+    /// The text of the field's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ValField::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The access modifier on the field, such as `internal` in
     /// `val mutable internal x : int`.
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -1190,6 +1247,13 @@ impl InterfaceImpl {
 }
 
 impl GetSetMember {
+    /// The text of the property's doc comment. See [`Binding::doc`] for what is in
+    /// it. F# forgets a comment on just the getter or setter.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("GetSetMember::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The access modifier on the property. Use [`GetSetAccessor::access`] for
     /// a modifier on just the getter or setter.
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -1287,6 +1351,13 @@ impl GetSetAccessor {
 }
 
 impl AutoProperty {
+    /// The text of the property's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("AutoProperty::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The modifier before the property name, as in `member val private X = 0`.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("AutoProperty::access");
@@ -1359,6 +1430,13 @@ impl AutoProperty {
 }
 
 impl ImplicitCtor {
+    /// The text of the constructor's doc comment, which is between the type's name
+    /// and the constructor's arguments. See [`Binding::doc`] for what is in it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ImplicitCtor::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The constructor's modifier, such as `private` in
     /// `type T private () = …`.
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -1425,6 +1503,13 @@ impl OpenDecl {
 }
 
 impl NestedModuleDecl {
+    /// The text of the module's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("NestedModuleDecl::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The module's modifier, such as `internal` in `module internal M = …`.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("NestedModuleDecl::access");
@@ -1486,6 +1571,13 @@ impl ModuleAbbrevDecl {
 }
 
 impl ExceptionDefnDecl {
+    /// The text of the exception's doc comment. See [`Binding::doc`] for what is
+    /// in it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ExceptionDefnDecl::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The exception's modifier, such as `internal` in `exception internal E`.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("ExceptionDefnDecl::access");
@@ -1553,6 +1645,13 @@ impl LetDecl {
 }
 
 impl ExternDecl {
+    /// The text of the function's doc comment. See [`Binding::doc`] for what is in
+    /// it.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("ExternDecl::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The modifier on the imported function, such as `private` in
     /// `extern int private f()`.
     pub fn access(&self) -> Option<SyntaxToken> {
@@ -1715,6 +1814,27 @@ impl Attribute {
 }
 
 impl Binding {
+    /// The text of the doc comment on this `let`, `use` or member.
+    ///
+    /// Each line is without its `///`, and without one space after that if it has
+    /// one. The lines are separated by `\n`. So `/// Adds one.` gives `Adds one.`,
+    /// a comment of one empty line gives an empty text, and no comment gives
+    /// `None`.
+    ///
+    /// This is the comment that F# attaches to the declaration, which may be one
+    /// that isn't just before it: blank lines, ordinary comments and directives can
+    /// be between them. F# forgets a comment that is after the declaration's
+    /// attributes, and one that is before something that can't have a comment, such
+    /// as `let!`.
+    ///
+    /// The answer can be wrong in a file with a directive such as `#light`, or with a
+    /// line longer than 4,194,303 columns. [`crate::doc_comment`] says
+    /// why.
+    pub fn doc(&self) -> Option<String> {
+        accessor!("Binding::doc");
+        doc_comment::text(&doc_comment::of_declaration(&self.0))
+    }
+
     /// The access modifier on this binding, as in `let private x = …`.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("Binding::access");
