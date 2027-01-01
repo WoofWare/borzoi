@@ -660,22 +660,30 @@ impl<'src> Parser<'src> {
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
-        let mut arguments = 0usize;
+        // Whether F# takes every argument so far. We take a byte string
+        // (`"s"B`) as an argument, and F# doesn't.
+        let mut fsharp_takes_them = true;
         loop {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
+                        tok @ (Token::String
                         | Token::VerbatimString
                         | Token::TripleString
                         | Token::Int(_)
                         | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        | Token::XInt(_)),
                     )),
-                    _,
+                    span,
                 )) => {
+                    if matches!(
+                        tok,
+                        Token::String | Token::VerbatimString | Token::TripleString
+                    ) && self.source[span.clone()].ends_with('B')
+                    {
+                        fsharp_takes_them = false;
+                    }
                     self.parse_const_expr();
-                    arguments += 1;
                 }
                 // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
                 // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
@@ -687,27 +695,23 @@ impl<'src> Parser<'src> {
                         Token::Ident(_) | Token::QuotedIdent(_) | Token::KeywordString(_),
                     )),
                     _,
-                )) => {
-                    self.bump_into(SyntaxKind::IDENT_TOK);
-                    arguments += 1;
-                }
+                )) => self.bump_into(SyntaxKind::IDENT_TOK),
                 _ => break,
             }
         }
         // F#'s grammar takes only an `INT32` among a directive's numbers
         // (`hashDirectiveArg` in `pars.fsy`), and a syntax error over any
-        // other number. Where such a number is the first thing after the
-        // directive's name, on the directive's own line, remember it;
-        // `parse_tree` reports it unless another error comes first. After an
-        // argument we may have taken for one F# doesn't, or missed one F#
-        // takes (#2459), we report nothing. On a later line, layout can make
-        // the number a declaration of its own, which F# accepts; F# starts a
-        // new line at an LF only. A lone CR or a tab before the number F#
-        // reports itself, so we report nothing after either. F#'s lexer reads
-        // some forms of `#light` and `#indent` itself, so we report nothing
-        // after either name.
+        // other number. Where the arguments stop at such a number on the
+        // directive's own line, remember it; `parse_tree` reports it unless
+        // another error comes first. After a byte string, which we take as an
+        // argument and F# doesn't, we report nothing (#2459). On a later
+        // line, layout can make the number a declaration of its own, which F#
+        // accepts; F# starts a new line at an LF only. A lone CR or a tab
+        // before the number F# reports itself, so we report nothing after
+        // either. F#'s lexer reads some forms of `#light` and `#indent`
+        // itself, so we report nothing after either name.
         if named
-            && arguments == 0
+            && fsharp_takes_them
             && !light_or_indent
             && let Some((Ok(FilteredToken::Raw(tok)), span)) = self.peek()
             && fsharp_rejects_in_directive(tok)
