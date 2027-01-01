@@ -1,8 +1,8 @@
 # #2197, second restart: no answer for a renamed property, and nothing else silenced
 
-Branch `claude/renamed-properties-by-type-2197`, one commit on `0bd00bcdc`: `7df7c6c3b1b2bd61e7c5aea105f03666e78cb6c2`.
+Branch `claude/renamed-properties-by-type-2197`, one commit on `d6fdcd59b`: `43bbbe3532fc4865e7b7ed84e56897f0bec79549`.
 
-It follows your five points. It is 274 lines of product code and 56 of comments.
+It follows your five points. It is 271 lines of product code and 53 of comments.
 
 ## What it claims
 
@@ -16,6 +16,23 @@ hides or lists without the attribute (#2510).
 
 **One thing is wider than you wrote:** in `New.Shapes.T.Prop`, the module `Shapes` has no answer either, and
 not just `T`. `main` has one way to decline a path, which is the whole of it.
+
+## The findings of round 2
+
+1. **Every lookup by name on a type asks `refuses` first:** by path, data and methods on an instance, patterns, and
+   completion. So the lookups below that no longer ask by themselves, and `has_skipped_member` is as on `main`
+   again. A type with members of its own by both names, over a base that renames one to the other, now has
+   no answer for them anywhere. No package here has the case.
+
+   **Your property is a test,** `all_lookups_refuse_a_name_or_none_does`: for each type of the two libraries, FSharp.Core and
+   the runtime's types, and each of twelve names, either all of these refuse, or each has exactly what it has
+   without any renamed property. Patterns aren't in it, as that lookup isn't public. A unit test has those.
+2. **An error that F# reports for the project and for no file** fails the grid. **It showed something at once:** three
+   FS0193, all from the pairs of types that swap names, which I had put in for the fault in the 1981 index. F#'s own
+   compiler builds such a library and then can't find its members. So F# is no judge there, and the pairs are
+   out of the grid. The reader's tests have them now: which of the types the names are recorded on.
+3. **The exemption** for a changed `static` holds only for a use after an `open type`, and only for an answer that is
+   gone. Everything else is compared.
 
 ## The findings of round 1
 
@@ -47,9 +64,8 @@ not just `T`. `main` has one way to decline a path, which is the whole of it.
    each member's attributes and places. None of them renames a property.
 2. **The table** is a list on each type, `Entity::renamed_properties`: the name, and whether the property
    is static, which `open type` needs (below).
-3. **One place.** There nearly is one already. `has_skipped_member` is asked by name at every level of
-   a type's chain, by nearly every lookup. It now counts a renamed name as well. Beside it are a check in
-   `static_lookup` (so that the path in front declines), one in completion, and `open type`.
+3. **One place.** `refuses(type, name)` is the one question, and each lookup by name on a type asks it first.
+   `open type` has a rule of its own, as it only brings the type's own statics.
 4. **Finding the type.** In the real libraries the signature refers to a property's type by path each
    time (84,347 of 84,347 members), so this is the part that counts. Each step of the path is looked up by
    the F# name and the compiled one, and all types found refuse the names. **"None" needs no set for
@@ -76,7 +92,7 @@ hand. **No new wrong answer.** But the first version silenced too much, in cases
 5. The module in front (above).
 6. A library with a `System.Object` of its own that renames a property. **Fixed** as well.
 
-The grid now demands the right answers in 1 and 2. I also ran its 26 generated sets, on the code of this round too: **no
+The grid now demands the right answers in 1 and 2. I also ran its 26 generated sets, on round 2's code too: **no
 answer differs from `main`'s other than by being withdrawn.** My last report said so of round 1's code, and that
 wasn't exact: 19 answers were new there, all F#'s, from the preference that is gone now. Of the right answers on those
 sets, 1,477 are withdrawn and 1,473 were in round 1. In the samples that I looked at, each was a path to a type that
@@ -84,10 +100,9 @@ refuses the name or to another of its name, or the module in front of it.
 
 ## How I know
 
-- **`a_renamed_property_gets_no_answer`**, the old grid: 31,178 uses over a DLL and its reference assembly. For a
+- **`a_renamed_property_gets_no_answer`**, the old grid: about 31,000 uses over a DLL and its reference assembly. For a
   refused name the only right outcome is none. Any other use has F#'s answer or none, and the
-  kinds for which we never have one are pinned. 0 wrong. Without the change, about 7,200 uses fail it. New in it are
-  two types that swap names, which the 1981 index had trouble with.
+  kinds for which we never have one are pinned. 0 wrong. Without the change, about 7,200 uses fail it.
 - **`nothing_reads_a_renamed_property`**, the swap. It resolves the grid's plain types, and sixteen more forms of
   expression over each, and compares everything that is said: what each name is, each type, and the lookups by
   name on every type. Then each renamed property gets another type and attributes, or becomes static,
@@ -96,7 +111,7 @@ refuses the name or to another of its name, or the module in front of it.
 - The reader's own tests have the dotted name, in a reference assembly where only the signature shows it,
   and what the accessors say where the signature can't be read.
 - A unit test has what a parent's reference can and can't mean, and the lookups on an instance.
-- **I undid 19 parts one at a time** in round 1, and the eight that this round changes or adds now. Each fails a test.
+- **I undid 19 parts one at a time** in round 1, eight more in round 2, and five in this one. Each fails a test.
 
 **A mistake of mine on the way:** I told you that the grid had no wrong answer when it had just failed on
 types I'd added. The fault was in the grid, and I had taken it for output of the undo steps.
@@ -110,22 +125,20 @@ types I'd added. The fault was in the grid, and I had taken it for output of the
 
 ## Checks
 
-On this commit:
+On this commit, and only what this round touches, to save quota:
 
-- `cargo fmt --check` and Clippy on the workspace: clean.
-- `borzoi-sema`'s 383 library tests and the new ones, and the project gate's first step (`resolution`): pass, and its
-  manifest doesn't move.
+- `cargo fmt --check` and Clippy on the workspace, and strict rustdoc for `assembly` and `sema`: clean.
+- The three tests of `renamed_properties_diff`, the five of `projector_row_identity`, `borzoi-sema`'s 383 library
+  tests, and 304 others of it: those of libraries and of members on an instance, and four grids that share the
+  grading helper, which now has the project's errors.
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 
-On the same change one commit of `main` earlier (#2599, which changes the inference of types):
+All of `borzoi-assembly` and `borzoi-sema`, strict rustdoc for the workspace, and `borzoi`'s tests of documentation and
+completion passed on round 2's code. The comparison of the reader over 210 DLLs is round 1's, and the reader
+hasn't changed since.
 
-- Strict rustdoc for the workspace, and Clippy and rustdoc for `assembly` and `sema` without features: clean.
-- All of `borzoi-assembly` (600, 506, 7) and `borzoi-sema` (382, 1,962): pass. No manifest moves.
-- `borzoi`'s tests of documentation and completion, as `il_type_definition` is theirs too: pass.
-
-The comparison of the reader with `main`'s over 210 DLLs is round 1's. This round doesn't change the reader.
-
-**Left to CI:** the rest of the tests of `borzoi`, those of `borzoi-corpus-diff`, the `sema` and `lsp` sweeps, and the
-gate's other steps. Nobody but me has read this round's changes.
+**Left to CI:** all of `borzoi-sema` on this commit, `borzoi`, `borzoi-corpus-diff`, the sweeps, and the gate's other
+steps.
 
 ## For the 1981 session
 
