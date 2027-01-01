@@ -2,6 +2,7 @@
 //! exception reprs (both the impl-side `exception` defn and its `.fsi`
 //! counterpart).
 
+use super::decls_type::WithEnd;
 use super::*;
 
 impl<'src> Parser<'src> {
@@ -708,7 +709,7 @@ impl<'src> Parser<'src> {
         // augmentation, so the member loop + close-virtual drain are shared.
         if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
             self.bump_into(SyntaxKind::WITH_TOK);
-            self.parse_with_augmentation_members(false, true);
+            self.parse_with_augmentation_members(false, true, WithEnd::Optional);
         }
         self.builder.finish_node(); // EXCEPTION_DEFN
     }
@@ -857,7 +858,7 @@ impl<'src> Parser<'src> {
         match form {
             WithForm::Raw => {
                 self.bump_into(SyntaxKind::WITH_TOK);
-                self.parse_with_augmentation_members(true, true);
+                self.parse_with_augmentation_members(true, true, WithEnd::Optional);
             }
             WithForm::Owith(span) => {
                 self.errors.push(ParseError {
