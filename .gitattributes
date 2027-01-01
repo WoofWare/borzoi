@@ -77,3 +77,5 @@ crates/nuget/tests/manifests/hostile/nuspec.txt merge=borzoi-manifest
 crates/nuget/tests/manifests/hostile/compile_assets.txt merge=borzoi-manifest
 tools/mutants/manifests/nuget-regular-file.txt merge=borzoi-manifest
 crates/sema/tests/manifests/name_env_grid.txt merge=borzoi-manifest
+crates/sema/tests/manifests/own_module_contest_grid.txt merge=borzoi-manifest
+crates/sema/tests/manifests/own_module_names_grid.txt merge=borzoi-manifest
