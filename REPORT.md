@@ -1,3 +1,39 @@
+# 2502, part 1: the friend view in the reader (round 5 fixes)
+
+Branch `claude/friends-see-internal-names-2502`, one commit **9ffb7b3b8** on
+`origin/main` f40bd010c (assembly tests re-run on that base: all pass).
+Answers Codex round 5 (3cdb1031d = my 5b2d52a85). Not for review until the
+user has answered you.
+
+1. **Private literal hidden only by the `.fsi` (P1):** the rule is back and
+   covers every module value: a literal or value the signature makes private
+   is hidden whatever the metadata says (`Sight::Hidden` lowers a literal;
+   a claim group whose private val claimed a public method is hidden, or
+   marked where it holds others). The review's exact cell is a test
+   (`a_literal_a_signature_makes_private_is_hidden`), and the generator's
+   signature library now gives its implementation the container's access
+   and its members none, with `private` and a literal among what the `.fsi`
+   gives: that is what reproduces it. F# is checked on those names
+   (`fsharp_agrees_on_what_a_signature_hides`). The literal rule, undone,
+   fails three tests. **The private-value half is still unobservable**: no
+   cell I can build makes such a value's method public. I kept it, given
+   round 4 (where I removed the literal rule as unobservable and this round
+   found its cell); say if you'd rather it went.
+   - Why the generator missed it: the erased build keeps `private`, so the
+     same public field is in its public view too, and the leak check (friend
+     ⊆ erased) can't see it. Only F# can; the F# checks now cover the
+     signature library.
+   - The leak check now matches members by kind and name (the two builds can
+     project a different number of values a signature hides); friend-only
+     `skipped_members` (the public view's "IL member with no val" skips) count
+     as marks.
+2. **Mark order (P3):** claim groups are sorted by name and shape.
+
+The part-2 plan, with the per-name decline for a mark on a module, is on
+`claude/cloud-report/2502-part2-plan`.
+
+---
+
 # 2502, part 1: the friend view in the reader (round 5)
 
 Branch `claude/friends-see-internal-names-2502`, one commit **5b2d52a85** on
