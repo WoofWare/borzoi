@@ -4,7 +4,7 @@
 needs a small one. Modules should stay out of it. And finding the type must be done by both of its names.
 
 All of this is from reading, and from counting in dumps that I already had. I ran and changed
-nothing. The branch is where round 5 read it (`ac238c88e`, unpushed since). The report on that
+nothing. The branch is where round 5 read it (`ac238c88e`), and I have pushed nothing to it since. The report on that
 version is the commit before this one on this branch.
 
 I have no objection to any of the three findings. The first is a fault that I made while fixing
@@ -102,8 +102,8 @@ The coarser rule, as a new change from `main`, for types alone:
   that has, no name on it is answered, nor the type in front of such a name. A renamed literal has no
   answer by either name. Everything else is as on `main`.
 - **It deletes** the list of names, what is taken out, static or instance, events as a case of their own,
-  the index of references, and the walk of parents at each lookup. Those are about 300 of the 680 added
-  lines of product code, by a rough count. It adds the mark, its spreading, and the five places above.
+  the index of references, and the walk of parents at each lookup. By a rough count, those are
+  nearly half of the 680 lines that the branch adds to the crates' sources, unit tests included. It adds the mark, its spreading, and the five places above.
 - **The tests stay.** The grid needs one change: on a marked type every name must be refused, which is
   simpler to check than what it checks now.
 
