@@ -1020,10 +1020,12 @@ impl Contents {
         let CachedAssemblyEnv {
             env,
             shortfall,
+            left_out,
             dlls: paths,
             unread_dlls,
             reads,
         } = &entry.cached;
+        assert!(left_out.is_empty(), "no cell references a project");
         let EnvReads {
             reads: _,
             unrecorded,

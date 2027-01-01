@@ -40,7 +40,9 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
+use crate::semantic::{
+    FileInference, LocatedFile, PerhapsOldBuild, ReferenceShortfall, SemanticState,
+};
 use crate::server::{State, path_extension};
 use crate::workspace::Workspace;
 use crate::xml_doc::inherit::Outcome;
@@ -221,8 +223,8 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         root,
         text,
         byte,
-        Analysis::Project,
         inference.resolution().reference_shortfall(),
+        inference.resolution().left_out(),
     ))
 }
 
@@ -302,17 +304,20 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
 /// `shortfall` is why the env `file` was resolved against is incomplete,
 /// where it is
-/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)),
+/// and `left_out` the builds that were found and not read into it.
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
     root: &SyntaxNode,
     text: &str,
     byte: usize,
-    analysis: Analysis,
     shortfall: Option<ReferenceShortfall>,
+    left_out: &[PerhapsOldBuild],
 ) -> Option<Hover> {
-    let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
+    let explanation = classify(file, inferred, root, byte, Analysis::Project)?
+        .in_env(shortfall)
+        .beside(left_out);
     let range = explanation_range(file, inferred, root, byte)?;
     Some(make_hover(explanation.explain(), text, range))
 }
@@ -672,7 +677,7 @@ fn file_name_of(path: &str) -> &str {
 /// later cannot skip the fencing and silently have its quotes eaten: that is a
 /// compile error rather than a rendering nobody looks at twice.
 #[derive(Debug, PartialEq, Eq)]
-struct Fenced(String);
+pub(super) struct Fenced(String);
 
 impl PartialEq<&str> for Fenced {
     fn eq(&self, other: &&str) -> bool {
@@ -691,12 +696,17 @@ impl std::fmt::Display for Fenced {
 /// A code span may not contain a backtick run as long as its own fence, and F#'s
 /// quoted identifiers are made of backticks (`` ``Circle Case`` ``): the usual
 /// single-backtick wrapper would end the span in the middle of the name. The
-/// fence is therefore one longer than the longest run inside, and a content that
-/// starts or ends with a backtick is padded with a space on *both* sides —
-/// CommonMark strips one space from each end only when both are present.
-fn code_span(content: &str) -> Fenced {
+/// fence is therefore longer than the longest run inside, and at least three if
+/// there's any: [`quotes_are_fenced`] takes a run of two for quotes that nothing
+/// fences. A content that starts or ends with a backtick is padded with a space
+/// on *both* sides — CommonMark strips one space from each end only when both are
+/// present.
+pub(super) fn code_span(content: &str) -> Fenced {
     let longest_run = content.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest_run + 1);
+    let fence = "`".repeat(match longest_run {
+        0 => 1,
+        run => (run + 1).max(3),
+    });
     let pad = if content.starts_with('`') || content.ends_with('`') {
         " "
     } else {
@@ -1274,7 +1284,7 @@ fn covers_literal(root: &SyntaxNode, range: TextRange) -> bool {
 /// here, at the one place every hover passes through. A `debug_assert` because
 /// the test suite is where it must fire: shipping a mangled hover is bad,
 /// panicking in a user's editor over it is worse.
-fn quotes_are_fenced(body: &str) -> bool {
+pub(super) fn quotes_are_fenced(body: &str) -> bool {
     body.lines()
         .filter(|line| line.contains("``"))
         .all(|line| line.contains("```"))
@@ -1528,6 +1538,14 @@ mod tests {
             "``` union case ``Circle Case`` ```"
         );
         assert_eq!(code_span("``Odd``"), "``` ``Odd`` ```");
+        assert_eq!(
+            code_span("/w/a `quoted` folder"),
+            "```/w/a `quoted` folder```"
+        );
+        for content in ["a`b", "a``b", "a```b", "`"] {
+            let span = code_span(content).to_string();
+            assert!(quotes_are_fenced(&span), "{span}");
+        }
     }
 
     #[test]

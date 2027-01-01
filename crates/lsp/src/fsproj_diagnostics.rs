@@ -2941,6 +2941,7 @@ mod tests {
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
             references_uncertain: false,
             references_incomplete: false,
             references: targets
@@ -2976,6 +2977,7 @@ mod tests {
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
@@ -3014,6 +3016,7 @@ mod tests {
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
@@ -3040,6 +3043,7 @@ mod tests {
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
             references_uncertain: false,
             references_incomplete: false,
             references: vec![Edge {
@@ -3070,6 +3074,7 @@ mod tests {
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![
@@ -3111,6 +3116,7 @@ mod tests {
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
