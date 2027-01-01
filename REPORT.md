@@ -1,8 +1,10 @@
 # How F# reads a path of names, copied: report
 
-31 December 2026. Branch `claude/name-table-paths`, one commit, on top of `claude/name-table-projects`: `df8b055ce2b77723c90969055cf49c653a550826`. Tests only.
+**Stands on `claude/name-table-projects` (`a0d8606b0`).** Branch `claude/name-table-paths`, one commit, `2ede3dee08b02be62263a0dab08e9afe81976b93`. Tests only: nothing in the product changes. First handed over on 31 December 2026, rebased on 1 January 2027.
 
-**Moved.** The branch is now based on `main` at `648a77b90`. Its change is line for line what it was as `9c5acb3d3`. Alone on the new base, it passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The other checks below ran before the move; the last branch's report has the full ones for the stack.
+**What the rebase changed:** only the imports, for the branch below.
+
+**Checks on this base**, for this branch alone: `cargo fmt --check`, clippy on sema and the harness, and the 18 tests of the oracle, the model and the hostile inputs' table pass. The rest is left to CI: I didn't run sema's full suite again. Figures further down are from before the rebase.
 
 **Known to be wrong here, and fixed further up the stack.** An active pattern that a class binds for itself (`claude/name-table-libraries`); and, in `claude/name-table-programs`, measures among an abbreviation's parameters, operators by their spelling, exceptions that open themselves, and two declarations of one name.
 
