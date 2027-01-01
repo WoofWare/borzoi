@@ -2,102 +2,11 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its sixth review now.** The branch under it was clean in its first round, so compare this one with `373ae6228`. The fifth review's finding is your case A: an older mistake. Branch `claude/raw-let-is-no-body-2275`, one commit, `20ac526f7`, on the restarted `do` branch, `claude/a-do-block-ends-if-nothing-else-is-wrong-2124` (`373ae6228`), which is on `main` at `a8aefb162`.
+**A restart, ready for its first review.** Branch `claude/let-after-a-let-2275`, one commit, `5d13faeb5`, straight on `main` at `d6fdcd59b`.
 
-## The new base
+It restarts `claude/parked-raw-let-is-no-body-2275`, which took six rounds. The independent reviewer's verdict is on `claude/cloud-notes-2275-2275`.
 
-The `do` branch now only reports the first missing end, and only if the parser's rules find nothing else. That changes nothing here. No manifest moves, and the tables below have the same numbers against today's `main`, in 1,042,542 files. I didn't repeat the table with a continuation after every other line (302,892 files), the random searches or the subagent.
-
-## Since the fifth review
-
-**The finding:** ` open System; let x = 1⏎ let y = 2⏎let z = 3` is accepted, and F# rejects it at both later `let`s.
-
-**`main` accepts ` open System; let x = 1⏎ let y = 2` too.** F# wants the second `let` further right than the first, and our layout filter doesn't know that. `main` only rejected the longer file for the `let z`, which is fine by itself. So this change isn't at fault, and this commit's parser changes are the same as in the last round.
-
-- **The commit message** has the smaller file, and says that a mistake which we miss already can lose its second error.
-- **Your property, against `main`:** 447,228 files where the first `let` follows `open …;`, `let …;`, an attribute or something else on its line, with 21 kinds of line after it and then a last `let`. 134 are newly accepted, and **`main` accepts all 134 without that last `let`.** 5,242 valid files are newly read right, and no valid file gets worse. 750 more valid ones are no longer rejected, but get another tree, as F# records their `use` as a `let` (known, see below).
-- **The same property as a test:** `a_last_let_hides_no_mistake`. A test can't ask `main`, so it asks whether we miss the mistake without the last `let` as well, in 8,208 files. It leaves out modules that `=` opens, as the rule of this change doesn't apply there. No part of the change can be undone to make it fail; it only guards against a new kind.
-
-**Issue text for the older mistake:**
-
-> TITLE: Keep a `let` open if it isn't the first on its line
->
-> F# rejects these two files with FS0058, and we accept them:
->
-> ```fsharp
-> [<A>] let x = 1
-> let y = 2
-> ```
->
-> ```fsharp
-> open System; let x = 1
-> let y = 2
-> ```
->
-> A `let` that comes after something else on its line isn't a "block `let`" for F#'s layout filter (`CtxtLetDecl(false, _)`). Its offside rule for a `let` only matches `CtxtLetDecl(true, _)`. So such a `let` stays open, and a later `let`, `type` or expression that starts left of it gets FS0058. `open` doesn't.
->
-> Our filter closes both kinds: the arm for `Context::LetDecl` in `lexfilter/offside_pops.rs` also pops the context if `block_let` is false. It then puts in a separator that F# doesn't have.
->
-> The fix may be one more condition on that arm. I haven't tried it. It changes the tokens of broken files too, so manifests may move.
-
-## Since the fourth review
-
-**1. `do` and `do!`.** I took them out, as you asked, and looked at every file of the table with each of your three continuations. 32 invalid files were still newly accepted. In those, the `do` is on the right of the *second* `let`, so it has nothing to do with reading it as a body:
-
-```fsharp
-  let x = 1
-let y =
-  do ()
-    : unit
-```
-
-`main` accepts the last three lines by themselves. The hole is in `do`: F# always wants an end after its block, and we let it be missing. Closing it is one small function, so **it has its own branch and its own report, `cloud-report/do-block-end`.** With that under it, this one can read a `do` as the body, as in the version that you reviewed, and needs no special case. The parser here is the same as in `3cf6e326b`.
-
-**2. The test of the `in`** now wants the first error that F# reports to be at the `in`, and ours too. All 600 files do that.
-
-**The look from the other side,** both branches together against `main`:
-
-| files | newly read right | no longer accepted | **newly accepted** | **valid and worse** |
-|---|---|---|---|---|
-| the table: 34,320 | 684 | 128 | **0** | **0** |
-| each of them ending in `: unit`, `then g()` or `, 2`: 205,920 | 2,860 | 820 | **0** | **0** |
-| the same after every other line: 302,892 | 1,217 | 200 | **0** | **0** |
-| 33 kinds of body with 23 continuations: 15,300 | 614 | 18 | **0** | **0** |
-| 205,753 from our own tests | 16 | 10 | **1** | **0** |
-| 6,761 real files | 0 | 0 | **0** | **0** |
-
-**The one is `module A =⏎    ;;⏎    let x = 1⏎let z = 3`.** F# wants something in the module before the `;;`. `main` already accepts `module A =⏎    ;;`, and only rejected the whole file because of the second `let`. That can happen with any mistake that we already miss, so I don't claim that no invalid file is newly accepted. The random search and the subagent below found such files too, and each has an older mistake that `main` accepts in a smaller file.
-
-## This one first, or only the module-declarations branch?
-
-**I recommend this one first, and then the other.** The other is the better fix, but it's far from landing:
-
-| | this one | module declarations |
-|---|---|---|
-| parser source | 2 files, +56 −18 | 11 files, +509 −307, and nine unmerged branches under it |
-| manifests | about 1,100 lines | about 29,000 lines |
-| state | four reviews | never reviewed; its last commits are unfinished, and so are its manifests |
-
-In the table of 34,320 files below, against `main`:
-
-| | this one | module declarations |
-|---|---|---|
-| valid files newly read right | 684 | 5,047 |
-| valid files read wrong that `main` reads right | 0 | 0 |
-| invalid files no longer accepted | 128 | **3,092** |
-| invalid files newly accepted | 0 | **21** |
-| broken files that lose a declaration | 0 | 43 |
-| broken files that only get some back | 3,823 | 16,765 |
-
-- **The 21 are one kind:** a `let` left of the one before it, a single `;`, and then an `extern`, as in `  let x = 1⏎let y = 2;⏎extern int f()`. F# rejects that, as it wants an `in` after the `;`. It's a fault of that branch, and `main` doesn't have it. The smallest of the 43 have the same `;`, before a `type`.
-- **It does more than I had said:** it also stops accepting 3,092 invalid files. So it's worth finishing, whatever happens here.
-- **It isn't ready on other input either.** In a random search on 26 December, a version of it newly accepted 32 broken files and had one panic. I haven't repeated that since.
-
-**What landing this first costs:** the other branch will replace most of these 56 lines. What stays is the tests: `what_follows_a_let_with_no_separator` has every kind of definition in every place, and pins what we still get wrong, so it'll show what the other branch fixes. This one also helps now: 172 of the 302 broken files that #2453 made worse come back with it.
-
-**Landing only the other** would leave F#'s `  let x = 1⏎let y = 2` rejected until that whole stack is through review.
-
-## What it fixes
+## What it does
 
 F# accepts this file, and `main` rejects it:
 
@@ -106,67 +15,72 @@ F# accepts this file, and `main` rejects it:
 let y = 2
 ```
 
-The second line is left of the first `let`'s block, so it ends that `let` with no separator after it. We took what came next for the first `let`'s body. F# only does that if it's an expression.
+The second line is left of the first `let`'s block, so it ends that `let` with no separator after it. We took the second `let` for the first one's body.
 
-- `do`, `do!`, `fun` and `function` start an expression too. We read each as a declaration of its own, and now read it as the body.
-- No `in` can end the second `let`. We report the error at the `in`, as F# does.
-- A broken `let` right before another `let` stays a declaration, and so does what follows it.
+## What I claim
 
-## Since the second review
+**A `let` or `use` that follows the layout end of a module-level `let`, with no separator between them, is never that `let`'s body: it's the next definition, and no `in` can end it. What we do with anything else in that place doesn't change.**
 
-**The table** (`what_follows_a_let_with_no_separator`) now has every kind of definition in every place, the file level included. It has the example above, and we read all of them there. The one place where we still reject valid files is a module that `=` opens. The test pins that, so it will fail when we get it right.
+- **No valid file is newly rejected,** and none that `main` reads right gets another tree.
+- **Invalid files can be newly accepted,** but only if `main` has an older mistake that the second `let` used to hide.
 
-**The line in `directive_run_grid`** is gone, now that #2453 is on `main`.
+## The sixth review's question
 
-**The text** is rewritten, and it no longer claims too much. The old message said that two things were still wrong. The subagent showed that there are more.
+**Did my files have an attribute between an `in` and a `let`?** Yes, 1,884 of the 1,042,542. But the mistake needs one more `let`, further left and not at the start of its line. 114 files had that, all from our own tests, and no valid one of them got worse.
 
-## What it doesn't fix
+**My random search had found it in December.** It had 49 valid files that `main` accepts and the old branch rejected, all with an attribute on its own line between an `in` and a `let`. I only reported "34 valid files go from a wrong tree to rejected", as `main` takes the attribute off its `let` there. That was a newly rejected valid file, and I should have said so. I don't know why I wrote 34 and not 49. **None of the 49 changes now.**
 
-It fixes one definition after an indented `let`. All of these are valid, and both `main` and this branch reject them:
+## The change
 
-| file | |
+It's all in `expr_atom.rs`:
+
+- **A `let` isn't a body** where `parse_module_let` looks for one after a layout end.
+- **`definition_only`:** no `in` ends a `let` in that place.
+- **`module_let_is_inline_in_expr`,** the lookahead for attributes: a `let` after a layout end isn't a body there either. After a real `in` it still is.
+
+`do`, `do!`, `fun` and `function` are read as on `main`. So this no longer needs the `do` branch.
+
+## How I know
+
+I compared it with `main` on about 10.4 million files, with trees and errors. F# then judged each of the 358,678 files that differ.
+
+| | my older tables and our own tests | made for this |
+|---|---|---|
+| valid, newly read right | 11,641 | 9,949 |
+| valid, no longer rejected, but with another tree | 750 | 40 |
+| **valid and worse** | **0** | **0** |
+| invalid, no longer accepted | 1,452 | 2,081 |
+| invalid, newly accepted | 199 | 387 |
+
+- **Made for this:** every sequence of three lines from 20 kinds, of four from six, and of five from three, in eleven kinds of module or file, and three million random files of four to eight lines.
+- **6,761 real files:** none changes.
+- **Of the 790 with another tree,** 752 have a `use`, which F# sometimes records as a `let`. 36 have a `do`, which is read as on `main`. I didn't look into the other two.
+
+**The 586 newly accepted files** each have an older mistake:
+
+| files | |
 |---|---|
-| `  let x = 1⏎let y = 2⏎let z = 3` | **a third definition: the likeliest one in real code** |
-| `  let x = 1 in⏎let y = 2` | after an `in` |
-| `  open X⏎let y = 2`, and the same after a `type` or an `exception` | after another kind of declaration |
-| `module M =⏎    let x = 1⏎  let y = 2` | in a module that `=` opens |
-| `  let x = 1⏎type T = int` | before a `type` or a `module` |
+| 551 | `main` accepts the file without one of its lines, and F# still rejects that |
+| 32 | they end in a `do` with no end, as in `do ()⏎  : unit`. With `claude/a-do-block-ends-if-nothing-else-is-wrong-2124` as well, all 32 are rejected again |
+| 3 | a `;;` right after `module M =`, which `main` accepts by itself |
 
-They have one cause: our list of declarations wants a separator where F#'s grammar has none. `claude/module-declarations-2124n` changes that. In a table of 34,320 files of this kind, F# accepts 7,861:
+The reviewer had 52 of these in their own files. The number depends on the files and says little.
 
-| | reads right |
-|---|---|
-| `main` | 2,324 |
-| this branch | 3,008 |
-| the module-declarations branch | 7,371 |
+I sent no subagent, as you asked.
 
-So I didn't add a second fix here.
+## The new test
 
-## The subagent
+`every_four_lines_of_lets_and_attributes` has the 6,561 files from the verdict: each sequence of four lines from `let x = 1`, `let x = 1 in` and `[<A>]`, at columns 0, 2 and 4. It pins what is wrong with each, and no kind of mistake may be new compared with `main`:
 
-It had the code and the issue, and compared 156,993 files with F#.
+| | `main` | now |
+|---|---|---|
+| F# accepts, we reject | 577 | 550 |
+| F# accepts, we have another tree | 10 | 0 |
+| F# rejects, we accept | 50 | 51 |
 
-- **No valid file that `main` reads right is read wrong.** 3,879 valid files go from wrong to right.
-- It found the third definition, the `in` and the other gaps above. The commit message names them now.
-- 37 invalid files are newly accepted. For each kind, `main` already accepts a smaller file with the same error.
-- Two more gaps that `main` has as well: `[<A>] let x = 1;;⏎let y = 2 in y` gets the wrong tree, and `[<A>]⏎let x = 1⏎in ()` is rejected. The module-declarations branch reads both right.
+The one that comes is `  [<A>]⏎    let x = 1⏎  let x = 1⏎let x = 1`. `main` accepts it without the last line, and F# doesn't (#2594).
 
-## The random search
-
-46 minutes on new seeds, against `main` at `9dddaa8f7`:
-
-| input | sources | differ | worse | better |
-|---|---|---|---|---|
-| edited files | 15,000,000 | 60,843 | 772 | 49,328 |
-| composed programs | 4,200,000 | 2,850 | 276 | 1,582 |
-
-- **No valid file that `main` reads right is read wrong.** 34 valid files go from a wrong tree to rejected.
-- **52 invalid files are newly accepted.** I traced all of them: `main` accepts a smaller file with the same error for each. A script found it for 48, and I reduced the other four.
-- The rest lose a declaration in a file that F# rejects. I classified these last time, and didn't again: the parser hasn't changed since.
-
-## Moved manifest lines
-
-About 1,100 lines go and 21 come. The 21 are `let`s that we lose after a `;;` in broken files (#2124).
+**The tests from the old branch** stay, as the verdict says. `what_follows_a_let_with_no_separator` now pins `do`, `do!`, `fun` and `function` as another tree.
 
 ## Checks
 
@@ -175,39 +89,57 @@ On the pushed commit:
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,390 pass |
-| `borzoi-cst`: all other tests | 4,428 pass |
+| `borzoi-cst`: unit tests | 1,392 pass |
+| `borzoi-cst`: all other tests | 4,441 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
 
-The wider runs are older, on `9dddaa8f7`:
+It merges cleanly with `5beb87a2c`, the newest `main`. I haven't tested the two together.
 
-| check | result |
-|---|---|
-| `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,374 pass |
-| `borzoi-cst`: all other tests | 4,349 pass |
-| `borzoi-cst`: corpus sweeps | 25 pass |
-| `borzoi-sema` | 2,308 pass |
-| `borzoi` (the server) | 2,094 pass |
-| the generator, the printer and the oracle harness | 376 pass |
-
-**Each part undone by itself,** on `7b4d8fbd0`, the same change before this rebase:
+**Each part undone by itself:**
 
 | undone | what fails |
 |---|---|
-| a `let` isn't the body | nine tests: four in `parser_diff_let_bindings`, and five grids |
-| no `in` ends the second `let` | `no_in_ends_a_let_after_an_unseparated_one` |
-| the lookahead for attributes | `attributes_stay_on_a_let_before_an_unseparated_one` |
-| `do`, `fun` and the like as a body | `what_follows_a_let_with_no_separator` and three grids |
-| only after a binding with no error | `record_fields_whole_and_cut_short` |
+| a `let` isn't a body | eight tests: four in `parser_diff_let_bindings`, the four-line grid, and three recovery grids |
+| no `in` ends it | `no_in_ends_a_let_after_an_unseparated_one` |
+| the same in the lookahead for attributes | `attributes_stay_on_a_let_before_an_unseparated_one` and the four-line grid |
+| after a real `in`, it's still a body there | `recover_nested_module_scope_after_a_broken_declaration_matches_fcs` |
 
-I ran the first two with the `let`, recovery, grid and print tests, and the others with the `let` tests or those and the grids that the change moves.
+I ran those with the tests of `let`s, recovery, declaration sequences and modules.
+
+**1,064 manifest lines go, and none comes,** the same number as with the reviewer's prototype.
 
 ## Left to CI
 
-- The sweeps of `sema` and `lsp`. The first six of `sema`'s eight passed before a two-hour limit cut the run off.
-- The project gate.
-- macOS.
+- The tests of `borzoi-sema`, the server, the generator and the printer.
+- The other corpus sweeps, the project gate, and macOS.
+
+## An issue
+
+> TITLE: cst: valid code: a `do` or `fun` right after the end of a `let` is read as a declaration of its own
+>
+> F# takes the second line here for the body of the `let`, and we read it as a declaration of its own:
+>
+> ```fsharp
+>   let x = 1
+> do ()
+> ```
+>
+> The second line is left of the first `let`'s block, so it ends that `let`, and the layout filter puts no separator between the two. F#'s grammar has no place for an expression there but as the body. We do that for most expressions, but not for `do`, `do!`, `fun` and `function`, which the layout filter passes on under other names.
+>
+> **Looking at the token after the `let` isn't enough.** `claude/parked-raw-let-is-no-body-2275` did that, and rejected this valid file, where only a definition can follow:
+>
+> ```fsharp
+> let w = 1 in
+>     [<A>]
+>     let x = 1
+>   let y = 2
+> ```
+>
+> F# decides by whether a separator has come since the last declaration. Our declaration loop doesn't keep that: a layout end clears `needs_sep` just as a separator does. So the fix is for the loop to remember it, and to ask that instead of looking at the tokens next to it. The reviewer of that branch tried a small version on 379,377 files, and no valid one got worse. The same would let us read the definitions that we still reject for want of a separator (#2124), such as a third `let` on the next line.
+>
+> `what_follows_a_let_with_no_separator` has these four keywords pinned as wrong.
+
+The loop issue from the `do` report is #2557 already, so that one needs no second issue.
 
 ## PR text
 
@@ -220,15 +152,13 @@ F# accepts this file, and we rejected it:
 let y = 2
 ```
 
-The second line is left of the first `let`'s block. So it ends that `let`, and the layout filter puts no separator between the two. We took whatever came next for the first `let`'s body.
+The second line is left of the first `let`'s block. So it ends that `let`, and the layout filter puts no separator between the two. We took the second `let` for the first one's body, and then wanted a body for that one too.
 
-F#'s grammar lets a definition follow another with no separator, so a `let` there is a new definition. An expression can't follow like that, so it's still the first `let`'s body. We now do the same:
+F#'s grammar lets a definition follow another with no separator. **So a `let` or `use` in that place is now the next definition, and never the body of the `let` before it.** No `in` can end it, and we report one where F# does. What we do with anything else there doesn't change.
 
-- A `let` in that place is a new definition. No `in` can end it, and we report one where F# does.
-- `do`, `do!`, `fun` and `function` start an expression there. We read each as a declaration of its own, and now read it as the body.
-- A broken `let` right before another `let` stays a declaration, and so does what follows it.
+A broken `let` right before another `let` also stays a declaration now, and so does what follows it. Most of the difference is in such half-typed code.
 
-### What we still reject
+### What we still get wrong
 
 This fixes one definition after an indented `let`, and no more. These files are valid too, and we still reject them, because we want a separator between declarations where F# doesn't (#2124):
 
@@ -237,12 +167,18 @@ This fixes one definition after an indented `let`, and no more. These files are 
 - any definition in that place in a module that `=` opens
 - a `type` or a `module` in that place
 
-The new test lists the rest, such as a `let` with attributes in `begin … end`.
+And a `do`, `do!`, `fun` or `function` there is still a declaration of its own for us, where F# takes it for the `let`'s body.
+
+### A file can lose its only error
+
+If we miss a mistake, and rejected the file only for its second `let`, we now accept it. ` open System; let x = 1⏎ let y = 2⏎let z = 3` is one: F# wants the second `let` further right (#2594), and we accept it without the `let z` too. In an independent review, 52 broken files of 573,465 were newly accepted, each because of such an older mistake. `a_last_let_hides_no_mistake` checks that in 8,208 files.
+
+**This is a restart** of `claude/parked-raw-let-is-no-body-2275`, which took six rounds of review. It also read `do`, `fun` and the like as the body, and that made us reject a valid file.
 
 ## Verification
 
-- In a table of 34,320 generated files, 684 valid ones are newly read right. No valid file that we read right before is lost, and no invalid one is newly accepted. The same goes for 509,000 files with `: unit`, `then g()` or `, 2` added to these.
-- A file with another mistake that we already miss can now be accepted, as its second `let` was all that we rejected. One source in our tests does that: `module A =⏎    ;;⏎    let x = 1⏎let z = 3`. ` open System; let x = 1⏎ let y = 2⏎let z = 3` is another, and `main` accepts it without the `let z`. `a_last_let_hides_no_mistake` checks that for 8,208 files.
+- `every_four_lines_of_lets_and_attributes` compares 6,561 files with F#: each sequence of four lines from three kinds at three columns. No file is wrong in a way that it wasn't on `main`, apart from one with the older mistake above.
 - `what_follows_a_let_with_no_separator` compares 1,295 files with F#: each kind of expression and definition, in each place. The readings that are still wrong are written down by place.
-- About 1,100 lines leave the recovery manifests: declarations in broken files that we now keep. 21 come, all `let`s that we lose after a `;;` in broken files.
-- A random search over 19.2 million edited and composed files found no valid file that we read right before and read wrong now. 34 valid ones go from a wrong tree to rejected.
+- In about 10.4 million files, no valid one is newly rejected, and none that we read right before is read wrong. 21,590 valid ones are newly read right.
+- 1,064 lines leave the manifests, and none comes: declarations in broken files that we now keep.
+- None of 6,761 real files changes.
