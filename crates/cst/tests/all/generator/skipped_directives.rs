@@ -309,6 +309,22 @@ fn an_ordinary_line_number_is_answered() {
     }
 }
 
+/// The host gives the tree of a file with a `#light` that has its line to itself, as the
+/// document says, and refuses one with a `#light` that shares its line.
+#[test]
+fn a_light_directive_is_answered_if_it_has_its_line_to_itself() {
+    for directive in ["#light", "#light \"on\"", "#indent \"on\" // c"] {
+        for (before, is_alone) in [("", true), ("  ", true), ("let x = 1 ", false)] {
+            let source = format!("let w = 1\n{before}{directive}\nlet y = 2\n");
+            let answer = answer_of(&(source.clone(), FileKind::Impl));
+            match (is_alone, answer) {
+                (true, Ok(_)) | (false, Err(Refusal::SkippedDirective { .. })) => {}
+                (_, answer) => panic!("{answer:?} for {source:?}"),
+            }
+        }
+    }
+}
+
 /// The rule looks only at what follows the `#`, so a file is refused if the name of a
 /// flexible type looks like a directive, though F# accepts it. The document says so.
 #[test]
@@ -334,7 +350,7 @@ fn a_flexible_type_named_like_a_directive_is_refused() {
 #[test]
 fn a_directive_counts_only_in_an_active_branch() {
     let ask = |condition| {
-        let source = format!("#if {condition}\n#light\n#endif\nlet x = 1\n");
+        let source = format!("#if {condition}\n#light // c\n#endif\nlet x = 1\n");
         answer_of(&(source, FileKind::Impl))
     };
     assert!(ask("A").is_ok());

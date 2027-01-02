@@ -52,6 +52,7 @@ mod nullness_gate;
 mod operand_before_a_closer_grid;
 mod oracle_legacy_shapes;
 mod oracle_pool;
+mod own_line_light_grid;
 mod parser_corpus;
 mod parser_corpus_diff;
 mod parser_depth_limit;
