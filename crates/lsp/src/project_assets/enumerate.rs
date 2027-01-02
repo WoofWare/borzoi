@@ -37,6 +37,8 @@ use crate::project_assets::tfm;
 pub enum Reference {
     PackageDll {
         candidates: Vec<PathBuf>,
+        /// The project gives it an extern alias.
+        aliased: bool,
     },
     ProjectRef {
         project_path: PathBuf,
@@ -161,7 +163,7 @@ fn enumerate_target(
                 let Some(compile) = entry.compile.as_ref() else {
                     continue;
                 };
-                for rel_dll in compile.keys() {
+                for (rel_dll, asset) in compile {
                     if is_placeholder(rel_dll) {
                         continue;
                     }
@@ -170,7 +172,15 @@ fn enumerate_target(
                         .iter()
                         .map(|folder| folder.join(library_path).join(rel_dll))
                         .collect();
-                    out.push(Reference::PackageDll { candidates });
+                    // `"aliases": "global,one"`, which the SDK turns into the
+                    // reference's `Aliases`.
+                    let aliased = asset
+                        .get("aliases")
+                        .is_some_and(|aliases| aliases.as_str() != Some(""));
+                    out.push(Reference::PackageDll {
+                        candidates,
+                        aliased,
+                    });
                 }
             }
             _ => {
@@ -388,7 +398,7 @@ mod tests {
         let package_dlls: Vec<&Path> = refs
             .iter()
             .filter_map(|r| match r {
-                Reference::PackageDll { candidates } => {
+                Reference::PackageDll { candidates, .. } => {
                     assert_eq!(candidates.len(), 1, "single-folder fixture");
                     Some(candidates[0].as_path())
                 }
@@ -453,6 +463,7 @@ mod tests {
             frameworks.insert(
                 tfm.clone(),
                 RawProjectFramework {
+                    download_dependencies: Vec::new(),
                     framework_references: BTreeMap::new(),
                 },
             );
@@ -661,7 +672,7 @@ mod tests {
         let dlls: Vec<&Path> = refs
             .iter()
             .filter_map(|r| match r {
-                Reference::PackageDll { candidates } => Some(candidates[0].as_path()),
+                Reference::PackageDll { candidates, .. } => Some(candidates[0].as_path()),
                 _ => None,
             })
             .collect();
@@ -707,6 +718,7 @@ mod tests {
         frameworks.insert(
             "netstandard2.0".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -724,7 +736,7 @@ mod tests {
         let dlls: Vec<&Path> = refs
             .iter()
             .filter_map(|r| match r {
-                Reference::PackageDll { candidates } => Some(candidates[0].as_path()),
+                Reference::PackageDll { candidates, .. } => Some(candidates[0].as_path()),
                 _ => None,
             })
             .collect();
@@ -748,6 +760,7 @@ mod tests {
         frameworks.insert(
             "net8.0".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -810,7 +823,7 @@ mod tests {
         let candidates: Vec<&[PathBuf]> = refs
             .iter()
             .filter_map(|r| match r {
-                Reference::PackageDll { candidates } => Some(candidates.as_slice()),
+                Reference::PackageDll { candidates, .. } => Some(candidates.as_slice()),
                 _ => None,
             })
             .collect();
@@ -994,6 +1007,7 @@ mod tests {
         assets.project.frameworks = BTreeMap::from([(
             "net45".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         )]);
@@ -1212,7 +1226,7 @@ mod tests {
         let dlls: Vec<&Path> = refs
             .iter()
             .filter_map(|r| match r {
-                Reference::PackageDll { candidates } => Some(candidates[0].as_path()),
+                Reference::PackageDll { candidates, .. } => Some(candidates[0].as_path()),
                 _ => None,
             })
             .collect();
@@ -1270,6 +1284,7 @@ mod tests {
                                 .iter()
                                 .map(|folder| folder.join(&path).join(&dll))
                                 .collect(),
+                            aliased: false,
                         });
                         compile.insert(dll, serde_json::json!({}));
                     }
@@ -1356,6 +1371,7 @@ mod tests {
                     frameworks.insert(
                         tfm,
                         RawProjectFramework {
+                            download_dependencies: Vec::new(),
                             framework_references: if i == 0 {
                                 framework_references.clone()
                             } else {
