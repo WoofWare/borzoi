@@ -3789,6 +3789,13 @@ impl AssemblyEnv {
         e.name == "CompiledNameAttribute" && e.namespace == ["Microsoft", "FSharp", "Core"]
     }
 
+    /// Is this FSharp.Core's `InterfaceAttribute`, which makes the type that it is
+    /// on an interface?
+    pub fn is_interface_attribute(&self, handle: EntityHandle) -> bool {
+        let e = self.entity(handle);
+        e.name == "InterfaceAttribute" && e.namespace == ["Microsoft", "FSharp", "Core"]
+    }
+
     /// Is this FSharp.Core's `CompilationRepresentationAttribute`? Its
     /// `ModuleSuffix` flag changes the module's compiled name.
     pub fn is_compilation_representation_attribute(&self, handle: EntityHandle) -> bool {

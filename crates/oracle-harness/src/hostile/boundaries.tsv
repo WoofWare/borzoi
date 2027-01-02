@@ -528,6 +528,7 @@ crates/sema/tests/all/infer_literals_diff.rs	pending	3
 crates/sema/tests/all/infer_local_let_diff.rs	pending	3
 crates/sema/tests/all/infer_match_diff.rs	pending	3
 crates/sema/tests/all/infer_measure_erasure_diff.rs	pending	3
+crates/sema/tests/all/infer_member_body_diff.rs	not-applicable	combines fixed lists of types, keywords, names and short bodies, so that every program in the grids is known in advance; it reads no files, paths or names from outside
 crates/sema/tests/all/infer_operators_diff.rs	pending	3
 crates/sema/tests/all/infer_project_type_annotation_diff.rs	pending	3
 crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
