@@ -140,6 +140,15 @@ fn diff_optional_named_arg_multiple() {
     assert_asts_match("let r = M(?a = x, ?b = y)\n");
 }
 
+/// The `?` is the argument's: `x = …` and `?x = …` differ, in a member's call and
+/// beside each other.
+#[test]
+fn diff_optional_named_arg_beside_a_named_one() {
+    assert_asts_match("let r = M(x = 1)\n");
+    assert_asts_match("let r = a.M(?x = 1)\n");
+    assert_asts_match("let r = M(x = 1, ?y = z)\n");
+}
+
 /// Regression guard for the head-vs-postfix boundary: a `?` *after* a
 /// parenthesised atom is still the dynamic operator, `(a)?b` →
 /// `Dynamic(Paren a, b)`, not an optional-arg head.

@@ -12,8 +12,7 @@
 //! comparison leaves out.
 //!
 //! What a source generator is given of a file, its syntax wire, says as much:
-//! two cells that are not one slot have two wires, but for what
-//! [`without_what_no_wire_says`] takes away.
+//! two cells that are not one slot have two wires.
 //!
 //! The properties of a class are held to the same: `member val P = 0 with get,
 //! set`, and `member x.P with get () = 0`.
@@ -342,19 +341,6 @@ struct Read<'a> {
     wire: Vec<u8>,
 }
 
-/// `means`, but for the two things in the grid that are on no wire: the `..` that
-/// ends a list of type parameters, and whether a property's `set` is before its `get`.
-fn without_what_no_wire_says(means: &[&str]) -> Vec<String> {
-    means
-        .iter()
-        .map(|part| {
-            part.replace(", .. >", ">")
-                .replace("<..>", "< >")
-                .replace("set v = () and get () = 1", "get () = 1 and set v = ()")
-        })
-        .collect()
-}
-
 /// The sources whose tree is one of another meaning's, or not its own meaning's,
 /// and those whose wire is one of another meaning's.
 fn misread(read: &[Read]) -> Vec<String> {
@@ -373,7 +359,7 @@ fn misread(read: &[Read]) -> Vec<String> {
             failures.push(format!("{text}reads unlike\n{}", first.source.text));
         }
         let first = &read[*of_wire.entry(wire).or_insert(i)];
-        if without_what_no_wire_says(&first.source.means) != without_what_no_wire_says(means) {
+        if first.source.means != *means {
             failures.push(format!("{text}has the wire of\n{}", first.source.text));
         }
     }

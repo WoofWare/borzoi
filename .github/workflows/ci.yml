@@ -546,6 +546,18 @@ jobs:
         # node on both sides.
         run: bash tools/ci/corpus-sweeps.sh syntax-wire
 
+      - name: Search for two programs with one wire
+        if: steps.gate.outputs.full == 'true'
+        # A source generator sees nothing of a file but its wire, so F# must
+        # parse two files with one wire to one tree. The ordinary suite searches
+        # near some seeds of its own; this searches near short declarations that
+        # between them have every construct of the corpus, and near files that
+        # the printer writes.
+        env:
+          BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
+          BORZOI_FCS_DUMP_LEGACY: ${{ runner.temp }}/fcs-dump-legacy-bundle/fcs-dump-legacy
+        run: bash tools/ci/corpus-sweeps.sh wire-collisions
+
       - name: Sweep the parser for panics on adversarial input
         if: steps.gate.outputs.run == 'true'
         # The corpus above is the F# compiler's own sources: well-formed by
