@@ -16,14 +16,15 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context,
-    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
-    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
-    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
-    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, Range, RecDecls, RecordField,
-    Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam, SlotParams,
-    SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember,
-    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ExceptionDefn, Expr, ExprArg, FileContents, Float32, Float64, ForDirection, ForSource, Getter,
+    GetterIndex, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat,
+    ListBody, ListComp, LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams,
+    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule,
+    NamedType, Namespace, NamespaceName, NestedModule, NoWarn, ParamGroup, ParamLabel, Params, Pat,
+    Range, RecDecls, RecordField, Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex,
+    SlotParam, SlotParams, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    WarningNumber,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1284,9 +1285,25 @@ fn declaration_list<V: Version>(
         .boxed()
 }
 
-pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
+fn nowarn() -> impl Strategy<Value = NoWarn> {
+    let number = prop_oneof![Just(44), Just(25), 0..=65_535u32, Just(i32::MAX as u32)];
+    let number = number.prop_map(|n| WarningNumber::new(n).expect("an `int`"));
     prop_oneof![
-        decls().prop_map(ImplFile::AnonModule),
+        2 => Just(NoWarn::none()),
+        1 => prop::collection::vec(number, 1..=3)
+            .prop_filter_map("a warning twice", |numbers| NoWarn::new(numbers).ok()),
+    ]
+}
+
+pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
+    (nowarn(), file_contents())
+        .prop_map(|(nowarn, contents)| ImplFile { nowarn, contents })
+        .boxed()
+}
+
+fn file_contents<V: Version>() -> BoxedStrategy<FileContents<V>> {
+    prop_oneof![
+        decls().prop_map(FileContents::AnonModule),
         (
             attributes(expr()),
             access(),
@@ -1295,7 +1312,7 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
                 .prop_filter_map("F# refuses the recursive group", module_body()),
         )
             .prop_map(|(attributes, access, name, body)| {
-                ImplFile::NamedModule(NamedModule {
+                FileContents::NamedModule(NamedModule {
                     doc: None,
                     attributes,
                     access,
@@ -1304,7 +1321,7 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
                 })
             }),
         namespace_sections().prop_filter_map("F# refuses the sections", |sections| {
-            Sections::new(sections).ok().map(ImplFile::Namespaces)
+            Sections::new(sections).ok().map(FileContents::Namespaces)
         }),
     ]
     .boxed()

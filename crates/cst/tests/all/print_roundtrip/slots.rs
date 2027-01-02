@@ -26,7 +26,9 @@
 //!   programs that check as they do.
 
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{AbstractSlot, ImplFile, ModuleDecl, SlotSignature, TypeRepr};
+use borzoi_print::tree::{
+    AbstractSlot, FileContents, ImplFile, ModuleDecl, SlotSignature, TypeRepr,
+};
 use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
@@ -157,7 +159,7 @@ fn signature_text(signature: &str) -> String {
 
 /// The slots of `tree`'s one type.
 fn slots_of<V: Version>(tree: &ImplFile<V>) -> &[AbstractSlot<V>] {
-    let ImplFile::AnonModule(decls) = tree else {
+    let FileContents::AnonModule(decls) = &tree.contents else {
         panic!("a header: {tree:?}")
     };
     let [ModuleDecl::Types(defs)] = decls.decls() else {

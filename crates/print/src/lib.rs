@@ -14,7 +14,7 @@
 //! ```
 //! use borzoi_print::names::{Ident, ValueName};
 //! use borzoi_print::tree::{
-//!     Binding, BindingHead, Const, Expr, ImplFile, LetBindings,
+//!     Binding, BindingHead, Const, Expr, FileContents, ImplFile, LetBindings,
 //!     ModuleBindings, ModuleDecl, ModuleDecls,
 //! };
 //! use borzoi_print::version::V7_0;
@@ -29,7 +29,7 @@
 //! let binding = Binding::new(vec![], false, head, value).unwrap();
 //! let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).unwrap();
 //! let declarations = ModuleDecls::new(vec![ModuleDecl::Let(group)]).unwrap();
-//! let file = ImplFile::<V7_0>::AnonModule(declarations);
+//! let file: ImplFile<V7_0> = FileContents::AnonModule(declarations).into();
 //!
 //! assert_eq!(print_impl_file(&file), "let answer = (42)\n");
 //! ```

@@ -31,7 +31,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, Member, MemberBody, ModuleDecl, ParamGroup, TypeMember};
+use borzoi_print::tree::{
+    FileContents, ImplFile, Member, MemberBody, ModuleDecl, ParamGroup, TypeMember,
+};
 use borzoi_print::version::{
     DefaultVersion, LanguageFeature, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0,
     V9_0, V10_0, V11_0, Version,
@@ -41,9 +43,9 @@ use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
 use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, hold, printings_check};
-use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
+use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict, lower_file_strict_with};
 use super::names::operators;
-use super::{doc_comments, fcs_record_at, round_trips};
+use super::{doc_comments, fcs_record_at, nowarn, round_trips};
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_parse_had_errors, par_map};
 
@@ -77,7 +79,8 @@ pub(super) fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
 /// comments, but for any that the tree has nowhere to put.
 pub(super) fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
     let lang = V::LANGUAGE;
-    let tree = lower_file_strict::<V>(&reading(text, lang))
+    let nowarn = nowarn::of_record(&fcs_record_at(text, lang), text);
+    let tree = lower_file_strict_with::<V>(&reading(text, lang), nowarn)
         .unwrap_or_else(|why| panic!("does not lower at {lang}: {why:?}\n{text}"));
     let tree = match text.contains("///") {
         true => doc_comments::read(&tree, &fcs_record_at(text, lang), None).file,
@@ -262,7 +265,7 @@ fn param_texts() -> Vec<(&'static Param, String)> {
 /// The groups of the one member in `tree`, of its one type or of an extension
 /// of that.
 fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
-    let ImplFile::AnonModule(decls) = tree else {
+    let FileContents::AnonModule(decls) = &tree.contents else {
         panic!("a header: {tree:?}")
     };
     let members = decls.decls().iter().flat_map(|decl| match decl {

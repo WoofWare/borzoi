@@ -12,11 +12,11 @@ use borzoi_print::names::{
     EntityRef, Ident, IdentError, LongIdent, OperatorError, PrefixOperatorError, TyparName,
     TyparNameError, ValueName,
 };
-use borzoi_print::tree::{DeclRefusal, NamedType, PatRefusal};
+use borzoi_print::tree::{DeclRefusal, NamedType, PatRefusal, WarningNumber};
 use borzoi_print::version::{LanguageFeature, V4_6, Version};
 use borzoi_print_wire::{Constructor, Refusal, Why};
 
-use super::{check_bytes, decode_file, file_bytes};
+use super::{check_bytes, decode_file, file_bytes, of_contents};
 
 /// A wire refused for one reason.
 struct Row {
@@ -40,8 +40,8 @@ fn value_name(name: &str) -> ValueName {
 fn decls(decls: &str, at: &str, why: Refusal) -> Row {
     Row {
         language: "Preview",
-        file: format!("(AnonModule [{decls}])"),
-        at: format!("AnonModule.decls{at}"),
+        file: of_contents(&format!("(AnonModule [{decls}])")),
+        at: format!("contents.AnonModule.decls{at}"),
         why,
     }
 }
@@ -97,8 +97,8 @@ fn declarations() -> Vec<Row> {
     };
     let sections = |file: String, at: &str, why| Row {
         language: "Preview",
-        file,
-        at: format!("Namespaces.sections{at}"),
+        file: of_contents(&file),
+        at: format!("contents.Namespaces.sections{at}"),
         why: of(why),
     };
     // A union that implements `I<args>` for each of `args`, and an interface of
@@ -113,6 +113,12 @@ fn declarations() -> Vec<Row> {
     let (required, optional) = ("+{[] false \"x\"}", "+{[] true \"x\"}");
     let interface = LongIdent::single(id("I"));
     vec![
+        Row {
+            language: "Preview",
+            file: "{[44 25 44] (AnonModule [])}".to_owned(),
+            at: "nowarn".to_owned(),
+            why: of(DuplicateWarning(WarningNumber::new(44).expect("a warning"))),
+        },
         type_defn(
             "",
             &implements(["", ""]),
@@ -434,6 +440,13 @@ fn unexplained() -> Vec<Row> {
     let private = "(NonRec {- [] false (Name false +Private (Ident \"x\")) Null})";
     let function = |pat: &str| format!("(Function [{{{pat} - Null}}])");
     vec![
+        // The first number that is no `int`.
+        Row {
+            language: "Preview",
+            file: "{[2147483647 2147483648] (AnonModule [])}".to_owned(),
+            at: "nowarn[1]".to_owned(),
+            why: of(WarningNumber),
+        },
         decls(
             "(Types [{- [] - \"A.B\" [] (Abbrev Anon)}])",
             "[0].Types.defs[0].name",
@@ -478,9 +491,10 @@ fn unexplained() -> Vec<Row> {
         ),
         Row {
             language: "Preview",
-            file: "(NamedModule - [] - [\"A\"] (Rec [(Expr Null) (Open (Plain [\"x\"]))]))"
-                .to_owned(),
-            at: "NamedModule.body.Rec.decls".to_owned(),
+            file: of_contents(
+                "(NamedModule - [] - [\"A\"] (Rec [(Expr Null) (Open (Plain [\"x\"]))]))",
+            ),
+            at: "contents.NamedModule.body.Rec.decls".to_owned(),
             why: of(RecDecls),
         },
         decls(
@@ -639,7 +653,7 @@ macro_rules! reasons {
 
 reasons! {
     decl: DeclRefusal {
-        DuplicateTypar(_), UnusedTypar(_), DuplicateField(_), DuplicateCase(_), CaseNamedTags,
+        DuplicateWarning(_), DuplicateTypar(_), UnusedTypar(_), DuplicateField(_), DuplicateCase(_), CaseNamedTags,
         AnonymousType, ValueInNamespace, UndeclaredTypar(_), DuplicateTester(_),
         CaseNamedAsTester(_), FieldNamedAsGenerated(_), DuplicateValue(_), MayDuplicateValue(_),
         WildcardMayClaimValue, DuplicateEntity(_), MayDuplicateEntity(_), UnreadableName(_),
@@ -653,7 +667,7 @@ reasons! {
     operator: OperatorError { Empty, NotOperatorChar(_), Reserved, InvalidPrefix }
     prefix: PrefixOperatorError { Unnamed, AddressOf, NotAnOperator(_), NotPrefix }
     constructor: Constructor {
-        EntityName, UnionCaseName, ExceptionName, VarName, InfixOperator, ArrayRank, NamedArgs,
+        WarningNumber, EntityName, UnionCaseName, ExceptionName, VarName, InfixOperator, ArrayRank, NamedArgs,
         RecDecls, ModuleBindings, LocalBindings, ListComp, StmtExpr, ExprArg, AliasPat,
     }
 }

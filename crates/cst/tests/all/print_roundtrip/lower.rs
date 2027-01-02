@@ -28,14 +28,15 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
-    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
-    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
-    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
-    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
-    RecordField, Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam,
-    SlotParams, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
-    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ExceptionDefn, Expr, ExprArg, FileContents, Float32, Float64, ForDirection, ForSource, Getter,
+    GetterIndex, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat,
+    ListBody, ListComp, LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams,
+    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule,
+    NamedType, Namespace, NamespaceName, NestedModule, NoWarn, ParamGroup, ParamLabel, Params, Pat,
+    PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, Setter, SetterParams,
+    SlotAccessors, SlotIndex, SlotParam, SlotParams, SlotSignature, Stmt, StmtExpr, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -156,17 +157,40 @@ pub enum Fate {
     KeptModule(Vec<Fate>),
 }
 
-/// `root` as a tree, dropping every declaration that does not lower.
-pub fn lower_file_lossy<V: Version>(root: &NormalisedRoot) -> L<(ImplFile<V>, Tally)> {
+/// `root` as a tree, dropping every declaration that does not lower. `nowarn` is the warnings that
+/// the file turns off ([`super::nowarn`]), which `root` doesn't say. If the tree can't hold the
+/// file's directives, that counts as one more thing dropped.
+pub fn lower_file_lossy<V: Version>(
+    root: &NormalisedRoot,
+    nowarn: L<NoWarn>,
+) -> L<(ImplFile<V>, Tally)> {
     let mut tally = Tally::default();
-    let file = file(root, &mut tally)?;
-    Ok((file, tally))
+    let contents = file(root, &mut tally)?;
+    let nowarn = nowarn.unwrap_or_else(|why| {
+        tally.dropped.push(why);
+        NoWarn::none()
+    });
+    Ok((ImplFile { nowarn, contents }, tally))
 }
 
-/// `root` as a tree, or why some part of it has none.
+/// `root`, a file with no `#nowarn`, as a tree, or why some part of it has none.
 pub fn lower_file_strict<V: Version>(root: &NormalisedRoot) -> L<ImplFile<V>> {
-    let mut tally = Tally::default();
-    let file = file(root, &mut tally)?;
+    let directives = match root {
+        NormalisedRoot::Impl(file) => &file.warn_directives,
+        NormalisedRoot::Sig(file) => &file.warn_directives,
+    };
+    match directives.as_slice() {
+        [] => lower_file_strict_with(root, Ok(NoWarn::none())),
+        _ => decline("file: a directive about warnings"),
+    }
+}
+
+/// `root` as a tree, or why some part of it has none. `nowarn` is as in [`lower_file_lossy`].
+pub fn lower_file_strict_with<V: Version>(
+    root: &NormalisedRoot,
+    nowarn: L<NoWarn>,
+) -> L<ImplFile<V>> {
+    let (file, tally) = lower_file_lossy(root, nowarn)?;
     match tally.dropped.first() {
         Some(&d) => Err(d),
         None => Ok(file),
@@ -214,7 +238,7 @@ pub fn lambda_params<V: Version>(root: &NormalisedRoot) -> L<Vec<Pat<V>>> {
     args.iter().map(pat).collect()
 }
 
-fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> {
+fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<FileContents<V>> {
     let NormalisedRoot::Impl(f) = root else {
         return decline("signature file");
     };
@@ -230,7 +254,7 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
         ] if attributes.is_empty() => {
             let (decls, fates) = decls_lossy(decls, tally, false);
             tally.fates.push(fates);
-            Ok(ImplFile::AnonModule(decls))
+            Ok(FileContents::AnonModule(decls))
         }
         [
             NormalisedModule {
@@ -247,7 +271,7 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
         ] => {
             let (decls, fates) = decls_lossy(decls, tally, *is_rec);
             tally.fates.push(fates);
-            Ok(ImplFile::NamedModule(NamedModule {
+            Ok(FileContents::NamedModule(NamedModule {
                 doc: None,
                 attributes: attributes_of(attributes)?,
                 access: access.map(lower_access),
@@ -290,7 +314,7 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
             }
             let sections = Vec1::from_vec(namespaces).ok_or(Decline("file shape"))?;
             Sections::new(sections)
-                .map(ImplFile::Namespaces)
+                .map(FileContents::Namespaces)
                 .map_err(refused)
         }
     }
@@ -1197,8 +1221,9 @@ fn module_body<V: Version>(is_rec: bool, decls: ModuleDecls<V>) -> L<ModuleBody<
 }
 
 /// What a declaration constructor's refusal declines.
-fn refused(r: DeclRefusal) -> Decline {
+pub fn refused(r: DeclRefusal) -> Decline {
     Decline(match r {
+        DeclRefusal::DuplicateWarning(_) => "file: a warning turned off twice",
         DeclRefusal::DuplicateTypar(_) => "type: a type parameter twice",
         DeclRefusal::UnusedTypar(_) => "type: an abbreviation's unused type parameter",
         DeclRefusal::DuplicateField(_) => "type: a field twice",
@@ -2749,9 +2774,12 @@ mod tests {
     fn lossy(src: &str) -> super::Tally {
         let parse = borzoi_cst::parser::parse(src);
         assert!(parse.errors.is_empty(), "{src:?}: {:?}", parse.errors);
-        super::lower_file_lossy::<V11_0>(&normalise_parse(&parse))
-            .expect("a file")
-            .1
+        super::lower_file_lossy::<V11_0>(
+            &normalise_parse(&parse),
+            Ok(borzoi_print::tree::NoWarn::none()),
+        )
+        .expect("a file")
+        .1
     }
 
     #[test]

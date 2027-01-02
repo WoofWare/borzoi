@@ -102,9 +102,9 @@ use borzoi_print::names::{
     ValueRef,
 };
 use borzoi_print::tree::{
-    Access, Args, Attribute, Binding, BindingHead, ConstructorArgs, Expr, ImplFile, LetBindings,
-    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace, NamespaceName, NestedModule,
-    Params, Pat, RecordField, Sections, Type, TypeDefn, TypeRepr,
+    Access, Args, Attribute, Binding, BindingHead, ConstructorArgs, Expr, FileContents, ImplFile,
+    LetBindings, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace, NamespaceName,
+    NestedModule, Params, Pat, RecordField, Sections, Type, TypeDefn, TypeRepr,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::V4_6;
@@ -181,7 +181,7 @@ fn generate(given: &Given) -> Result<ImplFile<V>, Stop> {
     let sections = Vec1::from_vec(sections)
         .ok_or_else(|| format!("no type in the input {INPUT:?} is marked RemoveOptions"))?;
     let sections = Sections::new(sections).map_err(|why| format!("the file: {why:?}"))?;
-    Ok(ImplFile::Namespaces(sections))
+    Ok(ImplFile::from(FileContents::Namespaces(sections)))
 }
 
 const IN_A_MODULE: &str = "is in a module";

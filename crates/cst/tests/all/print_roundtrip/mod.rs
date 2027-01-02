@@ -55,6 +55,7 @@ mod local_docs;
 pub mod lower;
 mod members;
 mod names;
+mod nowarn;
 mod objects;
 mod optional_argument;
 mod prefix_operators;
@@ -156,10 +157,14 @@ fn check_printed_at<V: Version>(
         return failed(format!("FCS diagnostics at {lang}: {diagnostics:?}"));
     }
     let fcs = normalise_fcs_dump(&json);
-    // The normalised tree has no doc comments, so they are read separately.
-    let back = lower::lower_file_strict::<V>(&fcs).map(|back| match printed.contains("///") {
-        true => doc_comments::read(&back, &json, None),
-        false => doc_comments::Read::of_none(back),
+    // The normalised tree has no doc comments, and not which warnings are turned off,
+    // so they are read separately.
+    let nowarn = nowarn::of_record(&json, printed);
+    let back = lower::lower_file_strict_with::<V>(&fcs, nowarn.clone()).map(|back| {
+        match printed.contains("///") {
+            true => doc_comments::read(&back, &json, None),
+            false => doc_comments::Read::of_none(back),
+        }
     });
     match back {
         Err(d) => {
@@ -192,6 +197,12 @@ fn check_printed_at<V: Version>(
         return failed(format!(
             "our parser's diagnostics at {lang}: {:?}",
             parse.errors
+        ));
+    }
+    let our_nowarn = nowarn::of_parse(&parse);
+    if our_nowarn != nowarn {
+        return failed(format!(
+            "at {lang} we read {our_nowarn:?} where FCS reads {nowarn:?}"
         ));
     }
     let ours = normalise_parse(&parse);
