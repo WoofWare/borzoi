@@ -15,8 +15,9 @@ use borzoi_print::tree::{
     ForSource, Getter, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody,
     MatchClause, Member, MemberBody, MemberDefn, ModuleBody, ModuleDecl, NamedArg, NamedModule,
     NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat, Range,
-    RecordField, SelfId, Setter, SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeExtension,
-    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    RecordField, SelfId, Setter, SlotAccessors, SlotParam, SlotSignature, Stmt, Type, TypeAppHead,
+    TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
+    UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -420,16 +421,37 @@ impl Writer {
             doc,
             attributes,
             name,
-            params,
-            ty,
+            signature,
         } = slot;
         self.doc(doc.as_ref())?;
         self.attributes(attributes)?;
         self.ident(name);
-        self.list(params.groups(), |w, group| {
-            w.list(group.as_slice(), Self::slot_param)
-        })?;
-        self.ty(ty)
+        match signature {
+            SlotSignature::Method {
+                params,
+                return_type,
+            } => {
+                self.tag(0);
+                self.list(params.groups(), |w, group| {
+                    w.list(group.as_slice(), Self::slot_param)
+                })?;
+                self.ty(return_type)
+            }
+            SlotSignature::Property {
+                index,
+                accessors,
+                ty,
+            } => {
+                self.tag(1);
+                self.list(index.params(), Self::slot_param)?;
+                self.tag(match accessors {
+                    SlotAccessors::Get => 0,
+                    SlotAccessors::Set => 1,
+                    SlotAccessors::GetSet => 2,
+                });
+                self.ty(ty)
+            }
+        }
     }
 
     fn slot_param<V: Version>(&mut self, param: &SlotParam<V>) -> Written {

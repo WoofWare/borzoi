@@ -68,8 +68,8 @@ use borzoi_print::tree::{
     Accessors, AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile,
     InBuilder, InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, MemberBody,
-    ModuleBindings, ModuleBody, ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls, Stmt,
-    StmtExpr, Type, TypeAppHead, TypeRepr,
+    ModuleBindings, ModuleBody, ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls,
+    SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -247,8 +247,16 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
                         TypeRepr::Slots(slots) => {
                             for slot in slots.as_slice() {
                                 attributes_nodes(&slot.attributes, f);
-                                let params = slot.params.groups().iter();
-                                for param in params.flat_map(|group| group.as_slice()) {
+                                let params: Vec<_> = match &slot.signature {
+                                    SlotSignature::Method { params, .. } => {
+                                        let groups = params.groups().iter();
+                                        groups.flat_map(|group| group.as_slice()).collect()
+                                    }
+                                    SlotSignature::Property { index, .. } => {
+                                        index.params().iter().collect()
+                                    }
+                                };
+                                for param in params {
                                     if let Some(label) = &param.label {
                                         attributes_nodes(&label.attributes, f);
                                     }

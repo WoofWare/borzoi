@@ -48,8 +48,9 @@ use borzoi_print::tree::{
     ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
     ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat,
-    Range, RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead,
-    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    Range, RecDecls, RecordField, SlotAccessors, SlotIndex, SlotParam, SlotParams, SlotSignature,
+    Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -2043,7 +2044,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             if V::LANGUAGE >= LanguageVersion::V5_0 {
-                alts.push(rule(10, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
+                alts.push(rule(30, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
             }
         }
         Ty::Obj => {
@@ -2400,7 +2401,7 @@ fn nameof<V: Version>(sc: &Sc) -> BoxedStrategy<Expr<V>> {
     // The prelude's values are always in scope, or what hides them is.
     let value = prop::sample::select(sc.vars.clone())
         .prop_map(|v| (Expr::Name(ValueRef::Plain(v.path)), type_of(&v.ty)));
-    prop_oneof![value, operator]
+    prop_oneof![3 => value, 1 => operator]
         .prop_map(|(e, ty)| Expr::App {
             func: bx(name("nameof")),
             arg: bx(Expr::Typed { expr: bx(e), ty }),
@@ -3881,7 +3882,8 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                             ),
                             0..=2
                         ),
-                        declared_type(tp.clone())
+                        declared_type(tp.clone()),
+                        prop::option::of(super::generate::slot_accessors()),
                     ),
                     1..=3,
                 )
@@ -3889,7 +3891,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     // Names of their own, and types F# takes: the tree checks
                     // neither, and `super::slots` holds what F# makes of each.
                     let slots = slots.into_iter().enumerate();
-                    let slots = slots.map(|(i, (attributes, groups, ty))| {
+                    let slots = slots.map(|(i, (attributes, groups, ty, accessors))| {
                         let one_group = groups.len() == 1;
                         let mut names = (0..).map(|n| ident(&format!("p{n}")));
                         let mut param = |(label, ty): (Option<_>, _)| SlotParam {
@@ -3904,13 +3906,41 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                             Vec1::from_vec(group.into_iter().map(&mut param).collect())
                                 .expect("non-empty")
                         };
-                        let groups = groups.into_iter().map(&mut group).collect();
+                        let groups: Vec<_> = groups.into_iter().map(&mut group).collect();
+                        let index = match (groups.as_slice(), accessors) {
+                            ([], _) => Some(Vec::new()),
+                            ([index], Some(_)) => Some(index.as_slice().to_vec()),
+                            _ => None,
+                        };
+                        let signature = match index {
+                            Some(index) => {
+                                // F# refuses a setter of a `unit`, and one of a property
+                                // whose index is one.
+                                let unit = type_of(&Ty::Unit);
+                                let index_is_unit = matches!(&index[..], [p] if p.ty == unit);
+                                let accessors = match accessors {
+                                    Some(accessors) if ty != unit && !index_is_unit => accessors,
+                                    _ => SlotAccessors::Get,
+                                };
+                                SlotSignature::Property {
+                                    index: SlotIndex::new(index).expect("names of their own"),
+                                    accessors,
+                                    ty,
+                                }
+                            }
+                            None => {
+                                let groups = Vec1::from_vec(groups).expect("a group");
+                                SlotSignature::Method {
+                                    params: SlotParams::new(groups).expect("names of their own"),
+                                    return_type: ty,
+                                }
+                            }
+                        };
                         AbstractSlot {
                             doc: None,
                             attributes,
                             name: ident(&format!("Slot{i}")),
-                            params: SlotParams::new(groups).expect("names of their own"),
-                            ty,
+                            signature,
                         }
                     });
                     TypeRepr::Slots(Vec1::from_vec(slots.collect()).expect("non-empty"))

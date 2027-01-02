@@ -18,9 +18,9 @@ use borzoi_print::tree::{
     LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
     ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
     NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
-    RecordField, Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr,
-    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    RecordField, Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam,
+    SlotParams, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
+    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -918,14 +918,46 @@ impl<V: Version> Reader<'_, V> {
             doc: self.doc().at("doc")?,
             attributes: self.attributes().at("attributes")?,
             name: self.ident().at("name")?,
-            params: self.slot_params().at("params")?,
-            ty: self.ty().at("ty")?,
+            signature: self.slot_signature().at("signature")?,
+        })
+    }
+
+    fn slot_signature(&mut self) -> Read<SlotSignature<V>> {
+        match self.uint()? {
+            0 => self.arm(|r| {
+                Ok(SlotSignature::Method {
+                    params: r.slot_params().at("Method.params")?,
+                    return_type: r.ty().at("Method.return_type")?,
+                })
+            }),
+            1 => self.arm(|r| {
+                Ok(SlotSignature::Property {
+                    index: r.slot_index().at("Property.index")?,
+                    accessors: r.slot_accessors().at("Property.accessors")?,
+                    ty: r.ty().at("Property.ty")?,
+                })
+            }),
+            tag => Err(self.unknown_tag(tag)),
+        }
+    }
+
+    fn slot_accessors(&mut self) -> Read<SlotAccessors> {
+        Ok(match self.uint()? {
+            0 => SlotAccessors::Get,
+            1 => SlotAccessors::Set,
+            2 => SlotAccessors::GetSet,
+            tag => return Err(self.unknown_tag(tag)),
         })
     }
 
     fn slot_params(&mut self) -> Read<SlotParams<V>> {
-        let groups = self.list(|r| r.list1(Self::slot_param))?;
+        let groups = self.list1(|r| r.list1(Self::slot_param))?;
         self.declaration_result(SlotParams::new(groups))
+    }
+
+    fn slot_index(&mut self) -> Read<SlotIndex<V>> {
+        let params = self.list(Self::slot_param)?;
+        self.declaration_result(SlotIndex::new(params))
     }
 
     fn slot_param(&mut self) -> Read<SlotParam<V>> {

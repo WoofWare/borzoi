@@ -329,6 +329,18 @@ struct Pair {
 /// verdict does not move when the printer stops writing the second.
 const PAIRS: &[Pair] = &[
     Pair {
+        name: "an abstract property's setter",
+        original: "type I =\n    abstract P : int with get, set\n",
+        printing: Printing::Text("type I =\n    abstract P : int\n"),
+        verdict: "differ uses definitions",
+    },
+    Pair {
+        name: "an abstract property's index, and a method's argument",
+        original: "type I =\n    abstract P : int -> int with get\n",
+        printing: Printing::Text("type I =\n    abstract P : int -> int\n"),
+        verdict: "differ uses definitions",
+    },
+    Pair {
         name: "an interface's full name without `global.`",
         original: "\
 namespace N

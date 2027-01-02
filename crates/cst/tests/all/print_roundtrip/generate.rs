@@ -21,9 +21,9 @@ use borzoi_print::tree::{
     LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
     ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
     NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, Range, RecDecls, RecordField,
-    Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam, SlotParams,
+    SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember,
+    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1116,38 +1116,66 @@ fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
         .boxed()
 }
 
-/// A slot's parameters, up to three groups of up to three.
-fn slot_params<V: Version>() -> BoxedStrategy<SlotParams<V>> {
-    let label = (attributes(expr()), any::<bool>(), ident());
-    let group = prop::collection::vec((prop::option::of(label), ty()), 1..=3);
-    prop::collection::vec(group, 0..=3)
-        .prop_filter_map("a parameter's name twice", |groups| {
-            // F# refuses an optional one in a slot of several groups.
-            let one_group = groups.len() == 1;
-            let param = |(label, ty): (Option<_>, _)| SlotParam {
-                label: label.map(|(attributes, is_optional, name)| ParamLabel {
-                    attributes,
-                    is_optional: is_optional && one_group,
-                    name,
-                }),
-                ty,
-            };
-            let groups = groups.into_iter().map(|group| {
-                Vec1::from_vec(group.into_iter().map(param).collect()).expect("non-empty")
-            });
-            SlotParams::new(groups.collect()).ok()
+/// What a slot declares: a method of up to three groups of up to three parameters, or a
+/// property whose index has up to three.
+fn slot_signature<V: Version>() -> BoxedStrategy<SlotSignature<V>> {
+    fn param<V: Version>(may_be_optional: bool) -> BoxedStrategy<SlotParam<V>> {
+        let label = (attributes(expr()), any::<bool>(), ident());
+        let label = label.prop_map(move |(attributes, is_optional, name)| ParamLabel {
+            attributes,
+            is_optional: is_optional && may_be_optional,
+            name,
+        });
+        (prop::option::of(label), ty())
+            .prop_map(|(label, ty)| SlotParam { label, ty })
+            .boxed()
+    }
+    let params = (1..=3usize).prop_flat_map(|groups| {
+        // F# refuses an optional one in a slot of several groups.
+        let group = prop::collection::vec(param(groups == 1), 1..=3);
+        prop::collection::vec(group, groups).prop_filter_map("a parameter's name twice", |groups| {
+            let groups = groups
+                .into_iter()
+                .map(Vec1::from_vec)
+                .collect::<Option<_>>();
+            SlotParams::new(Vec1::from_vec(groups?)?).ok()
         })
-        .boxed()
+    });
+    let index = prop::collection::vec(param(true), 0..=3)
+        .prop_filter_map("a parameter's name twice", |params| {
+            SlotIndex::new(params).ok()
+        });
+    prop_oneof![
+        (params, ty()).prop_map(|(params, return_type)| SlotSignature::Method {
+            params,
+            return_type,
+        }),
+        (index, slot_accessors(), ty()).prop_map(|(index, accessors, ty)| {
+            SlotSignature::Property {
+                index,
+                accessors,
+                ty,
+            }
+        }),
+    ]
+    .boxed()
+}
+
+pub fn slot_accessors() -> impl Strategy<Value = SlotAccessors> {
+    prop_oneof![
+        Just(SlotAccessors::Get),
+        Just(SlotAccessors::Set),
+        Just(SlotAccessors::GetSet),
+    ]
 }
 
 fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
-    (attributes(expr()), ident(), slot_params(), ty())
-        .prop_map(|(attributes, name, params, ty)| AbstractSlot {
+    (attributes(expr()), ident(), slot_signature())
+        .prop_map(|(attributes, name, signature)| AbstractSlot {
             doc: None,
             attributes,
             name,
-            params,
-            ty,
+            signature,
         })
         .boxed()
 }
