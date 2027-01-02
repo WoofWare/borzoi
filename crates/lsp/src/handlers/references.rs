@@ -18,8 +18,11 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{
+    DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject, signature_partners,
+};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason_in;
@@ -59,6 +62,15 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The target is exported from a file that the signature file
+    /// `signature` pairs with, or declared in that signature: a later file
+    /// names it through the signature, and the search doesn't follow those
+    /// uses.
+    ThroughSignature { signature: PathBuf },
+    /// The project's analysis isn't available, so whether a signature file
+    /// pairs with the cursor's file, and a later file names the target
+    /// through it, isn't known.
+    SignatureNotKnown,
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -91,6 +103,18 @@ impl UsesUnknown {
                                            decides what is applied more coarsely than hover and \
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
+                .to_string(),
+            UsesUnknown::ThroughSignature { signature } => format!(
+                "This symbol may be used through a signature file, {}, and find-references \
+                 can't list uses made through a signature file yet. This doesn't mean it has \
+                 no uses.",
+                signature.display()
+            ),
+            UsesUnknown::SignatureNotKnown => "This symbol may be used through a signature \
+                                               file: the project isn't analysed, so \
+                                               find-references can't tell whether this file \
+                                               has one, and it can't list uses made through \
+                                               one. This doesn't mean it has no uses."
                 .to_string(),
         }
     }
@@ -142,9 +166,12 @@ pub fn handle_watched(
         // Fallback: orphan / partial-project buffer — single-file references
         // only. `Local` is the only resolution kind that survives without a
         // project context anyway.
+        // A file with a signature, or a signature file, answered alone
+        // gives no list: its analysis can't tell what another file names.
         ProjectAnswer::NotServed {
             analysis,
             project_reason,
+            named_through,
         } => single_file_references(
             state,
             &uri,
@@ -153,6 +180,7 @@ pub fn handle_watched(
             include_declaration,
             analysis,
             project_reason,
+            named_through,
         ),
     };
     let scan = answer.scan.as_ref().ok();
@@ -164,13 +192,23 @@ pub fn handle_watched(
         "resolutions_scanned",
         scan.map_or(0, |s| s.resolutions_scanned) as i64,
     );
-    span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
     span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    // Every path comes here: a target another file may name through a
+    // signature file gets no list, as the search doesn't follow those uses.
+    // Each path asks that before it searches; this is the last word on it.
+    let result = answer
+        .scan
+        .and_then(|scan| match answer.named_through.refusal() {
+            Some(refusal) => Err(refusal),
+            None => Ok(scan.locations),
+        });
+    // What the client gets: a refusal has no results.
+    span.record("result_count", result.as_ref().map_or(0, Vec::len) as i64);
+    Ok(result)
 }
 
 struct ReferencesAnswer {
@@ -178,8 +216,38 @@ struct ReferencesAnswer {
     target_kind: &'static str,
     project_files: usize,
     scan: Result<ReferenceScan, UsesUnknown>,
+    /// Whether another file may name the target through a signature file:
+    /// then a list isn't given.
+    named_through: NamedThrough,
     /// What the project's label filter cost; nothing where it did not run.
     label_cost: LabelCost,
+}
+
+/// Whether another file may name a target through a signature file, where
+/// the search doesn't follow its uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NamedThrough {
+    /// It may, through this signature file ([`UsesUnknown::ThroughSignature`]).
+    Signature(PathBuf),
+    /// No signature file names it.
+    NoSignature,
+    /// Whether one does isn't known, as the project's analysis isn't
+    /// available ([`UsesUnknown::SignatureNotKnown`]). It's refused as if one
+    /// did.
+    NotKnown,
+}
+
+impl NamedThrough {
+    /// The refusal this gives, if it gives one.
+    fn refusal(&self) -> Option<UsesUnknown> {
+        match self {
+            NamedThrough::Signature(signature) => Some(UsesUnknown::ThroughSignature {
+                signature: signature.clone(),
+            }),
+            NamedThrough::NotKnown => Some(UsesUnknown::SignatureNotKnown),
+            NamedThrough::NoSignature => None,
+        }
+    }
 }
 
 /// What [`project_references`] found.
@@ -193,6 +261,10 @@ enum ProjectAnswer {
     NotServed {
         analysis: Analysis,
         project_reason: Option<UsesUnknown>,
+        /// Whether another file may name what the cursor's file declares
+        /// through a signature file: the cursor's file where it's one, else
+        /// the signature the folds pair with it ([`through_signature`]).
+        named_through: NamedThrough,
     },
 }
 
@@ -271,15 +343,45 @@ fn project_references(
     include_declaration: bool,
     watch: &Watch,
 ) -> Result<ProjectAnswer, Superseded> {
-    let alone = ProjectAnswer::NotServed {
+    let alone = |named_through| ProjectAnswer::NotServed {
         analysis: Analysis::SingleFile,
         project_reason: None,
+        named_through,
+    };
+    // A buffer that is a signature file declares what later files name
+    // through it, whatever the folds know.
+    let own_signature = is_signature_buffer(uri).then(|| {
+        uri.to_file_path()
+            .unwrap_or_else(|()| PathBuf::from(uri.as_str()))
+    });
+    // A buffer with no file, a file under no project, or one that every
+    // candidate project certainly leaves out, is in no compilation, so no
+    // signature file pairs with it. A project whose analysis isn't
+    // available, or whose Compile set is uncertain, may pair one with it.
+    let none_pairs = || {
+        own_signature
+            .clone()
+            .map_or(NamedThrough::NoSignature, NamedThrough::Signature)
+    };
+    let not_known = || {
+        own_signature
+            .clone()
+            .map_or(NamedThrough::NotKnown, NamedThrough::Signature)
     };
     let Ok(path) = uri.to_file_path() else {
-        return Ok(alone);
+        return Ok(alone(none_pairs()));
     };
-    let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(alone);
+    let ownership = state.workspace.ownership_watched(&path, watch)?;
+    let Some(project) = ownership.project else {
+        return Ok(alone(none_pairs()));
+    };
+    let uncompiled = ownership.no_project_compiles;
+    let not_known = || {
+        if uncompiled {
+            none_pairs()
+        } else {
+            not_known()
+        }
     };
     watch.check()?;
     let State {
@@ -291,12 +393,12 @@ fn project_references(
     let Some(prefix) =
         semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
     else {
-        return Ok(alone);
+        return Ok(alone(not_known()));
     };
     // The cursor's item is found in the parses the fold ran over, so the
     // index names the item the fold resolved there.
     let Some(idx) = prefix.parses().index_of(&path) else {
-        return Ok(alone);
+        return Ok(alone(not_known()));
     };
     // Step 1 of the precedence decides whether inference is read at all: a
     // resolver answer of a kind inference never records is served as it is,
@@ -317,7 +419,7 @@ fn project_references(
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
         else {
-            return Ok(alone);
+            return Ok(alone(not_known()));
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
@@ -336,13 +438,14 @@ fn project_references(
         }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(alone);
+        return Ok(alone(not_known()));
     };
     // A signature item is inert in the folds, and hover reads it on its own.
     let Some(impl_file) = fold.parses.files()[idx].file.as_impl() else {
         return Ok(ProjectAnswer::NotServed {
             analysis: Analysis::Signature,
             project_reason: None,
+            named_through: through_signature(&fold, idx),
         });
     };
     // What hover explains at the cursor, over the fold this answer reads.
@@ -365,11 +468,13 @@ fn project_references(
         return Ok(ProjectAnswer::NotServed {
             analysis: Analysis::SingleFile,
             project_reason: Some(project_reason()),
+            named_through: through_signature(&fold, idx),
         });
     };
     let project_files = fold.resolved.len();
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            named_through: NamedThrough::NotKnown,
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
@@ -380,6 +485,7 @@ fn project_references(
     let mut labels = ProjectLabels::new(&fold);
     if labels.ambiguous_ranges_in(idx).contains(&target_range) {
         return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            named_through: NamedThrough::NotKnown,
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
@@ -388,6 +494,26 @@ fn project_references(
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
+    // The target by the key the whole project uses (a type a file declares
+    // is a `Local` of that file but keyed as its `EarlierFileType`), declared
+    // in a file with a signature or in a signature file, may be named through
+    // the signature, unless the signature doesn't spell its name. Then the
+    // project isn't scanned.
+    let key = occurrence_key(fold.resolved.file(idx), idx, target_res);
+    let signature = declaration_anchor(&fold.resolved, key, idx)
+        .and_then(|decl| named_through_signature(&fold, decl));
+    if let Some(signature) = signature {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            scan: Err(UsesUnknown::ThroughSignature {
+                signature: signature.clone(),
+            }),
+            named_through: NamedThrough::Signature(signature),
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            label_cost: labels.cost,
+        }));
+    }
     let scan = collect_locations(
         &mut labels,
         uri,
@@ -398,12 +524,81 @@ fn project_references(
         watch,
     )?;
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
+        named_through: NamedThrough::NoSignature,
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
         scan: Ok(scan),
         label_cost: labels.cost,
     }))
+}
+
+/// The signature file of file `file`: `file` itself where it's a signature
+/// file, or the one the project pairs it with ([`signature_partners`]).
+fn signature_of(fold: &ProjectFold, file: usize) -> Option<usize> {
+    let files = fold.parses.files();
+    if files[file].file.as_impl().is_none() {
+        Some(file)
+    } else {
+        signature_partners(files)[file]
+    }
+}
+
+/// Whether `uri` names a signature file (`.fsi`), as hover and the
+/// diagnostics path test it.
+fn is_signature_buffer(uri: &Uri) -> bool {
+    crate::server::path_extension(uri).as_deref() == Some("fsi")
+}
+
+/// [`signature_of`] as a path, for a cursor's file answered alone.
+fn through_signature(fold: &ProjectFold, file: usize) -> NamedThrough {
+    signature_of(fold, file).map_or(NamedThrough::NoSignature, |signature| {
+        NamedThrough::Signature(fold.parses.paths()[signature].clone())
+    })
+}
+
+/// The signature file through which another file may name the target
+/// declared at `decl` (its file and range): a target of a signature file,
+/// or of a file with one whose text spells the target's name
+/// ([`spelled_in`]). F# records a use made through a signature by the
+/// signature's declaration, which the search doesn't follow; but another
+/// file can't name what the signature doesn't spell.
+fn named_through_signature(fold: &ProjectFold, decl: (usize, TextRange)) -> Option<PathBuf> {
+    let (file, range) = decl;
+    let signature = signature_of(fold, file)?;
+    let spelled = signature == file
+        || fold.parses.texts()[file]
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .is_none_or(|name| spelled_in(&fold.parses.texts()[signature], name));
+    spelled.then(|| fold.parses.paths()[signature].clone())
+}
+
+/// Whether the text `signature` may spell the name `declared`: anywhere, as
+/// a whole word, backticks off (so `(|Even|Odd|)` spells `Even`, and `x` in
+/// `val f: x: int -> int` spells a parameter `x`). A name that isn't a plain
+/// identifier (an operator, or one that needs backticks) is taken as
+/// spelled, as another file may write it in another form; so is a name that
+/// begins `op_`, which is an operator's compiled name (`op_Addition` is
+/// declared as `val (+)` and used as `3 + 2`).
+fn spelled_in(signature: &str, declared: &str) -> bool {
+    let name = declared
+        .strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(declared);
+    let mut chars = name.chars();
+    let plain = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'');
+    if !plain || name.starts_with("op_") {
+        return true;
+    }
+    let continues = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    signature.match_indices(name).any(|(at, _)| {
+        !signature[..at].chars().next_back().is_some_and(continues)
+            && !signature[at + name.len()..]
+                .chars()
+                .next()
+                .is_some_and(continues)
+    })
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -633,6 +828,7 @@ fn matching_in_file(
 /// cross-assembly is out of reach without project context, so this is
 /// strictly less powerful than `project_references` and never used when
 /// the project path succeeded.
+#[allow(clippy::too_many_arguments)]
 fn single_file_references(
     state: &mut State,
     uri: &Uri,
@@ -641,12 +837,14 @@ fn single_file_references(
     include_declaration: bool,
     analysis: Analysis,
     project_reason: Option<UsesUnknown>,
+    named_through: NamedThrough,
 ) -> ReferencesAnswer {
     let span = tracing::info_span!("find_references.single_file");
     let _guard = span.enter();
     // Where the folds serve the file, a cursor the single-file analysis
     // cannot identify either has the project's reason, as hover gives it.
     let unknown = |target_kind, why: UsesUnknown| ReferencesAnswer {
+        named_through: named_through.clone(),
         mode: "single_file",
         target_kind,
         project_files: 1,
@@ -695,6 +893,18 @@ fn single_file_references(
     // resolution kind that has no in-file def returns `None` from
     // `resolved_def`, so include_declaration is a no-op for it.
     let decl_range = resolved.resolved_def(target_res).map(|d| d.range);
+    // A target another file may name through a signature file, or where
+    // that isn't known, gets no list, so the file isn't searched.
+    if let Some(refusal) = named_through.refusal() {
+        return ReferencesAnswer {
+            named_through,
+            mode: "single_file",
+            target_kind: resolution_kind(target_res),
+            project_files: 1,
+            scan: Err(refusal),
+            label_cost: LabelCost::default(),
+        };
+    }
 
     let files_scanned = 1;
     let resolutions_scanned = resolved.resolutions().len() + resolved.attribute_resolutions().len();
@@ -724,6 +934,7 @@ fn single_file_references(
     }
     scan_span.record("result_count", out.len() as i64);
     ReferencesAnswer {
+        named_through,
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
@@ -1095,6 +1306,120 @@ mod tests {
         assert_eq!(scan.i64_field("result_count"), Some(3));
     }
 
+    /// Every answer's trace counts what the client gets: a refusal has no
+    /// results, whichever refusal it is and wherever it's decided. Asked at
+    /// every byte of every file of projects that between them give every
+    /// refusal and lists.
+    #[test]
+    fn the_traced_result_count_is_what_the_client_gets() {
+        let sig = "module Q\ntype Box =\n    { Count: int }\nval height : Box -> int\n";
+        let imp = "module Q\ntype Box =\n    { Count: int }\nlet height (b: Box) =\n    let y = b.Count + 1\n    y\n";
+        let user = "module U\ntype C() =\n    member _.M(a: int) = a\nlet h = Q.height { Q.Count = 3 } + C().M(a = 1) + nowhere\nmodule M =\n    let g (b: bool) = b\nlet x = true\nlet r = M.g (x = true)\n";
+        let defines = "module D\nlet v = 1\n#if FOO\nlet w = v\n#endif\n";
+        let files = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+            names
+                .iter()
+                .map(|(n, t)| ((*n).to_string(), (*t).to_string()))
+                .collect()
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut wrong = Vec::new();
+        let mut ask = |state: &mut State, uri: &Uri, text: &str| {
+            for byte in 0..=text.len() {
+                let mut params = params(uri.clone(), true);
+                params.text_document_position.position =
+                    crate::position::offset_to_position(text, byte);
+                let (answer, trace) = capture(|| handle(&mut *state, params));
+                let count = trace
+                    .only_span("find_references")
+                    .i64_field("result_count")
+                    .expect("a count");
+                let got = answer.as_ref().map_or(0, Vec::len) as i64;
+                seen.insert(match &answer {
+                    Ok(_) => "list".to_string(),
+                    Err(why) => format!("{why:?}")
+                        .split(['(', ' '])
+                        .next()
+                        .unwrap()
+                        .to_string(),
+                });
+                if count != got {
+                    wrong.push(format!(
+                        "{}:{byte}: traced {count}, got {answer:?}",
+                        uri.as_str()
+                    ));
+                }
+            }
+        };
+        // A project with a signature, a label, an unbound name and lists.
+        let (_tmp, mut state, uris) =
+            project_state(&files(&[("Q.fsi", sig), ("Q.fs", imp), ("U.fs", user)]));
+        for (uri, text) in uris.iter().zip([sig, imp, user]) {
+            ask(&mut state, uri, text);
+        }
+        // The same files beside a project whose Compile set is uncertain,
+        // which compiles none of them.
+        let tmp = TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            "<Project><Import Project=\"Missing.props\" /><ItemGroup><Compile Include=\"U.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let state_in = |dir: &std::path::Path| {
+            let mut state = State::default().with_ownership_ceiling(dir);
+            state
+                .workspace
+                .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                    crate::sdk_host::hosted::helper(),
+                ));
+            state
+        };
+        let mut state = state_in(tmp.path());
+        for (name, text) in [("Q.fsi", sig), ("Q.fs", imp)] {
+            let path = tmp.path().join(name);
+            fs::write(&path, text).unwrap();
+            let uri = Uri::from_file_path(path).unwrap();
+            state.docs.insert(uri.clone(), text.to_string());
+            ask(&mut state, &uri, text);
+        }
+        // A file whose `#if` reads a symbol the project may or may not
+        // define.
+        let tmp = TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            "<Project><PropertyGroup><Refused>$([System.String]::Copy('x'))</Refused><DefineConstants Condition=\"'$(Refused)' == 'x'\">FOO</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"D.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let mut state = state_in(tmp.path());
+        let path = tmp.path().join("D.fs");
+        fs::write(&path, defines).unwrap();
+        let uri = Uri::from_file_path(path).unwrap();
+        state.docs.insert(uri.clone(), defines.to_string());
+        ask(&mut state, &uri, defines);
+        // No buffer.
+        let mut state = State::default();
+        ask(
+            &mut state,
+            &Uri::parse("inmemory:///Missing.fs").unwrap(),
+            "",
+        );
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let seen: Vec<&str> = seen.iter().map(String::as_str).collect();
+        assert_eq!(
+            seen,
+            [
+                "NoName",
+                "NoText",
+                "PossibleLabel",
+                "SignatureNotKnown",
+                "Symbol",
+                "ThroughSignature",
+                "UndecidedDefines",
+                "list",
+            ]
+        );
+    }
+
     #[test]
     fn telemetry_uses_signed_zero_counts_for_a_missing_buffer() {
         let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
@@ -1219,12 +1544,14 @@ mod tests {
     /// A chain of `n` implementation files, each with a signature file or
     /// without, each calling the previous one's `g` through an `open`, as
     /// `g (x = true)` or `g true`. Every implementation file exports `g`, `x`
-    /// and `r` (the first, `g` alone), and every signature file `g`.
-    fn chain(n: usize, labelled: bool, signatures: bool) -> Vec<(String, String)> {
+    /// and `r` (the first, `g` alone), and every signature file `g`. The
+    /// file `asked` (`F{asked}.fs`) has no signature: a target exported from
+    /// a file with one has no list ([`UsesUnknown::ThroughSignature`]).
+    fn chain(n: usize, labelled: bool, signatures: bool, asked: usize) -> Vec<(String, String)> {
         let argument = if labelled { "(x = true)" } else { "true" };
         let mut files = Vec::new();
         for k in 0..n {
-            if signatures {
+            if signatures && k != asked {
                 files.push((
                     format!("F{k}.fsi"),
                     format!("module F{k}\nval g: bool -> bool\n"),
@@ -1253,7 +1580,7 @@ mod tests {
     #[test]
     fn a_head_exported_through_a_signature_is_not_proved() {
         for signatures in [false, true] {
-            let files = chain(2, true, signatures);
+            let files = chain(2, true, signatures, 1);
             let cursor = files.iter().position(|(name, _)| name == "F1.fs").unwrap();
             let (_tmp, mut state, uris) = project_state(&files);
             let mut params = params(uris[cursor].clone(), false);
@@ -1279,7 +1606,7 @@ mod tests {
         for n in [4_usize, 32] {
             for signatures in [false, true] {
                 for labelled in [true, false] {
-                    let files = chain(n, labelled, signatures);
+                    let files = chain(n, labelled, signatures, 0);
                     let cursor = files.iter().position(|(name, _)| name == "F0.fs").unwrap();
                     let (steps, entries) = label_cost_at(
                         &files,
@@ -1292,7 +1619,7 @@ mod tests {
                     let calls = (n - 1) as i64;
                     // Each call, and each call's equality.
                     let applications = if labelled { 2 * calls } else { calls };
-                    let exports = (1 + 3 * (n - 1) + if signatures { n } else { 0 }) as i64;
+                    let exports = (1 + 3 * (n - 1) + if signatures { n - 1 } else { 0 }) as i64;
                     let what = format!("n = {n}, signatures = {signatures}, labelled = {labelled}");
                     assert_eq!(steps, applications, "{what}");
                     assert_eq!(entries, if labelled { exports } else { 0 }, "{what}");

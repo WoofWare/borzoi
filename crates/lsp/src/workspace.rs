@@ -571,11 +571,27 @@ pub struct EvaluationId(u64);
 /// the same owner again: it is a function of those listings and verdicts,
 /// and a verdict is a function of the evaluation and the file.
 #[derive(Debug)]
+/// What [`Workspace::ownership_watched`] found for a file.
+pub(crate) struct Ownership {
+    /// The owning project ([`Workspace::owning_project_watched`]).
+    pub(crate) project: Option<PathBuf>,
+    /// Whether we know that `project` compiles the file.
+    pub(crate) compiles_file: bool,
+    /// Whether we know that no candidate project compiles the file: every
+    /// project in every directory the ownership walk climbed certainly
+    /// leaves it out.
+    pub(crate) no_project_compiles: bool,
+}
+
 struct Owner {
     project: Option<PathBuf>,
     /// Do we know that `project` compiles the file? If not, it may only be the
     /// nearest project.
     compiles_file: bool,
+    /// Do we know that no candidate project compiles the file: every project
+    /// in every directory the walk climbed certainly leaves it out
+    /// ([`Membership::NotMember`])?
+    no_project_compiles: bool,
     /// The directories the walk listed, each with the listing it read.
     listings: Vec<(PathBuf, ListingId)>,
     consulted: Vec<(ProjectId, EvaluationId)>,
@@ -2496,17 +2512,32 @@ impl Workspace {
         file: &Path,
         watch: &Watch,
     ) -> Result<(Option<PathBuf>, bool), Superseded> {
+        let ownership = self.ownership_watched(file, watch)?;
+        Ok((ownership.project, ownership.compiles_file))
+    }
+
+    /// [`Self::owner_watched`], and whether we know that no candidate project
+    /// compiles `file`.
+    pub(crate) fn ownership_watched(
+        &mut self,
+        file: &Path,
+        watch: &Watch,
+    ) -> Result<Ownership, Superseded> {
+        let of = |owner: &Owner| Ownership {
+            project: owner.project.clone(),
+            compiles_file: owner.compiles_file,
+            no_project_compiles: owner.no_project_compiles,
+        };
         let Some(generation) = self.dir_listings.checks.generation() else {
             // Outside a generation nothing confirms an answer, so nothing
             // is remembered.
             let walked = self.walk_for_owner(file, 0, watch)?;
-            return Ok((walked.project, walked.compiles_file));
+            return Ok(of(&walked));
         };
         // The answer the last walk found, when it no longer stands.
         let moved_from = if self.owners.contains_key(file) {
             if self.owner_holds(file, generation, watch)? {
-                let owner = &self.owners[file];
-                return Ok((owner.project.clone(), owner.compiles_file));
+                return Ok(of(&self.owners[file]));
             }
             self.owners.remove(file)
         } else {
@@ -2522,8 +2553,8 @@ impl Workspace {
             }
         };
         let moved_from = moved_from.map(|owner| owner.project);
+        let ownership = of(&walked);
         let project = walked.project.clone();
-        let compiles_file = walked.compiles_file;
         if moved_from.is_some_and(|before| before != project) {
             // What the client was shown for this file came from another
             // project: everything derived from the old answer is stale.
@@ -2534,7 +2565,7 @@ impl Workspace {
             self.projects_generation.0 += 1;
         }
         self.owners.insert(file.to_path_buf(), walked);
-        Ok((project, compiles_file))
+        Ok(ownership)
     }
 
     /// Whether the remembered owner of `file` still stands in `generation`:
@@ -2588,6 +2619,8 @@ impl Workspace {
         let mut listings = Vec::new();
         let mut consulted = Vec::new();
         let mut owner = None;
+        // Whether the walk stopped at a project it couldn't decide.
+        let mut stopped = false;
         let ceiling = self.ownership_ceiling.clone();
         'climb: for d in walk_dirs(file, ceiling.as_deref()) {
             let mut inconclusive = false;
@@ -2614,10 +2647,12 @@ impl Workspace {
             // inconclusive, we can't safely prefer a farther project over it,
             // so stop refining and defer to the heuristic.
             if inconclusive {
+                stopped = true;
                 break;
             }
         }
         let compiles_file = owner.is_some();
+        let no_project_compiles = owner.is_none() && !stopped;
         let project = match owner {
             Some(member) => member,
             None => find_owning_project(
@@ -2630,6 +2665,7 @@ impl Workspace {
         Ok(Owner {
             project,
             compiles_file,
+            no_project_compiles,
             listings,
             consulted,
             validated_in: generation,

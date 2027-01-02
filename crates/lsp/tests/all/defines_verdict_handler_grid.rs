@@ -74,6 +74,16 @@ impl DefinesState {
         }
     }
 
+    /// Whether the project's Compile set is trustworthy, or there is no
+    /// project. Where it isn't, find-references can't tell whether a
+    /// signature file pairs with the file, and gives no list.
+    fn compile_set_certain(self) -> bool {
+        matches!(
+            self,
+            DefinesState::NoProject | DefinesState::Certain | DefinesState::Evaluation
+        )
+    }
+
     /// Check whether we know enough to parse a file whose `#if` directives
     /// read these symbols.
     fn decides(self, reads: SymbolsRead) -> bool {
@@ -329,7 +339,9 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
                 state.docs.insert(uri.clone(), text.to_string());
-                let expected = state_kind.decides(reads);
+                let expected = state_kind.decides(reads)
+                    && (!matches!(handler, Handler::References)
+                        || state_kind.compile_set_certain());
                 let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
                     Ok(answered) => answered,
                     Err(why) => {

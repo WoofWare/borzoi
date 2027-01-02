@@ -6367,16 +6367,38 @@ let private pairwiseSymbolNumbering (uses: FSharpSymbolUse[]) : FSharpSymbol -> 
             declared.Add(u.Symbol, last)
     numbersOf
 
-/// One record of `symbol-numbers-check`: a use, and the numbers
-/// [`symbolNumbering`] and [`pairwiseSymbolNumbering`] give its symbol.
+/// For each use, the indices into `uses` of every use whose symbol F#
+/// calls the same as its own (`IsEffectivelySameAs`, asked of its symbol),
+/// itself included. F#'s equality of symbols isn't transitive, so this is
+/// asked of each pair rather than read off a numbering. Quadratic, for small
+/// test projects.
+let private sameAsIndices (uses: FSharpSymbolUse[]) : FSharpSymbolUse -> int * int list =
+    let index = System.Collections.Generic.Dictionary<FSharpSymbolUse, int>(HashIdentity.Reference)
+    uses |> Array.iteri (fun i u -> index[u] <- i)
+    fun u ->
+        let same =
+            [ for j in 0 .. uses.Length - 1 do
+                  if u.Symbol.IsEffectivelySameAs uses[j].Symbol then
+                      yield j ]
+        index[u], same
+
+/// One record of `symbol-numbers-check`: a use, the numbers
+/// [`symbolNumbering`] and [`pairwiseSymbolNumbering`] give its symbol, its
+/// index among the project's uses (`Index`), and the indices of every use
+/// F# calls the same as it ([`sameAsIndices`], `SameAs`).
 let private symbolNumbersCheckUse (uses: FSharpSymbolUse[]) =
     let byName = symbolNumbering uses
     let pairwise = pairwiseSymbolNumbering uses
+    let sameAs = sameAsIndices uses
     fun (u: FSharpSymbolUse) ->
+        let index, same = sameAs u
         {| SymbolName = u.Symbol.DisplayName
            Range = u.Range
            Numbers = byName u.Symbol
-           Pairwise = pairwise u.Symbol |}
+           Pairwise = pairwise u.Symbol
+           Index = index
+           SameAs = same
+           IsFromDefinition = u.IsFromDefinition |}
 
 /// Normalise one symbol use to the JSON shape the sema differential consumes:
 /// the symbol's display name, the use range, whether it is the defining
@@ -11586,7 +11608,7 @@ let private usage () =
     eprintfn "  overloads <source-path>  dump the chosen overload at each call node (overload-resolution oracle)"
     eprintfn "  file-batch               resident single-file oracle: one JSON request/line {kind,path,refs,langversion?}, one compact JSON response/line"
     eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,assemblyName,inputsMayChange,symbolNumbers}, one compact {Files,Diagnostics} response/line, from the whole-project check; symbolNumbers adds each record's SymbolNumbers"
-    eprintfn "  symbol-numbers-check     read paths from stdin, check them as one project, and print each use's SymbolNumbers beside a comparison of every pair"
+    eprintfn "  symbol-numbers-check     read paths from stdin, check them as one project, and print each use's SymbolNumbers beside a comparison of every pair, its Index, and SameAs, the indices of every use F# calls the same as it"
     eprintfn "  uses-project-graph-batch resident project-graph oracle: one JSON request/line, {op:check,projects,check} (project refs as FSharpReference), {op:compile,project,outDir} or {op:referenced,projects,check,target}"
     eprintfn "  script-options-batch     test oracle: per path on stdin, the shared and the own-directory script resolution {ResolvedAs,Shared,Direct}"
     eprintfn "  xmldoc-batch             resident source-XML-doc oracle: one JSON request/line {paths,defines,langversion,inputsMayChange}, one compact {Files,Diagnostics} response/line, from the whole-project check"
