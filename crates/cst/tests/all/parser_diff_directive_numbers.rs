@@ -3,16 +3,18 @@
 //!
 //! F#'s grammar takes only an `INT32` there (`hashDirectiveArg` in
 //! `pars.fsy`): an integer with no suffix or with `l`. Any other number is a
-//! syntax error over it. We report that error where such a number is the
-//! first thing after the directive's name, on the directive's own line, with
-//! no tab or lone CR before it, unless the directive is `light` or `indent`,
-//! and unless another error starts between the `#` and the number's end.
+//! syntax error over it. We report that error where the directive's
+//! arguments stop at such a number, on the directive's own line, with no tab
+//! or lone CR before it, unless the directive is `light` or `indent`, an
+//! argument before it is a byte string, or another error starts between the
+//! `#` and the number's end.
 //!
 //! One closed grid, for `.fs` and `.fsi`: what comes before the directive,
 //! the directive's head, the gap before the number, the number, and what
 //! follows it. The test every change runs takes a subset of the gaps,
 //! numbers and endings that still reaches every class of difference; the
-//! full product is an ignored test, for running by hand.
+//! full product is an ignored test, for running by hand. A second grid puts
+//! every number after one or two arguments of each kind F# takes.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
@@ -125,6 +127,7 @@ const QUICK_ENDINGS: &[&str] = &["\n", " 1\n"];
 
 /// The dimensions of a grid.
 struct Grid {
+    heads: &'static [&'static str],
     gaps: &'static [&'static str],
     numbers: &'static [&'static str],
     endings: &'static [&'static str],
@@ -156,7 +159,7 @@ fn cells(grid: &Grid) -> Vec<Cell> {
         (FileKind::Sig, SIG_CONTEXTS),
     ] {
         for &context in contexts {
-            for &head in HEADS {
+            for &head in grid.heads {
                 for &gap in grid.gaps {
                     for &number in grid.numbers {
                         for &ending in grid.endings {
@@ -271,10 +274,10 @@ const INT32S: &[&str] = &["1", "1l", "2147483648"];
 /// - on a later line, layout can make the number a declaration of its own,
 ///   and we report nothing there (#2459);
 /// - `#foo do` ends the directive at `do`, before the number (#2459);
-/// - after an argument (`#foo "s" 1L`), we report nothing: we may have taken
-///   it for one F# doesn't (`"s"B`), or stopped at one F# takes (`1l`),
-///   #2459;
-/// - F# rejects a byte string among the arguments, which we take (#2459);
+/// - we stop the arguments at an integer with `l`, which F# takes as an
+///   `INT32`, so we don't reach a number after it (`#foo 1l 1L`, #2459);
+/// - F# rejects a byte string among the arguments, which we take, and we
+///   report nothing after one (#2459);
 /// - F# rejects `..` among the arguments, and we report nothing (#2459);
 /// - F# reports a tab or a lone CR between the `#` and the number itself,
 ///   where we report nothing;
@@ -292,9 +295,8 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
             head: "#foo do", ..
         } => "after `do`",
         Cell {
-            head: "#r \"a.dll\"" | "#foo \"s\"" | "#foo 1" | "#foo 1l" | "#foo x",
-            ..
-        } if !int32 => "after an argument",
+            head: "#foo 1l", ..
+        } if !int32 => "after `1l`",
         Cell { gap, .. } if gap.contains('\t') => "a tab before the number",
         Cell { gap, .. } if gap.contains('\r') => "a lone CR before the number",
         Cell {
@@ -315,30 +317,30 @@ fn why_we_accept(cell: &Cell) -> Option<&'static str> {
 /// and how many we reject by our error over the number alone. Pinned, so
 /// that a change to either moves a count.
 const QUICK_EXPECTED: &[(&str, usize)] = &[
-    ("`..`", 16),
+    ("`..`", 48),
     ("a byte string argument", 88),
-    ("a lone CR before the number", 304),
-    ("a sign glued to what precedes it", 16),
-    ("a tab before the number", 352),
+    ("a lone CR before the number", 528),
+    ("a sign glued to what precedes it", 48),
+    ("a tab before the number", 576),
+    ("after `1l`", 172),
     ("after `do`", 156),
     ("after `light` or `indent`", 851),
-    ("after an argument", 812),
     ("on a later line", 72),
-    ("our error alone", 64),
+    ("our error alone", 192),
 ];
 
 /// [`QUICK_EXPECTED`] for the full grid.
 const FULL_EXPECTED: &[(&str, usize)] = &[
-    ("`..`", 48),
+    ("`..`", 144),
     ("a byte string argument", 976),
-    ("a lone CR before the number", 1616),
-    ("a sign glued to what precedes it", 32),
-    ("a tab before the number", 1824),
+    ("a lone CR before the number", 3216),
+    ("a sign glued to what precedes it", 96),
+    ("a tab before the number", 3424),
+    ("after `1l`", 1272),
     ("after `do`", 1184),
     ("after `light` or `indent`", 7810),
-    ("after an argument", 6520),
     ("on a later line", 4704),
-    ("our error alone", 912),
+    ("our error alone", 2800),
 ];
 
 /// The quick grid against F# ([`check_grid`]): every head and context, with
@@ -347,6 +349,7 @@ const FULL_EXPECTED: &[(&str, usize)] = &[
 fn directive_numbers_read_as_fcs_reads_them() {
     check_grid(
         &Grid {
+            heads: HEADS,
             gaps: QUICK_GAPS,
             numbers: QUICK_NUMBERS,
             endings: QUICK_ENDINGS,
@@ -362,11 +365,48 @@ fn directive_numbers_read_as_fcs_reads_them() {
 fn directive_numbers_read_as_fcs_reads_them_in_full() {
     check_grid(
         &Grid {
+            heads: HEADS,
             gaps: GAPS,
             numbers: NUMBERS,
             endings: ENDINGS,
         },
         FULL_EXPECTED,
+    );
+}
+
+/// Directives whose arguments so far are each of a kind F# takes: a string,
+/// an identifier and an `INT32`, one or two of them.
+const LATER_HEADS: &[&str] = &[
+    "#foo \"s\"",
+    "#foo x",
+    "#foo 1",
+    "#foo \"s\" \"s\"",
+    "#foo \"s\" x",
+    "#foo \"s\" 1",
+    "#foo x \"s\"",
+    "#foo x x",
+    "#foo x 1",
+    "#foo 1 \"s\"",
+    "#foo 1 x",
+    "#foo 1 1",
+];
+
+/// [`QUICK_EXPECTED`] for the grid of [`LATER_HEADS`].
+const LATER_EXPECTED: &[(&str, usize)] = &[("`..`", 96), ("our error alone", 2304)];
+
+/// Every number of the full grid as a directive's second and third argument,
+/// after each kind of argument F# takes ([`LATER_HEADS`]), against F#
+/// ([`check_grid`]).
+#[test]
+fn numbers_after_other_arguments_read_as_fcs_reads_them() {
+    check_grid(
+        &Grid {
+            heads: LATER_HEADS,
+            gaps: &[" "],
+            numbers: NUMBERS,
+            endings: ENDINGS,
+        },
+        LATER_EXPECTED,
     );
 }
 
