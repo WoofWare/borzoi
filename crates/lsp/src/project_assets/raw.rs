@@ -86,6 +86,17 @@ pub struct RawProject {
 pub struct RawProjectFramework {
     #[serde(rename = "frameworkReferences", default)]
     pub framework_references: BTreeMap<String, serde_json::Value>,
+    /// What the restore downloaded beside the packages: the targeting packs that the
+    /// SDK hasn't got, each in the one version that the build uses.
+    #[serde(rename = "downloadDependencies", default)]
+    pub download_dependencies: Vec<RawDownload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawDownload {
+    pub name: String,
+    /// A range of versions, which for a targeting pack holds one: `[8.0.31, 8.0.31]`.
+    pub version: String,
 }
 
 /// JSON-order-preserving serde for the `packageFolders` field.

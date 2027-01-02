@@ -30,7 +30,10 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, JudgedBuilds, ProjectId, ReferenceSet, SemanticState, build_env_through};
+use super::{
+    DllCache, JudgedBuilds, ProjectId, ReferenceList, ReferenceSet, SemanticState,
+    build_env_through,
+};
 use crate::assembly_cache::{AssemblyCache, DoubtedDlls};
 use crate::vfs::Nanos;
 use crate::workspace::{ReadThrough, Workspace};
@@ -220,8 +223,8 @@ fn run(
         let observer = ws.reads_begin();
         let folders = std::slice::from_ref(&fixture.nuget);
         let packages = ws.package_dirs(&project, None, folders, &dlls, observer.began());
-        let paths = dlls.iter().map(PathBuf::as_path);
-        build_env_through(paths, used, &packages, &observer);
+        let paths = ReferenceList::of_unknown_origin(dlls.iter().cloned());
+        build_env_through(&paths, used, &packages, &observer);
         ws.end_generation();
     }
 
@@ -247,8 +250,12 @@ fn run(
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = reads.began().observer();
-        let (.., one, _) =
-            build_env_through(std::iter::once(dll.as_path()), used, &packages, &observer);
+        let (.., one, _) = build_env_through(
+            &ReferenceList::of_unknown_origin([dll.clone()]),
+            used,
+            &packages,
+            &observer,
+        );
         through.absorb(one);
         let (read, counts) = observer.finish();
         if *present && counts.opens == 0 {
@@ -440,7 +447,7 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
         assert_eq!(before, ReadCounts::default(), "precondition");
         ws.begin_generation(now());
         let refs = ReferenceSet {
-            dlls: vec![dll.clone()],
+            dlls: ReferenceList::of_unknown_origin([dll.clone()]),
             edges: Vec::new(),
             retryable,
             unrecorded: Vec::new(),

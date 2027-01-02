@@ -982,115 +982,115 @@ rootless-lower WidgetX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours 
 rootless-lower WidgetX OpenAnnot	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree
 rootless-lower WidgetX OpenStatic	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 rootless-lower WidgetX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
-sibling-lib PointL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours decline
+sibling-lib PointL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours agree
 sibling-lib PointL Bare	erroring | AlLib=- ours decline; PointL=- ours decline
 sibling-lib PointL Ctor	erroring | AlLib=- ours decline; PointL=- ours decline
-sibling-lib PointL Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours decline; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LPoint.Ping:member ours decline
-sibling-lib PointL OpenAnnot	clean | PointL=SemaAliasLib:AlLib.PointL:type ours decline
-sibling-lib PointL OpenStatic	clean | PointL=SemaAliasLib:AlLib.PointL:type ours decline; Make=SemaAliasLib:AlLib.LPoint.Make:member ours decline
-sibling-lib PointL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours decline; Make=SemaAliasLib:AlLib.LPoint.Make:member ours decline
-sibling-lib PointX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline
+sibling-lib PointL Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours agree; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LPoint.Ping:member ours agree
+sibling-lib PointL OpenAnnot	clean | PointL=SemaAliasLib:AlLib.PointL:type ours agree
+sibling-lib PointL OpenStatic	clean | PointL=SemaAliasLib:AlLib.PointL:type ours agree; Make=SemaAliasLib:AlLib.LPoint.Make:member ours agree
+sibling-lib PointL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours agree; Make=SemaAliasLib:AlLib.LPoint.Make:member ours agree
+sibling-lib PointX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree
 sibling-lib PointX Bare	erroring | AlLib=- ours decline; PointX=- ours decline
 sibling-lib PointX Ctor	erroring | AlLib=- ours decline; PointX=- ours decline
-sibling-lib PointX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Point.Ping:member ours decline
-sibling-lib PointX OpenAnnot	clean | PointX=SemaAliasLib:AlLib.PointX:type ours decline
-sibling-lib PointX OpenStatic	clean | PointX=SemaAliasLib:AlLib.PointX:type ours decline; Make=SemaAliasTarget:AtTarget.Point.Make:member ours decline
-sibling-lib PointX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline; Make=SemaAliasTarget:AtTarget.Point.Make:member ours decline
-sibling-lib ShapeChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline
+sibling-lib PointX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Point.Ping:member ours agree
+sibling-lib PointX OpenAnnot	clean | PointX=SemaAliasLib:AlLib.PointX:type ours agree
+sibling-lib PointX OpenStatic	clean | PointX=SemaAliasLib:AlLib.PointX:type ours agree; Make=SemaAliasTarget:AtTarget.Point.Make:member ours agree
+sibling-lib PointX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree; Make=SemaAliasTarget:AtTarget.Point.Make:member ours agree
+sibling-lib ShapeChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree
 sibling-lib ShapeChain Bare	erroring | AlLib=- ours decline; ShapeChain=- ours decline
-sibling-lib ShapeChain Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
+sibling-lib ShapeChain Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours agree
 sibling-lib ShapeChain Ctor	erroring | AlLib=- ours decline; ShapeChain=- ours decline
-sibling-lib ShapeChain OpenAnnot	clean | ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline
-sibling-lib ShapeChain OpenStatic	clean | ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; Make=SemaAliasLib:AlLib.LShape.Make:member ours decline
-sibling-lib ShapeChain Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
-sibling-lib ShapeChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; Make=SemaAliasLib:AlLib.LShape.Make:member ours decline
-sibling-lib ShapeL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline
+sibling-lib ShapeChain OpenAnnot	clean | ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree
+sibling-lib ShapeChain OpenStatic	clean | ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
+sibling-lib ShapeChain Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
+sibling-lib ShapeChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
+sibling-lib ShapeL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree
 sibling-lib ShapeL Bare	erroring | AlLib=- ours decline; ShapeL=- ours decline
-sibling-lib ShapeL Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
+sibling-lib ShapeL Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours agree
 sibling-lib ShapeL Ctor	erroring | AlLib=- ours decline; ShapeL=- ours decline
-sibling-lib ShapeL OpenAnnot	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline
-sibling-lib ShapeL OpenStatic	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; Make=SemaAliasLib:AlLib.LShape.Make:member ours decline
-sibling-lib ShapeL Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
-sibling-lib ShapeL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; Make=SemaAliasLib:AlLib.LShape.Make:member ours decline
-sibling-lib ShapeN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline
-sibling-lib ShapeN Bare	erroring | AlLib=- ours decline; Nest=- ours decline; ShapeN=- ours decline
-sibling-lib ShapeN Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-lib ShapeN Ctor	erroring | AlLib=- ours decline; Nest=- ours decline; ShapeN=- ours decline
-sibling-lib ShapeN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline
+sibling-lib ShapeL OpenAnnot	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree
+sibling-lib ShapeL OpenStatic	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
+sibling-lib ShapeL Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
+sibling-lib ShapeL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
+sibling-lib ShapeN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree
+sibling-lib ShapeN Bare	erroring | AlLib=- ours decline; Nest=- ours ungraded SemaAliasLib:AlLib.Nest:module; ShapeN=- ours decline
+sibling-lib ShapeN Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours agree
+sibling-lib ShapeN Ctor	erroring | AlLib=- ours decline; Nest=- ours ungraded SemaAliasLib:AlLib.Nest:module; ShapeN=- ours decline
+sibling-lib ShapeN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree
 sibling-lib ShapeN OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-lib ShapeN Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-lib ShapeN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-lib ShapeX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline
+sibling-lib ShapeN Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-lib ShapeN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-lib ShapeX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree
 sibling-lib ShapeX Bare	erroring | AlLib=- ours decline; ShapeX=- ours decline
-sibling-lib ShapeX Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-lib ShapeX Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours agree
 sibling-lib ShapeX Ctor	erroring | AlLib=- ours decline; ShapeX=- ours decline
-sibling-lib ShapeX OpenAnnot	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline
-sibling-lib ShapeX OpenStatic	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-lib ShapeX Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-lib ShapeX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-lib WidgetChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline
+sibling-lib ShapeX OpenAnnot	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree
+sibling-lib ShapeX OpenStatic	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-lib ShapeX Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-lib ShapeX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-lib WidgetChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree
 sibling-lib WidgetChain Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-lib WidgetChain Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetChain Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-lib WidgetChain OpenAnnot	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline
-sibling-lib WidgetChain OpenStatic	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetComp Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours decline
+sibling-lib WidgetChain Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-lib WidgetChain OpenAnnot	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree
+sibling-lib WidgetChain OpenStatic	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetComp Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours agree
 sibling-lib WidgetComp Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-lib WidgetComp Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib..ctor:ctor ours decline
-sibling-lib WidgetComp Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours decline; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours decline
-sibling-lib WidgetComp OpenAnnot	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours decline
-sibling-lib WidgetComp OpenStatic	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:module ours decline; Make=SemaAliasLib:AlLib.WidgetComp.Make:member ours decline
+sibling-lib WidgetComp Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours agree; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours agree
+sibling-lib WidgetComp OpenAnnot	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours agree
+sibling-lib WidgetComp OpenStatic	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:module ours agree; Make=SemaAliasLib:AlLib.WidgetComp.Make:member ours agree
 sibling-lib WidgetComp Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetCompX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline
+sibling-lib WidgetCompX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree
 sibling-lib WidgetCompX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-lib WidgetCompX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetCompX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-lib WidgetCompX OpenAnnot	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline
-sibling-lib WidgetCompX OpenStatic	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:module ours decline; Make=SemaAliasLib:AlLib.WidgetCompX.Make:member ours decline
+sibling-lib WidgetCompX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-lib WidgetCompX OpenAnnot	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree
+sibling-lib WidgetCompX OpenStatic	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:module ours agree; Make=SemaAliasLib:AlLib.WidgetCompX.Make:member ours agree
 sibling-lib WidgetCompX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetHit Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline
+sibling-lib WidgetHit Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree
 sibling-lib WidgetHit Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-lib WidgetHit Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetHit Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-lib WidgetHit OpenAnnot	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline
-sibling-lib WidgetHit OpenStatic	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetHit Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours decline
+sibling-lib WidgetHit Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-lib WidgetHit OpenAnnot	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree
+sibling-lib WidgetHit OpenStatic	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetHit Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree
 sibling-lib WidgetL Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-lib WidgetL Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib..ctor:ctor ours decline
-sibling-lib WidgetL Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours decline; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours decline
-sibling-lib WidgetL OpenAnnot	clean | WidgetL=SemaAliasLib:AlLib.WidgetL:type ours decline
-sibling-lib WidgetL OpenStatic	clean | WidgetL=SemaAliasLib:AlLib.WidgetL:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline
-sibling-lib WidgetN Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib..ctor:ctor ours decline
-sibling-lib WidgetN Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib..ctor:ctor ours decline
-sibling-lib WidgetN Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours decline
-sibling-lib WidgetN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline
+sibling-lib WidgetL Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours agree
+sibling-lib WidgetL OpenAnnot	clean | WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree
+sibling-lib WidgetL OpenStatic	clean | WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
+sibling-lib WidgetL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
+sibling-lib WidgetN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree
+sibling-lib WidgetN Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib..ctor:ctor ours decline
+sibling-lib WidgetN Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib..ctor:ctor ours decline
+sibling-lib WidgetN Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours agree
+sibling-lib WidgetN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree
 sibling-lib WidgetN OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetNX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline
-sibling-lib WidgetNX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetNX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetNX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-lib WidgetNX OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline
+sibling-lib WidgetN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
+sibling-lib WidgetNX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree
+sibling-lib WidgetNX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
+sibling-lib WidgetNX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
+sibling-lib WidgetNX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-lib WidgetNX OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree
 sibling-lib WidgetNX OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetNX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetOver Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours decline
+sibling-lib WidgetNX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetOver Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree
 sibling-lib WidgetOver Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-lib WidgetOver Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib..ctor:ctor ours decline
-sibling-lib WidgetOver Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours decline; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours decline
-sibling-lib WidgetOver OpenAnnot	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours decline
-sibling-lib WidgetOver OpenStatic	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetOver Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-lib WidgetX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline
+sibling-lib WidgetOver Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree; x=local:x:member ours agree; Ping=SemaAliasLib:AlLib.LWidget.Ping:member ours agree
+sibling-lib WidgetOver OpenAnnot	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree
+sibling-lib WidgetOver OpenStatic	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
+sibling-lib WidgetOver Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
+sibling-lib WidgetX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree
 sibling-lib WidgetX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-lib WidgetX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-lib WidgetX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-lib WidgetX OpenAnnot	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline
-sibling-lib WidgetX OpenStatic	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-lib WidgetX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
+sibling-lib WidgetX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-lib WidgetX OpenAnnot	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree
+sibling-lib WidgetX OpenStatic	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-lib WidgetX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 sibling-target PointL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours agree
 sibling-target PointL Bare	erroring | AlLib=- ours decline; PointL=- ours decline
 sibling-target PointL Ctor	erroring | AlLib=- ours decline; PointL=- ours decline
@@ -1098,13 +1098,13 @@ sibling-target PointL Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours d
 sibling-target PointL OpenAnnot	clean | PointL=SemaAliasLib:AlLib.PointL:type ours agree
 sibling-target PointL OpenStatic	clean | PointL=SemaAliasLib:AlLib.PointL:type ours agree; Make=SemaAliasLib:AlLib.LPoint.Make:member ours agree
 sibling-target PointL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours agree; Make=SemaAliasLib:AlLib.LPoint.Make:member ours agree
-sibling-target PointX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline
+sibling-target PointX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree
 sibling-target PointX Bare	erroring | AlLib=- ours decline; PointX=- ours decline
 sibling-target PointX Ctor	erroring | AlLib=- ours decline; PointX=- ours decline
-sibling-target PointX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Point.Ping:member ours decline
-sibling-target PointX OpenAnnot	clean | PointX=SemaAliasLib:AlLib.PointX:type ours decline
-sibling-target PointX OpenStatic	clean | PointX=SemaAliasLib:AlLib.PointX:type ours decline; Make=SemaAliasTarget:AtTarget.Point.Make:member ours decline
-sibling-target PointX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours decline; Make=SemaAliasTarget:AtTarget.Point.Make:member ours decline
+sibling-target PointX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Point.Ping:member ours agree
+sibling-target PointX OpenAnnot	clean | PointX=SemaAliasLib:AlLib.PointX:type ours agree
+sibling-target PointX OpenStatic	clean | PointX=SemaAliasLib:AlLib.PointX:type ours agree; Make=SemaAliasTarget:AtTarget.Point.Make:member ours agree
+sibling-target PointX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; PointX=SemaAliasLib:AlLib.PointX:type ours agree; Make=SemaAliasTarget:AtTarget.Point.Make:member ours agree
 sibling-target ShapeChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree
 sibling-target ShapeChain Bare	erroring | AlLib=- ours decline; ShapeChain=- ours decline
 sibling-target ShapeChain Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeChain=SemaAliasLib:AlLib.ShapeChain:type ours agree; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours agree
@@ -1121,29 +1121,29 @@ sibling-target ShapeL OpenAnnot	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ou
 sibling-target ShapeL OpenStatic	clean | ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
 sibling-target ShapeL Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours decline; LDot=SemaAliasLib:AlLib.LShape.LDot:unioncase ours decline
 sibling-target ShapeL Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeL=SemaAliasLib:AlLib.ShapeL:type ours agree; Make=SemaAliasLib:AlLib.LShape.Make:member ours agree
-sibling-target ShapeN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline
-sibling-target ShapeN Bare	erroring | AlLib=- ours decline; Nest=- ours decline; ShapeN=- ours decline
-sibling-target ShapeN Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-target ShapeN Ctor	erroring | AlLib=- ours decline; Nest=- ours decline; ShapeN=- ours decline
-sibling-target ShapeN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline
+sibling-target ShapeN Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree
+sibling-target ShapeN Bare	erroring | AlLib=- ours decline; Nest=- ours ungraded SemaAliasLib:AlLib.Nest:module; ShapeN=- ours decline
+sibling-target ShapeN Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours agree
+sibling-target ShapeN Ctor	erroring | AlLib=- ours decline; Nest=- ours ungraded SemaAliasLib:AlLib.Nest:module; ShapeN=- ours decline
+sibling-target ShapeN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree
 sibling-target ShapeN OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-target ShapeN Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-target ShapeN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-target ShapeX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline
+sibling-target ShapeN Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-target ShapeN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; ShapeN=SemaAliasLib:AlLib.Nest.ShapeN:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-target ShapeX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree
 sibling-target ShapeX Bare	erroring | AlLib=- ours decline; ShapeX=- ours decline
-sibling-target ShapeX Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-target ShapeX Case	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours agree
 sibling-target ShapeX Ctor	erroring | AlLib=- ours decline; ShapeX=- ours decline
-sibling-target ShapeX OpenAnnot	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline
-sibling-target ShapeX OpenStatic	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-target ShapeX Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
-sibling-target ShapeX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours decline
-sibling-target WidgetChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline
+sibling-target ShapeX OpenAnnot	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree
+sibling-target ShapeX OpenStatic	clean | ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-target ShapeX Pattern	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours decline; Dot=SemaAliasTarget:AtTarget.Shape.Dot:unioncase ours decline
+sibling-target ShapeX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; ShapeX=SemaAliasLib:AlLib.ShapeX:type ours agree; Make=SemaAliasTarget:AtTarget.Shape.Make:member ours agree
+sibling-target WidgetChain Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree
 sibling-target WidgetChain Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-target WidgetChain Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetChain Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-target WidgetChain OpenAnnot	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline
-sibling-target WidgetChain OpenStatic	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-target WidgetChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
+sibling-target WidgetChain Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-target WidgetChain OpenAnnot	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree
+sibling-target WidgetChain OpenStatic	clean | WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-target WidgetChain Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetChain=SemaAliasLib:AlLib.WidgetChain:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 sibling-target WidgetComp Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours agree
 sibling-target WidgetComp Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-target WidgetComp Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib..ctor:ctor ours decline
@@ -1151,20 +1151,20 @@ sibling-target WidgetComp Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ou
 sibling-target WidgetComp OpenAnnot	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours agree
 sibling-target WidgetComp OpenStatic	clean | WidgetComp=SemaAliasLib:AlLib.WidgetComp:module ours agree; Make=SemaAliasLib:AlLib.WidgetComp.Make:member ours agree
 sibling-target WidgetComp Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetComp=SemaAliasLib:AlLib.WidgetComp:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
-sibling-target WidgetCompX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline
+sibling-target WidgetCompX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree
 sibling-target WidgetCompX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-target WidgetCompX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetCompX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-target WidgetCompX OpenAnnot	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline
+sibling-target WidgetCompX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-target WidgetCompX OpenAnnot	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours agree
 sibling-target WidgetCompX OpenStatic	clean | WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:module ours agree; Make=SemaAliasLib:AlLib.WidgetCompX.Make:member ours agree
 sibling-target WidgetCompX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetCompX=SemaAliasLib:AlLib.WidgetCompX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-target WidgetHit Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline
+sibling-target WidgetHit Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree
 sibling-target WidgetHit Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-target WidgetHit Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetHit Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-target WidgetHit OpenAnnot	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline
-sibling-target WidgetHit OpenStatic	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-target WidgetHit Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
+sibling-target WidgetHit Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-target WidgetHit OpenAnnot	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree
+sibling-target WidgetHit OpenStatic	clean | WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-target WidgetHit Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetHit=SemaAliasLib:AlLib.WidgetHit:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 sibling-target WidgetL Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib.WidgetL:type ours agree
 sibling-target WidgetL Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-target WidgetL Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetL=SemaAliasLib:AlLib..ctor:ctor ours decline
@@ -1179,13 +1179,13 @@ sibling-target WidgetN Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours 
 sibling-target WidgetN OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree
 sibling-target WidgetN OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours decline; Make=SemaAliasLib:AlLib.LWidget.Make:member ours decline
 sibling-target WidgetN Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetN=SemaAliasLib:AlLib.Nest.WidgetN:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
-sibling-target WidgetNX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline
-sibling-target WidgetNX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetNX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetNX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-target WidgetNX OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline
+sibling-target WidgetNX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree
+sibling-target WidgetNX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
+sibling-target WidgetNX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
+sibling-target WidgetNX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-target WidgetNX OpenAnnot	clean | Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree
 sibling-target WidgetNX OpenStatic	clean | Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-target WidgetNX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours decline; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
+sibling-target WidgetNX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; Nest=SemaAliasLib:AlLib.Nest:module ours agree; WidgetNX=SemaAliasLib:AlLib.Nest.WidgetNX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 sibling-target WidgetOver Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree
 sibling-target WidgetOver Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib..ctor:ctor ours decline
 sibling-target WidgetOver Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib..ctor:ctor ours decline
@@ -1193,13 +1193,13 @@ sibling-target WidgetOver Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ou
 sibling-target WidgetOver OpenAnnot	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree
 sibling-target WidgetOver OpenStatic	clean | WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
 sibling-target WidgetOver Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetOver=SemaAliasLib:AlLib.WidgetOver:type ours agree; Make=SemaAliasLib:AlLib.LWidget.Make:member ours agree
-sibling-target WidgetX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline
+sibling-target WidgetX Annot	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree
 sibling-target WidgetX Bare	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
 sibling-target WidgetX Ctor	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasTarget:AtTarget..ctor:ctor ours decline
-sibling-target WidgetX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours decline
-sibling-target WidgetX OpenAnnot	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline
-sibling-target WidgetX OpenStatic	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
-sibling-target WidgetX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours decline; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours decline
+sibling-target WidgetX Instance	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; x=local:x:member ours agree; Ping=SemaAliasTarget:AtTarget.Widget.Ping:member ours agree
+sibling-target WidgetX OpenAnnot	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree
+sibling-target WidgetX OpenStatic	clean | WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
+sibling-target WidgetX Static	clean | AlLib=SemaAliasLib:AlLib:namespace ours decline; WidgetX=SemaAliasLib:AlLib.WidgetX:type ours agree; Make=SemaAliasTarget:AtTarget.Widget.Make:member ours agree
 skipped PointL Annot	clean | AlLib=SemaAliasCollide:AlLib:namespace ours decline; PointL=SemaAliasLib:AlLib.PointL:type ours decline
 skipped PointL Bare	erroring | AlLib=- ours decline; PointL=- ours decline
 skipped PointL Ctor	erroring | AlLib=- ours decline; PointL=- ours decline
