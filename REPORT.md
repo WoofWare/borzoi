@@ -1,8 +1,8 @@
 # #2197, second restart: no answer for a renamed property, and nothing else silenced
 
-Branch `claude/renamed-properties-by-type-2197`, one commit on `5beb87a2c`: `99a86e98d6569790a4850d71ad6231b0c9e2d0b6`.
+Branch `claude/renamed-properties-by-type-2197`, one commit on `2142bee41`: `d5033eb24a17ea0b25c29bf21bb5bec3d104bdee`. **It waits for the user after round 5.**
 
-It follows your five points. It is 376 lines of product code and 72 of comments, with 74 of `main`'s lines replaced.
+It follows your five points. It is 378 lines of product code and 74 of comments, with 74 of `main`'s lines replaced.
 
 ## What it claims
 
@@ -18,6 +18,30 @@ hides or lists without the attribute (#2510).
 
 **One thing is wider than you wrote:** in `New.Shapes.T.Prop`, the module `Shapes` has no answer either, and
 not just `T`. `main` has one way to decline a path, which is the whole of it.
+
+## The finding of round 5
+
+**The signature's word on `static` replaces the accessor's now,** for every name that the signature has. Before, both were
+kept. So an instance property that the compiler makes static counted as both, and after `open type` it hid an
+older name that F# still finds.
+
+- `[<CompilationRepresentation(Static)>]` isn't the only way to get there. **An instance property of a union with a null case
+  (`UseNullAsTrueValue`) is compiled as static too,** and had the same fault.
+- Both are in the test of every name, which now also demands F#'s answer after `open type` of an instance form. It failed for
+  both before the fix. The representation is in the grid of members as well (`Accessors::AsStatic`).
+- F# has 91 types to answer for now, and the list of names is the same five.
+- F#'s compiler fails on the reverse (a static property made an instance one: internal error FS0073), on an event made
+  static, and on two properties of one compiled name of which only one is made static. So those can't occur.
+
+**Is this the only place where the metadata's word is taken over the signature's for a property?**
+
+- **In this change, one is left: a name that only the accessors give.** The signature doesn't have the property, or has it
+  without the attribute (a signature file, #2510). Then the accessor says whether it's static, and the names are refused on its word alone.
+  After `open type`, that can lose an older name that F# finds, as here. It can't give a wrong name. The same goes for a library whose signature can't be read.
+- **On `main`, staticness is already the signature's:** `settle_compiled_shapes` gives a member the shape that F# declares, or leaves it out. My list
+  was made beside that step and didn't have it.
+- On `main`, a property's type, its access and its `[<Obsolete>]` come from the metadata. I read that in the code, and haven't
+  tested whether any of them can differ from what F# says.
 
 ## The findings of round 4
 
@@ -63,14 +87,14 @@ costs, and not one of a renamed name: no library there has any.
 **Yes, for every form that I could think of, by F#'s own answer.** `every_name_that_finds_a_renamed_property_is_refused`
 builds a property `O` that compiles to `S`: with a getter, a setter, both, `member val`, the attribute on
 the setter alone, an index, and as a `[<CLIEvent>]`. Each is static or not, in a plain and in a generic type, in an
-interface (if static), and inherited from both kinds. That's 62 types. On each, F# is asked for `O` and `S`, bare and with `get_`, `set_`,
+interface (if static), and inherited from both kinds. That was 62 types in round 4, and is 91 now. On each, F# is asked for `O` and `S`, bare and with `get_`, `set_`,
 `add_`, `remove_`, `raise_` and `fire_`, by path or on an instance, and after `open type` for a static one. It finds:
 
-| name | on how many of the 62 types |
+| name | on how many of the 91 types |
 |---|---|
-| `O` | 62 |
-| `get_O` | 53 (all but those without a getter) |
-| `set_O` | 35 |
+| `O` | 91 |
+| `get_O` | 77 (all but those without a getter) |
+| `set_O` | 54 |
 | `add_O`, `remove_O` | 9: the events |
 
 - **An event has four names more than your six.** F# finds `x.add_O`, so I refuse those too, for events alone.
@@ -171,7 +195,7 @@ refuses the name or to another of its name, or the module in front of it.
   and what the accessors say where the signature can't be read.
 - `a_lookup_of_a_renamed_name_reads_no_unrelated_type` and `an_assembly_name_is_one_dlls_or_nothing`: above.
 - A unit test has what a parent's reference can and can't mean, and the lookups on an instance.
-- **I undid 19 parts one at a time** in round 1, eight more in round 2, five in round 3, seven in round 4, and seven in this one. Each fails a test.
+- **I undid 19 parts one at a time** in round 1, eight more for the findings of round 1, and then five, seven and seven for the findings of rounds 2, 3 and 4. Each fails a test. For round 5's finding, the test failed before the fix.
 
 ## What it costs
 
@@ -182,17 +206,16 @@ refuses the name or to another of its name, or the module in front of it.
 
 ## Checks
 
-On this commit (`main` has one more since, #2612, and it merges cleanly):
+On this commit:
 
 - `cargo fmt --check` and Clippy on the workspace, and strict rustdoc for `assembly` and `sema`: clean.
-- **All of `borzoi-assembly`** (600, 506, 7) **and `borzoi-sema`** (385, 1,977, 4). No manifest moves.
-- `borzoi`'s tests of documentation and completion (88 and 181), as they use `il_type_definition` too.
+- All of `borzoi-assembly`, `borzoi-sema`'s library tests, and the four of `renamed_properties_diff`: pass.
 - The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 
-**Not repeated:** the round 1 reviewer's 26 sets (last on round 2's code), and the comparison of the reader over 210
-DLLs (round 1's).
+All of `borzoi-sema`, and `borzoi`'s tests of documentation and completion, passed on round 5's commit, `99a86e98d`. This one
+only adds the fix above, its tests, and one commit of `main`.
 
-**Left to CI:** the rest of `borzoi`, `borzoi-corpus-diff`, the sweeps, and the gate's other steps.
+**Left to CI:** `borzoi-sema`'s other tests, `borzoi`, `borzoi-corpus-diff`, the sweeps, and the gate's other steps.
 
 ## For the 1981 session
 
