@@ -2,6 +2,7 @@
 //! from disk.
 
 use crate::project_assets::framework::NETSTANDARD_LIBRARY;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::project_assets::error::ProjectAssetsError;
@@ -89,6 +90,25 @@ pub fn enumerate_one_for_tfm(
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let target = lookup_target_for_tfm(assets, tfm)?;
     enumerate_target(assets, project_dir, tfm, target)
+}
+
+/// Each package in the root project's chosen target (`tfm`, or else its only
+/// one): its id in lower case, and where it is in a folder of packages. A
+/// project that it references is there too, with the path of its file.
+pub fn package_paths(assets: &RawAssets, tfm: Option<&str>) -> BTreeMap<String, String> {
+    let target = match tfm {
+        Some(tfm) => lookup_target_for_tfm(assets, tfm),
+        None => single_target(assets).map(|(_, target)| target),
+    };
+    target
+        .into_iter()
+        .flat_map(|target| target.keys())
+        .filter_map(|name_version| {
+            let (id, _) = name_version.split_once('/')?;
+            let library = assets.libraries.get(name_version)?;
+            Some((id.to_ascii_lowercase(), library.path.clone()?))
+        })
+        .collect()
 }
 
 /// Shared body of [`enumerate_one`] / [`enumerate_one_for_tfm`]: walk the
@@ -464,6 +484,30 @@ mod tests {
             package_folders,
             project: RawProject { frameworks },
         }
+    }
+
+    /// Another framework can be restored with another version, in another folder.
+    #[test]
+    fn a_packages_path_is_the_one_of_the_chosen_framework() {
+        let text = r#"{
+            "version": 3,
+            "targets": {
+                "net10.0": { "Some.Package/2.0.0": { "type": "package" } },
+                "net9.0": { "Some.Package/1.0.0": { "type": "package" } }
+            },
+            "libraries": {
+                "Some.Package/1.0.0": { "type": "package", "path": "some.package/1.0.0" },
+                "Some.Package/2.0.0": { "type": "package", "path": "some.package/2.0.0" }
+            },
+            "packageFolders": {},
+            "project": { "frameworks": {} }
+        }"#;
+        let assets: RawAssets = serde_json::from_str(text).expect("an assets file");
+        for (tfm, version) in [("net10.0", "2.0.0"), ("net9.0", "1.0.0")] {
+            let expected = [("some.package".to_owned(), format!("some.package/{version}"))];
+            assert_eq!(package_paths(&assets, Some(tfm)), expected.into());
+        }
+        assert_eq!(package_paths(&assets, None), BTreeMap::new());
     }
 
     /// A netstandard target's `NETStandard.Library` entry stands in for the

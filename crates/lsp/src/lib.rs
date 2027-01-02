@@ -45,6 +45,7 @@
 //! trusted workspace. A restore can run code from the project.
 
 pub mod assembly_cache;
+mod assembly_references;
 pub mod batch;
 pub mod built_from;
 pub mod csharp_sidecar;

@@ -127,6 +127,23 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A project whose evaluation ends with a `<Reference>` item has an incomplete env
+(`crates/lsp/src/assembly_references.rs`), unless each such item has one of two exact
+shapes: what the published `NETStandard.Library` 2.0.3 writes, which adds nothing, or
+what MSTest's and NUnit's packages write, which adds the DLL of its `HintPath`. An item
+in any other shape makes the env incomplete, however harmless it looks: widen a
+shape only with a real package that needs it and a real build that shows what comes
+of it. A project for .NET Framework always has others, which the SDK writes. That's
+all that is claimed, of the build that we serve (`Debug`, `AnyCPU`, no
+`Directory.Build.rsp`), and `reference_items_msbuild_diff` holds it to MSBuild's
+evaluation and to real builds. Not claimed, so a review finding of that kind is
+known: an item that only another configuration or platform has; what a target does
+to the items; any item of another type, such as `ReferencePath`,
+`TransitiveFrameworkReference`, or a `Content` or `None` that is a DLL, also where a
+build finds it before a package's DLL of the same name; the SDK's properties and
+switches, such as `AssemblySearchPaths` and `AssemblySearchPath_UseRawFileName`;
+`-r:` in `OtherFlags`; a project that isn't restored; and whether the other DLLs
+that we list are the right ones.
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files
