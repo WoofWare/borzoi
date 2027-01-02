@@ -8,6 +8,8 @@
 //! Astgen uses the signature to generate the entry in the union's lock file.
 //! You write the method body by hand. See `docs/ast-versioning-plan.md` (D4).
 
+use std::collections::BTreeMap;
+
 use crate::shape::{Names, Shape, classify};
 
 /// The signature of a public method that reads part of a syntax node.
@@ -179,6 +181,69 @@ fn read_impl(
                 "only methods and private constants are allowed in `impl {owner}`"
             )),
         }
+    }
+}
+
+/// The doc comment of each public method in `source`, by its type's name and its own.
+///
+/// # Errors
+///
+/// Returns a syntax error if the source fails to parse.
+pub fn read_docs(source: &str) -> Result<BTreeMap<(String, String), String>, String> {
+    let file = syn::parse_file(source).map_err(|e| format!("{UNION_PATH}: {e}"))?;
+    let mut docs = BTreeMap::new();
+    for item in &file.items {
+        let syn::Item::Impl(imp) = item else { continue };
+        let Some(owner) = impl_owner(imp) else {
+            continue;
+        };
+        for item in &imp.items {
+            if let syn::ImplItem::Fn(f) = item
+                && is_public(&f.vis)
+            {
+                docs.insert((owner.clone(), f.sig.ident.to_string()), doc_of(&f.attrs));
+            }
+        }
+    }
+    Ok(docs)
+}
+
+/// The doc comment of each variant of the public enums in `source`, by its name.
+///
+/// # Errors
+///
+/// Returns a syntax error if the source fails to parse.
+pub fn read_variant_docs(source: &str) -> Result<BTreeMap<String, String>, String> {
+    let file = syn::parse_file(source).map_err(|e| e.to_string())?;
+    let enums = file.items.iter().filter_map(|item| match item {
+        syn::Item::Enum(item) if is_public(&item.vis) => Some(item),
+        _ => None,
+    });
+    let variants = enums.flat_map(|item| &item.variants);
+    Ok(variants
+        .map(|variant| (variant.ident.to_string(), doc_of(&variant.attrs)))
+        .collect())
+}
+
+/// The doc comment that `attributes` hold. A paragraph is one line.
+fn doc_of(attributes: &[syn::Attribute]) -> String {
+    let lines: Vec<String> = attributes.iter().filter_map(doc_line).collect();
+    let paragraphs = lines.split(|line| line.is_empty());
+    let paragraphs: Vec<String> = paragraphs.map(|lines| lines.join(" ")).collect();
+    paragraphs.join("\n")
+}
+
+/// The line of a doc comment that `attribute` is, if it is one.
+fn doc_line(attribute: &syn::Attribute) -> Option<String> {
+    let syn::Meta::NameValue(meta) = &attribute.meta else {
+        return None;
+    };
+    match &meta.value {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(text),
+            ..
+        }) if meta.path.is_ident("doc") => Some(text.value().trim().to_string()),
+        _ => None,
     }
 }
 

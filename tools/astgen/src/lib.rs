@@ -43,6 +43,7 @@ use std::process::Command;
 use borzoi_spawn::BoundedCommand;
 
 pub mod accessors;
+mod comments;
 pub mod consumer;
 pub mod facade;
 pub mod features;
@@ -1120,9 +1121,9 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
         doc: &[
             "How a top-level module or namespace begins in the source file.",
             "",
-            "Use [`ModuleOrNamespace::long_id`] to read the name. It returns `None`",
-            "both for an anonymous module and for `namespace global`. The kind",
-            "distinguishes those two cases.",
+            "Use [`ModuleOrNamespace::long_id`] to read the name. Neither an",
+            "anonymous module nor `namespace global` has one, and the kind says",
+            "which of the two it is.",
         ],
         derives: COPY_HASH,
         variants: &[
@@ -1133,12 +1134,12 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             },
             ValueVariant {
                 name: "NamedModule",
-                doc: &["`module Foo` — `SynModuleOrNamespaceKind.NamedModule`."],
+                doc: &["`module Foo`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "DeclaredNamespace",
-                doc: &["`namespace Foo.Bar` — `SynModuleOrNamespaceKind.DeclaredNamespace`."],
+                doc: &["`namespace Foo.Bar`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
@@ -1192,37 +1193,37 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             },
             ValueVariant {
                 name: "ValueType",
-                doc: &["`'a : struct` — `WhereTyparIsValueType`."],
+                doc: &["`'a : struct`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "ReferenceType",
-                doc: &["`'a : not struct` — `WhereTyparIsReferenceType`."],
+                doc: &["`'a : not struct`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "SupportsNull",
-                doc: &["`'a : null` — `WhereTyparSupportsNull`."],
+                doc: &["`'a : null`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "NotSupportsNull",
-                doc: &["`'a : not null` — `WhereTyparNotSupportsNull`."],
+                doc: &["`'a : not null`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "Comparable",
-                doc: &["`'a : comparison` — `WhereTyparIsComparable`."],
+                doc: &["`'a : comparison`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "Equatable",
-                doc: &["`'a : equality` — `WhereTyparIsEquatable`."],
+                doc: &["`'a : equality`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "Unmanaged",
-                doc: &["`'a : unmanaged` — `WhereTyparIsUnmanaged`."],
+                doc: &["`'a : unmanaged`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
@@ -1329,9 +1330,9 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             "",
             "For example, `member val X = 1` has kind [`Self::Member`], as it has no",
             "clause. Adding `with get` gives [`Self::PropertyGet`], and `with get, set`",
-            "gives [`Self::PropertyGetSet`]. The parser also recognises `with set` alone",
-            "as [`Self::PropertySet`], even though the type checker rejects it in an",
-            "auto-property.",
+            "gives [`Self::PropertyGetSet`]. In an auto-property F# refuses `with set`",
+            "alone, but only when it checks types, so it can still be",
+            "[`Self::PropertySet`] here.",
         ],
         derives: COPY_HASH,
         variants: &[
@@ -1400,8 +1401,10 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
                 name: "Fill",
                 doc: &[
                     "The expression inside the braces and its optional format qualifier.",
-                    "For `{x}`, `qualifier` is `None`. For `{x:N2}` it contains the text",
-                    "`N2`. A quoted qualifier keeps its backticks.",
+                    "For `{x}` there is no `qualifier`. For `{x:N2}` it contains the text",
+                    "`N2`. A quoted qualifier keeps its backticks. In `{x,10}` the",
+                    "expression is the tuple `x,10`. The `%d` of `%d{x}` is at the end of the",
+                    "fragment before.",
                 ],
                 fields: Fields::Named(&[("expr", "Expr"), ("qualifier", "Option<SyntaxToken>")]),
             },
