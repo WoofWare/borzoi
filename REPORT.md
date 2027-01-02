@@ -1,3 +1,46 @@
+# #2473 restart, round 8 (after Codex round 7)
+
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit on
+`origin/main` `42082c8`; the commit id is the branch head. Round 7 found
+no wrong name and nothing lost.
+
+## Round 7's finding (the search for lenders)
+
+`LentModules::of` no longer walks `file.descendants()`. It goes from
+module declaration to module declaration: it starts at the file's
+children and descends only into namespaces and modules, never into a
+declaration's body. It reads a module's children only once its
+attributes may open it. Each node it visits counts as building work
+(`lent_module_work`).
+
+- **Test:** `a_huge_expression_costs_the_search_for_lenders_nothing`, in
+  the cost test's child process. A file of one array of 10 elements and
+  one of 10,000 must cost the search the same. They do: 85 and 85.
+- **Undo check:** a search that visits every node, as `descendants()`
+  did, gives 85 against 50,035, and the test fails.
+- **Product code:** only `LentModules::of` changed (+17 / −8). Nothing
+  else did since round 7.
+
+## Checks
+
+- fmt;
+- workspace clippy;
+- featureless sema clippy;
+- strict sema rustdoc;
+- the nearby groups: `self_opening_module_grid`, `lent_module_scaling`,
+  `dotted_head_order_grid`, `tier_order_diff`,
+  `project_and_library_module_grid`, `resolve_signatures` and the
+  signature groups (131 tests);
+- `resolution_ignores_the_recovery_reading`;
+- `resolve-corpus` (no movement).
+
+The full gate ran on the round-7 commit (see below). The repair changes
+only how lenders are found, and the grids, which hold lenders in
+signatures, headerless files, `module rec` and nested namespaces, show
+the same tables.
+
+---
+
 # #2473 restart, before round 7
 
 Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
