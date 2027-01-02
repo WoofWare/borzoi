@@ -40,6 +40,7 @@ use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, OtherBuilds, ProjectGraph, ProjectKind, build_graph,
     classify,
 };
+use crate::reference_choice::{OutsideBuild, steers_the_sdk};
 use crate::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use crate::sdk_language::LangVersionSelection;
 use crate::semantic::ProjectId;
@@ -3126,6 +3127,9 @@ fn resolve_node_uncached(
     let outer_others = other_builds_of(outer, purpose, is_entry);
     let outer_suppressed = references_suppressed(outer);
     let outer_incomplete = references_incomplete(outer, purpose, is_entry);
+    let outside_build_of =
+        |evaluated: &EvaluatedProject| outside_build(evaluated, !extra_build_properties.is_empty());
+    let mut outside_build = outside_build_of(outer);
     if outer.not_an_inner_build {
         // Ahead of the caller-owned fast path below, for the reason
         // `Workspace::served_tfm_for_project` states: caller ownership excuses
@@ -3145,6 +3149,7 @@ fn resolve_node_uncached(
             compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            outside_build: Box::new(outside_build),
         };
     }
     if caller_owns_target_framework(extra_build_properties) {
@@ -3159,6 +3164,7 @@ fn resolve_node_uncached(
             compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            outside_build: Box::new(outside_build),
         };
     }
     if outer.tfm_untrusted {
@@ -3181,6 +3187,7 @@ fn resolve_node_uncached(
             compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            outside_build: Box::new(outside_build),
         };
     }
     if let Some(body) = &outer.body_target_framework {
@@ -3194,6 +3201,7 @@ fn resolve_node_uncached(
             compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            outside_build: Box::new(outside_build),
         };
     }
     let declared = &outer.declared_tfms;
@@ -3224,6 +3232,7 @@ fn resolve_node_uncached(
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
+                outside_build: Box::new(outside_build),
             };
         }
     }
@@ -3244,6 +3253,7 @@ fn resolve_node_uncached(
                     compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
+                    outside_build: Box::new(outside_build),
                 };
             }
             let mut map = extra_build_properties.clone();
@@ -3262,6 +3272,7 @@ fn resolve_node_uncached(
                     compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
+                    outside_build: Box::new(outside_build.and(outside_build_of(&inner))),
                 },
                 Some(inner) => NodeResult::Resolved {
                     edges: edges_of(&inner, purpose, is_entry),
@@ -3275,6 +3286,7 @@ fn resolve_node_uncached(
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
+                    outside_build: Box::new(outside_build.and(outside_build_of(&inner))),
                 },
                 None => NodeResult::resolved(Vec::new()),
             };
@@ -3367,11 +3379,13 @@ fn resolve_node_uncached(
                 // references nothing.
                 references_uncertain: true,
                 references_incomplete: false,
+                outside_build: Box::new(outside_build),
             };
         };
         any_suppressed |= references_suppressed(&branch);
         any_incomplete |= references_incomplete(&branch, purpose, is_entry);
         other_builds.extend(other_builds_of(&branch, purpose, is_entry));
+        outside_build = outside_build.and(outside_build_of(&branch));
         let branch_kinds = by_target(
             &mut edges_of(&branch, purpose, is_entry)
                 .into_iter()
@@ -3405,6 +3419,49 @@ fn resolve_node_uncached(
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
             && (any_incomplete || intersection_short)
             && !any_suppressed,
+        outside_build: Box::new(outside_build),
+    }
+}
+
+/// What the files of `evaluated` that lie outside the SDK have that may change how
+/// the SDK settles a clash of reference DLLs. `with_globals` says that the caller
+/// gave the evaluation properties that `dotnet build` may not have.
+fn outside_build(evaluated: &EvaluatedProject, with_globals: bool) -> OutsideBuild {
+    let definitions = &evaluated.parsed.foreign_definitions;
+    let code = [
+        &definitions.targets,
+        &definitions.tasks,
+        &definitions.target_selections,
+    ];
+    let is_reference = |item: &str| item.eq_ignore_ascii_case("Reference");
+    let references = definitions
+        .items
+        .iter()
+        .filter(|(item, _)| is_reference(item));
+    // Default metadata of a `Reference`, such as its aliases, is in every one.
+    let set = [
+        &definitions.properties,
+        &definitions.items,
+        &definitions.item_definitions,
+    ];
+    let steering = set
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| steers_the_sdk(name))
+        .chain(
+            definitions
+                .item_definitions
+                .iter()
+                .filter(|(item, _)| is_reference(item)),
+        );
+    OutsideBuild {
+        unseen: with_globals || evaluated.parsed.hidden_content.is_some(),
+        with_code: code
+            .into_iter()
+            .flat_map(|files| files.values().flatten().cloned())
+            .collect(),
+        with_references: references.flat_map(|(_, files)| files).cloned().collect(),
+        steering: steering.flat_map(|(_, files)| files).cloned().collect(),
     }
 }
 

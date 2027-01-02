@@ -30,6 +30,8 @@ use crate::project_assets::enumerate::lookup_target_for_tfm;
 pub struct ResolvedAssemblies {
     /// Absolute paths to compile-time DLLs from NuGet packages, deduplicated.
     pub package_dlls: Vec<PathBuf>,
+    /// Those of them that the project gives an extern alias.
+    pub aliased_package_dlls: BTreeSet<PathBuf>,
     /// The root assets file's `packageFolders`, in document order: the
     /// folders NuGet extracted the packages into (the global packages folder
     /// first), whose `<id>/<version>/` directories an installer never changes
@@ -37,6 +39,8 @@ pub struct ResolvedAssemblies {
     pub package_folders: Vec<PathBuf>,
     /// Absolute paths to reference assemblies from shared frameworks.
     pub framework_dlls: Vec<PathBuf>,
+    /// Those of them that are of a version which the build may not use.
+    pub framework_dlls_in_doubt: BTreeSet<PathBuf>,
     /// The target framework NuGet selected for each referenced project, such as
     /// `net10.0`. Keys are canonical project paths. A project whose path we couldn't
     /// resolve is absent.
@@ -122,6 +126,8 @@ fn resolve_assemblies_impl(
     debug_assert!(root_tfm.is_none() || !recurse);
     let mut package_dlls: BTreeSet<PathBuf> = BTreeSet::new();
     let mut framework_dlls: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut framework_dlls_in_doubt = BTreeSet::new();
+    let mut aliased_package_dlls = BTreeSet::new();
     let mut project_ref_tfms: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut project_ref_assembly_names: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut frameworks_resolved: BTreeSet<(String, String)> = BTreeSet::new();
@@ -163,8 +169,15 @@ fn resolve_assemblies_impl(
 
         for r in refs {
             match r {
-                Reference::PackageDll { candidates } => {
-                    package_dlls.insert(pick_existing(&candidates, observer));
+                Reference::PackageDll {
+                    candidates,
+                    aliased,
+                } => {
+                    let dll = pick_existing(&candidates, observer);
+                    if aliased {
+                        aliased_package_dlls.insert(dll.clone());
+                    }
+                    package_dlls.insert(dll);
                 }
                 Reference::ProjectRef {
                     project_path,
@@ -238,7 +251,7 @@ fn resolve_assemblies_impl(
                     // under-resolve, never wrong) instead of aborting is what
                     // lets a project targeting an older TFM than the installed
                     // SDK still resolve its package references.
-                    match framework::resolve_framework(
+                    match framework::find_framework(
                         dotnet_root,
                         &assets.package_folders,
                         &name,
@@ -246,9 +259,12 @@ fn resolve_assemblies_impl(
                         package_ref_dir.as_deref(),
                         observer,
                     ) {
-                        Ok(dlls) => {
+                        Ok(found) => {
+                            if !found.is_the_builds(&name, &assets, &tfm) {
+                                framework_dlls_in_doubt.extend(found.dlls.iter().cloned());
+                            }
                             frameworks_resolved.insert((name, tfm));
-                            framework_dlls.extend(dlls);
+                            framework_dlls.extend(found.dlls);
                         }
                         Err(err) => {
                             tracing::warn!(
@@ -268,6 +284,8 @@ fn resolve_assemblies_impl(
         package_dlls: package_dlls.into_iter().collect(),
         package_folders: package_folders.unwrap_or_default(),
         framework_dlls: framework_dlls.into_iter().collect(),
+        framework_dlls_in_doubt,
+        aliased_package_dlls,
         project_ref_tfms,
         project_ref_assembly_names,
     })
@@ -930,6 +948,11 @@ mod tests {
                 .any(|p| p.ends_with("System.Console.dll")),
             "BCL ref must resolve from the NuGet download-dependency pack; got {:?}",
             result.framework_dlls
+        );
+        // This assets file doesn't say that the restore downloaded it.
+        assert_eq!(
+            result.framework_dlls,
+            Vec::from_iter(result.framework_dlls_in_doubt)
         );
     }
 

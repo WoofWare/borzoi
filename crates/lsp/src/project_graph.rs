@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::paths::{lexically_normalize, plain_file_name};
+use crate::reference_choice::OutsideBuild;
 
 /// How a referenced project file is classified, by extension (case-insensitive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +197,8 @@ pub enum NodeResult {
         references_uncertain: bool,
         /// See [`ProjectNode::references_incomplete`].
         references_incomplete: bool,
+        /// See [`ProjectNode::outside_build`].
+        outside_build: Box<OutsideBuild>,
     },
     /// The project file does not exist on disk.
     NotFound,
@@ -214,6 +217,7 @@ impl NodeResult {
             compiled: None,
             references_uncertain: false,
             references_incomplete: false,
+            outside_build: Default::default(),
         }
     }
 }
@@ -276,6 +280,9 @@ pub struct ProjectNode {
     /// real; the env built over them is not complete, for the same reason
     /// [`Self::references_uncertain`]'s is not.
     pub references_incomplete: bool,
+    /// What the files that it imports from outside the SDK have that may change which
+    /// of two reference DLLs with one name its build uses.
+    pub outside_build: OutsideBuild,
 }
 
 /// A problem with one project reference and the XML location to highlight in a
@@ -391,6 +398,7 @@ impl Builder {
                 compiled,
                 references_uncertain,
                 references_incomplete,
+                outside_build,
             } => {
                 let key = lexically_normalize(path);
                 if via.is_none() {
@@ -407,6 +415,7 @@ impl Builder {
                     compiled,
                     references_uncertain,
                     references_incomplete,
+                    outside_build: *outside_build,
                 });
                 for edge in references {
                     if self.other_builds.may_come_with(&edge.target) {
@@ -485,6 +494,7 @@ impl Builder {
                         compiled: None,
                         references_uncertain: false,
                         references_incomplete: false,
+                        outside_build: Default::default(),
                     });
                 }
             }
@@ -531,6 +541,7 @@ impl Builder {
                         compiled,
                         references_uncertain: _,
                         references_incomplete: _,
+                        outside_build: _,
                     } => {
                         self.visited.insert(key.clone());
                         self.nodes.push(ProjectNode {
@@ -551,6 +562,7 @@ impl Builder {
                             // first and keeps its own mark.
                             references_uncertain: false,
                             references_incomplete: false,
+                            outside_build: Default::default(),
                         });
                     }
                 }
@@ -1007,6 +1019,7 @@ mod tests {
             compiled: None,
             references_uncertain: true,
             references_incomplete: false,
+            outside_build: Default::default(),
         };
 
         // P0 -[OutputOnly]→ P1, and P1's list is suppressed.

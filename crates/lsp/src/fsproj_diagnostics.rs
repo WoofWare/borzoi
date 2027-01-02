@@ -2943,6 +2943,7 @@ mod tests {
             compiled: None,
             references_uncertain: false,
             references_incomplete: false,
+            outside_build: Default::default(),
             references: targets
                 .iter()
                 .map(|t| Edge {
@@ -2978,6 +2979,7 @@ mod tests {
                 compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
+                outside_build: Default::default(),
                 references: vec![Edge {
                     target: pb("/p/B.fsproj"),
                     span: span.clone(),
@@ -3016,6 +3018,7 @@ mod tests {
                 compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
+                outside_build: Default::default(),
                 references: vec![Edge {
                     target: pb("/p/B.fsproj"),
                     span: project_ref_span(text),
@@ -3042,6 +3045,7 @@ mod tests {
             compiled: None,
             references_uncertain: false,
             references_incomplete: false,
+            outside_build: Default::default(),
             references: vec![Edge {
                 target: pb("/p/A.fsproj"),
                 span: span.clone(),
@@ -3072,6 +3076,7 @@ mod tests {
                 compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
+                outside_build: Default::default(),
                 references: vec![
                     Edge {
                         target: pb("/p/X.fsproj"),
@@ -3113,6 +3118,7 @@ mod tests {
                 compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
+                outside_build: Default::default(),
                 references: vec![Edge {
                     target: pb("/p/B.fsproj"),
                     span: 2..9,
