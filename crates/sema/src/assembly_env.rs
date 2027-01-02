@@ -390,6 +390,37 @@ pub enum StaticLookup {
     /// example, overloads may require argument types. Stop here, since looking
     /// in another scope could select the wrong declaration.
     Uncertain,
+    /// The name is one of a property that `[<CompiledName>]` renames, on
+    /// this type or one that it may inherit from. F# may find nothing by it here, and
+    /// then the type isn't the one that the path means either.
+    Refused,
+}
+
+/// The loaded DLLs by simple name. See [`AssemblyEnv::assembly_names`].
+#[derive(Debug, Clone, Default)]
+struct AssemblyNames {
+    /// The DLL of each name, or `None` if several have it, or if only a type says so.
+    by_name: HashMap<String, Option<SoleAssembly>>,
+    /// How many of the names are the same in lower case, and in upper case.
+    in_lower_case: HashMap<String, usize>,
+    in_upper_case: HashMap<String, usize>,
+}
+
+/// An [`AssemblyKey`] that borrows nothing.
+#[derive(Debug, Clone, Copy)]
+enum SoleAssembly {
+    Id(AssemblyId),
+    /// The one that declares this type.
+    Of(EntityHandle),
+}
+
+/// What [`AssemblyEnv::refuses`] looks in.
+#[derive(Debug, Clone, Default)]
+struct RenamedNames {
+    /// The names in every type's [`Entity::renamed_properties`].
+    all: HashSet<String>,
+    /// The results of [`AssemblyEnv::exact_parents`] so far.
+    parents: std::sync::Arc<std::sync::RwLock<HashMap<EntityHandle, Option<Vec<EntityHandle>>>>>,
 }
 
 /// What FCS's **in-container** expression search can read for a name ahead of
@@ -1090,6 +1121,12 @@ pub struct AssemblyEnv {
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
     implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
+    /// Lazily-built [`Self::renamed_names`]. What a type inherits from depends on the
+    /// marks, so those that it asks for reset it.
+    renamed_names: std::sync::OnceLock<RenamedNames>,
+    /// Lazily-built [`Self::assembly_names`]. Each constructor registers every DLL and type
+    /// before anything asks for it.
+    assembly_names: std::sync::OnceLock<AssemblyNames>,
     /// Lazily-built [`Self::augmentation_member_names`]. The entities are
     /// fixed once the env is built, so it is never invalidated.
     augmentation_members: std::sync::OnceLock<AugmentationNames>,
@@ -3817,6 +3854,8 @@ impl AssemblyEnv {
     /// field is empty here. Use [`Self::children`] or [`Self::nested`] for
     /// nested types.
     pub fn entity(&self, handle: EntityHandle) -> &Entity {
+        #[cfg(test)]
+        ENTITIES_READ.with(|read| read.set(read.get() + 1));
         &self.nodes[handle.index()].entity
     }
 
@@ -5077,6 +5116,7 @@ impl AssemblyEnv {
     /// declaration appears unique.
     pub fn mark_referenced_assemblies_incomplete(&mut self) {
         self.assembly_identities_incomplete = true;
+        self.renamed_names = Default::default();
         // An assembly the env cannot name may declare anything.
         self.existence.mark_unknowable();
         // Chase results depend on this flag (a `CcuRef` hop declines on an
@@ -5104,6 +5144,7 @@ impl AssemblyEnv {
         }
         self.namespaces_with_dropped_types
             .insert(&self.names, &namespace);
+        self.renamed_names = Default::default();
         self.seeded_entries = self.entry_count();
         // The core library is named only over a `System` with no drop.
         self.core_library = Default::default();
@@ -6216,32 +6257,47 @@ impl AssemblyEnv {
         if self.assembly_identities_incomplete {
             return None;
         }
-        if !self.assembly_identities.is_empty() {
-            let mut found: Option<AssemblyId> = None;
-            for (idx, ident) in self.assembly_identities.iter().enumerate() {
-                if ident.as_ref().is_some_and(|a| a.name == name) {
+        match (*self.assembly_names().by_name.get(name)?)? {
+            SoleAssembly::Id(id) => Some(AssemblyKey::Provenance(id)),
+            SoleAssembly::Of(handle) => Some(self.assembly_key(handle)),
+        }
+    }
+
+    /// The loaded DLLs by name: those registered, or else those that the types are from.
+    fn assembly_names(&self) -> &AssemblyNames {
+        self.assembly_names.get_or_init(|| {
+            let mut out = AssemblyNames::default();
+            for (idx, identity) in self.assembly_identities.iter().enumerate() {
+                if let Some(identity) = identity {
                     let id = AssemblyId(u32::try_from(idx).expect("more than u32::MAX assemblies"));
-                    match found {
-                        None => found = Some(id),
-                        Some(prev) if prev != id => return None,
-                        Some(_) => {}
+                    (out.by_name.entry(identity.name.clone()))
+                        .and_modify(|sole| *sole = None)
+                        .or_insert(Some(SoleAssembly::Id(id)));
+                }
+            }
+            for &handle in &self.top_level_types {
+                let name = &self.entity(handle).assembly.name;
+                match out.by_name.get_mut(name) {
+                    None => {
+                        let of_type = self.assembly_identities.is_empty();
+                        let sole = of_type.then_some(SoleAssembly::Of(handle));
+                        out.by_name.insert(name.clone(), sole);
+                    }
+                    Some(sole) => {
+                        if let Some(SoleAssembly::Of(first)) = *sole
+                            && self.assembly_key(first) != self.assembly_key(handle)
+                        {
+                            *sole = None;
+                        }
                     }
                 }
             }
-            return found.map(AssemblyKey::Provenance);
-        }
-        let mut found: Option<AssemblyKey<'_>> = None;
-        for &h in &self.top_level_types {
-            if self.entity(h).assembly.name == name {
-                let key = self.assembly_key(h);
-                match found {
-                    None => found = Some(key),
-                    Some(prev) if prev != key => return None,
-                    Some(_) => {}
-                }
+            for name in out.by_name.keys() {
+                *out.in_lower_case.entry(name.to_lowercase()).or_default() += 1;
+                *out.in_upper_case.entry(name.to_uppercase()).or_default() += 1;
             }
-        }
-        found
+            out
+        })
     }
 
     /// Does `handle` contain a public abbreviation called `name`, with any
@@ -6358,6 +6414,9 @@ impl AssemblyEnv {
     /// `System.Linq.Enumerable.Select`. F# extension members aren't available
     /// this way.
     pub fn static_lookup(&self, handle: EntityHandle, name: &str) -> StaticLookup {
+        if self.refuses(handle, name) {
+            return StaticLookup::Refused;
+        }
         // Use the same candidates to decide whether the name is taken and
         // which member it selects. If those checks disagree about a hidden
         // extension, we can skip the scope F# would search or choose a
@@ -6453,7 +6512,7 @@ impl AssemblyEnv {
     pub fn static_member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
         match self.static_lookup(handle, name) {
             StaticLookup::Resolved(idx) => Some(idx),
-            StaticLookup::Absent | StaticLookup::Uncertain => None,
+            StaticLookup::Absent | StaticLookup::Uncertain | StaticLookup::Refused => None,
         }
     }
 
@@ -6897,6 +6956,9 @@ impl AssemblyEnv {
         handle: EntityHandle,
         name: &str,
     ) -> Option<(EntityHandle, MemberIndex, &TypeRef)> {
+        if self.refuses(handle, name) {
+            return None;
+        }
         // The receiver's own level first — a member it declares hides any inherited
         // one, so this needs no base chain and works even when the chain is incomplete.
         // (Sound for an interface receiver too: it is a subtype of every interface it
@@ -7013,6 +7075,98 @@ impl AssemblyEnv {
             .any(|skipped| skipped.name == name)
     }
 
+    /// Whether `name` is one of a property that `[<CompiledName>]` renames on `level` itself
+    /// ([`Entity::renamed_properties`]).
+    fn renames(&self, level: EntityHandle, name: &str) -> bool {
+        let renamed = &self.entity(level).renamed_properties;
+        renamed
+            .binary_search_by(|property| property.name.as_str().cmp(name))
+            .is_ok()
+    }
+
+    /// Whether `name` is one of a property that `[<CompiledName>]` renames, on `handle` or on
+    /// a type that it may inherit from. Nothing that we know of such a name on that type is
+    /// F#'s answer, whatever members are there.
+    pub(crate) fn refuses(&self, handle: EntityHandle, name: &str) -> bool {
+        // A module inherits nothing, and its properties are values.
+        let kind = self.entity(handle).kind;
+        if kind == EntityKind::Module || !self.renamed_names().all.contains(name) {
+            return false;
+        }
+        let mut levels = vec![handle];
+        let mut seen = HashSet::from_iter([handle]);
+        while let Some(level) = levels.pop() {
+            if self.renames(level, name) {
+                return true;
+            }
+            match self.exact_parents(level) {
+                Some(parents) => levels.extend(parents.into_iter().filter(|&p| seen.insert(p))),
+                None => return true,
+            }
+        }
+        // The lookups of a member find the types that it inherits from by F# name. If those
+        // are others, what they find is theirs.
+        let chain: HashSet<EntityHandle> = match kind {
+            EntityKind::Interface => match self.interface_member_chain(handle) {
+                InterfaceChain::Complete(c) | InterfaceChain::ObjectCapped(c) => c,
+                InterfaceChain::Incomplete => return false,
+            },
+            _ => match self.base_chain(handle) {
+                BaseChain::Complete(c) | BaseChain::ObjectCapped(c) => c,
+                BaseChain::Incomplete => return false,
+            },
+        }
+        .into_iter()
+        .collect();
+        // An interface has the members of `Object`, and doesn't refer to it.
+        let is_object = |level: EntityHandle| {
+            let entity = self.entity(level);
+            entity.name == "Object" && entity.namespace == ["System"]
+        };
+        (chain.symmetric_difference(&seen)).any(|&level| !is_object(level))
+    }
+
+    /// The types that `level` directly inherits from, as its metadata refers to them
+    /// ([`Self::il_parent`]), or `None` if we can't tell exactly which one is meant.
+    ///
+    /// [`Self::resolve_base`] looks a parent up by its F# name, which can be another
+    /// type's compiled one.
+    fn exact_parents(&self, level: EntityHandle) -> Option<Vec<EntityHandle>> {
+        let cache = &self.renamed_names().parents;
+        if let Some(known) = cache.read().expect("parents cache poisoned").get(&level) {
+            return known.clone();
+        }
+        // A class doesn't inherit from its interfaces.
+        let entity = self.entity(level);
+        let references = match entity.kind {
+            EntityKind::Interface => entity.interfaces.as_slice(),
+            _ => entity.base_type.as_slice(),
+        };
+        let found = references.iter().filter_map(|reference| {
+            match self.il_parent(level, reference) {
+                IlTypeDefinition::Resolved(parent) => Some(Some(parent)),
+                // `Object` renames nothing, whichever assembly we lack it from.
+                IlTypeDefinition::NotFound if is_system_object(reference) => None,
+                _ => Some(None),
+            }
+        });
+        let parents: Option<Vec<EntityHandle>> = found.collect();
+        let mut cache = cache.write().expect("parents cache poisoned");
+        cache.insert(level, parents.clone());
+        parents
+    }
+
+    fn renamed_names(&self) -> &RenamedNames {
+        self.renamed_names.get_or_init(|| {
+            let mut out = RenamedNames::default();
+            for node in &self.nodes {
+                let renamed = &node.entity.renamed_properties;
+                out.all.extend(renamed.iter().map(|p| p.name.clone()));
+            }
+            out
+        })
+    }
+
     /// Find one public, non-generic instance method. Returns its declaring
     /// type, member index, return type and parameter count. Constructors and
     /// overload sets give `None`. To handle overloads, use
@@ -7092,6 +7246,9 @@ impl AssemblyEnv {
         name: &str,
         want_static: bool,
     ) -> Option<Vec<(EntityHandle, MemberIndex, &MethodLike)>> {
+        if self.refuses(handle, name) {
+            return None;
+        }
         // An **interface receiver** builds its group from `System.Object`'s members
         // *plus* all transitively inherited interfaces (§2.1) — a distinct walk
         // ([`Self::interface_member_chain`]) with a distinct hiding rule, so it goes
@@ -7410,6 +7567,9 @@ impl AssemblyEnv {
         handle: EntityHandle,
         name: &str,
     ) -> bool {
+        if self.refuses(handle, name) {
+            return false;
+        }
         let levels = match self.entity(handle).kind {
             EntityKind::Class | EntityKind::Struct | EntityKind::Enum | EntityKind::Delegate => {
                 match self.base_chain(handle) {
@@ -7665,6 +7825,7 @@ impl AssemblyEnv {
             .iter()
             .filter(|m| !member_is_static(m) && member_is_public(m) && member_is_readable(m))
             .map(member_name)
+            .filter(|name| !self.refuses(handle, name))
             .filter(|name| seen.insert(*name))
             .collect()
     }
@@ -7749,6 +7910,13 @@ fn member_is_public(member: &Member) -> bool {
         Member::Event(e) => e.access,
     };
     access == Access::Public
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has called [`AssemblyEnv::entity`], for the tests that
+    /// count what a lookup reads.
+    static ENTITIES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a base-type [`TypeRef`] names `System.Object` — the universal root at
@@ -8098,7 +8266,9 @@ mod active_pattern_banana_tests {
 
 #[cfg(test)]
 pub(crate) mod from_views_tests {
-    use super::{AssemblyEnv, EntityHandle, InterfaceChain, ManifestSurfacePosition};
+    use super::{
+        AssemblyEnv, ENTITIES_READ, EntityHandle, InterfaceChain, ManifestSurfacePosition,
+    };
     use borzoi_assembly::{
         AbbreviationTarget, Access, AssemblyIdentity, AssemblyProjectionSkips, EcmaView, Entity,
         EntityKind, FSharpResource, ImportError, Member, Nullability, Primitive, Property,
@@ -8393,6 +8563,7 @@ pub(crate) mod from_views_tests {
             interfaces: vec![],
             members: vec![],
             skipped_members: vec![],
+            renamed_properties: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
             is_readonly: false,
@@ -8960,6 +9131,7 @@ pub(crate) mod from_views_tests {
                 "dropped member",
                 Entity {
                     skipped_members: vec![skipped("Hidden")],
+                    renamed_properties: vec![],
                     ..class("B", Some(object.clone()), vec![])
                 },
             ),
@@ -9002,6 +9174,7 @@ pub(crate) mod from_views_tests {
                 op_method("intrinsic", Some(N::Named("notAnExtension".to_string()))),
             ],
             skipped_members: skips,
+            renamed_properties: vec![],
             ..module_entity("Lib", &["Lib"], "Ext")
         };
         let env = AssemblyEnv::from_entities(vec![module(vec![skipped("plainFunction")])]);
@@ -9699,6 +9872,311 @@ pub(crate) mod from_views_tests {
             name: name.to_string(),
             type_args: Vec::new(),
             segment_arities: vec![0],
+        }
+    }
+
+    /// A type refuses a renamed name if it may inherit from one that renames it. It only
+    /// certainly doesn't if each parent's reference is to exactly one type that we have.
+    #[test]
+    fn a_renamed_name_is_refused_unless_every_parent_is_known() {
+        let (class, interface) = (EntityKind::Class, EntityKind::Interface);
+        let parent = |assembly: Option<&str>, name: &str, arity: usize| TypeRef::Named {
+            assembly: assembly.map(ident),
+            namespace: vec!["N".to_string()],
+            name: name.to_string(),
+            type_args: vec![],
+            segment_arities: vec![0; name.matches('/').count()]
+                .into_iter()
+                .chain([arity])
+                .collect(),
+        };
+        let ty = |kind, name: &str, parents: Vec<TypeRef>| {
+            let mut ty = module_entity("Lib", &["N"], name);
+            ty.kind = kind;
+            match kind {
+                EntityKind::Interface => ty.interfaces = parents,
+                _ => ty.base_type = parents.into_iter().next(),
+            }
+            ty
+        };
+        let renaming = |mut ty: Entity| {
+            ty.renamed_properties = vec![borzoi_assembly::RenamedProperty {
+                name: "Prop".to_string(),
+                is_static: true,
+            }];
+            ty
+        };
+        let mut outer = ty(class, "Outer", vec![]);
+        let mut inner = renaming(ty(class, "Inner", vec![]));
+        inner.namespace = vec![];
+        outer.nested_types = vec![inner];
+        // `Swapped` compiles to `Plain`, which is another type's F# name.
+        let mut swapped = renaming(ty(class, "Plain", vec![]));
+        swapped.source_name = Some("Swapped".to_string());
+        let mut plain = ty(class, "Other", vec![]);
+        plain.source_name = Some("Plain".to_string());
+        let mut implementer = ty(class, "Implementer", vec![]);
+        implementer.interfaces = vec![parent(None, "IBase", 0)];
+        // Its compiled name is the next one's F# name.
+        let mut third = ty(class, "Third", vec![]);
+        third.source_name = Some("Other".to_string());
+        third.members = vec![int_prop("Prop")];
+        // By F# names, `HeirOfFar` lacks a type that it inherits from, and `HeirOfNear` has one
+        // too many.
+        let called = |compiled: &str, name: &str, parent_name: &str| {
+            let mut ty = ty(class, compiled, vec![parent(None, parent_name, 0)]);
+            ty.source_name = Some(name.to_string());
+            ty
+        };
+        let shifted = vec![
+            called("Top", "Far", "Clean"),
+            called("Far", "Middle", "Top"),
+            called("Near", "Low", "Clean"),
+            called("Beside", "Near", "Low"),
+            ty(class, "HeirOfFar", vec![parent(None, "Far", 0)]),
+            ty(class, "HeirOfNear", vec![parent(None, "Near", 0)]),
+        ];
+        // `Plain` has `member`.
+        let env = |member: Option<Member>| {
+            let mut plain = plain.clone();
+            plain.members.extend(member);
+            let types = vec![
+                renaming(ty(class, "Base", vec![])),
+                ty(class, "Clean", vec![]),
+                ty(class, "Heir", vec![parent(None, "Base", 0)]),
+                ty(class, "HeirOfHeir", vec![parent(None, "Heir", 0)]),
+                ty(class, "HeirOfClean", vec![parent(None, "Clean", 0)]),
+                ty(
+                    class,
+                    "HeirOfCleanInLib",
+                    vec![parent(Some("Lib"), "Clean", 0)],
+                ),
+                // Something like the parent is there, and it isn't the parent.
+                ty(
+                    class,
+                    "HeirInUnread",
+                    vec![parent(Some("Unread"), "Clean", 0)],
+                ),
+                ty(class, "HeirOfGeneric", vec![parent(None, "Clean", 1)]),
+                Entity {
+                    metadata_name: None,
+                    ..ty(EntityKind::Abbreviation, "Alias", vec![])
+                },
+                Entity {
+                    metadata_name: Some("Alias`1".to_string()),
+                    ..ty(class, "Alias", vec![])
+                },
+                ty(class, "HeirBesideAlias", vec![parent(None, "Alias", 1)]),
+                ty(class, "HeirOfNested", vec![parent(None, "Outer/Inner", 0)]),
+                ty(class, "HeirOfPlain", vec![parent(None, "Plain", 0)]),
+                ty(class, "HeirOfOther", vec![parent(None, "Other", 0)]),
+                renaming(ty(interface, "IBase", vec![])),
+                ty(interface, "IClean", vec![]),
+                ty(
+                    interface,
+                    "IHeir",
+                    vec![parent(None, "IClean", 0), parent(None, "IBase", 0)],
+                ),
+                ty(interface, "IHeirOfClean", vec![parent(None, "IClean", 0)]),
+                implementer.clone(),
+                // No assembly here has `System.Object`, and it renames nothing.
+                ty(class, "OfObject", vec![system_ref("Core", "Object")]),
+                ty(class, "OfException", vec![system_ref("Core", "Exception")]),
+                outer.clone(),
+                swapped.clone(),
+                plain,
+                third.clone(),
+            ];
+            let types = types.into_iter().chain(shifted.clone()).collect();
+            let lib = manifest_input("Lib", types, Some(true), Some(vec![]));
+            AssemblyEnv::from_assemblies_with_projection_knowability(vec![lib])
+        };
+        for (of, refused) in [
+            ("Base", true),
+            ("Clean", false),
+            ("Heir", true),
+            ("HeirOfHeir", true),
+            ("HeirOfClean", false),
+            ("HeirOfCleanInLib", false),
+            ("HeirInUnread", true),
+            ("HeirOfGeneric", true),
+            ("HeirBesideAlias", false),
+            ("HeirOfNested", true),
+            ("HeirOfPlain", true),
+            ("HeirOfOther", true),
+            ("HeirOfFar", true),
+            ("HeirOfNear", true),
+            ("Other", false),
+            ("IBase", true),
+            ("IHeir", true),
+            ("IHeirOfClean", false),
+            ("Implementer", false),
+            ("OfObject", false),
+            ("OfException", true),
+        ] {
+            let env = env(None);
+            let handle = handle_of(&env, &["N"], of);
+            assert_eq!(env.refuses(handle, "Prop"), refused, "{of}.Prop");
+            assert!(!env.refuses(handle, "Other"), "{of}.Other");
+        }
+
+        // The lookups on an instance follow a chain by F# names. The heir of `Swapped` seems to
+        // have what `Plain` has.
+        let of = |env: &AssemblyEnv, name| handle_of(env, &["N"], name);
+        let with_property = env(Some(int_prop("Prop")));
+        let property = |name| with_property.instance_data_member(of(&with_property, name), "Prop");
+        assert!(property("HeirOfPlain").is_none() && property("HeirOfOther").is_none());
+        assert!(property("Plain").is_some());
+        let with_method = env(Some(op_method("Prop", None)));
+        let method = |name| with_method.instance_method_group(of(&with_method, name), "Prop");
+        assert!(method("HeirOfPlain").is_none() && method("Plain").is_some());
+        let without = env(None);
+        let pattern =
+            |name| without.pattern_lookup_in_type_finds_nothing(of(&without, name), "Prop");
+        assert!(!pattern("HeirOfPlain") && pattern("HeirOfClean"));
+    }
+
+    /// What a lookup of a renamed name costs doesn't depend on how many other types there
+    /// are: in the assemblies, in the parent's namespace, or among those looked up before.
+    #[test]
+    fn a_lookup_of_a_renamed_name_reads_no_unrelated_type() {
+        let lib = |name: &str| TypeRef::Named {
+            assembly: None,
+            namespace: vec!["N".to_string()],
+            name: name.to_string(),
+            type_args: vec![],
+            segment_arities: vec![0],
+        };
+        let costs = |others: usize| -> Vec<Vec<usize>> {
+            let ty =
+                |kind, assembly: &str, namespace: &str, name: String, parent: Option<TypeRef>| {
+                    let mut ty = module_entity(assembly, &[namespace], &name);
+                    ty.kind = kind;
+                    match kind {
+                        EntityKind::Interface => ty.interfaces = parent.into_iter().collect(),
+                        _ => ty.base_type = parent,
+                    }
+                    ty
+                };
+            let (class, interface) = (EntityKind::Class, EntityKind::Interface);
+            let object = || Some(system_ref("Core", "Object"));
+            let mut renaming = ty(class, "Lib", "N", "Renaming".to_string(), object());
+            renaming.renamed_properties = vec![borzoi_assembly::RenamedProperty {
+                name: "Prop".to_string(),
+                is_static: true,
+            }];
+            let mut core = vec![ty(class, "Core", "System", "Object".to_string(), None)];
+            let mut types = vec![
+                renaming,
+                ty(class, "Lib", "N", "Parent".to_string(), object()),
+                ty(interface, "Lib", "N", "IParent".to_string(), None),
+            ];
+            for i in 0..others {
+                core.push(ty(class, "Core", "System", format!("Other{i}"), object()));
+                types.push(ty(class, "Lib", "N", format!("Other{i}"), object()));
+                types.push(ty(
+                    class,
+                    "Lib",
+                    "N",
+                    format!("Heir{i}"),
+                    Some(lib("Parent")),
+                ));
+                types.push(ty(
+                    interface,
+                    "Lib",
+                    "N",
+                    format!("IHeir{i}"),
+                    Some(lib("IParent")),
+                ));
+            }
+            let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+                manifest_input("Core", core, Some(false), Some(vec![])),
+                manifest_input("Lib", types, Some(true), Some(vec![])),
+            ]);
+            let cost = |name: String| {
+                let handle = handle_of(&env, &["N"], &name);
+                let read = || {
+                    ENTITIES_READ.set(0);
+                    assert!(!env.refuses(handle, "Prop"), "{name}");
+                    ENTITIES_READ.get()
+                };
+                // The second time, the type's parents are known.
+                let (first, second) = (read(), read());
+                assert!(second < first, "{name}: {first}, then {second}");
+                first
+            };
+            // The first lookups make the indexes, and find the parents that all share.
+            for name in ["Parent", "Heir0", "IHeir0"] {
+                cost(name.to_string());
+            }
+            let costs = ["Other", "Heir", "IHeir"]
+                .map(|name| (1..others).map(|i| cost(format!("{name}{i}"))).collect());
+            costs.into()
+        };
+        let (few, many) = (costs(3), costs(100));
+        for (few, many) in few.iter().zip(&many) {
+            assert!(many.iter().all(|cost| *cost == few[0]), "{few:?}, {many:?}");
+        }
+    }
+
+    /// A name is a DLL's if it alone has it, and no other has it in another case.
+    #[test]
+    fn an_assembly_name_is_one_dlls_or_nothing() {
+        // `ſ` is `S` in upper case, and the Kelvin sign is `k` in lower case. Each is itself in
+        // the other. The last DLL's name isn't known.
+        let long_s = "kſ";
+        let kelvin = "\u{212A}s";
+        let all = ["ks", "KS", long_s, kelvin, "Other"];
+        let names = all.map(Some).into_iter().chain([None]);
+        let choices = || std::iter::once(None).chain(names.clone().map(Some));
+        let pairs = choices().flat_map(|a| choices().map(move |b| (a, b)));
+        let lists = pairs.flat_map(|(a, b)| choices().map(move |c| [a, b, c]));
+        for dlls in lists {
+            let dlls: Vec<Option<&str>> = dlls.into_iter().flatten().collect();
+            let registered: Vec<_> = (dlls.iter())
+                .map(|name| {
+                    let roots = name.iter().map(|name| module_entity(name, &["N"], "M"));
+                    super::AssemblyProjectionInput {
+                        manifest_identity: name.map(ident),
+                        ..manifest_input("Dll", roots.collect(), None, Some(vec![]))
+                    }
+                })
+                .collect();
+            let registered = AssemblyEnv::from_assemblies_with_projection_knowability(registered);
+            // Here two types of one identity are of one DLL.
+            let mut of_types = AssemblyEnv::from_entities(
+                (dlls
+                    .iter()
+                    .flatten()
+                    .map(|name| module_entity(name, &["N"], "M")))
+                .collect(),
+            );
+            of_types.qualified_names_read = true;
+            for asked in all.into_iter().chain(["Absent"]) {
+                let is_unsure = (dlls.iter().flatten()).any(|name| {
+                    *name != asked
+                        && (name.to_uppercase() == asked.to_uppercase()
+                            || name.to_lowercase() == asked.to_lowercase())
+                });
+                let same = dlls.iter().filter(|name| **name == Some(asked)).count();
+                for (env, is_complete, is_one) in [
+                    (&registered, !dlls.contains(&None), same == 1),
+                    (&of_types, true, same > 0),
+                ] {
+                    let found = env.assembly_key_named(asked).map(|key| match key {
+                        super::AssemblyKey::Provenance(id) => dlls[id.0 as usize],
+                        super::AssemblyKey::Identity(identity) => Some(&*identity.name),
+                    });
+                    let expected = if !is_unsure && is_one && is_complete {
+                        Ok(Some(asked))
+                    } else if is_unsure || same > 0 || !is_complete {
+                        Err(super::IlTypeDefinition::Ambiguous)
+                    } else {
+                        Err(super::IlTypeDefinition::NotFound)
+                    };
+                    assert_eq!(found, expected, "{asked} among {dlls:?}");
+                }
+            }
         }
     }
 

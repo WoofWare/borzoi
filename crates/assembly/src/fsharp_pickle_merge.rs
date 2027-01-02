@@ -14,21 +14,21 @@ use crate::ecma335_assembly::strip_arity;
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{
     FSharpTyparConstraint, IsType, PickledAttribExpr, PickledAttribute, PickledCcu, PickledConst,
-    PickledEntity, PickledExnRepr, PickledExpr, PickledMemberKind, PickledTcRef, PickledTyconRepr,
-    PickledType, PickledUnionCase, PickledVal, TupleKind, TyparKind,
+    PickledEntity, PickledExnRepr, PickledExpr, PickledMemberInfo, PickledMemberKind, PickledTcRef,
+    PickledTyconRepr, PickledType, PickledUnionCase, PickledVal, TupleKind, TyparKind,
 };
 use crate::model::{
     AbbreviationTarget, Access, ArgGroup, ArgGroups, AssemblyIdentity, Augmentation, CaseFields,
     CompilerMessage, CurriedArg, CurriedArgs, Entity, EntityKind, EqualityComparison,
     FSharpConstraints, FsharpSourceRange, Member, MemberMeasures, MethodLike, NamedTypeHead,
-    Obsolete, ReadValFacts, SkippedMember, TypeParameter, TypeRef, UnionCase, UnionCases,
-    ValMeasures,
+    Obsolete, ReadValFacts, RenamedProperty, SkippedMember, TypeParameter, TypeRef, UnionCase,
+    UnionCases, ValMeasures,
 };
 use crate::pickle_join::{
     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
     RowPath, visit_rows_mut,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The `ValFlags.IsExtensionMember` bit. FCS tests it as
 /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
@@ -626,6 +626,107 @@ pub(crate) fn apply_extension_member_index(
             ecma.static_extension_member_names = statics;
         }
     }
+    Ok(())
+}
+
+/// Record the names of each property that `[<CompiledName>]` renames, by the F#
+/// signature, in [`Entity::renamed_properties`] of its type.
+///
+/// The accessors say so too, unless a reference assembly leaves out the one that
+/// shows it.
+pub(crate) fn record_renamed_properties(
+    entities: &mut [Entity],
+    pickled: &PickledCcu,
+    join: &PickleJoin,
+) -> Result<(), ImportError> {
+    let mut stamps = Vec::new();
+    let visit = &mut |stamp, _: &PickledEntity, _, _: &[String], _: &[String]| {
+        stamps.push(stamp);
+        Ok(())
+    };
+    let root = pickled.root_entity;
+    walk_entity_tree(pickled, root, true, &[], &[], &mut Vec::new(), visit)?;
+
+    let mut renamed: Vec<(&PickledTcRef, Vec<RenamedProperty>)> = Vec::new();
+    for &stamp in &stamps {
+        for &val in &pickled.tables.tycons.get(stamp)?.module_type.vals {
+            let v = pickled.tables.vals.get(val)?;
+            let is_property = |info: &&PickledMemberInfo| {
+                use PickledMemberKind::{PropertyGet, PropertySet};
+                matches!(info.flags.kind, PropertyGet | PropertySet)
+            };
+            // An extension property compiles to a function of its module.
+            let is_extension = v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER != 0;
+            let class = ["Microsoft", "FSharp", "Core", "CompiledNameAttribute"];
+            if !is_extension
+                && let Some(info) = v.member_info.as_ref().filter(is_property)
+                && let Some(attr) = pickled_attribute(pickled, &v.attribs, &class)
+                && let Some(Some(PickledConst::String(compiled))) =
+                    attr.args_unnamed.first().map(pickled_attribute_const)
+            {
+                let accessor = v.logical_name.as_str();
+                let own = (accessor.strip_prefix("get_"))
+                    .or_else(|| accessor.strip_prefix("set_"))
+                    .unwrap_or(accessor);
+                if own != compiled {
+                    let event = ["Microsoft", "FSharp", "Core", "CLIEventAttribute"];
+                    let is_event = pickled_attribute(pickled, &v.attribs, &event).is_some();
+                    let is_static = !info.flags.is_instance;
+                    let names = RenamedProperty::names_of(own, compiled, is_static, is_event);
+                    renamed.push((&info.apparent_parent, names));
+                }
+            }
+        }
+    }
+    if renamed.is_empty() {
+        return Ok(());
+    }
+
+    // A reference to a type can spell each part of its path by its F# name or by its
+    // compiled one, and these can be of two types.
+    let mut children: HashMap<(u32, String), Vec<u32>> = HashMap::new();
+    for &stamp in &stamps {
+        for &child in &pickled.tables.tycons.get(stamp)?.module_type.entities {
+            let entity = pickled.tables.tycons.get(child)?;
+            for name in [entity.logical_name.clone(), compiled_name(entity)] {
+                children.entry((stamp, name)).or_default().push(child);
+            }
+        }
+    }
+    let named = |parent: &PickledTcRef| -> Option<BTreeSet<u32>> {
+        let index = match *parent {
+            PickledTcRef::Local(stamp) => return Some(BTreeSet::from([stamp])),
+            PickledTcRef::NonLocal(index) => index,
+        };
+        let mut at = BTreeSet::from([pickled.root_entity]);
+        for &segment in &pickled.header.nlerefs.get(index as usize)?.path {
+            let segment = pickled.header.strings.get(segment as usize)?;
+            at = (at.into_iter())
+                .filter_map(|stamp| children.get(&(stamp, segment.clone())))
+                .flatten()
+                .copied()
+                .collect();
+        }
+        Some(at)
+    };
+    // A type without a row isn't among `entities` either.
+    let mut of_row: HashMap<&RowPath, Vec<RenamedProperty>> = HashMap::new();
+    for (parent, names) in renamed {
+        for stamp in named(parent).into_iter().flatten() {
+            if let Some(row) = join.compiled_path(stamp) {
+                of_row.entry(row).or_default().extend(names.clone());
+            }
+        }
+    }
+    visit_rows_mut(entities, &mut |row, entity| {
+        if entity.kind != EntityKind::Module {
+            let of_this = row.and_then(|row| of_row.get(row)).into_iter().flatten();
+            let renamed = &mut entity.renamed_properties;
+            renamed.extend(of_this.cloned());
+            renamed.sort();
+            renamed.dedup();
+        }
+    });
     Ok(())
 }
 
@@ -2993,6 +3094,7 @@ fn abbreviation_marker(
         interfaces: Vec::new(),
         members: Vec::new(),
         skipped_members: Vec::new(),
+        renamed_properties: vec![],
         method_def_tokens: Vec::new(),
         nested_types: Vec::new(),
         is_readonly: false,
@@ -4953,6 +5055,7 @@ mod tests {
             interfaces: Vec::new(),
             members: Vec::new(),
             skipped_members: Vec::new(),
+            renamed_properties: vec![],
             method_def_tokens: Vec::new(),
             is_sealed: false,
             nested_types: Vec::new(),

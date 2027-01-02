@@ -18,9 +18,9 @@ use crate::model::{
     DeclaredSignature, DefaultMember, Entity, EntityKind, Event, Experimental, FSharpConstraints,
     Field, FsharpOverlayKind, ImplementedMember, IndexParameter, InterfaceMemberImpl, Member,
     MemberMeasures, MethodLike, MethodSignature, ModuleValue, Nullability, NullableType, Obsolete,
-    ParamDefault, Parameter, Primitive, Property, SkippedFsharpOverlay, SkippedMember,
-    SkippedProjectionItem, TypeParameter, TypeRef, UnclassifiedMethodImpl, UnionCaseMaker,
-    UnionCases, ValFacts, Variance, Version,
+    ParamDefault, Parameter, Primitive, Property, RenamedProperty, SkippedFsharpOverlay,
+    SkippedMember, SkippedProjectionItem, TypeParameter, TypeRef, UnclassifiedMethodImpl,
+    UnionCaseMaker, UnionCases, ValFacts, Variance, Version,
 };
 use crate::pickle_join::{PickleJoin, RowPath};
 use crate::reader::{
@@ -33,7 +33,7 @@ use crate::reader::{
     TypeSig, Variance as RawVariance, parse,
 };
 use crate::view::{EcmaView, FSharpResource};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The F# pickle format version this reader understands
 /// (`FSharpBinaryMetadataFormatRevision` = `"2.0.0.0"`, compared as
@@ -521,6 +521,7 @@ impl Ecma335Assembly {
                     // its own, so this is right for the assembly's own
                     // declarations when another library is linked in too.
                     crate::fsharp_pickle_merge::apply_open_attributes(&mut out, &ccu, &join)?;
+                    crate::fsharp_pickle_merge::record_renamed_properties(&mut out, &ccu, &join)?;
                     // Abbreviation shadow markers: synthesise a name-only
                     // entity for each public metadata-invisible type
                     // abbreviation the host pickle declares, so name
@@ -1136,6 +1137,11 @@ impl Ecma335Assembly {
             // unreadable signature) rather than propagating — recorded so the
             // rest of the type stays usable.
             skipped_members,
+            renamed_properties: if self.fsharp_marker && kind != EntityKind::Module {
+                renamed_properties(td, reading)
+            } else {
+                Vec::new()
+            },
             is_readonly: self.has_attribute(
                 &td.attributes,
                 "System.Runtime.CompilerServices",
@@ -4444,6 +4450,44 @@ fn reject_other_accessors(
     })
 }
 
+/// The names of each property of an F# type that `[<CompiledName>]` renames, by what
+/// its accessors are called. The attribute leaves those: `member _.Prop` compiled as
+/// `Alias` has the getter `get_Prop`.
+///
+/// Where two properties compile to one, an accessor can be left without any. If we can't
+/// read the F# signature, that is the only trace of its property. A private accessor never
+/// has one.
+fn renamed_properties(td: &TypeDef, reading: FSharpReading) -> Vec<RenamedProperty> {
+    let mut property_of: HashMap<u32, &str> = HashMap::new();
+    for p in &td.properties {
+        let accessors = p.getter.into_iter().chain(p.setter);
+        property_of.extend(accessors.map(|accessor| (accessor.0, p.name.as_str())));
+    }
+    let events: HashSet<&str> = td.events.iter().map(|e| e.name.as_str()).collect();
+    let names = |own: &str, compiled: &str, accessor: &Method| {
+        RenamedProperty::names_of(own, compiled, accessor.is_static, events.contains(own))
+    };
+    let mut out = BTreeSet::new();
+    for (i, m) in (0u32..).zip(&td.methods) {
+        let Some(name) = (m.name.strip_prefix("get_")).or_else(|| m.name.strip_prefix("set_"))
+        else {
+            continue;
+        };
+        match property_of.get(&i) {
+            Some(&compiled) if compiled != name => out.extend(names(name, compiled, m)),
+            Some(_) => {}
+            None if reading == FSharpReading::Heuristic
+                && m.is_special_name
+                && !matches!(m.accessibility, Ok(MemberAccess::Private)) =>
+            {
+                out.extend(names(name, name, m));
+            }
+            None => {}
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// The set of method indices (`MethodId` offsets into `td.methods`) that serve
 /// as property/event accessors (getter/setter/add/remove/raise). The reader
 /// keeps these in `td.methods`; both member paths exclude them so they surface
@@ -6228,6 +6272,7 @@ mod tests {
             is_virtual: false,
             is_final: false,
             is_rt_special_name: false,
+            is_special_name: false,
             is_new_slot: false,
             is_hide_by_sig: false,
             generic_params: vec![],
@@ -6508,6 +6553,110 @@ mod tests {
                 );
             }
             other => panic!("expected CyclicTypeNesting, got {other:?}"),
+        }
+    }
+
+    /// The accessors alone say which names a type's renamed properties have.
+    #[test]
+    fn the_accessors_name_the_renamed_properties() {
+        use crate::reader::{
+            Accessibility as RawAccessibility, Event as RawEvent, MemberAccess, Method, MethodId,
+            ModifiedType, Primitive as RawPrimitive, Property as RawProp, SigError, TypeDef,
+            TypeName, TypeSig,
+        };
+        use MemberAccess::{Private, Public};
+
+        let method = |name: &str, access: MemberAccess, is_special_name: bool| Method {
+            token: 0x0600_0001,
+            name: name.to_string(),
+            accessibility: Ok(access),
+            is_static: true,
+            is_abstract: false,
+            is_virtual: false,
+            is_final: false,
+            is_rt_special_name: false,
+            is_special_name,
+            is_new_slot: false,
+            is_hide_by_sig: false,
+            generic_params: vec![],
+            signature: Err(SigError::Truncated),
+            attributes: vec![],
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            has_other_method_impl: false,
+        };
+        // A type with the property `Alias`, the event `Evt` and these methods: the names if we
+        // have the F# signature, and if we don't.
+        let names = |methods: Vec<Method>, getter: Option<u32>, setter: Option<u32>| {
+            let td = TypeDef {
+                name: TypeName {
+                    namespace: String::new(),
+                    name: "T".to_string(),
+                },
+                accessibility: RawAccessibility::Public,
+                is_interface: false,
+                is_sealed: false,
+                extends: None,
+                implements: vec![],
+                generic_params: vec![],
+                enclosing: None,
+                nested: vec![],
+                methods,
+                fields: vec![],
+                properties: vec![RawProp {
+                    name: "Alias".to_string(),
+                    signature: Ok(ModifiedType::plain(TypeSig::Primitive(RawPrimitive::Int32))),
+                    index_parameters: Ok(vec![]),
+                    has_this: Some(false),
+                    getter: getter.map(MethodId),
+                    setter: setter.map(MethodId),
+                    other_accessors: vec![],
+                    attributes: vec![],
+                }],
+                events: vec![RawEvent {
+                    name: "Evt".to_string(),
+                    event_type: Err(SigError::Truncated),
+                    add: None,
+                    remove: None,
+                    raise: None,
+                    other_accessors: vec![],
+                    attributes: vec![],
+                }],
+                attributes: vec![],
+            };
+            [FSharpReading::Pickle, FSharpReading::Heuristic].map(|reading| {
+                let renamed = super::renamed_properties(&td, reading);
+                assert!(renamed.iter().all(|p| p.is_static));
+                let names: Vec<&str> = renamed.iter().map(|p| p.name.as_str()).collect();
+                names.join(" ")
+            })
+        };
+        let own = || method("get_Alias", Public, true);
+        let getter = method("get_Prop", Public, true);
+        let setter = method("set_Prop", Public, true);
+        assert_eq!(names(vec![own()], Some(0), None), ["", ""]);
+        // Renamed, by either accessor.
+        let renamed = ["Alias Prop get_Alias get_Prop set_Alias set_Prop"; 2];
+        assert_eq!(names(vec![getter], Some(0), None), renamed);
+        assert_eq!(names(vec![setter.clone()], None, Some(0)), renamed);
+        assert_eq!(
+            names(vec![own(), setter.clone()], Some(0), Some(1)),
+            renamed
+        );
+        // To F#, an event is a property with two more accessors.
+        let getter = method("get_Evt", Public, true);
+        let of_event = "Alias Evt add_Alias add_Evt get_Alias get_Evt remove_Alias remove_Evt \
+                        set_Alias set_Evt";
+        assert_eq!(names(vec![getter], Some(0), None), [of_event; 2]);
+        // An accessor of no property, as its own shares the compiled one.
+        assert_eq!(
+            names(vec![own(), setter], Some(0), None),
+            ["", "Prop get_Prop set_Prop"]
+        );
+        // A private accessor, and an ordinary method with such a name.
+        for (access, is_special_name) in [(Private, true), (Public, false)] {
+            let other = method("set_Prop", access, is_special_name);
+            assert_eq!(names(vec![own(), other], Some(0), None), ["", ""]);
         }
     }
 }

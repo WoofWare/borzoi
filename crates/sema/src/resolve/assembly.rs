@@ -837,6 +837,7 @@ impl<'a> Resolver<'a> {
                         i += 1;
                         break;
                     }
+                    StaticLookup::Refused => return Self::owned_deferral(segments),
                     // The segment names nothing FCS's qualified lookup can reach on its
                     // parent — not on the entity, not through its base chain — so the
                     // tail is genuinely absent, this reading only *partially* matches,

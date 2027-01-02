@@ -67,4 +67,20 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
         property_names(coin)
     );
     assert_eq!(skipped_names(coin), vec!["Other"]);
+
+    // Both names of each are recorded.
+    let renamed = |e: &Entity| -> Vec<String> {
+        assert!(e.renamed_properties.iter().all(|p| !p.is_static));
+        // With an accessor's prefix, each is in the list as well.
+        let names = e.renamed_properties.iter().map(|p| p.name.clone());
+        names.filter(|name| !name.contains('_')).collect()
+    };
+    assert_eq!(renamed(coin), ["Other", "Renamed"]);
+    assert_eq!(
+        renamed(swapped),
+        [
+            "Drain", "First", "Flipped", "Flop", "Mixed", "Moved", "Other", "Second", "Sink",
+            "Stay"
+        ]
+    );
 }
