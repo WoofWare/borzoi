@@ -1,6 +1,6 @@
 # `agrees`: tell a library's types of one name apart in the grids
 
-Branch `claude/grids-tell-apart-types-of-one-name`, commit `393001e22`, one commit on `origin/main` `9536cf3ad`. Tests only. This replaces `a53d8f3e6`, with both findings of Codex's round 1 fixed.
+Branch `claude/grids-tell-apart-types-of-one-name`, commit `f1afa2efb`, one commit on `origin/main` `2142bee41`. Tests only. This replaces `393001e22`, with the finding of Codex's round 2 fixed.
 
 ## In short
 
@@ -8,8 +8,14 @@ Branch `claude/grids-tell-apart-types-of-one-name`, commit `393001e22`, one comm
 - `agrees` (in `unmodelled_contributor_grid.rs`) used to compare the assembly and the full name. For a library's declaration it now also wants:
   - **the same kind:** type, module, member or union case;
   - **for a type or a module, the same number of type parameters,** and the same place in the library's source (file, line and columns) if both sides know it;
-  - **for a constructor, a member or a union case,** the same type around it, by its whole path of compiled names (``Event`2``) and their numbers.
+  - **for whatever is declared inside something** (a constructor, a member, a union case, a nested type or module), the same path of types and modules around it, each by its compiled name (``Event`2``) and its number of type parameters.
 - `name_env_grid::names_exactly` is gone. Its two callers use `agrees`, which now checks more than it did.
+
+## The finding of round 2
+
+`A<T>.B` and `A.B<T>` in a C# library were taken for each other. Now one rule covers everything that is declared inside something, as you asked.
+
+It also showed the opposite mistake: F# writes the first one's full name as ``A`1.B``, so a right answer about it could never have agreed. The names are now compared without those numbers, as the path has them.
 
 ## The two findings of round 1
 
@@ -25,20 +31,20 @@ Branch `claude/grids-tell-apart-types-of-one-name`, commit `393001e22`, one comm
 
 ## How I know
 
-- **New test, `a_record_agrees_with_one_declaration_of_its_name`:** for 13 uses of `List`, `Event`, `Choice`, `Task`, `Task.Factory` and a type beside its module, it takes F#'s record and everything in the environment with that full name. Exactly one may agree:
+- **New test, `a_record_agrees_with_one_declaration_of_its_name`:** for 17 uses of `List`, `Event`, `Choice`, `Task`, `Task.Factory`, a type beside its module, and the nested C# types `A<T>.B`, `A.B<T>`, `A<T>.C<U>` and `A.C<T, U>`, it takes F#'s record and everything in the environment with that full name. Exactly one may agree:
   - with the record as it is, and without its place;
   - with every declaration at one place (the first finding).
 - None may agree if the record has no number (the second finding), another place, or around it another compiled name or one more parameter.
-- **Each part undone on its own** makes that test fail: a larger count, a missing count, the kind, the place, and the name and the number of the type around it.
+- **Each part undone on its own** makes that test fail: a larger count, a missing count, the kind, the place, the name and the number of the type around it, the path around a nested type, and the numbers in F#'s full name. The last two are new, and I undid them on this version; the others on the one before.
 
 ## Checks
 
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, clippy on the workspace, featureless clippy (sema), strict rustdoc | pass |
-| The sema tests that use the comparison, and their groups | 75 pass |
+| The sema tests that use the comparison or the C# fixture (which has the four new types), with their groups | 626 pass |
 
-- The full sema tests passed on `a53d8f3e6` (381 + 1,961). I didn't run them again, to save quota.
+- The full sema tests passed on `a53d8f3e6` (381 + 1,961), before both rounds. I didn't run them again, to save quota.
 - Left to CI: those, the other crates' suites, the sweeps and the project check.
 - The tests ran in the `gate` profile (optimised, with debug assertions).
 
