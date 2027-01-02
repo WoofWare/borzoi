@@ -1,4 +1,35 @@
-# 2502-withhold, part A: now bb5495af4, on names-in-reach 8a0feeefb
+# 2502-withhold, part A: now c4f7baa35, on main 50fa1d72b
+
+## Update: Codex round 2 (five findings) fixed
+
+1. `#if` inside a name: the reading skips trivia by `SyntaxKind::is_trivia()`.
+2. Only the file's own header counts (a nested module in a headerless file
+   doesn't).
+3. **Turned round:** only an answer in a library goes where a friend's
+   non-public name may be open. A project answer goes only where an `open`
+   after its declaration may bring one in (F# then takes that); an earlier
+   file's declaration precedes every `open` here; a parameter or a local
+   keeps its answer. The grid found my first try wrong: this file's
+   module-level values are `Item`s, which I had taken for earlier files'
+   (the project's `N` declared after the `open` lost a right answer); it now
+   asks `ResolvedFile::resolved_def` where the file declares it.
+4. The pass doesn't run unless a grant may name the project; the `open`s in
+   scope are made once per set of them and lent (`Rc`).
+5. The grid no longer excuses a union left out of the `.fsi`.
+
+**Grid:** a headerless last file whose nested modules use the names, a
+`#if` inside a name, and a project `let`, type and parameter of the name
+before and after the `open`. **Undo checks:** 3 bites in the grid ("the
+project's own name went"); 1 and 2 by unit tests (both fail without their
+fix); in the grid they don't bite, as main gives those uses no answer.
+
+**Checks** on 42082c836: fmt, clippy (workspace, featureless sema and
+assembly), strict docs, tests sema, lsp and corpus-diff all pass (this time
+`library_names_diff` too). Rebased cleanly onto 50fa1d72b (one parser
+commit), then clippy and this change's tests again. PawPrint.Test and
+Expect.Test unchanged: 6 and 4 withheld, in-project matches untouched.
+
+---
 
 ## Update: Codex round 1 (eight findings) fixed
 
