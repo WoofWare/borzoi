@@ -28,22 +28,27 @@
 //! so a cell that starts or stops committing — or a route whose premise FCS
 //! stops honouring — moves a line.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    FileUses, NormalisedProjectUse, ensure_attribute_alias_fixture_built,
-    ensure_ce_extension_fixture_built, ensure_contributor_ext_fixture_built,
-    ensure_contributor_fixture_built, ensure_fsharp_core_dll, fixture_tree,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
+    FileUses, LibraryPlace, NormalisedProjectUse, ensure_assembly_fixture_built,
+    ensure_attribute_alias_fixture_built, ensure_ce_extension_fixture_built,
+    ensure_contributor_ext_fixture_built, ensure_contributor_fixture_built,
+    ensure_existence_fixture_built, ensure_fsharp_core_dll, ensure_system_runtime_dll,
+    fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
-use borzoi_assembly::Ecma335Assembly;
+use borzoi_assembly::doc_id::{DocIdDialect, member_doc_ids, type_doc_name};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, FsharpSourceRange};
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::test_support::{DeclaringEntity, StructuralName, certified_expected};
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
+use borzoi_sema::{AssemblyEnv, EntityHandle, Resolution, ResolvedProject, resolve_project_files};
 
 /// What the probed name would bind if no contributor stood in front of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1245,7 +1250,8 @@ pub(crate) fn render_fcs(u: Option<&NormalisedProjectUse>) -> String {
     format!("{origin}:{}:{kind}", u.full_name.as_deref().unwrap_or("?"))
 }
 
-/// Whether our committed `res` names exactly FCS's record `u`.
+/// Whether our committed `res` names exactly FCS's record `u`: the same place in
+/// the project, or the same declaration of a library ([`same_library_declaration`]).
 pub(crate) fn agrees(
     env: &AssemblyEnv,
     proj: &ResolvedProject,
@@ -1298,7 +1304,7 @@ pub(crate) fn agrees(
                 env.union_case_name(union, case)
             );
             u.decl.is_none()
-                && u.kind.as_deref() == Some("unioncase")
+                && same_library_declaration(env, res, u)
                 && u.assembly.as_deref() == Some(entity.assembly.name.as_str())
                 && certified_expected(env, res, &structural).as_deref() == Some(ours.as_str())
         }
@@ -1306,26 +1312,363 @@ pub(crate) fn agrees(
             let Some(full_name) = &u.full_name else {
                 return false;
             };
-            let ours = match res {
-                Resolution::Entity(h) => {
-                    (env.entity(h).assembly.name.clone(), env.entity_full_name(h))
-                }
-                Resolution::Member { parent, idx } => (
-                    env.entity(parent).assembly.name.clone(),
-                    format!(
-                        "{}.{}",
-                        env.entity_full_name(parent),
-                        env.member_display_name(parent, idx)
-                    ),
+            let (assembly, ours) = match res {
+                Resolution::Entity(h) => (
+                    &env.entity(h).assembly.name,
+                    [env.entity_full_name(h), full_name_by_metadata(env, h, None)],
                 ),
+                Resolution::Member { parent, idx } => {
+                    let name = env.member_display_name(parent, idx);
+                    (
+                        &env.entity(parent).assembly.name,
+                        [
+                            format!("{}.{name}", env.entity_full_name(parent)),
+                            full_name_by_metadata(env, parent, Some(name)),
+                        ],
+                    )
+                }
                 _ => unreachable!(),
             };
             u.decl.is_none()
-                && u.assembly.as_deref() == Some(ours.0.as_str())
-                && full_name.as_str() == ours.1
+                && u.assembly.as_ref() == Some(assembly)
+                && ours.contains(full_name)
+                && same_library_declaration(env, res, u)
         }
         Resolution::Deferred(_) | Resolution::Unresolved => false,
     }
+}
+
+/// The full name of `handle`, or of its member `member`, with each type around it by
+/// the name that the metadata has. F# writes the full name of something in a
+/// generic .NET type this way: `B` in the C# class `A<T>` is ``A`1.B``.
+fn full_name_by_metadata(env: &AssemblyEnv, handle: EntityHandle, member: Option<&str>) -> String {
+    let chain = env.enclosing_chain(handle);
+    let around = match member {
+        Some(_) => &chain[..],
+        None => &chain[..chain.len() - 1],
+    };
+    let entity = env.entity(handle);
+    let name = member.unwrap_or(entity.source_name.as_ref().unwrap_or(&entity.name));
+    let namespace = env.entity(chain[0]).namespace.iter().map(String::as_str);
+    let around = around.iter().map(|&h| {
+        let entity = env.entity(h);
+        entity.compiled_name().unwrap_or(&entity.name)
+    });
+    namespace
+        .chain(around)
+        .chain([name])
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// Whether FCS's record `u` is of the very declaration that `res` names, given that
+/// the two have one full name.
+///
+/// A type and its companion module share their full name, and so do two types with
+/// different type parameters. So the two have to be of one kind, and a type has to
+/// have as many type parameters, and to be in the same place of the library's
+/// source if that's known. Whatever is declared inside something (a member, a union
+/// case, a constructor, a nested type or module) has to be inside the same: each
+/// type or module around it has the same name in the metadata and as many type
+/// parameters. No two declarations of one namespace share that name.
+///
+/// F# counts units of measure among the type parameters, and the metadata has
+/// nothing for them, so nothing agrees for a type with a unit.
+fn same_library_declaration(env: &AssemblyEnv, res: Resolution, u: &NormalisedProjectUse) -> bool {
+    let kind = u.kind.as_deref();
+    let (holder, same_kind) = match res {
+        Resolution::Entity(h) if env.is_module(h) => (None, kind == Some("module")),
+        Resolution::Entity(h) if u.is_constructor => (Some(h), !env.is_module(h)),
+        Resolution::Entity(_) => (None, kind == Some("type")),
+        Resolution::Member { parent, .. } => (
+            Some(parent),
+            !u.is_constructor && matches!(kind, Some("member" | "field")),
+        ),
+        Resolution::UnionCase { union, .. } => (Some(union), kind == Some("unioncase")),
+        _ => return false,
+    };
+    if !same_kind {
+        return false;
+    }
+    let parameters = |h| env.entity(h).generic_parameters.len();
+    // What it's declared in, from the outside in.
+    let ours = match (res, holder) {
+        (_, Some(holder)) => env.enclosing_chain(holder),
+        (Resolution::Entity(h), None) => {
+            let mut chain = env.enclosing_chain(h);
+            chain.pop();
+            chain
+        }
+        _ => return false,
+    };
+    let theirs = u.declaring_path.as_deref().unwrap_or_default();
+    let same_around = ours.len() == theirs.len()
+        && ours.iter().zip(theirs).all(|(&h, (name, count))| {
+            env.entity(h).compiled_name() == Some(name) && *count == parameters(h)
+        });
+    let (Resolution::Entity(h), None) = (res, holder) else {
+        return same_around;
+    };
+    // What F# says of a declaration directly in a namespace is the namespace, or
+    // nothing.
+    let in_namespace = || {
+        let outer = u.declaring_namespace.iter().flat_map(|ns| ns.split('.'));
+        let namespace = outer.chain(theirs.iter().map(|(name, _)| name.as_str()));
+        theirs.is_empty() || namespace.eq(env.entity(h).namespace.iter().map(String::as_str))
+    };
+    if !same_around && !(ours.is_empty() && in_namespace()) {
+        return false;
+    }
+    let same_place = match (&env.entity(h).definition_range, &u.library_place) {
+        (Some(ours), Some(theirs)) => {
+            ours.file == theirs.file
+                && (ours.start_line, ours.start_column) == theirs.start
+                && (ours.end_line, ours.end_column) == theirs.end
+        }
+        _ => true,
+    };
+    same_place && u.generic_arity == Some(parameters(h))
+}
+
+/// Uses of a library's declarations, each with the identifier that's asked about,
+/// and the documentation id of what F# finds there.
+const ONE_OF_A_NAME: [(&str, &str, &str); 19] = [
+    (
+        "(x : List<int>) = x",
+        "List",
+        "T:Microsoft.FSharp.Collections.FSharpList`1",
+    ),
+    (
+        "() = List.length [ 1 ]",
+        "List",
+        "T:Microsoft.FSharp.Collections.ListModule",
+    ),
+    (
+        "(x : Event<int>) = x",
+        "Event",
+        "T:Microsoft.FSharp.Control.FSharpEvent`1",
+    ),
+    (
+        "(x : Event<EventHandler, EventArgs>) = x",
+        "Event",
+        "T:Microsoft.FSharp.Control.FSharpEvent`2",
+    ),
+    (
+        "() = Event<int> ()",
+        "Event",
+        "T:Microsoft.FSharp.Control.FSharpEvent`1",
+    ),
+    (
+        "() = Event<EventHandler, EventArgs> ()",
+        "Event",
+        "T:Microsoft.FSharp.Control.FSharpEvent`2",
+    ),
+    (
+        "(x : Choice<int, int>) = x",
+        "Choice",
+        "T:Microsoft.FSharp.Core.FSharpChoice`2",
+    ),
+    (
+        "(x : Choice<int, int, int>) = x",
+        "Choice",
+        "T:Microsoft.FSharp.Core.FSharpChoice`3",
+    ),
+    ("(x : Task) = x", "Task", "T:System.Threading.Tasks.Task"),
+    (
+        "(x : Task<int>) = x",
+        "Task",
+        "T:System.Threading.Tasks.Task`1",
+    ),
+    (
+        "() = Task.Factory",
+        "Factory",
+        "P:System.Threading.Tasks.Task.Factory",
+    ),
+    (
+        "() = Task<int>.Factory",
+        "Factory",
+        "P:System.Threading.Tasks.Task`1.Factory",
+    ),
+    (
+        "(x : Existence.Kinds.Suffixed) = x",
+        "Suffixed",
+        "T:Existence.Kinds.Suffixed",
+    ),
+    ("(x : NestedPairs.A<int>.B) = x", "B", "T:NestedPairs.A`1.B"),
+    ("(x : NestedPairs.A.B<int>) = x", "B", "T:NestedPairs.A.B`1"),
+    (
+        "(x : NestedPairs.A<int>.C<int>) = x",
+        "C",
+        "T:NestedPairs.A`1.C`1",
+    ),
+    (
+        "(x : NestedPairs.A.C<int, int>) = x",
+        "C",
+        "T:NestedPairs.A.C`2",
+    ),
+    (
+        "() = Existence.Numbered.Holder.Foo",
+        "Foo",
+        "P:Existence.Numbered.Holder.Foo",
+    ),
+    (
+        "() = Existence.Numbered.Holder.``Foo`1``",
+        "Foo`1",
+        "P:Existence.Numbered.Holder.Foo`1",
+    ),
+];
+
+/// Several declarations can have one full name: a type, its companion module, and
+/// types with other type parameters. [`agrees`] takes the one that FCS names, whether
+/// we know where that is declared or not, and nothing else of its namespace. It takes
+/// none if FCS doesn't say how many type parameters there are.
+#[test]
+fn a_record_agrees_with_one_declaration_of_its_name() {
+    let mut source = String::from("module Probe\n\nopen System\nopen System.Threading.Tasks\n\n");
+    let first_line = source.matches('\n').count();
+    for (n, (text, ..)) in ONE_OF_A_NAME.iter().enumerate() {
+        source.push_str(&format!("let u{n} {text}\n"));
+    }
+    let fsharp_core = ensure_fsharp_core_dll();
+    let existence = ensure_existence_fixture_built();
+    let core_path = ensure_system_runtime_dll();
+    let csharp = ensure_assembly_fixture_built();
+    let dlls = [fsharp_core.as_path(), &core_path, existence, csharp];
+    let env = env_of(&dlls);
+    let rel = [("Probe.fs", source.as_str())];
+    let (_, written) = fixture_tree("one_declaration_of_a_name", &rel);
+    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let fcs = parse_fcs_uses_project(
+        &invoke_fcs_dump_project_with_refs(&refs, &[existence, csharp]),
+        &written,
+    );
+    assert_eq!(fcs[0].errors, Vec::<Arc<str>>::new());
+    let proj = resolve_project_files(&project(&rel), &env);
+
+    // Two files of one name can have a declaration at the same place. Here, all are.
+    let place = LibraryPlace {
+        file: "Library.fs".to_string(),
+        start: (3, 5),
+        end: (3, 9),
+    };
+    let mut at_one_place = Vec::new();
+    for dll in dlls {
+        let bytes = std::fs::read(dll).expect("read the assembly");
+        let assembly = Ecma335Assembly::parse(&bytes).expect("parse the assembly");
+        at_one_place.extend(assembly.enumerate_type_defs().expect("read the types"));
+    }
+    for entity in &mut at_one_place {
+        entity.definition_range = Some(FsharpSourceRange {
+            file: place.file.clone(),
+            start_line: place.start.0,
+            start_column: place.start.1,
+            end_line: place.end.0,
+            end_column: place.end.1,
+        });
+    }
+    let env_at_one_place = AssemblyEnv::from_entities(at_one_place);
+
+    let declared = by_namespace(&env);
+    let declared_at_one_place = by_namespace(&env_at_one_place);
+
+    for (n, &(text, name, id)) in ONE_OF_A_NAME.iter().enumerate() {
+        let records = fcs[0].uses.iter().filter(|u| {
+            source[..u.start].matches('\n').count() == first_line + n
+                && u.name.trim_matches('`') == name
+                && u.decl.is_none()
+        });
+        let mut found = 0;
+        for u in records {
+            found += 1;
+            for (what, all_at_one_place, u, agreed) in asked(u, &place) {
+                let (env, declared) = match all_at_one_place {
+                    true => (&env_at_one_place, &declared_at_one_place),
+                    false => (&env, &declared),
+                };
+                let beside = declared
+                    .values()
+                    .find(|declared| declared.iter().any(|(_, other)| other == id))
+                    .unwrap_or_else(|| panic!("nothing has the id {id}"));
+                let right: Vec<&str> = beside
+                    .iter()
+                    .filter(|&&(res, _)| agrees(env, &proj, &paths, 0, res, &u))
+                    .map(|(_, id)| id.as_str())
+                    .collect();
+                let expected = if agreed { vec![id] } else { vec![] };
+                assert_eq!(right, expected, "{text}, {what}: {u:?}");
+            }
+        }
+        assert!(found > 0, "{text}: FCS has no record of {name}");
+    }
+}
+
+/// The record `u` of something in a library, and ones like it. Each has what it is,
+/// whether every declaration of the libraries is at `place`, and whether the record is
+/// still of the same declaration.
+fn asked(
+    u: &NormalisedProjectUse,
+    place: &LibraryPlace,
+) -> Vec<(&'static str, bool, NormalisedProjectUse, bool)> {
+    let with_place = |library_place| NormalisedProjectUse {
+        library_place,
+        ..u.clone()
+    };
+    let uncounted = NormalisedProjectUse {
+        generic_arity: None,
+        declaring_path: None,
+        ..u.clone()
+    };
+    let mut out = vec![
+        ("as it is", false, u.clone(), true),
+        ("without its place", false, with_place(None), true),
+        ("at one place", true, with_place(Some(place.clone())), true),
+        ("without its number of parameters", false, uncounted, false),
+    ];
+    // We know where FSharp.Core and the F# fixture declare a type.
+    let is_type = matches!(u.kind.as_deref(), Some("type" | "module"));
+    let from_csharp = ["System.Runtime", "SemaAssemblyEnvFixture"];
+    if is_type && !from_csharp.contains(&u.assembly.as_deref().unwrap_or_default()) {
+        out.push((
+            "at another place",
+            false,
+            with_place(Some(place.clone())),
+            false,
+        ));
+    }
+    // What a type in a namespace is declared in is the namespace.
+    if !is_type || u.assembly.as_deref() == Some("SemaAssemblyEnvFixture") {
+        let (name, count) = u.declaring_path.as_ref().unwrap().last().unwrap().clone();
+        let around = |name, count| NormalisedProjectUse {
+            declaring_path: Some(vec![(name, count)]),
+            ..u.clone()
+        };
+        let renamed = around(format!("{name}Renamed"), count);
+        out.push(("in a type compiled to another name", false, renamed, false));
+        let larger = around(name, count + 1);
+        out.push(("in a type with one more parameter", false, larger, false));
+    }
+    out
+}
+
+/// Every type, module and member in `env` with its documentation id, by namespace.
+fn by_namespace(env: &AssemblyEnv) -> HashMap<&[String], Vec<(Resolution, String)>> {
+    let mut out: HashMap<&[String], Vec<(Resolution, String)>> = HashMap::new();
+    for h in env.all_handles() {
+        let chain = env.enclosing_chain(h);
+        let namespace = env.entity(chain[0]).namespace.as_slice();
+        let named = chain.into_iter().fold(None, |around, handle| {
+            type_doc_name(env.entity(handle), around.as_ref(), DocIdDialect::FSharp)
+        });
+        let Some(named) = named else { continue };
+        let declared = out.entry(namespace).or_default();
+        declared.push((Resolution::Entity(h), named.type_id()));
+        declared.extend(env.member_indices(h).map(|idx| {
+            let id = member_doc_ids(&named, env.member_at(h, idx)).swap_remove(0);
+            (Resolution::Member { parent: h, idx }, id)
+        }));
+    }
+    out
 }
 
 pub(crate) fn env_of(dlls: &[&Path]) -> AssemblyEnv {
