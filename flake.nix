@@ -118,12 +118,14 @@
               # And the format each syntax wire's schema is a digest of. `docs`
               # lets the walk descend; the rest of it is pruned.
               syntaxWire = rel == "docs" || rel == "docs/syntax-wire.md";
+              # And the optional fields that the schemas' comments call always seen.
+              alwaysSeen = rel == "crates/syntax-wire/always-seen.txt";
               # `include_str!`ed by `borzoi_oracle_harness::hostile`: the table
               # of generators and the seed corpus of review findings.
               hostileTables = rel == "crates/oracle-harness/src/hostile/boundaries.tsv"
                 || rel == "crates/oracle-harness/src/hostile/seed.tsv";
             in
-            (cargoSource || statsSite || nugetVerified || fscVerified || hostfxrVerified || featureTable || hostileTables) && (repoFilter path type)
+            (cargoSource || statsSite || nugetVerified || fscVerified || hostfxrVerified || featureTable || alwaysSeen || hostileTables) && (repoFilter path type)
             || syntaxWire;
         };
 

@@ -10,6 +10,11 @@
 // astgen reads these accessor signatures to build facades/union.lock.
 // Keep public declarations in the generated modules and accessors here
 // as pub fn (&self) with return types supported by tools/astgen/src/shape.rs.
+//
+// It also copies the doc comments into the schemas of crates/syntax-wire, for authors
+// of generators who may not read Rust. So describe the F#, and say when something
+// optional is missing. A file with an error has no wire, so put what is only about
+// errors in a paragraph that starts with "If the file has an error,".
 use super::{AstNode, SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::doc_comment;
 
@@ -331,9 +336,9 @@ impl TypeDefn {
         doc_comment::text(&doc_comment::of_declaration(&self.0))
     }
 
-    /// The access modifier before the type name. For example,
-    /// `type internal T = private { X: int }` returns `internal` here and
-    /// `private` from [`RecordRepr::access`].
+    /// The access modifier before the type name. For example, in
+    /// `type internal T = private { X: int }` this is `internal`, and
+    /// [`RecordRepr::access`] is `private`.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("TypeDefn::access");
         access_before(
@@ -351,8 +356,8 @@ impl TypeDefn {
         children(&self.0)
     }
 
-    /// The type's name. For a tuple extension such as
-    /// `type (int * int) with …`, use [`Self::tuple_type_head`].
+    /// The type's name, such as `T` in `type T = int`. An extension can have a path, as in
+    /// `type System.String with …`.
     pub fn long_id(&self) -> Option<LongIdent> {
         accessor!("TypeDefn::long_id");
         child(&self.0)
@@ -372,9 +377,11 @@ impl TypeDefn {
         child(&self.0)
     }
 
-    /// How this type is defined, for example by a record or union. Returns
-    /// `None` for a declaration without a body, such as `[<Measure>] type m`,
-    /// or if the body could not be parsed.
+    /// How this type is defined, for example by a record or union. There is none in a
+    /// declaration without a body, such as `[<Measure>] type m`, or `type T` in a signature
+    /// file. An extension in a signature file has none either.
+    ///
+    /// If the file has an error, this is also `None` if the body could not be parsed.
     pub fn repr(&self) -> Option<TypeDefnRepr> {
         accessor!("TypeDefn::repr");
         child(&self.0)
@@ -386,8 +393,8 @@ impl TypeDefn {
         child(&self.0)
     }
 
-    /// Members declared outside the representation, as in
-    /// `type T with member …`. For members inside a class body, use
+    /// Members after the body of the type, as in `type R = { X : int } with member …`, or
+    /// those of an extension. For members inside a class body, use
     /// [`ObjectModelRepr::members`].
     pub fn members(&self) -> impl Iterator<Item = MemberDefn> + '_ {
         accessor!("TypeDefn::members");
@@ -457,16 +464,17 @@ impl TyparConstraints {
 }
 
 impl TyparConstraint {
-    /// The parameter being constrained, such as `'a` in `'a : comparison`. For
-    /// a choice such as `(^a or ^b)`, use [`Self::support_types`].
+    /// The parameter being constrained, such as `'a` in `'a : comparison`. There is none
+    /// for a choice such as `(^a or ^b)`, which [`Self::support_types`] has, or for a
+    /// constraint such as `when IFoo<'T>`.
     pub fn typar(&self) -> Option<TyparDecl> {
         accessor!("TyparConstraint::typar");
         child(&self.0)
     }
 
-    /// The alternatives in a member constraint such as
-    /// `(Witnesses or ^T) : (member …)`. For a single parameter, use
-    /// [`Self::typar`]. For a subtype constraint, use [`Self::ty`].
+    /// The alternatives in a member constraint such as `(Witnesses or ^T) : (member …)`.
+    /// One in parentheses is here too. For a parameter without them, use [`Self::typar`].
+    /// For a subtype constraint, use [`Self::ty`].
     pub fn support_types(&self) -> impl Iterator<Item = Type> + '_ {
         accessor!("TyparConstraint::support_types");
         // A `:>` subtype constraint's direct `Type` child is the target, read via
@@ -475,8 +483,7 @@ impl TyparConstraint {
         children(&self.0).filter(move |_| !is_subtype)
     }
 
-    /// The required supertype `T` in `'a :> T`. Returns `None` for other
-    /// constraints.
+    /// The required supertype `T` in `'a :> T`. Other constraints have none.
     pub fn ty(&self) -> Option<Type> {
         accessor!("TyparConstraint::ty");
         if token(&self.0, SyntaxKind::COLON_GREATER_TOK).is_some() {
@@ -515,8 +522,11 @@ impl TyparConstraint {
             .and_then(|n| child::<Type>(&n))
     }
 
-    /// Which constraint was written. Returns `None` for malformed or
-    /// unsupported forms.
+    /// Which constraint was written. There is none for a member constraint, which
+    /// [`Self::member_sig`] has, and for a constraint such as `when IFoo<'T>`, which
+    /// [`Self::self_constraint`] has.
+    ///
+    /// If the file has an error, a malformed or unsupported constraint has none either.
     pub fn kind(&self) -> Option<TyparConstraintKind> {
         accessor!("TyparConstraint::kind");
         if token(&self.0, SyntaxKind::COLON_GREATER_TOK).is_some() {
@@ -643,7 +653,9 @@ impl RecordRepr {
 }
 
 impl RecordSpreadDecl {
-    /// The type after `...`, or `None` for a bare spread.
+    /// The type after `...`.
+    ///
+    /// If the file has an error, a bare spread can have no type.
     pub fn ty(&self) -> Option<Type> {
         accessor!("RecordSpreadDecl::ty");
         child(&self.0)
@@ -664,7 +676,9 @@ impl RecordFieldDecl {
         children(&self.0)
     }
 
-    /// The field name, or `None` if missing from a malformed field.
+    /// The field name.
+    ///
+    /// If the file has an error, a malformed field can have no name.
     pub fn ident(&self) -> Option<SyntaxToken> {
         accessor!("RecordFieldDecl::ident");
         self.0
@@ -744,9 +758,8 @@ impl UnionCase {
         child(&self.0)
     }
 
-    /// Compiled name and source range for an operator case. For example, `([])`
-    /// gives `op_Nil` and `( :: )` gives `op_ColonColon`. For an ordinary name
-    /// use [`Self::ident`].
+    /// The compiled name of an operator case. For example, `([])` gives `op_Nil` and
+    /// `( :: )` gives `op_ColonColon`. For an ordinary name use [`Self::ident`].
     pub fn operator_name(&self) -> Option<(&'static str, crate::syntax::TextRange)> {
         accessor!("UnionCase::operator_name");
         operator_case_name(&self.0)
@@ -833,8 +846,8 @@ impl EnumCase {
         child(&self.0)
     }
 
-    /// Compiled name and source range for an operator case, following
-    /// [`UnionCase::operator_name`]. Returns `None` for an ordinary name.
+    /// The compiled name of an operator case, such as `op_ColonColon` in `| ( :: ) = 1`.
+    /// For an ordinary name use [`Self::ident`].
     pub fn operator_name(&self) -> Option<(&'static str, crate::syntax::TextRange)> {
         accessor!("EnumCase::operator_name");
         operator_case_name(&self.0)
@@ -849,14 +862,15 @@ impl ObjectModelRepr {
         children(&self.0)
     }
 
-    /// Whether this is a type extension, as in `type T with member …`.
+    /// Whether this is a type extension, as in `type T with member …`. Its members are in
+    /// [`TypeDefn::members`]. In a signature file an extension has no body at all.
     pub fn is_augmentation(&self) -> bool {
         accessor!("ObjectModelRepr::is_augmentation");
         token(&self.0, SyntaxKind::WITH_TOK).is_some()
     }
 
-    /// Whether the declaration explicitly uses `class … end`. A class with an
-    /// implicit body returns `false`.
+    /// Whether the declaration explicitly uses `class … end`. For a class without those
+    /// words this is `false`.
     pub fn is_class(&self) -> bool {
         accessor!("ObjectModelRepr::is_class");
         token(&self.0, SyntaxKind::CLASS_TOK).is_some()
@@ -868,7 +882,8 @@ impl ObjectModelRepr {
         token(&self.0, SyntaxKind::STRUCT_TOK).is_some()
     }
 
-    /// Whether the declaration explicitly uses `interface … end`.
+    /// Whether the declaration explicitly uses `interface … end`. For one without those
+    /// words, such as `type I = abstract M : int`, this is `false`.
     pub fn is_interface(&self) -> bool {
         accessor!("ObjectModelRepr::is_interface");
         token(&self.0, SyntaxKind::INTERFACE_TOK).is_some()
@@ -876,7 +891,9 @@ impl ObjectModelRepr {
 }
 
 impl MemberMethod {
-    /// The member's pattern and body, if the parser could read the binding.
+    /// The member's pattern and body.
+    ///
+    /// If the file has an error, the parser may not have been able to read the binding.
     pub fn binding(&self) -> Option<Binding> {
         accessor!("MemberMethod::binding");
         child(&self.0)
@@ -894,8 +911,9 @@ impl MemberMethod {
         self.leading_keyword() == MemberLeading::StaticMember
     }
 
-    /// How this member is introduced, including `new` for an explicit
-    /// constructor. A malformed declaration with no keyword defaults to
+    /// How this member is introduced, including `new` for an explicit constructor.
+    ///
+    /// If the file has an error, a declaration with no keyword gives
     /// [`MemberLeading::Member`].
     pub fn leading_keyword(&self) -> MemberLeading {
         accessor!("MemberMethod::leading_keyword");
@@ -956,10 +974,10 @@ impl AbstractSlot {
     /// Which accessors the `with` clause names: `abstract P : int with get, set` is
     /// [`AutoPropertyKind::PropertyGetSet`], in whichever order they are written.
     ///
-    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F#
-    /// reads a method if [`ValSig::ty`] is a function type with no parentheses
-    /// around it, and otherwise a property with a getter. So `abstract P : int` is
-    /// the same property as `abstract P : int with get`, and
+    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F# reads a
+    /// method if [`ValSig::ty`] is a [`FunType`], or a [`ConstrainedType`] whose
+    /// [`ConstrainedType::base`] is one, and otherwise a property with a getter. So
+    /// `abstract P : int` is the same property as `abstract P : int with get`, and
     /// `abstract P : int -> int with get` is an indexer.
     pub fn prop_kind(&self) -> AutoPropertyKind {
         accessor!("AbstractSlot::prop_kind");
@@ -1036,12 +1054,11 @@ impl MemberSig {
     /// Which accessors the `with` clause names: `member P : int with get, set` is
     /// [`AutoPropertyKind::PropertyGetSet`], in whichever order they are written.
     ///
-    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F#
-    /// reads a method if [`ValSig::ty`] is a function type with no parentheses
-    /// around it, and otherwise a property with a getter (or a constructor, for
-    /// `new`). So `member P : int` is
-    /// the same property as `member P : int with get`, and
-    /// `member P : int -> int with get` is an indexer.
+    /// [`AutoPropertyKind::Member`] says only that there is no clause. Then F# reads a
+    /// method if [`ValSig::ty`] is a [`FunType`], or a [`ConstrainedType`] whose
+    /// [`ConstrainedType::base`] is one, and otherwise a property with a getter (or a
+    /// constructor, for `new`). So `member P : int` is the same property as
+    /// `member P : int with get`, and `member P : int -> int with get` is an indexer.
     pub fn prop_kind(&self) -> AutoPropertyKind {
         accessor!("MemberSig::prop_kind");
         accessors_written(&self.0)
@@ -1091,8 +1108,9 @@ impl ValSig {
         token(&self.0, SyntaxKind::MUTABLE_TOK).is_some()
     }
 
-    /// The declared name, such as `M` in `abstract M : int`. Use
-    /// [`Self::active_pat_name`] for an active pattern.
+    /// The declared name, such as `M` in `abstract M : int`. An active pattern has
+    /// [`Self::active_pat_name`] instead. A constructor such as `new : int -> T` has
+    /// neither.
     pub fn ident(&self) -> Option<SyntaxToken> {
         accessor!("ValSig::ident");
         self.0
@@ -1121,8 +1139,9 @@ impl ValSig {
         child(&self.0)
     }
 
-    /// Constraints inside the angle brackets, as in
-    /// `val f<'T when 'T : comparison> : …`.
+    /// Constraints inside the angle brackets, as in `val f<'T when 'T : comparison> : …`.
+    /// If there is a `when` after the type, then [`Self::ty`] is a [`ConstrainedType`],
+    /// which has those constraints.
     pub fn constraints(&self) -> impl Iterator<Item = TyparConstraint> + '_ {
         accessor!("ValSig::constraints");
         self.typar_decls()
@@ -1220,7 +1239,9 @@ impl ValField {
         children(&self.0)
     }
 
-    /// The field name. A malformed field can have no name.
+    /// The field name.
+    ///
+    /// If the file has an error, a malformed field can have no name.
     pub fn ident(&self) -> Option<SyntaxToken> {
         accessor!("ValField::ident");
         self.0
@@ -1261,8 +1282,8 @@ impl InheritMember {
         child(&self.0)
     }
 
-    /// The constructor argument in `inherit Base(args)`, including the
-    /// parentheses. Absent for `inherit Base`.
+    /// The constructor argument in `inherit Base(args)`, including the parentheses. There
+    /// is none in `inherit Base`.
     pub fn args(&self) -> Option<Expr> {
         accessor!("InheritMember::args");
         child(&self.0)
@@ -1484,8 +1505,9 @@ impl AutoProperty {
         child(&self.0)
     }
 
-    /// Whether the declaration has `with get, set`, `with get` or no explicit
-    /// accessor list.
+    /// Which accessors the `with` clause names, as in `member val X = 0 with get, set`.
+    /// [`AutoPropertyKind::Member`] says that there is no clause, and then the property has
+    /// a getter.
     pub fn prop_kind(&self) -> AutoPropertyKind {
         accessor!("AutoProperty::prop_kind");
         accessors_written(&self.0)
@@ -1802,15 +1824,15 @@ impl ExternRet {
         children(&self.0)
     }
 
-    /// Whether the return type is exactly `void`. A pointer such as `void*`
-    /// returns `false`.
+    /// Whether the return type is exactly `void`. For a pointer such as `void*` this is
+    /// `false`.
     pub fn is_void(&self) -> bool {
         accessor!("ExternRet::is_void");
         matches!(self.c_type_base(), Some(ExternCTypeBase::Void(_)))
             && self.c_type_suffixes().next().is_none()
     }
 
-    /// The return type's base path. Both `void` and `void*` return `None`. Use
+    /// The return type's base path. Both `void` and `void*` have none. Use
     /// [`Self::c_type_base`] and [`Self::c_type_suffixes`] to tell them apart.
     pub fn ty(&self) -> Option<LongIdent> {
         accessor!("ExternRet::ty");
@@ -1903,14 +1925,15 @@ impl Attribute {
         child(&self.0)
     }
 
-    /// The expression supplied to the attribute, such as `(1, 2)` in
-    /// `[<Foo(1, 2)>]`. A bare attribute returns `None`.
+    /// The expression supplied to the attribute, such as `(1, 2)` in `[<Foo(1, 2)>]`. A
+    /// bare attribute has none.
     pub fn arg(&self) -> Option<Expr> {
         accessor!("Attribute::arg");
         child(&self.0)
     }
 
-    /// The target before the colon, as in `assembly` in `[<assembly: Foo>]`.
+    /// The target before the colon, as in `assembly` in `[<assembly: Foo>]`, if one is
+    /// written.
     pub fn target(&self) -> Option<SyntaxToken> {
         accessor!("Attribute::target");
         self.0
@@ -1927,20 +1950,18 @@ impl Attribute {
 impl Binding {
     /// The text of the doc comment on this `let`, `use` or member.
     ///
-    /// Each line is without its `///`, and without one space after that if it has
-    /// one. The lines are separated by `\n`. So `/// Adds one.` gives `Adds one.`,
-    /// a comment of one empty line gives an empty text, and no comment gives
-    /// `None`.
+    /// Each line is without its `///`, and without one space after that if it has one. The
+    /// lines are separated by `\n`. So `/// Adds one.` gives `Adds one.`, and a comment of
+    /// one empty line gives an empty text. A declaration without a comment has none.
     ///
-    /// This is the comment that F# attaches to the declaration, which may be one
-    /// that isn't just before it: blank lines, ordinary comments and directives can
-    /// be between them. F# forgets a comment that is after the declaration's
-    /// attributes, and one that is before something that can't have a comment, such
-    /// as `let!`.
+    /// This is the comment that F# attaches to the declaration, which may be one that isn't
+    /// just before it: blank lines, ordinary comments and directives can be between them.
+    /// F# forgets a comment that is after the declaration's attributes, and one that is
+    /// before something that can't have a comment, such as `let!`.
     ///
-    /// The answer can be wrong in a file with a directive such as `#light` after other
-    /// code on its line, or with a line longer than 4,194,303 columns.
-    /// [`crate::doc_comment`] says why.
+    /// [`crate::doc_comment`] says why the answer can be wrong in a file with a directive
+    /// such as `#light` after other code on its line, or with a line longer than 4,194,303
+    /// columns.
     pub fn doc(&self) -> Option<String> {
         accessor!("Binding::doc");
         doc_comment::text(&doc_comment::of_declaration(&self.0))
@@ -1964,9 +1985,10 @@ impl Binding {
         tokens.next().filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
     }
 
-    /// Attributes between `let` or `and` and the pattern. Use
-    /// [`LetDecl::attributes`] for attributes before `let`. A pattern can also
-    /// have attributes of its own.
+    /// Attributes between `let` or `and` and the pattern. Use [`LetDecl::attributes`] for
+    /// attributes before `let`, [`MemberLetBindings::attributes`] for those in a class, and
+    /// [`MemberMethod::attributes`] for a member's. A pattern can also have attributes of
+    /// its own.
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("Binding::attributes");
         children(&self.0)
@@ -2003,7 +2025,8 @@ impl Binding {
         child(&self.0)
     }
 
-    /// The type annotation before `=`, as in `let f x : int = …`.
+    /// The type annotation before `=`, as in `let f x : int = …`. If it has attributes, as
+    /// in `let f x : [<A>] int = …`, it is a [`SignatureParameterType`].
     pub fn return_type(&self) -> Option<Type> {
         accessor!("Binding::return_type");
         child::<BindingReturnInfo>(&self.0).and_then(|ri| ri.ty())
@@ -2019,9 +2042,10 @@ impl BindingReturnInfo {
 }
 
 impl NamedPat {
-    /// The bound name. An operator such as `(*)` gives just `*`. Use
-    /// [`crate::syntax::fcs_ident_range`] for the range F# reports, or
-    /// [`Self::active_pat_name`] for an active pattern.
+    /// The bound name. An operator such as `(*)` gives just `*`. If the name is an active
+    /// pattern's, [`Self::active_pat_name`] has it instead.
+    ///
+    /// Use [`crate::syntax::fcs_ident_range`] for the range F# reports.
     pub fn ident(&self) -> Option<SyntaxToken> {
         accessor!("NamedPat::ident");
         self.0
@@ -2064,14 +2088,15 @@ impl LongIdentPat {
         pattern_access(&self.0)
     }
 
-    /// The name at the start of the pattern. See [`Self::active_pat_name`] for
-    /// an active pattern.
+    /// The name at the start of the pattern, with its path, such as `this.M` in
+    /// `member this.M x = …`. For an active pattern this has only what is before its name,
+    /// such as `x` in `x.(|Foo|_|)`, or there is none.
     pub fn head(&self) -> Option<LongIdent> {
         accessor!("LongIdentPat::head");
         child(&self.0)
     }
 
-    /// The active pattern name at the start of this pattern, if present.
+    /// The name of the active pattern that this pattern starts with, if it does.
     pub fn active_pat_name(&self) -> Option<ActivePatName> {
         accessor!("LongIdentPat::active_pat_name");
         child(&self.0)
@@ -2172,8 +2197,9 @@ impl ParenPat {
 }
 
 impl ConstPat {
-    /// The literal token, including quotes or suffixes. For unit `()` this
-    /// returns the opening parenthesis, as [`ConstExpr::literal`] does.
+    /// The literal token, including quotes or suffixes. The unit pattern has none, as in
+    /// `fun () -> 1`, where the parentheses are a [`ParenPat`]. But in the header of a type
+    /// such as `type T() = …` it is the opening parenthesis.
     pub fn literal(&self) -> Option<SyntaxToken> {
         accessor!("ConstPat::literal");
         self.0
@@ -2302,8 +2328,9 @@ impl IsInstPat {
 }
 
 impl QuotePat {
-    /// The complete quotation, including its delimiters. An unclosed quotation
-    /// may have no node to return.
+    /// The complete quotation, including its delimiters.
+    ///
+    /// If the file has an error, an unclosed quotation may have no node to return.
     pub fn inner(&self) -> Option<Expr> {
         accessor!("QuotePat::inner");
         child(&self.0)
@@ -2463,8 +2490,8 @@ impl MeasurePower {
         child(&self.0)
     }
 
-    /// Whether the operator is `^-`. For example, `m^-2` sets this flag and has
-    /// exponent `2`.
+    /// Whether the operator is `^-`. For example, this is `true` for `m^-2`, and the
+    /// exponent is `2`.
     pub fn is_negated(&self) -> bool {
         accessor!("MeasurePower::is_negated");
         token(&self.0, SyntaxKind::MEASURE_POWER_OP_TOK).is_some_and(|t| t.text() == "^-")
@@ -2540,8 +2567,9 @@ impl HashDirectiveDecl {
 }
 
 impl ConstExpr {
-    /// The literal's first token. Its kind identifies the literal. For the unit
-    /// value `()` this returns the opening parenthesis.
+    /// The literal's first token, such as `1.5` or `"a"`. In `-1` and `f -1` the sign is
+    /// part of it. In `x-1` and `- 1` it is an operator, and also in `-1u`, as an unsigned
+    /// number can't have a sign. For the unit value `()` this is the opening parenthesis.
     pub fn literal(&self) -> Option<SyntaxToken> {
         accessor!("ConstExpr::literal");
         self.0
@@ -2630,9 +2658,9 @@ impl SequentialExpr {
         children(&self.0)
     }
 
-    /// Which of [`Self::statements`] come after a `then`, by their positions.
-    /// In `new () = T(1) then f ()` it is the second, so this is `[1]`. In a
-    /// constructor, what comes after a `then` runs when the object has been made.
+    /// Where each `then` is, as the position in [`Self::statements`] of the first one after
+    /// it. In `new () = T(1) then f ()` this is `[1]`. Everything from there on runs when
+    /// the object has been made.
     pub fn after_then(&self) -> Vec<usize> {
         accessor!("SequentialExpr::after_then");
         let mut statements = 0;
@@ -2701,10 +2729,9 @@ impl AppExpr {
         self.0.kind() == SyntaxKind::INFIX_APP_EXPR
     }
 
-    /// Whether the function is an operator written before its operand, as in
-    /// `-x` or `!x`. In `(-) x` the function is the operator's value, so this
-    /// returns `false`: that is subtraction with only its first operand, and
-    /// `-x` is negation.
+    /// Whether the function is an operator written before its operand, as in `-x` or `!x`.
+    /// In `(-) x` the function is the operator's value, so this is `false`: that is
+    /// subtraction with only its first operand, and `-x` is negation.
     pub fn is_prefix(&self) -> bool {
         accessor!("AppExpr::is_prefix");
         if self.is_infix() {
@@ -2772,13 +2799,11 @@ impl AppExpr {
             .is_some_and(|(end, start)| end.text_range().end() == start.text_range().start())
     }
 
-    /// Whether the filter marked an adjacent bracket as in `a[i]`.
-    /// A space in `a [i]` makes it a call with a list argument.
-    ///
-    /// This flag describes the spelling. You still need the type of `a`
-    /// to distinguish a call from an indexed lookup. For example, if
-    /// `a` is a function, F# can read `a[i]` as a call. Expressions
-    /// such as `(f x)[i]` can also be indexed without this marker.
+    /// Whether the argument is a bracket right after the function, as in `a[i]`. A space in
+    /// `a [i]` makes it a call with a list argument. This describes only the spelling. You
+    /// still need the type of `a` to distinguish a call from an indexed lookup. For
+    /// example, if `a` is a function, F# can read `a[i]` as a call. In an expression such
+    /// as `(f x)[i]` this is `false`, though F# can read that as an indexed lookup too.
     pub fn is_bracket_indexer(&self) -> bool {
         accessor!("AppExpr::is_bracket_indexer");
         self.0
@@ -2893,10 +2918,11 @@ impl LibraryOnlyFieldGetExpr {
         child(&self.0)
     }
 
-    /// The field number as a signed integer, such as `0` in `xs.( :: ).0`.
-    /// A non-decimal literal denotes a 32-bit pattern, so `0xFFFFFFFF`
-    /// gives `-1`. A malformed numeric token such as `0x_1` gives zero.
-    /// A missing or undecodable field number returns `None`.
+    /// The field number as a signed integer, such as `0` in `xs.( :: ).0`. A non-decimal
+    /// literal denotes a 32-bit pattern, so `0xFFFFFFFF` gives `-1`.
+    ///
+    /// If the file has an error, a malformed number such as `0x_1` gives zero, and a
+    /// missing one or one that is too large gives `None`.
     pub fn field_num(&self) -> Option<i32> {
         accessor!("LibraryOnlyFieldGetExpr::field_num");
         let tok = token(&self.0, SyntaxKind::INT32_LIT)?;
@@ -2937,8 +2963,8 @@ impl LibraryOnlyFieldGetExpr {
 }
 
 impl IndexRangeExpr {
-    /// The expression before `..`. Returns `None` for an open lower bound such
-    /// as `..n`.
+    /// The expression before `..`. An open lower bound such as `..n` has none. In
+    /// `1 .. 2 .. 10` it is the range `1 .. 2`.
     pub fn lower(&self) -> Option<Expr> {
         accessor!("IndexRangeExpr::lower");
         let mut found = None;
@@ -2958,8 +2984,8 @@ impl IndexRangeExpr {
         found
     }
 
-    /// The expression after `..`. Returns `None` for an open upper bound such
-    /// as `n..`.
+    /// The expression after `..`, or after the last one if there is a step. An open upper
+    /// bound such as `n..` has none.
     pub fn upper(&self) -> Option<Expr> {
         accessor!("IndexRangeExpr::upper");
         let mut seen_dot_dot = false;
@@ -2989,12 +3015,10 @@ impl IndexFromEndExpr {
 }
 
 impl LongIdent {
-    /// Identifier tokens in order, excluding dots and preserving
-    /// double backticks. A constructor contributes `new`, and a
-    /// parenthesised operator contributes the operator alone.
-    ///
-    /// Check [`Self::active_pat_names`] too when resolving a path.
-    /// For example, in `Foo.(|Bar|_|)` this iterator only yields `Foo`.
+    /// The identifiers in order, without the dots and with any double backticks. A
+    /// constructor contributes `new`, and a parenthesised operator contributes the operator
+    /// alone. Check [`Self::active_pat_names`] too when resolving a path. For example,
+    /// `Foo.(|Bar|_|)` has only `Foo` here.
     pub fn idents(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
         accessor!("LongIdent::idents");
         self.0
@@ -3052,8 +3076,10 @@ impl IfThenElseExpr {
             .find_map(Expr::cast)
     }
 
-    /// The expression after `else`, or a nested conditional for `elif`. Returns
-    /// `None` if the branch is absent or its expression is missing. Use
+    /// The expression after `else`, or a nested conditional for `elif`. An `if` without
+    /// either has none.
+    ///
+    /// If the file has an error, the expression can be missing after an `else`. Use
     /// [`Self::has_else`] to tell these apart.
     pub fn else_branch(&self) -> Option<Expr> {
         accessor!("IfThenElseExpr::else_branch");
@@ -3069,9 +3095,10 @@ impl IfThenElseExpr {
         }
     }
 
-    /// Whether an `else` or `elif` branch starts here. For incomplete input
-    /// such as `if a then b else` this returns `true` and [`Self::else_branch`]
-    /// returns `None`.
+    /// Whether there is an `else` or an `elif`.
+    ///
+    /// If the file has an error, as `if a then b else` has, this can be `true` when
+    /// [`Self::else_branch`] returns `None`.
     pub fn has_else(&self) -> bool {
         accessor!("IfThenElseExpr::has_else");
         token(&self.0, SyntaxKind::ELSE_TOK).is_some()
@@ -3208,8 +3235,9 @@ impl ForExpr {
         token(&self.0, SyntaxKind::IDENT_TOK)
     }
 
-    /// Whether the loop counts upwards (`to`). Returns `false` for `downto` and
-    /// defaults to `true` if both keywords are missing.
+    /// Whether the loop counts upwards (`to`). Returns `false` for `downto`.
+    ///
+    /// If the file has an error, and both keywords are missing, this is `true`.
     pub fn is_ascending(&self) -> bool {
         accessor!("ForExpr::is_ascending");
         token(&self.0, SyntaxKind::DOWNTO_TOK).is_none()
@@ -3490,7 +3518,8 @@ impl JoinInExpr {
         children(&self.0).next()
     }
 
-    /// The expression after `in`, such as `xs` in `join x in xs`.
+    /// Everything after `in`. In `join x in xs on (a = b)` this is `xs on (a = b)`, which
+    /// is a call of `xs` with the arguments `on` and `(a = b)`.
     pub fn rhs(&self) -> Option<Expr> {
         accessor!("JoinInExpr::rhs");
         children(&self.0).nth(1)
@@ -3634,8 +3663,7 @@ impl StaticOptCondition {
         token(&self.0, SyntaxKind::STRUCT_TOK).is_some()
     }
 
-    /// The required type `T` in `'a : T`. The `struct` form has no type to
-    /// return.
+    /// The required type `T` in `'a : T`. The `struct` form has none.
     pub fn ty(&self) -> Option<Type> {
         accessor!("StaticOptCondition::ty");
         child(&self.0)
@@ -3672,10 +3700,11 @@ impl RecordExpr {
 }
 
 impl AnonRecdExpr {
-    /// The original value in an update, such as `old` in
-    /// `{| old with X = x |}`. An application with neither a `with` nor an `=`
-    /// after it (`{| f x |}`, an error) is one too, as FCS reads it. One with an
-    /// `=` after it (`{| f x = 1 |}`, an error) stands for a field's name.
+    /// The original value in an update, such as `old` in `{| old with X = x |}`.
+    ///
+    /// If the file has an error, an application with neither a `with` nor an `=` after it
+    /// (`{| f x |}`) is one too, as FCS reads it. One with an `=` after it
+    /// (`{| f x = 1 |}`) stands for a field's name.
     pub fn copy_source(&self) -> Option<Expr> {
         accessor!("AnonRecdExpr::copy_source");
         let first: Expr = child(&self.0)?;
@@ -3723,8 +3752,9 @@ impl ArrayOrListExpr {
 }
 
 impl RecordSpread {
-    /// The expression following `...`. A bare spread with no expression returns
-    /// `None`.
+    /// The expression following `...`.
+    ///
+    /// If the file has an error, a bare spread can have no expression.
     pub fn expr(&self) -> Option<Expr> {
         accessor!("RecordSpread::expr");
         child(&self.0)
@@ -4098,8 +4128,8 @@ impl ConstrainedType {
 }
 
 impl IntersectionType {
-    /// The leading type parameter, such as `'T` in `'T & #IDisposable`.
-    /// Returns `None` for `#A & #B`, where both operands are flexible types.
+    /// The leading type parameter, such as `'T` in `'T & #IDisposable`. There is none in
+    /// `#A & #B`, where both operands are flexible types.
     pub fn typar(&self) -> Option<VarType> {
         accessor!("IntersectionType::typar");
         match children::<Type>(&self.0).next() {
@@ -4128,8 +4158,8 @@ impl MeasurePowerType {
         child(&self.0)
     }
 
-    /// Whether the operator itself is `^-`. For example, `m^-2` sets this flag
-    /// and has exponent `2`.
+    /// Whether the operator itself is `^-`. For example, this is `true` for `m^-2`, and the
+    /// exponent is `2`.
     pub fn is_negated(&self) -> bool {
         accessor!("MeasurePowerType::is_negated");
         token(&self.0, SyntaxKind::MEASURE_POWER_OP_TOK).is_some_and(|t| t.text() == "^-")

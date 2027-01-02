@@ -328,6 +328,10 @@ const TOO_NEW: &[(&str, &str)] = &[
     ("v5", "TyparDecl.intersection_constraints[] true"),
 ];
 
+/// The optional fields that every file here has, if it has the node. The schemas say so in their
+/// comments, where a generator's author looks.
+const ALWAYS_SEEN: &str = include_str!("../../../../syntax-wire/always-seen.txt");
+
 /// Ignored: it parses every file at every version.
 ///
 /// Between them the corpus and the fixtures reach every node type and variant, and
@@ -343,6 +347,13 @@ fn the_corpus_answers_alike() {
     for (module, places) in check_fixtures() {
         filled.entry(module).or_default().extend(places);
     }
+    let of_any: BTreeSet<&str> = filled.values().flatten().map(String::as_str).collect();
+    let seen = of_any
+        .iter()
+        .filter_map(|place| place.strip_suffix("? true"));
+    let seen = seen.filter(|field| !of_any.contains(format!("{field}? false").as_str()));
+    let listed: BTreeSet<&str> = ALWAYS_SEEN.lines().collect();
+    assert_eq!(seen.collect::<BTreeSet<_>>(), listed, "always-seen.txt");
     for (case, schema) in CASES.iter() {
         let wanted = super::drawn::all_places(schema);
         let missed = wanted.difference(&filled[case.module]).map(String::as_str);
