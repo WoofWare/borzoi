@@ -40,7 +40,8 @@ order, with nothing between or around them:
 ## The schema
 
 A schema gives a record as `Name = field:type …`, and a union as `Name =` and a
-line for each variant. What follows `--` is a comment. Every schema has these:
+line for each variant. What follows `--` is a comment. Comments below each node say what it
+and its fields are in F#, and when an optional field is missing. Every schema has these:
 
 - `File` is the whole wire. Its `nodes` are every node of the tree, once each, after
   every node it refers to. The last is the root, a node of `&ParsedInput`'s types. A
