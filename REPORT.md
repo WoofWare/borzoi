@@ -2,9 +2,31 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**A restart, ready for its first review.** Branch `claude/let-after-a-let-2275`, one commit, `5d13faeb5`, straight on `main` at `d6fdcd59b`.
+**A restart, ready for its second review.** Branch `claude/let-after-a-let-2275`, one commit, `a82faac4d`, straight on `main` at `d6fdcd59b`.
 
 It restarts `claude/parked-raw-let-is-no-body-2275`, which took six rounds. The independent reviewer's verdict is on `claude/cloud-notes-2275-2275`.
+
+## Since the first review
+
+**The finding was right,** and it has the same root as #2594. The second `let` has no separator before it, and F#'s filter never closes such a `let` at a token that is no further right (`CtxtLetDecl (false, _)`). Ours does. In `let y⏎= f⏎  g` it closes at the `=`, which then gets no block, and `f` and `g` are read as one call.
+
+**Now the second `let` is only a definition if the `=` of each of its bindings still has its block.** If not, we do what `main` does.
+
+**It's not the only such place.** I cut 12 forms of the second `let` at each one and two of its token boundaries, with the rest at six columns around it and a line after it. F# judged every file whose verdict changes:
+
+| of 1,249,320 files | the version you reviewed | now |
+|---|---|---|
+| valid, newly read right | 141,956 | 109,472 |
+| **valid, accepted with a wrong tree** | **3,462** | **0** |
+| **invalid, newly accepted** | **76,989** | **0** |
+
+All of the wrong ones are in `begin … end`, and the filter had closed the `let` before its `=`. Cuts after the `=` and lines after the body are fine. The 32,484 valid files between 141,956 and 109,472 are rejected, as on `main`.
+
+**Two random searches** with 18 kinds of head and 20 kinds of body found one more place: an `and` further left than the `let` closes it too, so the `and`'s own `=` has no block. That's why the condition looks at every binding. In 1,769,566 files, 73,993 valid ones are newly read right now, and nothing newly accepted is wrong.
+
+**One difference from what you asked:** the condition only holds in `begin … end`. At the top of a file, such a `let` is left of every context, and there F#'s filter gives the `=` no block either, so we have F#'s tree. Declining by column would have cost about 41,000 valid files of the table.
+
+**`main` has no such mistake** for a `let` that isn't after another one. F# rejects the eleven files that I tried, such as `[<A>] let y⏎= f⏎  g`. `main` accepts one of them, `open System; let y⏎  = f⏎    g`, which is #2594. So there's no new issue. **Once #2594 is fixed, the condition can go.**
 
 ## What it does
 
@@ -19,7 +41,7 @@ The second line is left of the first `let`'s block, so it ends that `let` with n
 
 ## What I claim
 
-**A `let` or `use` that follows the layout end of a module-level `let`, with no separator between them, is never that `let`'s body: it's the next definition, and no `in` can end it. What we do with anything else in that place doesn't change.**
+**A `let` or `use` that follows the layout end of a module-level `let`, with no separator between them, is never that `let`'s body: it's the next definition, and no `in` can end it. What we do with anything else in that place doesn't change.** In `begin … end`, that's only so if the layout filter hasn't lost a block of the second `let`, as above.
 
 - **No valid file is newly rejected,** and none that `main` reads right gets another tree.
 - **Invalid files can be newly accepted,** but only if `main` has an older mistake that the second `let` used to hide.
@@ -32,9 +54,10 @@ The second line is left of the first `let`'s block, so it ends that `let` with n
 
 ## The change
 
-It's all in `expr_atom.rs`:
+Almost all of it is in `expr_atom.rs`:
 
 - **A `let` isn't a body** where `parse_module_let` looks for one after a layout end.
+- **`definition_starts_at`** decides if it's the next definition, and has the condition above. `decls.rs` tells it whether it's in `begin … end`.
 - **`definition_only`:** no `in` ends a `let` in that place.
 - **`module_let_is_inline_in_expr`,** the lookahead for attributes: a `let` after a layout end isn't a body there either. After a real `in` it still is.
 
@@ -42,16 +65,17 @@ It's all in `expr_atom.rs`:
 
 ## How I know
 
-I compared it with `main` on about 10.4 million files, with trees and errors. F# then judged each of the 358,678 files that differ.
+I compared the version of the first review with `main` on about 10.4 million files, with trees and errors. F# then judged each of the 358,678 files that differ.
 
 | | my older tables and our own tests | made for this |
 |---|---|---|
-| valid, newly read right | 11,641 | 9,949 |
+| valid, newly read right | 11,641 | 9,937 |
 | valid, no longer rejected, but with another tree | 750 | 40 |
 | **valid and worse** | **0** | **0** |
 | invalid, no longer accepted | 1,452 | 2,081 |
 | invalid, newly accepted | 199 | 387 |
 
+- **With the condition,** nothing changes in these tables but 12 valid files, which are rejected as on `main`. The table has that already.
 - **Made for this:** every sequence of three lines from 20 kinds, of four from six, and of five from three, in eleven kinds of module or file, and three million random files of four to eight lines.
 - **6,761 real files:** none changes.
 - **Of the 790 with another tree,** 752 have a `use`, which F# sometimes records as a `let`. 36 have a `do`, which is read as on `main`. I didn't look into the other two.
@@ -84,27 +108,34 @@ The one that comes is `  [<A>]⏎    let x = 1⏎  let x = 1⏎let x = 1`. `main
 
 ## Checks
 
-On the pushed commit:
+The first row, and the tests of `let`s and declaration sequences, ran on the pushed commit. The others ran on `4fe567d0d`, and since then only the new test has changed.
 
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
 | `borzoi-cst`: unit tests | 1,392 pass |
-| `borzoi-cst`: all other tests | 4,441 pass |
+| `borzoi-cst`: all other tests | 4,442 pass |
 | the `recovery` sweep, whose manifests move | 7 pass |
 
-It merges cleanly with `5beb87a2c`, the newest `main`. I haven't tested the two together.
+It merges cleanly with `a86d0df5e`, the newest `main`. I haven't tested the two together.
 
 **Each part undone by itself:**
 
 | undone | what fails |
 |---|---|
-| a `let` isn't a body | eight tests: four in `parser_diff_let_bindings`, the four-line grid, and three recovery grids |
+| a `let` isn't a body | nine tests: five in `parser_diff_let_bindings`, the four-line grid, and three recovery grids |
+| not if its block is lost | `a_cut_let_after_another_is_read_as_fcs_does_or_not_at_all` |
+| the same for each `and` | the same test |
+| the filter's other markers, as in `f<'a>`, don't end the search for the `=` | the same test |
+| an `=` that is a name or in an attribute isn't the one | the same test |
+| only in `begin … end` | six tests, `what_follows_a_let_with_no_separator` among them |
 | no `in` ends it | `no_in_ends_a_let_after_an_unseparated_one` |
 | the same in the lookahead for attributes | `attributes_stay_on_a_let_before_an_unseparated_one` and the four-line grid |
 | after a real `in`, it's still a body there | `recover_nested_module_scope_after_a_broken_declaration_matches_fcs` |
 
 I ran those with the tests of `let`s, recovery, declaration sequences and modules.
+
+**`a_cut_let_after_another_is_read_as_fcs_does_or_not_at_all`** is new. It cuts seven forms of `let` as above, and asserts that whatever we accept has F#'s tree.
 
 **1,064 manifest lines go, and none comes,** the same number as with the reviewer's prototype.
 
@@ -156,6 +187,19 @@ The second line is left of the first `let`'s block. So it ends that `let`, and t
 
 F#'s grammar lets a definition follow another with no separator. **So a `let` or `use` in that place is now the next definition, and never the body of the `let` before it.** No `in` can end it, and we report one where F# does. What we do with anything else there doesn't change.
 
+There's one exception, in `begin … end`. F#'s layout filter keeps such a `let` open at a token that is no further right, and ours closes it there (#2594). The `=` then has no block, and we can't tell two lines of the body from one call:
+
+```fsharp
+module M = begin
+    let x = 1
+  let y
+  = f
+    g
+end
+```
+
+We still reject a second `let` like that, as accepting it with the wrong tree is worse.
+
 A broken `let` right before another `let` also stays a declaration now, and so does what follows it. Most of the difference is in such half-typed code.
 
 ### What we still get wrong
@@ -178,7 +222,8 @@ If we miss a mistake, and rejected the file only for its second `let`, we now ac
 ## Verification
 
 - `every_four_lines_of_lets_and_attributes` compares 6,561 files with F#: each sequence of four lines from three kinds at three columns. No file is wrong in a way that it wasn't on `main`, apart from one with the older mistake above.
+- `a_cut_let_after_another_is_read_as_fcs_does_or_not_at_all` cuts the second `let` at each one and two of its tokens, with the rest at each column around it. Whatever we accept has F#'s tree.
 - `what_follows_a_let_with_no_separator` compares 1,295 files with F#: each kind of expression and definition, in each place. The readings that are still wrong are written down by place.
-- In about 10.4 million files, no valid one is newly rejected, and none that we read right before is read wrong. 21,590 valid ones are newly read right.
+- In about 13.4 million files, no valid one is newly rejected, and none that we read right before is read wrong. About 205,000 valid ones are newly read right.
 - 1,064 lines leave the manifests, and none comes: declarations in broken files that we now keep.
 - None of 6,761 real files changes.
