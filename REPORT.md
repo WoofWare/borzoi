@@ -1,7 +1,33 @@
-# 2502-withhold, part A: pushed as b1dd7981d
+# 2502-withhold, part A: now 44b7867df, on names-in-reach 8a0feeefb
+
+## Update: rebased onto step 4's final version
+
+- Conflicts in `semantic.rs`, `infer/mod.rs`, `test_support.rs`,
+  `library_names_diff.rs`: each kept the base's new code with mine beside.
+- **No `Reach`:** the pass builds a `Place` for each use it asks about (the
+  `open`s in scope, abbreviations, header, `rec`, a syntax error before it,
+  a `namespace global` block with an `open`, an `open type`). Where
+  `Reach::at` gives none, the first name is anything a friend library calls
+  so, opened or not: only a name some friend has non-public goes, not every
+  name at the place. **Cost in PawPrint.Test and Expect.Test: none**, the
+  same 6 and 4 as before (measured with and without grants). A unit
+  assertion covers the lookup without a reach.
+- **The 8 accepted** (your ruling); the commit message names them as the
+  price against the wrong answers removed.
+- corpus-diff's `friend_assembly` (the issue's program, #2533) asserted that
+  we bind `C1` wrongly; it now asserts no answer there, by
+  `friend_only_name`.
+- Checks: fmt, workspace clippy, featureless clippy sema/assembly, strict
+  docs sema (with/without features) and lsp; tests: lsp all pass,
+  corpus-diff all pass, sema all but `library_names_diff` (the fcs-dump
+  timeout under load; it passed on this rebase run alone with
+  `BORZOI_CHILD_TIMEOUT_SECS=900`, as did the grids and
+  `assembly_entities_diff`).
+
+---
 
 Branch `claude/withhold-internal-names-2502`, one commit on
-`claude/names-in-reach-1981` (259b04165, not yet on main). Part B (members)
+`claude/names-in-reach-1981`. Part B (members)
 not started, per your stop until 6 January. No break-it subagent was run
 (your "no subagents").
 
@@ -48,7 +74,7 @@ Before narrowing: PawPrint 497 right lost (`ImmutableArray.Empty`,
 `x: ImmutableArray<_>`, `UnaryConstIlOp.Blt`: an internal module beside a
 public type of its name).
 
-**The 8 right answers still lost** are one shape: a union case with fields,
+**The 8 right answers still lost (accepted)** are one shape: a union case with fields,
 whose representation isn't public, named like a public module
 (`NormalisedManagedPointerSource.value`, `Diff.patience`). F# reads the
 module. Not counting union cases before the last name is unsound (the
@@ -77,7 +103,7 @@ for every answer of any project it's run on.
   out at 120s waiting on fcs-dump under load here and passes alone with
   `BORZOI_CHILD_TIMEOUT_SECS=900`.
 
-## Found on the way (issue text, not filed)
+## Issue text for you to file
 
 **A union case the project can't see still binds.** If a library declares
 `type U = internal N | O` (or `private`) and a public `N` of another kind is
