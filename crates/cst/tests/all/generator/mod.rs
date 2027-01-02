@@ -17,6 +17,7 @@ mod generate;
 mod manifest;
 mod module;
 mod package;
+mod package_folders;
 mod remove_options;
 mod run;
 mod schema;
