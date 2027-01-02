@@ -25,8 +25,8 @@ use crate::tree::{
     CompClause, CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
     InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberBody,
     MemberDefn, ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId,
-    SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName,
-    needs_parentheses,
+    SlotAccessors, SlotParam, SlotSignature, Stmt, Type, TypeAppHead, TypeDefn, TypeMember,
+    TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -474,21 +474,51 @@ impl Printer {
         self.out.push_str("abstract ");
         self.ident(&slot.name);
         self.out.push_str(" : ");
-        for group in slot.params.groups() {
-            // F# holds the parameters after a line broken in a group to its
-            // column, so one after a `*` starts further in than the next group.
-            let home = self.home;
-            for (i, param) in group.as_slice().iter().enumerate() {
-                if i > 0 {
-                    self.out.push_str(" * ");
-                    self.home = home + 2;
+        match &slot.signature {
+            SlotSignature::Method {
+                params,
+                return_type,
+            } => {
+                for group in params.groups() {
+                    self.slot_params(group.as_slice());
                 }
-                self.slot_param(param);
+                self.ty(return_type);
             }
-            self.home = home;
-            self.out.push_str(" -> ");
+            SlotSignature::Property {
+                index,
+                accessors,
+                ty,
+            } => {
+                let index = index.params();
+                if !index.is_empty() {
+                    self.slot_params(index);
+                }
+                self.ty(ty);
+                self.out.push_str(match (accessors, index) {
+                    (SlotAccessors::Get, []) => "",
+                    // Without this it would be a method.
+                    (SlotAccessors::Get, _) => " with get",
+                    (SlotAccessors::Set, _) => " with set",
+                    (SlotAccessors::GetSet, _) => " with get, set",
+                });
+            }
         }
-        self.ty(&slot.ty);
+    }
+
+    /// Print `a : int * b : int -> `, one group of parameters.
+    fn slot_params<V: Version>(&mut self, group: &[SlotParam<V>]) {
+        // F# holds the parameters after a line broken in a group to its
+        // column, so one after a `*` starts further in than the next group.
+        let home = self.home;
+        for (i, param) in group.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(" * ");
+                self.home = home + 2;
+            }
+            self.slot_param(param);
+        }
+        self.home = home;
+        self.out.push_str(" -> ");
     }
 
     fn slot_param<V: Version>(&mut self, param: &SlotParam<V>) {
@@ -1869,7 +1899,7 @@ mod tests {
         AbstractSlot, Accessors, Attribute, Const, ConstructorArgs, Getter, GetterIndex, InBuilder,
         InCollection, InstanceMember, InterfaceImpl, ListBody, MemberBody, MemberDefn,
         MemberParams, NamedArgs, NamedType, ParamLabel, RecordField, SelfId, Setter, SetterParams,
-        SlotParam, SlotParams, Type, TypeDefn, TypeRepr,
+        SlotParam, SlotParams, SlotSignature, Type, TypeDefn, TypeRepr,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -3513,13 +3543,15 @@ mod tests {
             }),
             ty: int(),
         };
-        let slot = |groups: Vec<Vec1<SlotParam<DefaultVersion>>>| {
+        let slot = |groups: Vec1<Vec1<SlotParam<DefaultVersion>>>| {
             let slot = AbstractSlot {
                 doc: None,
                 attributes: Vec::new(),
                 name: id("M"),
-                params: SlotParams::new(groups).expect("each its own name"),
-                ty: int(),
+                signature: SlotSignature::Method {
+                    params: SlotParams::new(groups).expect("each its own name"),
+                    return_type: int(),
+                },
             };
             TypeRepr::Slots(Vec1::new(slot, Vec::new()))
         };
@@ -3537,11 +3569,13 @@ mod tests {
             }
         };
         let one_group = |n: usize| {
-            slot(vec![
-                Vec1::from_vec((0..n).map(param).collect()).expect("one or more"),
-            ])
+            let group = Vec1::from_vec((0..n).map(param).collect());
+            slot(Vec1::new(group.expect("one or more"), Vec::new()))
         };
-        let one_each = |n: usize| slot((0..n).map(|i| Vec1::new(param(i), Vec::new())).collect());
+        let one_each = |n: usize| {
+            let groups = (0..n).map(|i| Vec1::new(param(i), Vec::new())).collect();
+            slot(Vec1::from_vec(groups).expect("one or more"))
+        };
         let size = |repr| {
             let name = EntityName::new(id("T")).expect("a type's name");
             let defn = TypeDefn::new(Vec::new(), None, name, Vec::new(), repr).expect("a type");

@@ -10,8 +10,8 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
     MemberBody, MemberDefn, MemberParams, ModuleBody, NamedArg, NamedArgs, NamedType, ParamGroup,
-    ParamLabel, RecordField, SelfId, SlotParam, SlotParams, Type, TypeExtension, TypeMember,
-    TypeRepr, UnionCase, UnionField,
+    ParamLabel, RecordField, SelfId, SlotAccessors, SlotIndex, SlotParam, SlotParams,
+    SlotSignature, Type, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{DefaultVersion, Version};
@@ -384,26 +384,35 @@ fn member_positions(id: &Ident) -> ImplFile {
         ),
         members: type_members(MemberParams::none()),
     };
+    let slot_param = || SlotParam {
+        label: Some(ParamLabel {
+            attributes: Vec::new(),
+            is_optional: true,
+            name: id.clone(),
+        }),
+        ty: Type::Name(EntityRef::single(id.clone())),
+    };
     let slots = TypeRepr::Slots(Vec1::new(
         AbstractSlot {
             doc: None,
             attributes: Vec::new(),
             name: id.clone(),
-            params: SlotParams::new(vec![Vec1::new(
-                SlotParam {
-                    label: Some(ParamLabel {
-                        attributes: Vec::new(),
-                        is_optional: true,
-                        name: id.clone(),
-                    }),
-                    ty: Type::Name(EntityRef::single(id.clone())),
-                },
-                Vec::new(),
-            )])
-            .expect("one parameter"),
-            ty: Type::Name(EntityRef::single(id.clone())),
+            signature: SlotSignature::Method {
+                params: SlotParams::new(Vec1::new(Vec1::new(slot_param(), vec![]), vec![]))
+                    .expect("one parameter"),
+                return_type: Type::Name(EntityRef::single(id.clone())),
+            },
         },
-        Vec::new(),
+        vec![AbstractSlot {
+            doc: None,
+            attributes: Vec::new(),
+            name: Ident::new("Own").expect("an identifier"),
+            signature: SlotSignature::Property {
+                index: SlotIndex::new(vec![slot_param()]).expect("one parameter"),
+                accessors: SlotAccessors::GetSet,
+                ty: Type::Name(EntityRef::single(id.clone())),
+            },
+        }],
     ));
     let extension = |name: LongIdent| {
         let (of_type, of_instance) = members(MemberParams::none());

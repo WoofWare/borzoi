@@ -33,9 +33,9 @@ use borzoi_print::tree::{
     LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
     ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
     NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
-    RecordField, Sections, SelfId, Setter, SetterParams, SlotParam, SlotParams, Stmt, StmtExpr,
-    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    RecordField, Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam,
+    SlotParams, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
+    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1036,7 +1036,7 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
         name,
         typars,
         is_inline,
-        accessors: _,
+        accessors: written,
         prop_kind,
         // What F# makes of the rest.
         member_kind: _,
@@ -1059,11 +1059,9 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
     if *is_inline {
         return decline("abstract slot: inline");
     }
-    if *prop_kind != NormalisedPropKind::Member {
-        return decline("abstract slot: accessors");
-    }
-    // No text F# accepts parses to a slot with either of these.
-    if literal.is_some() || access.is_some() {
+    // No text F# accepts parses to a slot with any of these.
+    let accessors_access = written.iter().any(|accessor| accessor.access.is_some());
+    if literal.is_some() || access.is_some() || accessors_access {
         return decline("abstract slot: value or access");
     }
     let name = Ident::new(name).map_err(|why| match why {
@@ -1081,12 +1079,36 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
     if let NormalisedType::SignatureParameter { .. } = rest {
         return decline("abstract slot: named or attributed result");
     }
+    let ty = slot_type(rest)?;
+    let accessors = match prop_kind {
+        NormalisedPropKind::Member | NormalisedPropKind::PropertyGet => SlotAccessors::Get,
+        NormalisedPropKind::PropertySet => SlotAccessors::Set,
+        NormalisedPropKind::PropertyGetSet => SlotAccessors::GetSet,
+    };
+    let signature = match (prop_kind, Vec1::from_vec(params)) {
+        (NormalisedPropKind::Member, Some(params)) => SlotSignature::Method {
+            params: SlotParams::new(params).map_err(refused)?,
+            return_type: ty,
+        },
+        (_, None) => SlotSignature::Property {
+            index: SlotIndex::none(),
+            accessors,
+            ty,
+        },
+        (_, Some(index)) => match <[_; 1]>::try_from(index.into_vec()) {
+            Ok([index]) => SlotSignature::Property {
+                index: SlotIndex::new(index.into_vec()).map_err(refused)?,
+                accessors,
+                ty,
+            },
+            Err(_) => return decline("abstract slot: a property with groups of parameters"),
+        },
+    };
     Ok(AbstractSlot {
         doc: None,
         attributes: attributes_of(attributes)?,
         name,
-        params: SlotParams::new(params).map_err(refused)?,
-        ty: slot_type(rest)?,
+        signature,
     })
 }
 

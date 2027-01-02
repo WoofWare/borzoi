@@ -5,8 +5,8 @@
 //! read alike, and which the lowering turns into a tree or refuses. Six
 //! things are held.
 //!
-//! * **What a slot is** ([`SIGNATURES`]). F# compiles a slot by how its type
-//!   groups its arguments, which only parentheses say, and no diagnostic tells
+//! * **What a slot is** ([`SIGNATURES`]). F# compiles a slot by its accessors and by how
+//!   its type groups its arguments, which only parentheses say, and no diagnostic tells
 //!   the groupings apart. Each signature lowers to the groups written beside
 //!   it, and FCS compiles it, and its printing, to the method or property
 //!   written beside it.
@@ -26,13 +26,13 @@
 //!   programs that check as they do.
 
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{AbstractSlot, ImplFile, ModuleDecl, TypeRepr};
+use borzoi_print::tree::{AbstractSlot, ImplFile, ModuleDecl, SlotSignature, TypeRepr};
 use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
 
 use super::check::check_standalone_errors;
-use super::check_level::{Check, SourceKind, check};
+use super::check_level::{Check, SourceKind, check, compare};
 use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, hold, printings_check};
 use super::lower::lower_file_strict;
@@ -41,7 +41,8 @@ use crate::common::par_map;
 
 /// A slot's type as spelled, how many arguments each of its groups has, and
 /// what F# compiles `abstract M : …` to with it: a property (`P:`) or a method
-/// (`M:`), and the types of its arguments, with `|` between groups.
+/// (`M:`), and the types of its arguments, with `|` between groups. A property has one
+/// group, its index, or none. The last argument of its setter is the value.
 const SIGNATURES: &[(&str, &[usize], &str)] = &[
     ("int", &[], "P:M"),
     ("(int)", &[], "P:M"),
@@ -107,6 +108,44 @@ const SIGNATURES: &[(&str, &[usize], &str)] = &[
         "M:M((Microsoft.FSharp.Core.FSharpOption<int*string>))",
     ),
     ("?a : unit -> int", &[1], "M:M"),
+    ("int with get", &[], "P:M"),
+    ("int with set", &[], "P:M(int)"),
+    ("int with get, set", &[], "P:M; P:M(int)"),
+    ("int with set, get", &[], "P:M; P:M(int)"),
+    ("(int -> int) with get, set", &[], "P:M; P:M(int->int)"),
+    ("int * string with get, set", &[], "P:M; P:M((int*string))"),
+    ("unit with get", &[], "P:M"),
+    ("unit -> int with get", &[1], "P:M"),
+    ("unit -> int with set", &[1], "P:M(unit,int)"),
+    ("int -> int with get", &[1], "P:M(int)"),
+    ("int -> int with set", &[1], "P:M(int,int)"),
+    ("int -> int with get, set", &[1], "P:M(int); P:M(int,int)"),
+    ("int -> unit with get, set", &[1], "P:M(int); P:M(int,unit)"),
+    (
+        "int -> (int -> int) with get, set",
+        &[1],
+        "P:M(int); P:M(int,int->int)",
+    ),
+    (
+        "int * string -> int with get, set",
+        &[2],
+        "P:M(int,string); P:M(int,string,int)",
+    ),
+    (
+        "(int * string) -> int with get, set",
+        &[1],
+        "P:M((int*string)); P:M((int*string),int)",
+    ),
+    (
+        "a : int * b : string -> int with get, set",
+        &[2],
+        "P:M(int,string); P:M(int,string,int)",
+    ),
+    (
+        "a : int * ?b : string -> int with get, set",
+        &[2],
+        "P:M(int,Microsoft.FSharp.Core.FSharpOption<string>); P:M(int,Microsoft.FSharp.Core.FSharpOption<string>,int)",
+    ),
 ];
 
 /// A type of one slot, to which a text's is added.
@@ -232,7 +271,6 @@ const SLOT: [Part; 6] = {
     const TARGET: Reading = Declined("attribute target");
     const RESULT: Reading = Declined("abstract slot: named or attributed result");
     const CONSTRAINTS: Reading = Declined("abstract slot: constraints");
-    const ACCESSORS: Reading = Declined("abstract slot: accessors");
     [
         &[
             ("", Kept),
@@ -296,10 +334,10 @@ const SLOT: [Part; 6] = {
         ],
         &[
             ("", Kept),
-            (" with get", ACCESSORS),
-            (" with set", ACCESSORS),
-            (" with get, set", ACCESSORS),
-            (" with set, get", ACCESSORS),
+            (" with get", Kept),
+            (" with set", Kept),
+            (" with get, set", Kept),
+            (" with set, get", Kept),
         ],
     ]
 };
@@ -449,9 +487,16 @@ const REFUSED: &[(&str, i32, &str)] = &[
         "abstract slot: named or attributed result",
     ),
     ("a : int", 641, "abstract slot: named or attributed result"),
+    ("int -> int -> int with get", 701, GROUPS),
+    ("int -> int -> int with set", 701, GROUPS),
+    ("int -> int -> int with get, set", 701, GROUPS),
+    ("unit -> int -> int with get", 701, GROUPS),
+    ("a : int * a : int -> int with get", 3550, NAMED_TWICE),
+    ("a : int * a : int -> int with set", 3550, NAMED_TWICE),
 ];
 
 const NAMED_TWICE: &str = "abstract slot: a parameter's name twice";
+const GROUPS: &str = "abstract slot: a property with groups of parameters";
 const OPTIONAL: &str = "abstract slot: an optional parameter among groups";
 
 /// F# at `V` refuses each of [`REFUSED`], and so does the tree.
@@ -505,6 +550,10 @@ const TYPES: &[&str] = &[
     "type I =\n    abstract M : a : int * ?b : int -> int\n    abstract M : a : string * ?c : int -> int\nlet f (i : I) = i.M 1 + i.M \"\" + i.M (1, b = 2) + i.M (\"\", c = 2)\n",
     // As a RestEase client is written.
     "open System.Diagnostics.CodeAnalysis\ntype IGitea =\n    [<System.Obsolete \"admin/cron\">]\n    abstract AdminCronList : [<NotNullIfNotNull \"page\">] page : int * [<NotNullIfNotNull \"limit\">] limit : int * ?ct : System.Threading.CancellationToken -> int list System.Threading.Tasks.Task\n",
+    // Properties that have a setter or an index, implemented and called.
+    "type I =\n    abstract P : int with get, set\n    abstract Q : int with set\n    abstract R : string with get\n    abstract S : (int -> int) with get, set\ntype T =\n    { X : int }\n    interface I with\n        member this.P with get () = 1 and set (v) = ignore<int> v\n        member this.Q with set (v) = ignore<int> v\n        member this.R = \"\"\n        member this.S with get () = (fun a -> a) and set (f) = ignore<int> (f 1)\nlet f (i : I) =\n    i.P <- i.P + 1\n    i.Q <- i.S 2\n    i.S <- (fun a -> a + i.R.Length)\n",
+    "type I =\n    [<System.Obsolete>]\n    abstract P : int with get, set\n",
+    "type I =\n    [<CLIEvent>]\n    abstract E : IEvent<int> with get\n",
     // Implemented, where an optional argument is an option.
     "type I =\n    abstract M : a : int * ?b : int -> int\ntype T =\n    { X : int }\n    interface I with\n        member this.M (a, b) = a + Option.defaultValue 0 b\nlet o = { new I with member this.M (c, d) = c }\n",
 ];
@@ -514,6 +563,45 @@ const TYPES: &[&str] = &[
 fn a_type_of_slots_checks_as_its_printing() {
     let failures = par_map(TYPES.len(), |i| {
         printing_checks_as(TYPES[i], &clean(TYPES[i])).err()
+    });
+    report(failures.into_iter().flatten().collect());
+}
+
+/// Types of slots, and files that use them in a way that the tree can't hold, such as
+/// `i.[1] <- 2`.
+const USED: &[(&str, &str)] = &[
+    (
+        "type I =\n    abstract Item : int -> string with get, set\n    abstract Item : string -> int with get\n    abstract Item : a : int * b : string -> int with get, set\n    abstract Named : key : int -> string with get, set\n",
+        "let f (i : I) =\n    i.[1] <- i.[2]\n    i.[1, \"\"] <- i.[\"\"] + i.[3, \"\"]\n    i.Named(1) <- i.Named(2)\n",
+    ),
+    (
+        "type I =\n    abstract Item : (int * string) -> int with get, set\n",
+        "let f (i : I) t = i.[t] <- i.[(1, \"\")]\n",
+    ),
+    (
+        "type I<'a> =\n    abstract Value : 'a with get, set\n    abstract Item : int -> 'a with get, set\n",
+        "let f (i : I<int>) = i.[2] <- i.[1] + i.Value\n",
+    ),
+    (
+        "type I =\n    abstract Item : a : int * ?b : int -> int with get, set\n",
+        "let f (i : I) = i.[1, 2] <- i.[1]\n",
+    ),
+    (
+        "type I =\n    abstract Item : [<System.ParamArray>] keys : int[] -> int with get\n    abstract Item : string -> int with set\n",
+        "let f (i : I) = i.[\"\"] <- i.[1, 2] + i.[3]\n",
+    ),
+];
+
+/// A file that uses a type of slots checks the same with the type's printing.
+#[test]
+fn a_printed_type_of_slots_is_used_as_the_type_is() {
+    let failures = par_map(USED.len(), |i| {
+        let (slots, uses) = USED[i];
+        let printed = print_impl_file(&tree_of::<DefaultVersion>(slots));
+        let of_text = clean(&format!("{slots}{uses}"));
+        let of_printing = check(&format!("{printed}{uses}"), SourceKind::File);
+        let verdict = compare(&of_text, &of_printing).to_string();
+        (verdict != "same").then(|| format!("{verdict}:\n{slots}{uses}--- printed ---\n{printed}"))
     });
     report(failures.into_iter().flatten().collect());
 }
@@ -529,6 +617,8 @@ fn a_type_of_slots_f_sharp_refuses_prints_as_one_it_refuses() {
         "type I =\n    abstract M : int * int -> int\n    abstract M : int -> int -> int\n",
         "type I =\n    abstract P : int\n    abstract get_P : unit -> int\n",
         "type I =\n    abstract P : 'a\n",
+        "type I =\n    abstract P : unit with set\n",
+        "type I =\n    abstract P : unit -> int with get, set\n",
         "type I =\n    abstract P : _\n",
         "type I =\n    [<CompiledName \"N\">]\n    abstract M : int -> int\n",
         "[<Struct>]\ntype I =\n    abstract M : int -> int\n",
@@ -552,6 +642,12 @@ fn a_type_of_slots_f_sharp_refuses_prints_as_one_it_refuses() {
     report(failures.into_iter().flatten().collect());
 }
 
+/// What FCS's checker reports of `text` at `V`, if anything.
+fn errors_at<V: Version>(text: &str) -> Option<String> {
+    let errors = check_standalone_errors(text, V::LANGUAGE);
+    (!errors.is_empty()).then(|| format!("{errors:?}\n{text}"))
+}
+
 /// At `V`, each signature lowers to its groups, and FCS's checker accepts its
 /// text and its printing, and each file's; and it refuses each of [`REFUSED`].
 fn slots_at<V: Version>() {
@@ -563,8 +659,17 @@ fn slots_at<V: Version>() {
         let [_, slot] = slots_of(&tree) else {
             panic!("not two slots: {tree:?}")
         };
-        let found = slot.params.groups().iter().map(|g| g.as_slice().len());
-        assert_eq!(found.collect::<Vec<_>>(), groups, "{text}");
+        let found: Vec<usize> = match &slot.signature {
+            SlotSignature::Method { params, .. } => {
+                let groups = params.groups().iter();
+                groups.map(|group| group.as_slice().len()).collect()
+            }
+            SlotSignature::Property { index, .. } => match index.params() {
+                [] => Vec::new(),
+                params => vec![params.len()],
+            },
+        };
+        assert_eq!(found, groups, "{text}");
         let printed = print_impl_file(&tree);
         [text, printed]
     });
@@ -572,10 +677,13 @@ fn slots_at<V: Version>() {
     // Each a file of its own, as one may have a header.
     let failures = par_map(TYPES.len(), |i| {
         let printed = print_impl_file(&tree_of::<V>(TYPES[i]));
-        [TYPES[i], &printed].map(|text| {
-            let errors = check_standalone_errors(text, V::LANGUAGE);
-            (!errors.is_empty()).then(|| format!("{errors:?}\n{text}"))
-        })
+        [TYPES[i], &printed].map(errors_at::<V>)
+    });
+    report(failures.concat().into_iter().flatten().collect());
+    let failures = par_map(USED.len(), |i| {
+        let (slots, uses) = USED[i];
+        let printed = print_impl_file(&tree_of::<V>(slots));
+        [slots, &printed].map(|slots| errors_at::<V>(&format!("{slots}{uses}")))
     });
     report(failures.concat().into_iter().flatten().collect());
 }
