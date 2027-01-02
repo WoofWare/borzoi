@@ -10,7 +10,7 @@
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
-use crate::vfs::Vfs;
+use crate::vfs::{Mounts, Vfs};
 use borzoi_cst::parser::FileKind;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -682,7 +682,7 @@ pub struct SemanticState {
     /// for packages' and packs' DLLs ([`DllCache`]); orthogonal to the in-memory
     /// `assembly_envs` memoisation (which it feeds on the first, cold build).
     assembly_cache: AssemblyCache,
-    /// The DLLs the assembly cache serves no more
+    /// The DLLs the assembly cache serves only by their bytes
     /// ([`Self::hint_assembly_paths`], [`Self::doubt_every_dll`],
     /// [`Self::confirmed_env`]).
     doubted: DoubtedDlls,
@@ -939,6 +939,7 @@ impl SemanticState {
     /// Invalidate references affected by a file watcher notification. Recheck DLLs
     /// named in `paths` even if their timestamps are unchanged.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
+        self.doubted.event();
         for path in paths {
             self.doubted.doubt(path);
         }
@@ -1480,14 +1481,17 @@ impl SemanticState {
             began,
         );
         let contents = began.observer();
+        let mounts = Mounts::default();
         let cache = DllCache::Used {
             cache: &self.assembly_cache,
             installed: installed.dlls(),
             doubted: &self.doubted,
+            mounts: &mounts,
         };
         let (env, shortfall, dlls, through, unread_dlls) =
             build_assembly_env(project, refs, cache, &packages, &contents);
         workspace.count_read_through(&through);
+        workspace.count_mounts(&mounts);
         #[cfg(test)]
         build_points::at(build_points::BuildPoint::ContentsRead);
         let (contents_reads, contents_counts) = contents.finish();
@@ -1647,7 +1651,7 @@ impl SemanticState {
     /// earlier in the generation is served. Otherwise what building it read
     /// (its DLLs' stamps) is confirmed, and an entry for which that fails
     /// is dropped, with every fold against its env, and the DLLs it confirms by
-    /// their bytes are served from the assembly cache no more ([`DoubtedDlls`]):
+    /// their bytes are served from the assembly cache only by them ([`DoubtedDlls`]):
     /// one of them may be other than its entry has it, and which is not known.
     /// Then what resolving its
     /// references read, and an entry for which that fails is left for the
@@ -5412,12 +5416,16 @@ fn build_env_through<'a>(
         // What a test chose for this thread's reads holds for the workers'
         // (`msbuild_observed::ReaderContext`); nothing, outside a test.
         let context = msbuild_observed::ReaderContext::here();
+        #[cfg(any(test, feature = "test-support"))]
+        let class = crate::observed::held_still::held_class();
         std::thread::scope(|s| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     let parent = parent.clone();
                     s.spawn(move || {
                         context.enter(|| {
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _class = class.map(crate::observed::held_still::hold_every_mount);
                             let _entered = parent.enter();
                             // An observer per worker: one is not shared across
                             // threads, so each joins its reads to the caller's.
@@ -5602,21 +5610,22 @@ pub enum DllCache<'a> {
     /// - one in `installed`, a reference pack's, found by its path
     ///   ([`Workspace::installed_dlls`]).
     ///
-    /// Of those, it serves none that is `doubted`, nor one not named as a compile
-    /// asset. Every other DLL (a project
+    /// Of those, it serves one that is `doubted` only by its bytes, and never one not
+    /// named as a compile asset. Every other DLL (a project
     /// reference's output, a package's that no handle reaches) is read, parsed
     /// and projected, and touches no cache.
     Used {
         cache: &'a AssemblyCache,
         installed: &'a HashSet<PathBuf>,
         doubted: &'a DoubtedDlls,
+        mounts: &'a Mounts,
     },
 }
 
 impl DllCache<'_> {
     /// The projection of the DLL at `path`, a file whose stamp is `stamp`, that
-    /// this cache may serve: an entry's, or the one `compute` makes of a read of
-    /// that DLL, which is then stored. The one place an entry is asked for.
+    /// this cache may serve: an entry's, or the one `project` makes of what `read`
+    /// reads of that DLL, which is then stored. The one place an entry is asked for.
     ///
     /// An entry was computed from a read of a file with this whole stamp. A
     /// settled one stands for the file's bytes (D1), so the entry is what a read
@@ -5625,33 +5634,52 @@ impl DllCache<'_> {
     /// trust it or to confirm it by its bytes, is
     /// [`Workspace::contents_checks`]' to say, and does not depend on which it
     /// was. A racy stamp stands for no bytes, so under one the cache is neither
-    /// asked nor written. A doubted DLL's entry is written over and not served,
-    /// and a file not named as a compile asset has none ([`EntryUse`]).
+    /// asked nor written. A doubted DLL is read, and its entry saves only the
+    /// projection, if it is of the same bytes. A file not named as a compile asset
+    /// has no entry ([`EntryUse`]).
     ///
-    /// Only a projection is stored, so a failure is always `compute`'s own.
+    /// Only a projection is stored, so a failure is always `read`'s or `project`'s.
     fn serve<T: serde::Serialize + serde::de::DeserializeOwned, E>(
         self,
         path: &Path,
         stamp: &FileStamp,
-        compute: impl FnOnce() -> Result<ComputedFrom<T>, E>,
+        read: impl FnOnce() -> Result<msbuild_observed::WholeRead, E>,
+        project: impl FnOnce(msbuild_observed::WholeRead) -> Result<ComputedFrom<T>, E>,
     ) -> Result<Served<T>, E> {
-        let (DllCache::Used { cache, doubted, .. }, Some(settled)) =
-            (self, SettledStamp::of(stamp))
+        let (
+            DllCache::Used {
+                cache,
+                doubted,
+                mounts,
+                ..
+            },
+            Some(settled),
+        ) = (self, SettledStamp::of(stamp))
         else {
-            return compute().map(|computed| Served::Computed(computed.value));
+            return project(read()?).map(|computed| Served::Computed(computed.value));
         };
+        let known = || mounts.is_known(&crate::observed::HostDisk, path, stamp.dev, || ());
         let mut failure = None;
-        let compute = || compute().map_err(|why| failure = Some(why)).ok();
-        let served = match doubted.entry_use(path) {
-            EntryUse::Serve => cache.get_or_populate(path, settled, compute),
-            EntryUse::WriteOnly => cache.populate(path, compute),
-            EntryUse::Never => compute().map(|computed| Served::Computed(computed.value)),
+        let served = match doubted.entry_use(path, known) {
+            EntryUse::Serve => cache.get_or_populate(path, settled, || {
+                let computed = read().and_then(project);
+                computed.map_err(|why| failure = Some(why)).ok()
+            }),
+            EntryUse::ByBytes => {
+                let read = read()?;
+                if let Some(value) = cache.get_by_bytes(path, &read.stamp, read.digest) {
+                    return Ok(Served::Computed(value));
+                }
+                let computed = project(read)?;
+                cache.populate(path, || Some(computed))
+            }
+            EntryUse::Never => return project(read()?).map(|made| Served::Computed(made.value)),
         };
         #[cfg(test)]
         if let Some(Served::Cached { .. }) = served {
             build_points::at(build_points::BuildPoint::Served(path));
         }
-        // An entry is `Some`, and so is what `compute` made.
+        // An entry is `Some`, and so is what was computed.
         served.ok_or_else(|| failure.expect("a computation that made nothing failed"))
     }
 }
@@ -5670,10 +5698,12 @@ fn referenced_type_defs(
         // Read, or recorded as served: whichever takes it.
         let mut opened = Some(opened);
         // `Err(None)` where the file opened cannot be read.
-        let served = cache.serve(path, &stamp, || {
-            let read = opened.take().and_then(OpenedDll::read).ok_or(None)?;
-            project_read(path, read).map_err(Some)
-        });
+        let served = cache.serve(
+            path,
+            &stamp,
+            || opened.take().and_then(OpenedDll::read).ok_or(None),
+            |read| project_read(path, read).map_err(Some),
+        );
         match served {
             Ok(Served::Cached { value, digest }) => {
                 let opened = opened.expect("a DLL served from an entry was not read");
@@ -5709,7 +5739,8 @@ fn enumerate_dll_type_defs_cached(
         return enumerate_dll_type_defs(path, observer).map(|computed| computed.value);
     };
     let stamp = *stat.stamp();
-    match cache.serve(path, &stamp, || enumerate_dll_type_defs(path, observer))? {
+    let read = || read_dll(path, observer);
+    match cache.serve(path, &stamp, read, |read| project_read(path, read))? {
         Served::Cached { value, digest } => {
             stat.record_cached_read(digest);
             Ok(value)
@@ -12185,10 +12216,12 @@ mod tests {
         let all = HashSet::from([dll.clone()]);
         let none = HashSet::new();
         let doubted = DoubtedDlls::default();
+        let mounts = Mounts::default();
         let through = |installed| DllCache::Used {
             cache: &cache,
             installed,
             doubted: &doubted,
+            mounts: &mounts,
         };
         settle();
         let cold = enumerate_dll_type_defs_cached(
@@ -12301,6 +12334,7 @@ mod tests {
             cache: &cache,
             installed: &installed,
             doubted: &DoubtedDlls::default(),
+            mounts: &Mounts::default(),
         };
         // How many files two builds each opened, and how many entries there are.
         let used = dlls.each_ref().map(|dll| {
@@ -12356,6 +12390,7 @@ mod tests {
             cache: &cache,
             installed: &installed,
             doubted: &DoubtedDlls::default(),
+            mounts: &Mounts::default(),
         };
         let observer = Unobserved::Harness.msbuild_observer();
         assert!(
@@ -12407,6 +12442,7 @@ mod tests {
                 cache: &cache,
                 installed: &installed,
                 doubted: &DoubtedDlls::default(),
+                mounts: &Mounts::default(),
             };
             let projection = enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
             let projection = format!("{:?}", projection.entities);

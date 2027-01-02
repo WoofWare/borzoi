@@ -1091,6 +1091,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 cache: &cache,
                 installed: &installed,
                 doubted: &DoubtedDlls::default(),
+                mounts: &borzoi::vfs::Mounts::default(),
             },
             &Unobserved::Harness.dated_observer(),
         );
