@@ -11,7 +11,8 @@ borzoi-print-wire.workspace = true
 borzoi-syntax-wire.workspace = true
 
 # The crate's tests are `borzoi-cst`'s (`tests/all/generator/`), beside the lowering
-# that its reading of a type is held to.
+# that its reading of a type is held to. They run `example.rs` too, which is the
+# example in the crate's documentation.
 [lib]
 test = false
 doctest = false
