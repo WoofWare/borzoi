@@ -52,15 +52,15 @@
 //!   `Workspace::contents_checks` treats those reads as preceding every notification.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use borzoi_msbuild::observed::{ImportDocuments, Observer, ReadCounts, ReadSet};
+use borzoi_msbuild::observed::{ImportDocuments, Observer, Read, ReadCounts, ReadSet};
 use borzoi_msbuild::{
     GlobResolver, ParseError, ParsedProject, ProjectFile, SdkResolver,
     parse_fsproj_with_imports_reusing,
 };
 
-use crate::read_checks::{Check, Epoch, Probe, ReadChecks};
+use crate::read_checks::{Check, Epoch, Probe, ReadChecks, SplitChecks};
 use crate::sdk_discovery::SdkDiscovery;
 use crate::vfs::Nanos;
 
@@ -259,40 +259,30 @@ impl DatedReads {
 #[derive(Debug)]
 pub(crate) struct CheckedReads {
     reads: DatedReads,
-    /// Confirmed every time: the reads not in `exempt`, and any more the
-    /// maker asks for (that an exempt read's version directory is there).
-    confirmed: Vec<Check>,
-    /// The reads trusted without confirming them until a watch event (D3's
-    /// axiom).
-    exempt: Vec<Check>,
+    /// The reads it trusts without confirming them are of installed versions
+    /// (D3's axiom).
+    checks: SplitChecks,
 }
 
 impl CheckedReads {
-    /// `reads`, dated by `checker`, with `confirmed` and `exempt`, checks of
-    /// them. Asserts that every read has its check in one of the two, each in
-    /// the reads' order. That the checks were made as of the reads' date, and
+    /// `reads`, dated by `checker`, with `checks` of them. Asserts that every
+    /// read is confirmed or trusted there. That the checks were made as of the reads' date, and
     /// not a later one, is the caller's to see to.
     pub(crate) fn new<D: Probe>(
         reads: DatedReads,
         checker: &ReadChecks<D>,
-        (confirmed, exempt): (Vec<Check>, Vec<Check>),
+        checks: SplitChecks,
     ) -> CheckedReads {
         reads.began.epoch_in(checker);
-        let (mut of_confirmed, mut of_exempt) = (
-            confirmed.iter().map(Check::read).peekable(),
-            exempt.iter().map(Check::read).peekable(),
-        );
+        let checked = checks.confirmed.iter().chain(checks.trusted());
+        let checked: HashSet<&Read> = checked.map(Check::read).collect();
         for read in reads.reads.reads() {
             assert!(
-                of_confirmed.next_if_eq(&read).is_some() || of_exempt.next_if_eq(&read).is_some(),
+                checked.contains(read),
                 "a read of a cached set has no check: {read:?}"
             );
         }
-        CheckedReads {
-            reads,
-            confirmed,
-            exempt,
-        }
+        CheckedReads { reads, checks }
     }
 
     pub(crate) fn reads(&self) -> &DatedReads {
@@ -300,15 +290,14 @@ impl CheckedReads {
     }
 
     /// Whether the checks hold, as `checker`, which dated the reads, confirms
-    /// them: the exempt ones too `after_event`, which says that a watch event
+    /// them: the trusted ones too `after_event`, which says that a watch event
     /// has arrived since they were last confirmed, and is the caller's to
     /// know. If they hold, the reads are as good as made again, and are dated
     /// by when the confirmation began.
     pub(crate) fn confirm<D: Probe>(&mut self, checker: &ReadChecks<D>, after_event: bool) -> bool {
         self.reads.began.epoch_in(checker);
         let began = ReadsBegan::now(checker);
-        let holds = self.confirmed.iter().all(|check| checker.holds(check))
-            && (!after_event || self.exempt.iter().all(|check| checker.holds(check)));
+        let holds = self.checks.hold(checker, after_event);
         if holds {
             self.reads.began = began;
         }
@@ -317,8 +306,9 @@ impl CheckedReads {
 
     /// The checks alone, for a holder that keeps their witnesses.
     pub(crate) fn into_checks(self) -> Vec<Check> {
-        let mut checks = self.confirmed;
-        checks.extend(self.exempt);
+        let trusted: Vec<Check> = self.checks.trusted().cloned().collect();
+        let mut checks = self.checks.confirmed;
+        checks.extend(trusted);
         checks
     }
 }

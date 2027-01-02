@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use lsp_types::Uri;
@@ -93,15 +93,21 @@ pub trait Disk {
 }
 
 /// Which of the mounts that cached answers rest on are known, as one watch
-/// event finds them: each is asked about once, for the first cache with an
-/// answer that rests on it. It is made for the event and goes with it, since a
-/// device number can name another mount later.
+/// event or one build of an env finds them: each is asked about once, for the
+/// first cache with an answer that rests on it. It is made for the event or the
+/// build and goes with it, since a device number can name another mount later.
 #[derive(Debug, Default)]
 pub struct Mounts {
-    known: RefCell<HashMap<u64, bool>>,
+    /// Locked, as an env's DLLs are read on several threads.
+    known: Mutex<HashMap<u64, bool>>,
 }
 
 impl Mounts {
+    /// How many mounts the disk was asked about.
+    pub(crate) fn asked(&self) -> u64 {
+        self.known.lock().unwrap().len() as u64
+    }
+
     /// Whether the mount holding `dev` is known ([`Disk::mount_is_known`]),
     /// `path` being one whose stamp had that device. If `disk` is asked,
     /// `count` counts it.
@@ -112,7 +118,8 @@ impl Mounts {
         dev: u64,
         count: impl FnOnce(),
     ) -> bool {
-        *self.known.borrow_mut().entry(dev).or_insert_with(|| {
+        let mut known = self.known.lock().unwrap();
+        *known.entry(dev).or_insert_with(|| {
             count();
             disk.mount_is_known(path, dev)
         })

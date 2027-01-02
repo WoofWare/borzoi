@@ -3,7 +3,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::observed::HostDisk;
-use crate::read_checks::Basis;
+use crate::read_checks::{Basis, TrustedVersion};
 use crate::vfs::Mounts;
 
 /// One step of a generated program over read sets. An index picks among the
@@ -84,6 +84,19 @@ impl Model {
     }
 }
 
+/// The checks of reads outside any version, `trusted` without a way to hold.
+fn split(
+    checker: &ReadChecks<HostDisk>,
+    confirmed: Vec<Check>,
+    trusted: Vec<Check>,
+) -> SplitChecks {
+    SplitChecks {
+        confirmed,
+        apart: checker.apart(trusted, checker.epoch()),
+        routes: Vec::new(),
+    }
+}
+
 /// `reads` with `checker`'s checks of them, the first `exempt` exempt.
 fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> CheckedReads {
     let epoch = reads.began().epoch_in(checker);
@@ -94,7 +107,7 @@ fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> 
         .map(|read| checker.check(read, epoch, Basis::Content))
         .collect();
     let confirmed = checks.split_off(exempt);
-    CheckedReads::new(reads, checker, (confirmed, checks))
+    CheckedReads::new(reads, checker, split(checker, confirmed, checks))
 }
 
 proptest! {
@@ -239,7 +252,7 @@ fn an_exempt_read_is_confirmed_after_an_event() {
 }
 
 /// A set is not kept with a read that has no check, or with another read's
-/// check in its place.
+/// check in its place. A trusted read may be below a route, or apart.
 #[test]
 fn a_set_is_kept_only_with_its_own_checks() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -254,26 +267,39 @@ fn a_set_is_kept_only_with_its_own_checks() {
         path: tmp.path().join("elsewhere"),
         ..a.clone()
     };
-    for (confirmed, exempt, kept) in [
-        (vec![a, b], vec![], true),
-        (vec![b, &elsewhere], vec![a], true),
-        (vec![], vec![a, b], true),
-        (vec![], vec![], false),
-        (vec![a], vec![], false),
-        (vec![b], vec![], false),
-        (vec![&elsewhere, b], vec![], false),
+    for (confirmed, apart, below, kept) in [
+        (vec![a, b], vec![], vec![], true),
+        (vec![b, &elsewhere], vec![a], vec![], true),
+        (vec![], vec![a, b], vec![], true),
+        (vec![b], vec![], vec![a], true),
+        (vec![], vec![a], vec![b], true),
+        (vec![], vec![], vec![b, a], true),
+        (vec![], vec![], vec![], false),
+        (vec![a], vec![], vec![], false),
+        (vec![b], vec![], vec![], false),
+        (vec![&elsewhere, b], vec![], vec![], false),
+        (vec![b], vec![], vec![&elsewhere], false),
+        (vec![], vec![], vec![b], false),
     ] {
-        let checks =
-            [&confirmed, &exempt].map(|half| half.iter().map(|read| check(read)).collect());
-        let [confirmed_checks, exempt_checks] = checks;
+        let [confirmed_checks, apart_checks, below_checks] = [&confirmed, &apart, &below]
+            .map(|group| group.iter().map(|read| check(read)).collect::<Vec<_>>());
+        let version = TrustedVersion {
+            path: tmp.path(),
+            package: false,
+            below: below_checks,
+        };
+        let checks = SplitChecks {
+            routes: vec![checker.route(version, epoch, None)],
+            ..split(&checker, confirmed_checks, apart_checks)
+        };
         let new = std::panic::AssertUnwindSafe(|| {
-            CheckedReads::new(reads.clone(), &checker, (confirmed_checks, exempt_checks));
+            CheckedReads::new(reads.clone(), &checker, checks);
         });
         let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
         assert_eq!(
             std::panic::catch_unwind(new).is_ok(),
             kept,
-            "{confirmed:?} {exempt:?}"
+            "{confirmed:?} {apart:?} {below:?}"
         );
     }
 }
@@ -287,5 +313,5 @@ fn a_set_is_confirmed_only_by_the_checker_that_dated_it() {
         ReadChecks::<HostDisk>::default(),
     );
     let reads = ReadsBegan::now(&one).observer().finish().0;
-    CheckedReads::new(reads, &one, (Vec::new(), Vec::new())).confirm(&other, false);
+    CheckedReads::new(reads, &one, SplitChecks::default()).confirm(&other, false);
 }
