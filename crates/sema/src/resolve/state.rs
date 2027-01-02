@@ -195,6 +195,11 @@ pub(super) struct ScopeEntry {
     /// pattern position too ([`Resolver::case_reference`]), where a plain
     /// value would be skipped: the case would shadow an earlier one there.
     pub(super) undecided_case: bool,
+    /// `true` for the second entry of a name that bindings of one `rec` group share as a
+    /// case or constant ([`Resolver::first_of_group`]): it puts F#'s choice above the
+    /// group's entries in the order of the source. [`Resolver::case_reference`] passes
+    /// over it in a `rec` module or namespace, and in the parameters of a `rec` group.
+    pub(super) first_of_group: bool,
 }
 
 /// Which namespaces a contributor mark ([`ScopeEntry::mark`]) shadows in.
@@ -239,6 +244,7 @@ impl ScopeEntry {
             decline: None,
             mark: None,
             undecided_case: false,
+            first_of_group: false,
         }
     }
 
@@ -306,6 +312,7 @@ impl ScopeEntry {
             decline: Some(DeclineCause::UnmodelledContributor),
             mark: Some(reach),
             undecided_case: false,
+            first_of_group: false,
         }
     }
 
@@ -344,6 +351,7 @@ impl ScopeEntry {
             decline: None,
             mark: None,
             undecided_case: false,
+            first_of_group: false,
         }
     }
 
@@ -373,6 +381,7 @@ impl ScopeEntry {
             decline: None,
             mark: None,
             undecided_case: false,
+            first_of_group: false,
         }
     }
 }

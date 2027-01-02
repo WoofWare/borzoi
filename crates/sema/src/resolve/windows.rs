@@ -85,6 +85,11 @@ pub(super) struct Windows {
     /// declaration def. Opened by the outermost `resolve_expr` alone, so a
     /// nested expression costs the walk's recursion no frame.
     expression: bool,
+    /// `true` while resolving the heads of a `rec` group's bindings, whose parameters
+    /// see the group's cases in F#, and here only what is around the group. Opened by
+    /// [`module_let`](Resolver::module_let) and
+    /// [`prepare_local_bindings`](Resolver::prepare_local_bindings).
+    rec_group_heads: bool,
 }
 
 impl Windows {
@@ -109,6 +114,12 @@ impl Windows {
     /// Whether an expression is being resolved ([`Self::expression`]).
     pub(super) fn in_expression(&self) -> bool {
         self.expression
+    }
+
+    /// Whether the heads of a `rec` group's bindings are being resolved
+    /// ([`Self::rec_group_heads`]).
+    pub(super) fn in_rec_group_heads(&self) -> bool {
+        self.rec_group_heads
     }
 
     /// Assert, in debug builds, that every window is closed: what the walk
@@ -154,6 +165,17 @@ impl Resolver<'_> {
         body: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.with_window(|w| &mut w.binding_head, on, body)
+    }
+
+    /// Run `body`, which resolves the heads of a group's bindings, with the window
+    /// [`Windows::rec_group_heads`] open if the group `is_rec`.
+    pub(super) fn with_group_heads<R>(
+        &mut self,
+        is_rec: bool,
+        body: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let on = is_rec || self.windows.rec_group_heads;
+        self.with_window(|w| &mut w.rec_group_heads, on, body)
     }
 
     /// Run `body` with `pending` as the not-yet-in-scope binders
