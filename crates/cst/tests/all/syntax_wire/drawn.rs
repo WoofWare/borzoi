@@ -258,8 +258,8 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
     let paren = tag("ParenExpr");
     assert!(paren < 128, "each tag here is a byte");
     let wire = |tail: &[u8]| [&schema.digest.to_le_bytes(), tail].concat();
-    // Two nodes: a constant, and a file of no modules.
-    let good = wire(&[2, constant, 1, 1, b'7', file, 0]);
+    // Two nodes: a constant, and a file of no directives and no modules.
+    let good = wire(&[2, constant, 1, 1, b'7', file, 0, 0]);
     assert_eq!(check_bytes(case, schema, &good), Ok(None));
     let most = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
     let table = [
@@ -273,13 +273,13 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         ),
         (wire(&[0]), Malformed::NoRoot),
         (wire(&[1, constant, 0]), Malformed::WrongNode("ConstExpr")),
-        (wire(&[1, file, 0, 0]), Malformed::Trailing),
-        (wire(&[3, constant, 0, file, 0]), Malformed::Truncated),
+        (wire(&[1, file, 0, 0, 0]), Malformed::Trailing),
+        (wire(&[3, constant, 0, file, 0, 0]), Malformed::Truncated),
         (wire(&[1, 0xff, 0x01, 0]), Malformed::UnknownTag(0xff)),
         (wire(&[1, constant, 2]), Malformed::UnknownTag(2)),
         (wire(&[1, constant, 1, 1, 0xff]), Malformed::NotUtf8),
         // One node in two bytes, and sixty-five bits.
-        (wire(&[0x81, 0x00, file, 0]), Malformed::Number),
+        (wire(&[0x81, 0x00, file, 0, 0]), Malformed::Number),
         (
             wire(&[
                 8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02,
@@ -300,7 +300,7 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         (wire(&[1, paren, 1, 0]), Malformed::NoSuchNode(0)),
         (wire(&[1, paren, 1, 1]), Malformed::NoSuchNode(1)),
         (
-            wire(&[2, file, 0, paren, 1, 1]),
+            wire(&[2, file, 0, 0, paren, 1, 1]),
             Malformed::WrongNode("ImplFile"),
         ),
     ];
@@ -309,7 +309,7 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         assert_eq!(answer.map(|e| e.why), Some(why), "{bytes:?}");
     }
     // What is wrong inside a value enum is in the accessor that answers with it.
-    let mut tail = vec![2, file, 0];
+    let mut tail = vec![2, file, 0, 0];
     encode_uint(schema.types("TupleType")[0] as u64, &mut tail);
     tail.extend([0, 1, 2, 1]);
     let bytes = wire(&tail);

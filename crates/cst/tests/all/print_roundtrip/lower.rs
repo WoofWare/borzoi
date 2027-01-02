@@ -218,6 +218,9 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
     let NormalisedRoot::Impl(f) = root else {
         return decline("signature file");
     };
+    if !f.hash_directives.is_empty() {
+        return decline("a hash directive before the first namespace");
+    }
     match f.modules.as_slice() {
         [
             NormalisedModule {
@@ -764,6 +767,7 @@ fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>
         self_id,
         pat: head,
         return_type,
+        extern_return_attributes: _,
         expr: body,
     } = b;
     if *is_inline {
@@ -1542,7 +1546,13 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             then_branch: b(then_branch)?,
             else_branch: else_branch.as_deref().map(b).transpose()?,
         },
-        N::Sequential(items) => {
+        N::Sequential { after_then, .. } if !after_then.is_empty() => {
+            return decline("sequential: `then`");
+        }
+        N::Sequential {
+            statements: items,
+            after_then: _,
+        } => {
             // The currency flattens `a; b; c`; the tree nests to the right, as
             // F# does. A nested sequence the source parenthesised stays nested.
             let mut items = items.iter().rev();
@@ -1967,7 +1977,10 @@ fn comp<V: Version, K: Context>(e: &NormalisedExpr) -> L<Comp<V, K>> {
     let mut e = e;
     loop {
         match e {
-            N::Sequential(items) => {
+            N::Sequential {
+                statements: items,
+                after_then,
+            } if after_then.is_empty() => {
                 let (last, before) = items.split_last().ok_or(Decline("empty sequential"))?;
                 for item in before {
                     if let N::LetOrUse { .. } = item {
@@ -2007,7 +2020,10 @@ fn local_bindings<V: Version>(is_rec: bool, bindings: &[NormalisedBinding]) -> L
 fn list_body<V: Version>(e: &NormalisedExpr) -> L<ListBody<V>> {
     let items = match e {
         NormalisedExpr::IndexRange { .. } => return Ok(ListBody::Range(range(e)?)),
-        NormalisedExpr::Sequential(items) => items.as_slice(),
+        NormalisedExpr::Sequential {
+            statements,
+            after_then,
+        } if after_then.is_empty() => statements.as_slice(),
         other => std::slice::from_ref(other),
     };
     if items.iter().all(is_list_element) {
@@ -2223,7 +2239,7 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
             body: c(body)?,
             finally: expr(finally)?,
         },
-        N::LetOrUse { .. } | N::Sequential(_) => {
+        N::LetOrUse { .. } | N::Sequential { .. } => {
             return decline("comp: block where a statement belongs");
         }
         other if K::BRACED && binds_into(other) => return decline("comp: into"),

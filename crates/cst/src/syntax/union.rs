@@ -54,6 +54,29 @@ fn access_before(parent: &SyntaxNode, end: &[SyntaxKind]) -> Option<SyntaxToken>
         .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
 }
 
+/// The modifier just before `pattern`, unless an accessor of its parent answers with it.
+fn pattern_access(pattern: &SyntaxNode) -> Option<SyntaxToken> {
+    let parent = pattern.parent()?;
+    if matches!(
+        parent.kind(),
+        SyntaxKind::BINDING | SyntaxKind::GET_SET_MEMBER
+    ) {
+        return None;
+    }
+    let mut before = pattern.prev_sibling_or_token();
+    while let Some(trivia) = before.as_ref().filter(|b| b.kind().is_trivia()) {
+        before = trivia.prev_sibling_or_token();
+    }
+    before?
+        .into_token()
+        .filter(|t| t.kind() == SyntaxKind::ACCESS_TOK)
+}
+
+/// Whether `text` is an operator written as symbols.
+fn is_symbolic(text: &str) -> bool {
+    text.starts_with(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '`')))
+}
+
 /// Which accessors the `with` clause of `member` names. The clause's tokens are
 /// `member`'s own.
 fn accessors_written(member: &SyntaxNode) -> AutoPropertyKind {
@@ -115,7 +138,23 @@ fn unquote_identifier(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+/// The directives in `file` before its first namespace. They are in no module, so the
+/// parser keeps them in an `ERROR` node, though they are legal.
+fn leading_directives(file: &SyntaxNode) -> Vec<HashDirectiveDecl> {
+    file.children()
+        .filter(|part| part.kind() == SyntaxKind::ERROR)
+        .flat_map(|part| children(&part).collect::<Vec<_>>())
+        .collect()
+}
+
 impl ImplFile {
+    /// The directives before the first `namespace`, such as `#I "lib"`. One that is
+    /// anywhere else is a declaration, [`ModuleDecl::HashDirective`].
+    pub fn hash_directives(&self) -> impl Iterator<Item = HashDirectiveDecl> + '_ {
+        accessor!("ImplFile::hash_directives");
+        leading_directives(&self.0).into_iter()
+    }
+
     /// The implementation file's modules and namespaces in source order.
     pub fn modules(&self) -> impl Iterator<Item = ModuleOrNamespace> + '_ {
         accessor!("ImplFile::modules");
@@ -124,6 +163,13 @@ impl ImplFile {
 }
 
 impl SigFile {
+    /// The directives before the first `namespace`. See
+    /// [`ImplFile::hash_directives`].
+    pub fn hash_directives(&self) -> impl Iterator<Item = HashDirectiveDecl> + '_ {
+        accessor!("SigFile::hash_directives");
+        leading_directives(&self.0).into_iter()
+    }
+
     /// The signature file's modules and namespaces. Use
     /// [`ModuleOrNamespace::sig_decls`] to read their contents.
     pub fn modules(&self) -> impl Iterator<Item = ModuleOrNamespace> + '_ {
@@ -380,6 +426,13 @@ impl TyparDecls {
     pub fn constraint_clause(&self) -> Option<TyparConstraints> {
         accessor!("TyparDecls::constraint_clause");
         child(&self.0)
+    }
+
+    /// Whether the list ends in `..`, as in `let f<'a, .. > x = …`. Then F# may
+    /// give the function more type parameters than are written.
+    pub fn can_infer_more(&self) -> bool {
+        accessor!("TyparDecls::can_infer_more");
+        token(&self.0, SyntaxKind::DOT_DOT_TOK).is_some()
     }
 
     /// How the parameters are written, as in `T<'a>`, `'a T` or `('a, 'b) T`.
@@ -1290,6 +1343,24 @@ impl GetSetMember {
             .any(|t| t.kind() == SyntaxKind::STATIC_TOK)
     }
 
+    /// Whether the property is declared with `inline`, as in
+    /// `member inline x.P with …`. See [`GetSetAccessor::is_inline`] for the
+    /// accessors.
+    pub fn is_inline(&self) -> bool {
+        accessor!("GetSetMember::is_inline");
+        token(&self.0, SyntaxKind::INLINE_TOK).is_some()
+    }
+
+    /// Whether the setter is written before the getter, as in
+    /// `with set v = … and get () = …`. F# checks the two in the order in which
+    /// they are written, so what it infers from the first holds in the second.
+    pub fn is_setter_first(&self) -> bool {
+        accessor!("GetSetMember::is_setter_first");
+        let mut accessors = children::<GetSetAccessor>(&self.0);
+        let (first, second) = (accessors.next(), accessors.next());
+        first.is_some_and(|first| !first.is_get()) && second.is_some_and(|second| second.is_get())
+    }
+
     /// How this property is introduced: `member`, `static member`, `override`
     /// or `default`. Never [`MemberLeading::New`].
     pub fn leading_keyword(&self) -> MemberLeading {
@@ -1322,6 +1393,12 @@ impl GetSetAccessor {
     pub fn is_get(&self) -> bool {
         accessor!("GetSetAccessor::is_get");
         token(&self.0, SyntaxKind::GET_TOK).is_some()
+    }
+
+    /// Whether this accessor alone has `inline`, as in `with inline get () = …`.
+    pub fn is_inline(&self) -> bool {
+        accessor!("GetSetAccessor::is_inline");
+        token(&self.0, SyntaxKind::INLINE_TOK).is_some()
     }
 
     /// Attribute lists on this accessor, as in `with [<A>] get() = …`.
@@ -1704,7 +1781,27 @@ fn extern_c_type_suffixes(node: &SyntaxNode) -> impl Iterator<Item = ExternCType
         })
 }
 
+/// How many of [`extern_c_type_suffixes`] come before each `| null` of the type.
+fn extern_null_positions(node: &SyntaxNode) -> Vec<usize> {
+    let mut suffixes = 0;
+    let mut nulls = Vec::new();
+    for part in node.children_with_tokens() {
+        match part.kind() {
+            SyntaxKind::AMP_TOK | SyntaxKind::STAR_TOK | SyntaxKind::LBRACK_TOK => suffixes += 1,
+            SyntaxKind::NULL_TOK => nulls.push(suffixes),
+            _ => {}
+        }
+    }
+    nulls
+}
+
 impl ExternRet {
+    /// Attribute lists before the return type, as in `extern [<A>] int f()`.
+    pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
+        accessor!("ExternRet::attributes");
+        children(&self.0)
+    }
+
     /// Whether the return type is exactly `void`. A pointer such as `void*`
     /// returns `false`.
     pub fn is_void(&self) -> bool {
@@ -1730,10 +1827,18 @@ impl ExternRet {
     }
 
     /// The C-style suffixes (`&`, `*`, `[]`) attached to the return type, in
-    /// source order. A `| null` among them (`byte[] | null`) is left out.
+    /// source order. [`Self::null_positions`] has any `| null` among them.
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternRet::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
+    }
+
+    /// Where the return type has a `| null`: for each, how many of
+    /// [`Self::c_type_suffixes`] come before it. For `byte[] | null` this is
+    /// `[1]`, and for a type without one it is empty.
+    pub fn null_positions(&self) -> Vec<usize> {
+        accessor!("ExternRet::null_positions");
+        extern_null_positions(&self.0)
     }
 }
 
@@ -1765,6 +1870,12 @@ impl ExternArg {
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternArg::c_type_suffixes");
         extern_c_type_suffixes(&self.0)
+    }
+
+    /// Where the argument's type has a `| null`. See [`ExternRet::null_positions`].
+    pub fn null_positions(&self) -> Vec<usize> {
+        accessor!("ExternArg::null_positions");
+        extern_null_positions(&self.0)
     }
 
     /// The name after the type, if present.
@@ -1919,6 +2030,14 @@ impl NamedPat {
             .find(|t| t.kind() == SyntaxKind::IDENT_TOK)
     }
 
+    /// The modifier before this name, if the name is part of a larger pattern,
+    /// as in `let private a, b = …`. A modifier on the whole of a binding is
+    /// [`Binding::access`].
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("NamedPat::access");
+        pattern_access(&self.0)
+    }
+
     /// An active pattern name without arguments, as in `let (|Foo|Bar|) = …`.
     pub fn active_pat_name(&self) -> Option<ActivePatName> {
         accessor!("NamedPat::active_pat_name");
@@ -1938,6 +2057,13 @@ impl OptionalValPat {
 }
 
 impl LongIdentPat {
+    /// The modifier before this pattern, if it is part of a larger one. See
+    /// [`NamedPat::access`].
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("LongIdentPat::access");
+        pattern_access(&self.0)
+    }
+
     /// The name at the start of the pattern. See [`Self::active_pat_name`] for
     /// an active pattern.
     pub fn head(&self) -> Option<LongIdent> {
@@ -2374,6 +2500,45 @@ impl MeasureParen {
     }
 }
 
+impl HashDirectiveDecl {
+    /// The word after `#`, such as `r` in `#r "a.dll"`.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        accessor!("HashDirectiveDecl::name");
+        self.parts()
+            .next()
+            .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+    }
+
+    /// What follows the name, in source order: strings, numbers, identifiers and
+    /// words such as `__SOURCE_DIRECTORY__`, each as it is written. So a string
+    /// has its quotes, and an identifier in double backticks has those.
+    pub fn args(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        accessor!("HashDirectiveDecl::args");
+        let has_name = self
+            .parts()
+            .next()
+            .is_some_and(|t| t.kind() == SyntaxKind::IDENT_TOK);
+        self.parts()
+            .skip(usize::from(has_name))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// The name, unless it is missing, and the arguments.
+    fn parts(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        self.0.children_with_tokens().filter_map(|part| match part {
+            crate::syntax::NodeOrToken::Token(t) => {
+                (t.kind() == SyntaxKind::IDENT_TOK).then_some(t)
+            }
+            crate::syntax::NodeOrToken::Node(n) => ConstExpr::cast(n)?
+                .0
+                .children_with_tokens()
+                .filter_map(|el| el.into_token())
+                .find(|t| !t.kind().is_trivia()),
+        })
+    }
+}
+
 impl ConstExpr {
     /// The literal's first token. Its kind identifies the literal. For the unit
     /// value `()` this returns the opening parenthesis.
@@ -2425,6 +2590,14 @@ impl LongIdentExpr {
         accessor!("LongIdentExpr::long_ident");
         child(&self.0)
     }
+
+    /// Whether this is written with a `?`, as the name of the argument is in
+    /// `f(?x = e)`. That gives an optional argument the option `e`, where
+    /// `f(x = e)` gives it the value `e`.
+    pub fn is_optional(&self) -> bool {
+        accessor!("LongIdentExpr::is_optional");
+        token(&self.0, SyntaxKind::QMARK_TOK).is_some()
+    }
 }
 
 impl ParenExpr {
@@ -2455,6 +2628,27 @@ impl SequentialExpr {
     pub fn statements(&self) -> impl Iterator<Item = Expr> + '_ {
         accessor!("SequentialExpr::statements");
         children(&self.0)
+    }
+
+    /// Which of [`Self::statements`] come after a `then`, by their positions.
+    /// In `new () = T(1) then f ()` it is the second, so this is `[1]`. In a
+    /// constructor, what comes after a `then` runs when the object has been made.
+    pub fn after_then(&self) -> Vec<usize> {
+        accessor!("SequentialExpr::after_then");
+        let mut statements = 0;
+        let mut after_then = Vec::new();
+        for part in self.0.children_with_tokens() {
+            match part {
+                crate::syntax::NodeOrToken::Node(n) => {
+                    statements += usize::from(Expr::cast(n).is_some());
+                }
+                crate::syntax::NodeOrToken::Token(t) if t.kind() == SyntaxKind::THEN_TOK => {
+                    after_then.push(statements);
+                }
+                _ => {}
+            }
+        }
+        after_then
     }
 }
 
@@ -2507,6 +2701,35 @@ impl AppExpr {
         self.0.kind() == SyntaxKind::INFIX_APP_EXPR
     }
 
+    /// Whether the function is an operator written before its operand, as in
+    /// `-x` or `!x`. In `(-) x` the function is the operator's value, so this
+    /// returns `false`: that is subtraction with only its first operand, and
+    /// `-x` is negation.
+    pub fn is_prefix(&self) -> bool {
+        accessor!("AppExpr::is_prefix");
+        if self.is_infix() {
+            return false;
+        }
+        let Some(Expr::LongIdent(function)) = self.func() else {
+            return false;
+        };
+        let Some(path) = child::<LongIdent>(&function.0) else {
+            return false;
+        };
+        // The parentheses of an operator's value are tokens of the path.
+        let mut parts = path
+            .0
+            .children_with_tokens()
+            .filter(|part| !part.kind().is_trivia());
+        match (
+            parts.next().and_then(|part| part.into_token()),
+            parts.next(),
+        ) {
+            (Some(only), None) => is_symbolic(only.text()),
+            _ => false,
+        }
+    }
+
     /// Whether an adjacent parenthesis or bracket makes this an atomic
     /// application, as in `f(x)` or `a[i]`. Returns `false` for infix
     /// applications.
@@ -2522,6 +2745,31 @@ impl AppExpr {
                         | SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK
                 )
             })
+    }
+
+    /// Whether nothing is between the function and its argument, not even a space,
+    /// as in `f(x)` or `(f x)[0]`. Returns `false` for infix applications.
+    ///
+    /// This matters if the argument is a list: F# can read `(a : int list)[0]`
+    /// as an index, and `(a : int list) [0]` only as a call.
+    pub fn is_adjacent(&self) -> bool {
+        accessor!("AppExpr::is_adjacent");
+        if self.is_infix() {
+            return false;
+        }
+        let (Some(function), Some(argument)) = (self.func(), self.arg()) else {
+            return false;
+        };
+        // The filter's marks are tokens with no text.
+        let has_text = |t: &SyntaxToken| !t.text_range().is_empty() && !t.kind().is_trivia();
+        let (end, start) = (
+            function.syntax().last_token(),
+            argument.syntax().first_token(),
+        );
+        let end = std::iter::successors(end, SyntaxToken::prev_token).find(has_text);
+        let start = std::iter::successors(start, SyntaxToken::next_token).find(has_text);
+        end.zip(start)
+            .is_some_and(|(end, start)| end.text_range().end() == start.text_range().start())
     }
 
     /// Whether the filter marked an adjacent bracket as in `a[i]`.
@@ -2760,6 +3008,22 @@ impl LongIdent {
     pub fn active_pat_names(&self) -> impl Iterator<Item = ActivePatName> + '_ {
         accessor!("LongIdent::active_pat_names");
         children(&self.0)
+    }
+
+    /// Where each of [`Self::active_pat_names`] is in the path: how many of
+    /// [`Self::idents`] come before it. In `A.(|P|_|).B` this is `[1]`.
+    pub fn active_pat_positions(&self) -> Vec<usize> {
+        accessor!("LongIdent::active_pat_positions");
+        let mut idents = 0;
+        let mut positions = Vec::new();
+        for part in self.0.children_with_tokens() {
+            match part.kind() {
+                SyntaxKind::IDENT_TOK | SyntaxKind::NEW_TOK => idents += 1,
+                SyntaxKind::ACTIVE_PAT_NAME => positions.push(idents),
+                _ => {}
+            }
+        }
+        positions
     }
 }
 
@@ -3277,14 +3541,22 @@ impl InlineIlExpr {
         children(&self.0)
     }
 
-    /// The operand types and then the return type. The colon before the return
-    /// type separates it from the operands.
+    /// The operand types and then the return type, which
+    /// [`Self::return_types`] gives alone.
     pub fn types(&self) -> impl Iterator<Item = Type> + '_ {
         accessor!("InlineIlExpr::types");
         children(&self.0)
     }
-}
 
+    /// Those of [`Self::types`] that are after the colon, as `int` is in
+    /// `(# "add" x y : int #)`. There are none in `(# "sizeof !0" type ('T) #)`.
+    pub fn return_types(&self) -> impl Iterator<Item = Type> + '_ {
+        accessor!("InlineIlExpr::return_types");
+        let parts = self.0.children_with_tokens();
+        let after = parts.skip_while(|part| part.kind() != SyntaxKind::COLON_TOK);
+        after.filter_map(|part| Type::cast(part.into_node()?))
+    }
+}
 impl TraitCallExpr {
     /// The first type that can supply the member. For `(^a or int)` this is
     /// `^a`. See [`Self::support_types`] for all alternatives.
