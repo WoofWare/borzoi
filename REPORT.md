@@ -63,8 +63,8 @@ On this change, before I rebased it from `af351f7`, without a conflict:
 
 On this commit, on today's `main`:
 - All `cst` tests, the grid among them: 5,881 passed, none failed.
-- The `parser-corpus-diff` sweep and `layout_perturbation_sweep` are running. I'll add the results
-  here.
+- The `parser-corpus-diff` sweep: passed, 4 of 4, and no manifest moves.
+- `layout_perturbation_sweep`, with the new fills, on a debug build: passed.
 
 **Left to CI:** the other sweeps, and everything that depends on `cst`.
 
