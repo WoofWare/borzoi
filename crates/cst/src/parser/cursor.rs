@@ -378,6 +378,24 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// [`Self::bump_into`] for a `keyword` that a lookahead in the raw stream
+    /// approved. That lookahead passes over lexer errors and doesn't show layout,
+    /// so the filtered cursor can be at a layout virtual instead: in `member` and
+    /// then `` ` `` and `val` on the next line, at the end of the block. There the
+    /// keyword is missing, and that is the error.
+    #[track_caller]
+    pub(super) fn bump_approved_keyword(&mut self, kind: SyntaxKind, keyword: &str) {
+        let Some((Ok(FilteredToken::Virtual(_)), span)) = self.peek().cloned() else {
+            self.bump_into(kind);
+            return;
+        };
+        self.errors.push(ParseError {
+            message: format!("expected `{keyword}`"),
+            span,
+        });
+        self.bump_into(SyntaxKind::ERROR);
+    }
+
     /// Emit a `ParseError` + zero-width ERROR placeholder for a missing
     /// prefix-operator operand. Shared recovery for `parse_minus_expr`,
     /// `parse_address_of`, `parse_prefix_op_app`,
@@ -691,6 +709,37 @@ impl<'src> Parser<'src> {
             return Some((t.clone(), span.clone()));
         }
         self.significant_raw_from(self.raw_pos, consumed)
+    }
+
+    /// The next raw entry's span, if it's a lexer error, which ends a raw
+    /// lookahead before the end of the file
+    /// ([`Self::next_non_trivia_raw_at_pos_with_span`]).
+    pub(super) fn next_lexer_error_span(&self) -> Option<Range<usize>> {
+        (self.raw_pos..self.raw_tokens.len())
+            .find(|&i| !self.raw_tokens.kind(i).is_trivia())
+            .filter(|&i| self.raw_tokens.token(i).is_none())
+            .map(|i| self.raw_tokens.span(i))
+    }
+
+    /// Put every raw token that is left into the tree, as `ERROR`s with the trivia
+    /// between them, and report `message` once, from byte `start` to the last of
+    /// them. Nothing is left for the productions to read.
+    pub(super) fn take_rest_of_file_as_error(&mut self, start: usize, message: &str) {
+        let mut end = start;
+        while self.raw_pos < self.raw_tokens.len() {
+            let span = self.raw_tokens.span(self.raw_pos);
+            let trivia = self.raw_tokens.kind(self.raw_pos).trivia_syntax_kind();
+            if trivia.is_none() {
+                end = span.end;
+            }
+            self.emit_text(trivia.unwrap_or(SyntaxKind::ERROR), span);
+            self.raw_pos += 1;
+        }
+        self.filtered.advance_to_end();
+        self.errors.push(ParseError {
+            message: message.to_string(),
+            span: start..end,
+        });
     }
 
     /// Consume exactly one FCS `seps` / `seps_block` group, returning whether
