@@ -23,6 +23,7 @@ pub use error::ProjectAssetsError;
 pub use framework::resolve_framework;
 pub use raw::{RawAssets, RawLibrary, RawProject, RawProjectFramework, RawTargetEntry};
 
+use crate::paths::lexically_normalize;
 use crate::project_assets::enumerate::lookup_target_for_tfm;
 
 /// The result of recursively resolving a project's compile-time references.
@@ -35,6 +36,9 @@ pub struct ResolvedAssemblies {
     /// first), whose `<id>/<version>/` directories an installer never changes
     /// in place.
     pub package_folders: Vec<PathBuf>,
+    /// Each package that the root was restored with, for the framework that was
+    /// asked for, by its id in lower case.
+    pub packages: BTreeMap<String, RestoredPackage>,
     /// Absolute paths to reference assemblies from shared frameworks.
     pub framework_dlls: Vec<PathBuf>,
     /// The target framework NuGet selected for each referenced project, such as
@@ -47,6 +51,15 @@ pub struct ResolvedAssemblies {
     pub project_ref_assembly_names: BTreeMap<PathBuf, String>,
 }
 
+/// A package that a project was restored with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredPackage {
+    /// Its folder's path from one of [`ResolvedAssemblies::package_folders`].
+    pub path: String,
+    /// The hash of its contents, if the restore knew it.
+    pub sha512: Option<String>,
+}
+
 /// The location of `project.assets.json` and the directory of the project it belongs
 /// to. Resolve relative project references from the project's directory, even if a
 /// temporary restore wrote the assets file elsewhere.
@@ -56,6 +69,20 @@ pub struct AssetsFile {
     pub path: PathBuf,
     /// The directory of the project it was restored for.
     pub project_dir: PathBuf,
+}
+
+impl ResolvedAssemblies {
+    /// Whether `file` is in the package `id` (in lower case) that the root was
+    /// restored with.
+    pub(crate) fn package_holds(&self, id: &str, file: &Path) -> bool {
+        let Some(package) = self.packages.get(id) else {
+            return false;
+        };
+        let file = lexically_normalize(file);
+        self.package_folders
+            .iter()
+            .any(|folder| file.starts_with(lexically_normalize(&folder.join(&package.path))))
+    }
 }
 
 impl AssetsFile {
@@ -126,6 +153,7 @@ fn resolve_assemblies_impl(
     let mut project_ref_assembly_names: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut frameworks_resolved: BTreeSet<(String, String)> = BTreeSet::new();
     let mut package_folders: Option<Vec<PathBuf>> = None;
+    let mut packages: Option<BTreeMap<String, RestoredPackage>> = None;
 
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
     let mut worklist: Vec<AssetsFile> = vec![root.clone()];
@@ -156,6 +184,7 @@ fn resolve_assemblies_impl(
                 source: e,
             })?;
         package_folders.get_or_insert_with(|| assets.package_folders.clone());
+        packages.get_or_insert_with(|| enumerate::packages(&assets, root_tfm));
         let refs = match root_tfm {
             Some(tfm) => enumerate::enumerate_one_for_tfm(&assets, &project_dir, tfm)?,
             None => enumerate_one(&assets, &project_dir)?,
@@ -267,6 +296,7 @@ fn resolve_assemblies_impl(
     Ok(ResolvedAssemblies {
         package_dlls: package_dlls.into_iter().collect(),
         package_folders: package_folders.unwrap_or_default(),
+        packages: packages.unwrap_or_default(),
         framework_dlls: framework_dlls.into_iter().collect(),
         project_ref_tfms,
         project_ref_assembly_names,

@@ -32,6 +32,7 @@ use borzoi_sema::{
 use crate::assembly_cache::{
     AssemblyCache, ComputedFrom, DoubtedDlls, EntryUse, Served, SettledStamp,
 };
+use crate::assembly_references::ReferenceItems;
 use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
@@ -168,7 +169,8 @@ enum SkipCause {
 }
 
 /// The reference DLLs an env could not read the identity of, each with what
-/// went wrong ([`SkipCause::UnknownIdentity`]), in the order they were handed.
+/// went wrong ([`SkipCause::UnknownIdentity`]), in the order they were handed; and then
+/// those that an item adds and a build may drop ([`build_env_through`]).
 type UnreadDlls = Vec<(PathBuf, String)>;
 
 impl ReferencedAssemblyProjection {
@@ -1147,6 +1149,7 @@ impl SemanticState {
         let graph =
             workspace.project_graph_with_producer_tfms(project, &recovered_ref_tfms, observer);
         let ref_targets = graph_ref_targets(&graph, project, observer.observer());
+        let reference_items = workspace.reference_items(project, observer);
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
@@ -1164,6 +1167,7 @@ impl SemanticState {
                 workspace.env(),
             ),
             &ref_targets,
+            &reference_items,
             &recovered_ref_tfms,
             restore_env,
             observer.observer(),
@@ -1198,6 +1202,36 @@ impl SemanticState {
     #[cfg(test)]
     pub(crate) fn env_resolutions(&self) -> u64 {
         self.env_resolutions
+    }
+
+    /// [`Self::reference_dlls_for_project`], and why each reference that could
+    /// not be read wasn't.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reference_dlls_and_doubts_for_project(
+        &mut self,
+        project: &Path,
+        dotnet_root: Option<&Path>,
+        target_framework: &ServedTfm,
+        workspace: &Workspace,
+    ) -> (Vec<PathBuf>, Vec<String>) {
+        let observer = workspace.reads_begin();
+        let set = self.reference_set_for_project(
+            project,
+            dotnet_root,
+            target_framework,
+            workspace,
+            &observer,
+        );
+        let doubts = set
+            .unread()
+            .map(|(_, why)| why.to_owned())
+            .chain(
+                set.no_build_found()
+                    .map(|p| format!("not built: {}", p.display())),
+            )
+            .chain(set.declined.map(|why| format!("{why:?}")))
+            .collect();
+        (set.dlls, doubts)
     }
 
     /// Find the project's reference DLLs and record what we read to select them.
@@ -3540,6 +3574,8 @@ enum EnvInputs {
         /// The reference DLLs, in fold order: an assembly's identity in the
         /// env is its position.
         dlls: Vec<PathBuf>,
+        /// See [`ReferenceSet::added`].
+        added: Vec<PathBuf>,
         /// Some declared reference could not be read
         /// ([`ReferenceOutcome::Unread`]), which marks the env incomplete.
         incomplete: bool,
@@ -3573,6 +3609,7 @@ impl EnvInputs {
             }
             None => EnvInputs::Resolved {
                 dlls: refs.dlls.clone(),
+                added: refs.added.clone(),
                 incomplete,
                 not_built: refs.not_built().next().is_some(),
             },
@@ -3583,6 +3620,13 @@ impl EnvInputs {
     fn dlls(&self) -> &[PathBuf] {
         match self {
             EnvInputs::Resolved { dlls, .. } => dlls,
+            EnvInputs::Declined { .. } => &[],
+        }
+    }
+
+    fn added(&self) -> &[PathBuf] {
+        match self {
+            EnvInputs::Resolved { added, .. } => added,
             EnvInputs::Declined { .. } => &[],
         }
     }
@@ -3647,7 +3691,8 @@ struct ReportedShortfall {
 /// ([`crate::handlers::definition_availability`]). An unread entry names a
 /// project reference that could not be read, or a project, the entry itself
 /// among them, whose own reference list, or what one of its references
-/// contributes, is in doubt ([`graph_doubt_edges`]); each says why.
+/// contributes, is in doubt ([`graph_doubt_edges`]), or the entry for its
+/// `<Reference>` items ([`crate::assembly_references`]); each says why.
 fn report_reference_shortfall(
     (project, dotnet_root, target_framework): &(ProjectId, Option<PathBuf>, ServedTfm),
     refs: &ReferenceSet,
@@ -3847,6 +3892,7 @@ fn build_env(
 ) {
     let (mut env, kept, through, unread_dlls) = build_env_through(
         inputs.dlls().iter().map(PathBuf::as_path),
+        inputs.added(),
         cache,
         packages,
         observer,
@@ -3977,6 +4023,9 @@ struct ReferenceSet {
     /// The package folders the assets file the packages came from names
     /// ([`crate::project_assets::ResolvedAssemblies::package_folders`]).
     package_folders: Vec<PathBuf>,
+    /// Those of `dlls` that the project's `<Reference>` items add
+    /// ([`crate::assembly_references`]).
+    added: Vec<PathBuf>,
     /// Why the resolution declined, where it did ([`Self::declined`]).
     declined: Option<ReferencesDeclined>,
     /// What judging the F# references' builds found ([`JudgedBuilds`]).
@@ -4023,6 +4072,7 @@ impl ReferenceSet {
             retryable: why.retryable(),
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: Some(why),
             builds: JudgedBuilds::default(),
         }
@@ -4209,6 +4259,9 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
     targets
 }
 
+/// The doubt of a project whose `<Reference>` items may add what we don't know.
+const REFERENCE_ITEMS: &str = "the project's <Reference> items aren't resolved";
+
 /// The composed reference-DLL set for `project`: the assets file's package +
 /// framework DLLs, the F# `<ProjectReference>` output DLLs, and the C#
 /// `<ProjectReference>` sidecar metadata DLLs, in that order. This is
@@ -4235,6 +4288,7 @@ fn resolve_reference_dlls(
     target_framework: &ServedTfm,
     sidecar: CsharpReferences<'_>,
     ref_targets: &GraphRefTargets,
+    reference_items: &ReferenceItems,
     recovered_ref_tfms: &BTreeMap<PathBuf, String>,
     restore_env: Option<&SdkDiscoveryEnv>,
     observer: &Observer,
@@ -4413,18 +4467,32 @@ fn resolve_reference_dlls(
             "including C# project-reference metadata DLLs in the assembly env"
         );
     }
+    // The entry's own `<Reference>` items. Those of a project it references
+    // stay with that project: MSBuild hands the compiler what an entry
+    // references, and not what its references do.
+    let projects = [ref_dlls.as_slice(), csharp_ref_dlls.as_slice()].concat();
+    let own_dlls = reference_items.added(&resolved, &projects);
+    let own_doubt = own_dlls.is_none().then_some(REFERENCE_ITEMS);
     let dlls: Vec<PathBuf> = resolved
         .package_dlls
         .into_iter()
         .chain(resolved.framework_dlls)
         .chain(ref_dlls)
         .chain(csharp_ref_dlls)
+        .chain(own_dlls.clone().unwrap_or_default())
         .collect();
 
     let edges: Vec<ReferenceEdge> = fsharp_edges
         .into_iter()
         .chain(csharp_edges)
         .chain(graph_doubt_edges(ref_targets))
+        .chain(own_doubt.map(|why| ReferenceEdge {
+            project: project.to_path_buf(),
+            outcome: ReferenceOutcome::Unread {
+                why,
+                transient: false,
+            },
+        }))
         .collect();
     // Conservation: every edge the graph walk *retained* is accounted for, so a
     // reference that contributed nothing is recorded as missing rather than
@@ -4443,7 +4511,8 @@ fn resolve_reference_dlls(
         ref_targets.fsharp.len()
             + ref_targets.csharp.len()
             + ref_targets.suppressed.len()
-            + ref_targets.incomplete.len(),
+            + ref_targets.incomplete.len()
+            + usize::from(own_doubt.is_some()),
         "every retained project-reference edge, and every node whose edges were \
          suppressed or may contribute less than the build references, must yield \
          exactly one outcome"
@@ -4459,6 +4528,7 @@ fn resolve_reference_dlls(
         retryable,
         unrecorded,
         package_folders: resolved.package_folders,
+        added: own_dlls.unwrap_or_default(),
         declined: None,
         builds,
     };
@@ -5252,15 +5322,20 @@ pub fn build_env_from_dll_paths<'a>(
     // Assembly IDs refer to positions in the ordered input. Restore that order after
     // parallel reads so a definition's assembly ID still selects the right DLL and
     // portable PDB.
-    let (env, kept, _, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
+    let (env, kept, _, _) = build_env_through(dlls, &[], cache, &PackageDirs::default(), observer);
     (env, kept)
 }
 
 /// [`build_env_from_dll_paths`], reading each DLL that lies in one of
 /// `packages`' versions through a handle on its directory where that is still
 /// the directory looked at; and which DLLs were read so.
+///
+/// Each of `added` ([`ReferenceSet::added`]) is one that we don't know, as an unread one
+/// is, where a build drops it or may: if it holds no assembly, or if another DLL holds an
+/// assembly of its name.
 fn build_env_through<'a>(
     dlls: impl Iterator<Item = &'a Path>,
+    added: &[PathBuf],
     cache: DllCache<'_>,
     packages: &PackageDirs,
     observer: &DatedObserver,
@@ -5387,7 +5462,7 @@ fn build_env_through<'a>(
     // failure, so it must not read as an incomplete registry (which would make
     // referenced-CCU uniqueness decline wholesale and defeat the very chase the
     // drop enables).
-    let identity_unknown: Vec<(PathBuf, String)> = outcomes
+    let mut identity_unknown: Vec<(PathBuf, String)> = outcomes
         .iter()
         .zip(&paths)
         .filter_map(|(o, p)| match o {
@@ -5399,7 +5474,6 @@ fn build_env_through<'a>(
             Some(Ok(_) | Err(SkipCause::NotAManagedAssembly)) => None,
         })
         .collect();
-    let identities_incomplete = !identity_unknown.is_empty();
     let mut indexed: Vec<(usize, PathBuf, ReferencedAssemblyProjection)> = outcomes
         .into_iter()
         .zip(&paths)
@@ -5414,6 +5488,26 @@ fn build_env_through<'a>(
             .iter()
             .map(|(_, _, p)| p.manifest_identity.clone())
             .collect();
+        let names: Vec<Option<String>> = identities
+            .iter()
+            .map(|identity| Some(identity.as_ref()?.name.to_uppercase().to_lowercase()))
+            .collect();
+        for dll in added {
+            let read = indexed
+                .iter()
+                .zip(&names)
+                .find(|((_, path, _), _)| path == dll);
+            let name = read.and_then(|(_, name)| name.as_ref());
+            let why = match name.map(|name| names.iter().flatten().filter(|n| *n == name).count()) {
+                Some(1) => continue,
+                Some(_) => "a build may drop it: another reference holds an assembly of its name",
+                None => "a build drops it if it holds no assembly",
+            };
+            // One that couldn't be read is there already.
+            if identity_unknown.iter().all(|(unknown, _)| unknown != dll) {
+                identity_unknown.push((dll.clone(), why.to_string()));
+            }
+        }
         let keep = unified_reference_keep_mask(&identities);
         let mut kept = keep.iter();
         indexed.retain(|(_, path, projection)| {
@@ -5474,7 +5568,7 @@ fn build_env_through<'a>(
     let mut env = AssemblyEnv::from_assemblies_with_projection_knowability(assemblies);
     // A DLL whose contents are unknown may have any extension member. (A
     // **dropped type** makes only its own namespace uncertain.)
-    if identities_incomplete {
+    if !identity_unknown.is_empty() {
         env.mark_extension_surface_unknowable();
         env.mark_referenced_assemblies_incomplete();
     }
@@ -8755,6 +8849,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         };
@@ -8778,6 +8873,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         };
@@ -9085,6 +9181,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds,
         };
@@ -9232,6 +9329,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         };
@@ -9269,6 +9367,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         };
@@ -9329,6 +9428,7 @@ mod tests {
         ] {
             let inputs = EnvInputs::Resolved {
                 dlls: Vec::new(),
+                added: Vec::new(),
                 incomplete,
                 not_built,
             };
@@ -9441,6 +9541,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         });
@@ -9548,6 +9649,7 @@ mod tests {
                 tfm,
                 CsharpReferences::Disabled,
                 &GraphRefTargets::default(),
+                &ReferenceItems::none(),
                 &BTreeMap::new(),
                 None,
                 &Unobserved::Harness.msbuild_observer(),
@@ -9703,6 +9805,7 @@ mod tests {
             &ServedTfm::NoneDeclared,
             CsharpReferences::Disabled,
             &GraphRefTargets::default(),
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             Some(&restore_env),
             &Unobserved::Harness.msbuild_observer(),
@@ -9733,6 +9836,7 @@ mod tests {
                 env: &sidecar_env,
             },
             &targets,
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             None,
             &Unobserved::Harness.msbuild_observer(),
@@ -9749,6 +9853,7 @@ mod tests {
             &ServedTfm::NoneDeclared,
             CsharpReferences::Disabled,
             &targets,
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             None,
             &Unobserved::Harness.msbuild_observer(),
@@ -11225,6 +11330,7 @@ mod tests {
                     retryable: false,
                     unrecorded: Vec::new(),
                     package_folders: Vec::new(),
+                    added: Vec::new(),
                     declined: None,
                     builds: JudgedBuilds::default(),
                 };
@@ -11256,6 +11362,7 @@ mod tests {
                     retryable: false,
                     unrecorded: Vec::new(),
                     package_folders: Vec::new(),
+                    added: Vec::new(),
                     declined: None,
                     builds: JudgedBuilds::default(),
                 };

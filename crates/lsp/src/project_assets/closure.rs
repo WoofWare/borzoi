@@ -272,6 +272,7 @@ mod tests {
             libraries.insert(
                 row.name_version.to_string(),
                 RawLibrary {
+                    sha512: None,
                     kind: row.kind.to_string(),
                     path: row.path.map(str::to_string),
                     msbuild_project: row.msbuild_project.map(str::to_string),
@@ -642,6 +643,7 @@ mod tests {
         libraries.insert(
             "Leaf/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../Leaf/Leaf.fsproj".to_string()),
                 msbuild_project: None,
@@ -835,6 +837,7 @@ mod tests {
         libraries.insert(
             "Leaf/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: None,
                 msbuild_project: Some("../Leaf/Leaf.csproj".to_string()),
@@ -1125,6 +1128,7 @@ mod tests {
                 libraries.insert(
                     nv,
                     RawLibrary {
+                        sha512: None,
                         kind: "project".to_string(),
                         path: None,
                         msbuild_project: Some(rel.clone()),

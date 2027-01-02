@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// Deserialised form of `obj/project.assets.json`.
 ///
 /// Only the fields this crate consumes are modelled; everything else
-/// (`sha512`, `files`, `runtime`, `resource`, `dependencies`,
+/// (`files`, `runtime`, `resource`, `dependencies`,
 /// `projectFileDependencyGroups`, `restore`, etc.) is dropped on read.
 /// `BTreeMap` keys give us deterministic iteration order so resolver
 /// output is reproducible.
@@ -63,6 +63,10 @@ pub struct RawLibrary {
     /// so `msbuildProject` is preferred when present — see below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// For `type: "package"`: the hash of the package's contents. Empty for one that was
+    /// extracted without it, as Nix does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha512: Option<String>,
     /// For `type: "project"` only: case-preserving relative path to the
     /// referenced project file. NuGet writes this alongside `path` and
     /// it carries the on-disk casing as MSBuild saw it. Prefer this for
