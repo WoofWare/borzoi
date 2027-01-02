@@ -157,3 +157,11 @@ type IPrinter =
 type Printer() =
     interface IPrinter with
         member _.Print(s, level) = ()
+
+// Two properties whose names differ in what looks like a number of type
+// parameters.
+namespace Existence.Numbered
+
+type Holder =
+    static member Foo = 1
+    static member ``Foo`1`` = 2
