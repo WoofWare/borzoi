@@ -1,86 +1,102 @@
-# Report: #2231, only the panic (restart)
+# Report: #2231, only the panic (restart, round 3)
 
-**Commit `26ed0ba`** on `claude/a-bad-character-ends-the-members-2231`, one commit on the newest
-`origin/main`, `af351f7`: 103 lines of product code in five files. It restarts
-`claude/parked-no-panic-on-a-bad-character-2231`, after five rounds there, with the narrower claim
-of the independent review.
+**Commit `c3a98e4`** on `claude/a-bad-character-ends-the-members-2231`, one commit on the newest
+`origin/main`, `c453d54`: 70 lines of product code in four files. It restarts
+`claude/parked-no-panic-on-a-bad-character-2231`, after five rounds there.
 
 ## The claim
 
-No character that starts no token makes the parser panic or drop the rest of the file. Where one
-follows attributes and the parser finds no member there that can carry them, the type's members
-end at that character, and parsing goes on after the type. The rest of the type's body is an error
-in one piece, and none of it is left to the module.
+No character that starts no token makes the parser panic or lose text. Where one follows attributes
+in a type's body and the parser finds no member there that can carry them, everything from there to
+the end of the file is one error.
 
-**What it gives up:** the members after such a character in the same type. `main` loses them too,
-with everything else up to the end of the file.
+**What it gives up:** every declaration after such a character. `main` reads none there either.
 
-## Round 1 of the restart
+## Was your description of `main` right?
 
-Fixed as you described. `skip_rest_of_member_block` takes every token up to the one that closes the
-body, in one loop forward, and reports one error over all of it.
+Yes: it drops everything from that character on. Three details, none of which changes the design:
+- **The text is in the tree on `main` too**, as error tokens, with an error for each. New is that it's
+  one error, and no panic.
+- **`main` panics whenever a declaration follows.** In none of the 3,362 files that it gets through
+  does one with text come after the character. So "main's declarations" and "none after the
+  character" are the same condition, and the test in the repository asserts the second.
+- In 501 of those files `main` has declarations of no text at all after it. We don't make those.
 
-- **The parser had a function for this**, `skip_to_enclosing_block_end`, but it isn't safe here. It
-  counts from the cursor, and a broken `[<` may have taken a layout token before that. Then it
-  would run on, and drop the rest of the file. The new one goes by the block depth at the start
-  of the members, from the table that the parser already has.
-- **A `struct … end` has no layout token of its own**, so there the `end` closes the body. My first
-  version ran past it and took the next `let` into the type. That's the second half of the code,
-  and a test holds it.
-- **A `struct` with no `end`** still takes what follows it, as on `main`: by F#'s tokens that body
-  goes on to the end of the file.
+## What changed since round 2
 
-The tests:
-- `the_rest_of_the_body_goes_with_the_members`: the grid's 5,780 files and 408 new ones (six kinds
-  of type, with a body below the character). Wherever the members end like this, no declaration of
-  the module starts on a line that's indented further than the type, and `let after` is kept.
-  It goes by indentation, and not by F#'s tokens.
-- `a_class_let_past_a_bad_character_is_no_module_value`, in `sema`: your program, with the outer
-  `local`.
-- `types_that_end_at_a_bad_character_are_skipped_once_each`: 3 and 50 such types have exactly 3
-  and 50 times the nodes and errors of one.
-
-Without the skip, or without the stop at `end`, the first of these fails.
-
-**What it doesn't claim:** linear time. The parser looks for a missing `>]` up to the end of the
-file, on `main` too, which has an issue of its own.
-
-## What changed from the parked branch
-
-- The loop that read on inside the type is gone, with its test and its paragraph in the message.
-  In its place is the reviewer's diff, with round 1's skip in it.
-- `bump_approved_keyword` and its seven uses are unchanged.
-- Two new tests:
-  - `a_bad_character_after_attributes_ends_the_members`: no `inherit` or `interface` comes from
-    such a run, `let after = 1` is kept, and each bad character lies in an error.
-  - `a_bad_character_in_a_broken_attribute_is_met_once`: 3 lines and 50 lines of
-    `[< \ [< inherit B` both give one attribute list. That holds round 5's case without a clock.
-- **The number of files was wrong.** The grid has 5,780, and not 5,440.
+- `skip_rest_of_member_block`, the part for `struct … end`, the change in `decls_type.rs`, the test in
+  `sema` and the tests about what follows the type are gone. So are all three findings.
+- In their place, `take_rest_of_file_as_error` puts what's left into the tree, reports it once, and
+  leaves nothing to read. There's no end to look for, and it happens at most once in a file.
+- `bump_approved_keyword` and its seven uses, the grid and the sweep are unchanged.
 
 ## How I know
 
-- **The reviewer compared their diff with `main`** over 2,318,984 parses, in a release build and with
-  debug assertions: 503 and 2,100 panics on `main`, and none with it. No parse loses text. **That was
-  before round 1's skip**, and nobody has repeated it. The skip is only reached where that diff
-  ends the members, so no other tree can change.
-- The grid: no panic and no lost text in the 5,780 files, at any file kind or language version, and
-  each has an error.
-- Leaving out the `break` and the skip fails four of the grid's tests, and a named file in
-  `parser_panic_sweep`.
+I compared this with `main` (`af351f7`) over 2,898,490 parses, in both builds: the grid's files, and
+a bad character in nine ways at each gap of the tests' snippets.
+
+| | release build | debug assertions |
+|---|---|---|
+| panics on `main` | 504 | 2,114 |
+| panics now | 0 | 0 |
+| same tree and errors | 2,893,014 | 2,893,014 |
+| changed, and didn't panic on `main` | 4,972 | 3,362 |
+
+- **In all 4,972, every node with text in it is `main`'s**: the same kind, at the same place, with the
+  same tokens, no more and no fewer. I compared them node by node, in a release build.
+- 1,610 of them have only another wording: "expected `val`" for an "internal parser error".
+
+In the tests:
+- `nothing_is_read_past_a_bad_character_that_stops_the_parser`: the grid's 5,780 files and 280 more,
+  with lambdas, brackets left open, `struct`, repeated attributes and nested modules after the
+  character. Where the parser stops, it does so once, the error goes to the end of the file, and
+  there is no node from there on, but only error tokens and trivia.
+- No panic and no lost text in the grid, at any file kind or language version, and an error in each
+  of its files.
+- Eight named files in `parser_panic_sweep`, and six new fills in `layout_perturbation_sweep`.
 
 ## Checks
 
-Just before the rebase onto `af351f7`:
-- `cargo fmt --check`, and Clippy on `cst` and `sema` with all targets and features: passed.
-- The grid and `parser_panic_sweep`: 13 passed. `sema`'s `resolve_member_bodies`: 19 passed.
+On this change, before I rebased it from `af351f7`, without a conflict:
+- `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
+- The grid and `parser_panic_sweep`: 9 passed.
 
 All `cst` tests, the `parser-corpus-diff` sweep and `layout_perturbation_sweep` are running on this
-commit. The last one puts backticks into the skip in many more ways. I'll add the results here.
-On the version before round 1, all `cst` tests and the corpus sweep passed.
+commit, and the grid is among them. `main` has changed the parser since `af351f7`. I'll add the
+results here.
 
 **Left to CI:** the other sweeps, and everything that depends on `cst`.
 
-## Issue to file
+## Issues to file
+
+> **cst: read on after a bad character that follows attributes in a type**
+>
+>     type T() =
+>         [<A>] ` x
+>         let local = 1
+>     let after = 1
+>
+> Everything from the backtick to the end of the file is one error. F# keeps what it can. Seven
+> rounds of review on #2231 tried to go on from here, and each fix broke something else. What they
+> taught:
+>
+> - The look-ahead for a member passes over bad characters, and the cursor stands on one. So each
+>   character became an `inherit` of its own. The two have to agree on where the characters are,
+>   rather than being brought together at each caller.
+> - Ending the type at the character hands the rest of its body to the module. A class's `let` then
+>   becomes the module's, and hides another of its name.
+> - Skipping to the end of the body needs that end, and the layout tokens don't give it simply:
+>   - an `OEND` may close a lambda or a `match`, and not the `with` of the type;
+>   - `struct … end` has no layout token of its own, and without the `end` its body goes on to the
+>     end of the file;
+>   - a broken `[<` may already have taken a layout token, so counting from the cursor is wrong;
+>   - the lex filter swallows `)`, `}`, `type` and `module`, which stay in the raw tokens. What's
+>     left of them there can hide the next declaration.
+> - The look for a missing `>]` goes to the end of the file. Done once per type or per line, that
+>   takes quadratic time.
+>
+> The branch `claude/backtick-attribute-panic-2231` takes another way: the parser sees such
+> characters in neither stream, so there's nothing to go past. It isn't finished.
 
 > **cst: after a stray token in a class, the class's `let`s become the module's**
 >
@@ -98,7 +114,6 @@ On the version before round 1, all `cst` tests and the corpus sweep passed.
 > class: I tried ten such files, and we give the class's `let` to the module in all of them. F# does
 > so in two, where the `open` comes first in the body.
 >
-> `skip_rest_of_member_block` in `decls_member.rs` does this for a bad character after attributes.
 
 ## PR text
 
@@ -115,20 +130,19 @@ It looks ahead in the raw tokens for what the attribute list belongs to. The bac
 token and ended that look-ahead, as the end of the file does, so the parser dropped the rest of the
 file. Then it came to the `let`, whose text was gone.
 
-Now the type's members end at that character, and parsing goes on after the type. The rest of the
-type's body is an error in one piece. Before, it was lost with the whole rest of the file. None of it
-is left to the module, or a class's `let` would become the module's, and hide another of its name.
+Now everything from such a character to the end of the file is one error, where the character
+follows attributes in a type's body and no member comes after it that can carry them. No declaration
+is read there, as before in the files that didn't panic. Going on after the character needs the end of
+the type's body, and that's for another change.
 
 With debug assertions it also panicked where a bad character stands between two keywords, such as
 `member` and then `` `val `` on the next line. It now reports the missing keyword. A release build
 gave an "internal parser error" there, and the same tree.
 
-How it was checked: 2.3 million parses with a bad character in them, on a version that still left the
-rest of the body to the module. 503 panicked before in a release build and 2,100 with debug
-assertions, and none did with it. 5,780 generated files put a
-bad character before each keyword that starts a declaration or a member.
-
-This doesn't claim linear time: the parser still looks for a missing `>]` up to the end of the file.
+How it was checked: 2.9 million parses with a bad character in them, before and after. 504 panicked
+in a release build and 2,114 with debug assertions, and none does now. Every other file has the same
+declarations as before.
 
 This is a restart of `claude/parked-no-panic-on-a-bad-character-2231`, which took five rounds. That
-branch also read on inside the type, which the issue doesn't need. This one took (number of rounds, to fill in).
+branch read on after the character, which the issue doesn't need. This one took (number of rounds,
+to fill in).
