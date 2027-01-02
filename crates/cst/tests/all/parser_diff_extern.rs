@@ -67,6 +67,13 @@ fn diff_ast_extern_typed_return_no_args() {
     assert_asts_match("extern int a()\n");
 }
 
+/// Attributes on the return type, which are not the declaration's.
+#[test]
+fn diff_ast_extern_return_attributes() {
+    assert_asts_match("extern [<A>] int f()\n");
+    assert_asts_match("[<B>]\nextern [<A(1)>] [<C; D>] void* f()\n");
+}
+
 /// A single named path-typed argument (`extern int A(int a)`).
 #[test]
 fn diff_ast_extern_one_arg() {

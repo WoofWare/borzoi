@@ -73,6 +73,7 @@ const ANSWERED: &[&str] = &[
     "option token",
     "option value",
     "vec enum",
+    "vec usize",
     "vec value",
 ];
 /// Field types that can appear in variants of a value enum.

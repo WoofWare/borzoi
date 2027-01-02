@@ -298,7 +298,7 @@ impl<'src> Parser<'src> {
                 )
             );
             let has_args = Self::op_head_args_follow(after.as_ref(), raw_after);
-            self.emit_operator_head(is_star, has_typars, has_args);
+            self.emit_operator_head(is_star, has_typars, has_args, false);
             return true;
         }
 
@@ -593,12 +593,16 @@ impl<'src> Parser<'src> {
     /// `let private (|Foo|Bar|) …` is reached with the modifier already
     /// consumed).
     pub(super) fn try_emit_active_pat_head(&mut self) -> bool {
-        self.emit_active_pat_head().is_some()
+        self.emit_active_pat_head(false).is_some()
     }
 
     /// [`Self::try_emit_active_pat_head`], saying of a head it emitted whether
     /// type parameters or arguments follow the name in it.
-    pub(super) fn emit_active_pat_head(&mut self) -> Option<bool> {
+    ///
+    /// `of_member` says that the head is a member's. Then a `with` after the name
+    /// makes it the name of a property with accessors, which is a
+    /// `SynPat.LongIdent` in F#'s tree however it is spelled.
+    pub(super) fn emit_active_pat_head(&mut self, of_member: bool) -> Option<bool> {
         if !self.at_active_pat_name() {
             return None;
         }
@@ -632,7 +636,12 @@ impl<'src> Parser<'src> {
                 .as_ref()
                 .is_some_and(raw_starts_atomic_pat))
             || self.folded_signed_literal_at_cursor();
-        if has_typar_decls || has_args {
+        let names_property = of_member
+            && matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
+            );
+        if has_typar_decls || has_args || names_property {
             self.builder.start_node_at(cp, SyntaxKind::LONG_IDENT_PAT);
             if has_typar_decls {
                 // `permit_empty = true`: a value binding's
@@ -1889,7 +1898,17 @@ impl<'src> Parser<'src> {
     ///   typar decls (`let (!!)<'T> … `) and the `atomicPatsOrNamePatPairs` arg
     ///   group (curried `Pats` *or* named-field `NamePatPairs`, never both) reuse
     ///   the exact ident-head machinery, so the field order matches FCS.
-    pub(super) fn emit_operator_head(&mut self, is_star: bool, has_typars: bool, has_args: bool) {
+    ///
+    /// `names_property` says that the operator is the name of a property with
+    /// accessors, `static member (+) with get () = …`, which is a
+    /// `SynPat.LongIdent` too.
+    pub(super) fn emit_operator_head(
+        &mut self,
+        is_star: bool,
+        has_typars: bool,
+        has_args: bool,
+        names_property: bool,
+    ) {
         let consume_op = |p: &mut Self| {
             if is_star {
                 p.consume_star_op_value();
@@ -1897,7 +1916,7 @@ impl<'src> Parser<'src> {
                 p.consume_paren_op_value();
             }
         };
-        if !has_typars && !has_args {
+        if !names_property && !has_typars && !has_args {
             self.builder.start_node(SyntaxKind::NAMED_PAT);
             consume_op(self);
             self.builder.finish_node(); // NAMED_PAT
