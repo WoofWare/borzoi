@@ -424,6 +424,7 @@ fn an_unbound_name_has_a_symbol_reason() {
         resp,
         Err(references::UsesUnknown::Symbol(
             borzoi::handlers::definition_availability::DefinitionUnavailable {
+                left_out: Vec::new(),
                 reason: borzoi::handlers::definition_availability::UnavailableReason::UnboundName,
                 analysis: borzoi::handlers::definition_availability::Analysis::SingleFile,
             }
@@ -817,6 +818,7 @@ fn an_orphans_own_name_after_an_open_has_no_references() {
         references::handle(&mut state, params(&uri, 2, 12, true)),
         Err(references::UsesUnknown::Symbol(
             borzoi::handlers::definition_availability::DefinitionUnavailable {
+                left_out: Vec::new(),
                 reason:
                     borzoi::handlers::definition_availability::UnavailableReason::OpenedOverUnread,
                 analysis: borzoi::handlers::definition_availability::Analysis::SingleFile,
