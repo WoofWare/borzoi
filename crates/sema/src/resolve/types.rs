@@ -1675,7 +1675,7 @@ impl<'a> Resolver<'a> {
         let is_static = lb.is_static();
         // The prior-field scope covers head interning *and* RHS resolution.
         let depth = self.push_field_scope(is_static, static_entries, instance_entries);
-        let (value_entries, per_binding) = self.prepare_local_bindings(lb.bindings());
+        let (value_entries, per_binding) = self.prepare_local_bindings(lb.bindings(), lb.is_rec());
         if lb.is_rec() {
             // A `rec` field is in scope for every RHS in the group (mutually
             // recursive fields), so make the value binders visible for the RHSs.

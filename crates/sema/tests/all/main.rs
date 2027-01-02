@@ -102,6 +102,7 @@ mod infer_suffix_irrelevance;
 mod infer_type_budget;
 mod infer_union_case_diff;
 mod interning_order;
+mod let_group_case_grid;
 mod library_names_diff;
 mod library_type_and_module_grid;
 mod library_type_paths;
