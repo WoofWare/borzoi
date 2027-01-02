@@ -2,6 +2,7 @@
 //! (`parse_const_payload`), identifiers, parenthesised expressions, quotes,
 //! `yield`/`return`, `do!`, and brace expressions (record / computation).
 
+use super::cursor::is_layout_virtual;
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
 use super::*;
@@ -1049,10 +1050,10 @@ impl<'src> Parser<'src> {
     /// `parse_seq_block_body`), wrapped in `EXPR_DECL > LET_OR_USE_EXPR`.
     ///
     /// Caller must have verified `peek()` is `Virtual::Let` or (at body top
-    /// level) a raw `Token::Let`/`Token::Use`. Returns whether the next
-    /// declaration may follow with no separator (see
-    /// [`Self::close_module_let_block`]).
-    pub(super) fn parse_module_let(&mut self) -> bool {
+    /// level) a raw `Token::Let`/`Token::Use`. `begin_delimited` says whether the
+    /// body around it is a `begin … end`. Returns whether the next declaration may
+    /// follow with no separator (see [`Self::close_module_let_block`]).
+    pub(super) fn parse_module_let(&mut self, begin_delimited: bool) -> bool {
         let let_span = self
             .peek()
             .map(|(_, s)| s.clone())
@@ -1066,6 +1067,16 @@ impl<'src> Parser<'src> {
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::Let)), _))
         );
+        // Right after another definition's layout `DeclEnd`, with no separator
+        // between, the grammar has room for a definition and none for an
+        // expression. No `in` can end the `let` there: the loop reports it.
+        let definition_only = !block_let
+            && self
+                .filtered
+                .pos()
+                .checked_sub(1)
+                .and_then(|before| self.filtered.tokens().kind_at(before))
+                == Some(FilteredKind::Virtual(Virtual::DeclEnd));
         // Whether the group's last binding owns the close at the cursor, and
         // whether the group parsed cleanly, decide whether the declaration
         // takes it (`close_module_let_block`).
@@ -1101,6 +1112,7 @@ impl<'src> Parser<'src> {
         //    where the `in` is never layout-rewritten.
         let explicit_in_terminator = self
             .binding_terminator_index()
+            .filter(|_| !definition_only)
             .filter(|&term_idx| match self.filtered.tokens().get(term_idx) {
                 Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _)) => matches!(
                     self.next_non_trivia_raw_at_pos_with_span(),
@@ -1115,7 +1127,10 @@ impl<'src> Parser<'src> {
         // `LexFilter.fs`'s `CtxtSeqBlock` rule), so `let x =⏎  a⏎+ b` reaches
         // the grammar as `hardwhiteLetBindings` followed by an expression, which
         // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
-        // +b))`, with the operator in prefix position.
+        // +b))`, with the operator in prefix position. It inserts none before a
+        // line left of that column either. A `let` there is never the body: it
+        // is the next definition, which the grammar lets follow with no
+        // separator (`moduleDefnOrDirective moduleDefns`).
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
             explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
@@ -1124,6 +1139,7 @@ impl<'src> Parser<'src> {
                     self.filtered.tokens().get(term_idx + 1),
                     Some((Ok(FilteredToken::Raw(_)), _))
                 )
+                && !self.definition_starts_at(term_idx + 1, begin_delimited)
                 && self.expr_start_at(term_idx + 1)
         });
         if layout_body_idx.is_some() {
@@ -1307,6 +1323,67 @@ impl<'src> Parser<'src> {
         Some(i)
     }
 
+    /// Whether the filtered token at `idx` is a `let` or `use`.
+    fn let_starts_at(&self, idx: usize) -> bool {
+        matches!(
+            self.filtered.tokens().get(idx),
+            Some((
+                Ok(FilteredToken::Virtual(Virtual::Let)
+                    | FilteredToken::Raw(Token::Let | Token::Use)),
+                _
+            ))
+        )
+    }
+
+    /// Whether a `let` or `use` at the filtered token `idx`, right after a layout
+    /// `DeclEnd`, is the next definition.
+    ///
+    /// It isn't if LexFilter has lost the block after the `=` of one of its
+    /// bindings. It closes a `let` at a token that is no further right, such as the
+    /// `=` in `let y⏎= f`, or at an `and` further left. FCS's keeps one open that
+    /// has no separator before it (`CtxtLetDecl (false, _)`, #2594), and gives the
+    /// `=` a block. Without that, the lines of a body would be read as one
+    /// application, so the `let` is left to be an error.
+    ///
+    /// That is only so in `begin … end` (`begin_delimited`). Outside, such a `let`
+    /// is left of every context, where FCS's gives the `=` no block either.
+    fn definition_starts_at(&self, idx: usize, begin_delimited: bool) -> bool {
+        if !self.let_starts_at(idx) {
+            return false;
+        }
+        if !begin_delimited {
+            return true;
+        }
+        let kind_at = |i| self.filtered.tokens().kind_at(i);
+        let mut block_is_lost = false;
+        let mut depth = 0u32;
+        let mut i = idx + 1;
+        while let Some(kind) = kind_at(i) {
+            i += 1;
+            match kind {
+                FilteredKind::Virtual(Virtual::BlockBegin) => depth += 1,
+                // The end of a binding, and of the group if no `and` follows.
+                FilteredKind::Virtual(Virtual::BlockEnd) if depth == 1 => {
+                    if kind_at(i) != Some(FilteredKind::Token(TokenKind::And)) {
+                        break;
+                    }
+                    depth = 0;
+                }
+                FilteredKind::Virtual(Virtual::BlockEnd) if depth > 1 => depth -= 1,
+                _ if depth > 0 => {}
+                // An `=` can also be a name or stand in an attribute, so the last
+                // one counts.
+                FilteredKind::Token(TokenKind::Equals) => {
+                    block_is_lost = kind_at(i) != Some(FilteredKind::Virtual(Virtual::BlockBegin));
+                }
+                FilteredKind::Virtual(v) if is_layout_virtual(&v) => break,
+                FilteredKind::Token(TokenKind::Let | TokenKind::Use) => break,
+                _ => {}
+            }
+        }
+        !block_is_lost
+    }
+
     /// Non-mutating lookahead from a module `let`/`Virtual::Let` at the cursor:
     /// `true` iff it is the inline let-in *expression* form — an explicit `in`
     /// with an expression body directly after it, i.e. what [`Self::parse_module_let`]
@@ -1323,20 +1400,14 @@ impl<'src> Parser<'src> {
     /// `BlockBegin`/`BlockEnd` depth (relative to the `let`), and at the first
     /// `Virtual::DeclEnd` / raw `Token::In` / `Virtual::BlockSep` seen back at
     /// depth 0 after the binding's RHS block, classify the same way
-    /// `parse_module_let` does. An explicit `in` shows as a non-zero-width
-    /// `DeclEnd` (it spans the `in`; a layout decl-end is zero-width) or a raw
-    /// `Token::In`; a `BlockSep` (dedent to a sibling) or end of input is
-    /// decl-flat. Conservative: any unrecognised shape returns `false` (attach),
-    /// preserving the ordinary attributed-`let` behaviour.
-    pub(super) fn module_let_is_inline_in_expr(&self) -> bool {
-        if !matches!(
-            self.peek(),
-            Some((
-                Ok(FilteredToken::Virtual(Virtual::Let)
-                    | FilteredToken::Raw(Token::Let | Token::Use)),
-                _
-            ))
-        ) {
+    /// `parse_module_let` does. An explicit `in` shows as a `DeclEnd` on the raw
+    /// `in` or as a raw `Token::In`; a `BlockSep` (dedent to a sibling) or end of
+    /// input is decl-flat. So is a layout `DeclEnd` with a `let` right after it,
+    /// as that is the next definition. Conservative: any unrecognised shape
+    /// returns `false` (attach), preserving the ordinary attributed-`let`
+    /// behaviour.
+    pub(super) fn module_let_is_inline_in_expr(&self, begin_delimited: bool) -> bool {
+        if !self.let_starts_at(self.filtered.pos()) {
             return false;
         }
         let mut depth: i32 = 0;
@@ -1353,7 +1424,15 @@ impl<'src> Parser<'src> {
                 // level) and an explicit `in` terminator follows: the expression
                 // form iff a real body starts right after it.
                 Ok(FilteredToken::Virtual(Virtual::DeclEnd)) if depth <= 0 && saw_block => {
-                    return span.start < span.end && self.expr_start_at(i + 1);
+                    let on_an_in = || {
+                        self.next_significant_raw_span_after(span.start)
+                            .is_some_and(|(token, raw)| {
+                                matches!(token, Token::In) && raw.start == span.start
+                            })
+                    };
+                    return span.start < span.end
+                        && self.expr_start_at(i + 1)
+                        && (!self.definition_starts_at(i + 1, begin_delimited) || on_an_in());
                 }
                 Ok(FilteredToken::Raw(Token::In)) if depth <= 0 && saw_block => {
                     return self.expr_start_at(i + 1);

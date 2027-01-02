@@ -937,7 +937,7 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::ERROR);
                     continue;
                 }
-                let unseparated_next = self.parse_module_let();
+                let unseparated_next = self.parse_module_let(begin_delimited);
                 // A trailing `;` inside the binding's `typedSequentialExpr` RHS
                 // (`let x = a;`) is absorbed by the RHS block, so it never reaches
                 // the loop's `Semi` arm. The following decl is still separated the
@@ -1142,7 +1142,7 @@ impl<'src> Parser<'src> {
                     ) {
                         self.bump_into(SyntaxKind::ERROR);
                     }
-                    if self.module_let_is_inline_in_expr() {
+                    if self.module_let_is_inline_in_expr(begin_delimited) {
                         // Attributed let-in *expression* (`[<A>] let a = 0 in ()`):
                         // an attribute list cannot attach to a `let`-expression, so
                         // FCS floats it into a standalone `SynModuleDecl.Attributes`
