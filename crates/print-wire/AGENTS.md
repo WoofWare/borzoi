@@ -31,7 +31,8 @@ a change needs a new version of the protocol, and how to add one.
 
 A new tree form needs a variant or a field in the grammar, in `src/write.rs` and
 in `src/read.rs`, at the end of its union (a tag is a position). A new reason to refuse needs a row in
-`print_roundtrip::wire::refusals`.
+`print_roundtrip::wire::refusals`, and a rule in the document's "What a reader refuses", which
+`print_roundtrip::wire::rules` checks. An author who doesn't read Rust has only that to go by.
 
 ## Its tests
 
