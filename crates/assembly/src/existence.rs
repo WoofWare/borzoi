@@ -180,15 +180,17 @@ pub struct PickledEntityRow {
     /// class with the same full name doesn't count, as in F#.
     pub auto_open: bool,
     pub extension: bool,
-    /// The names of its union cases. F# finds none of them by any other name.
-    pub union_cases: Vec<String>,
+    /// The names of its union cases, each with whether it is public. F# finds
+    /// none of them by any other name.
+    pub union_cases: Vec<Listed>,
     /// The names of the values and functions that it declares itself. F# finds
-    /// none of them by any other name. Only a module has any.
+    /// none of them by any other name, each with whether it is public. Only a
+    /// module has any.
     ///
     /// These aren't the .NET names that `[<CompiledName>]` can give. An active
     /// pattern is here by its function's name alone (`|Even|Odd|`). If a
     /// signature file declares one value twice, its name is here twice.
-    pub values: Vec<String>,
+    pub values: Vec<Listed>,
 }
 
 const AUTO_OPEN: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
@@ -198,6 +200,16 @@ const EXTENSION: [&str; 4] = [
     "CompilerServices",
     "ExtensionAttribute",
 ];
+
+/// A value's or a union case's name, and whether the F# signature declares it
+/// public. One that isn't may still be a friend's (`InternalsVisibleTo`), and
+/// its module or type can restrict a public one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Listed {
+    pub name: String,
+    pub public: bool,
+}
 
 /// Whether `attributes` carries `ExtensionAttribute`, or an attribute whose
 /// owner the reader cannot name (which may be it).
@@ -606,25 +618,36 @@ pub fn pickled_rows(
 }
 
 /// The names of `entity`'s union cases.
-fn union_case_names(entity: &PickledEntity) -> Vec<String> {
+fn union_case_names(entity: &PickledEntity) -> Vec<Listed> {
     let cases = match &entity.repr {
         PickledTyconRepr::Union(cases) | PickledTyconRepr::UnionWithStaticFields { cases, .. } => {
             &cases[..]
         }
         _ => &[],
     };
-    cases.iter().map(|case| case.ident.name.clone()).collect()
+    // A case is as public as the representation that holds it.
+    let repr_public = entity.repr_access.is_empty();
+    cases
+        .iter()
+        .map(|case| Listed {
+            name: case.ident.name.clone(),
+            public: repr_public && case.access.is_empty(),
+        })
+        .collect()
 }
 
 /// The names of the values and functions that `entity` declares itself.
-fn value_names(pickled: &PickledCcu, entity: &PickledEntity) -> Result<Vec<String>, String> {
+fn value_names(pickled: &PickledCcu, entity: &PickledEntity) -> Result<Vec<Listed>, String> {
     let mut names = Vec::new();
     for &index in &entity.module_type.vals {
         let val = pickled.tables.vals.get(index);
         let val = val.map_err(|error| error.to_string())?;
         // A module also holds the members of its types, and those with which it extends others.
         if val.member_info.is_none() {
-            names.push(val.logical_name.clone());
+            names.push(Listed {
+                name: val.logical_name.clone(),
+                public: val.access.is_empty(),
+            });
         }
     }
     Ok(names)

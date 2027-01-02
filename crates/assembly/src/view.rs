@@ -31,6 +31,13 @@ pub trait EcmaView {
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError>;
 
+    /// The assembly's `InternalsVisibleTo` attributes: which assemblies F# lets
+    /// see its `internal` declarations ([`crate::grants`]). Implementations
+    /// that don't read them give none.
+    fn internals_visible_to(&self) -> Vec<crate::grants::Grant> {
+        Vec::new()
+    }
+
     /// List the same types as [`Self::enumerate_type_defs_with_skips`] and
     /// discard the assembly-wide list of omissions. Each [`Entity`] still
     /// reports its own skipped members.

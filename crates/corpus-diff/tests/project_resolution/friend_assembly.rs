@@ -5,8 +5,9 @@
 //! The fixture is the issue's program, built for real: `Lib` declares a
 //! public `A.Early.C1` and an internal `B.Whole.C1`, and lets `App` see its
 //! internals. `App` opens `A`, then `B`, and names `C1`, which F# binds to
-//! the internal case. FCS checking `App` under another assembly name binds the
-//! public one instead, as we do, and the two would agree on a wrong answer.
+//! the internal case. We read only the public one, so we give it no answer.
+//! FCS checking `App` under another assembly name would bind the public one,
+//! and the check would miss a wrong answer.
 //! FCS names an assembly after its last source file unless it's told the
 //! name, so `App`'s source is `Program.fs`, whose name isn't the friend's.
 
@@ -106,26 +107,25 @@ fn a_friend_library_s_internal_name_is_seen_by_the_oracle() {
         "F# accepts App"
     );
 
-    // F# binds `C1` to the internal case, and we bind it to the public one.
+    // F# binds `C1` to the internal case, where we read only the public one,
+    // so we give it no answer.
     let c1 = APP.rfind("C1").expect("App names C1");
+    let fcs_c1: Vec<_> = fcs
+        .iter()
+        .flat_map(|file| &file.uses)
+        .filter(|u| (u.start, u.end) == (c1, c1 + 2) && !u.is_from_definition)
+        .filter_map(|u| u.full_name.as_deref())
+        .collect();
+    assert_eq!(fcs_c1, ["B.Whole.C1"], "F# binds `C1` to the internal case");
     let at_c1: Vec<_> = comparison
         .assembly_divergences
         .iter()
         .filter(|d| d.range == (c1, c1 + 2))
         .collect();
+    assert_eq!(at_c1, Vec::<&_>::new(), "we give `C1` no wrong answer");
+    let census = serde_json::to_value(&comparison.assembly_decline_census).expect("a census");
     assert_eq!(
-        at_c1.len(),
-        1,
-        "the comparison should see that we bind `C1` wrongly: {:#?}",
-        comparison.assembly_divergences
-    );
-    let divergence = at_c1[0];
-    assert!(
-        format!("{:?}", divergence.expected).contains("Whole"),
-        "F# binds `C1` to `B.Whole.C1`: {divergence:#?}"
-    );
-    assert!(
-        divergence.actual.contains("Early"),
-        "we bind `C1` to `A.Early.C1`: {divergence:#?}"
+        census["by_cause"]["friend_only_name"], 1,
+        "we give `C1` no answer, for the friend's internal name: {census:#}"
     );
 }

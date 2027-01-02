@@ -250,8 +250,22 @@ struct EntityLine<'a> {
     public: bool,
     auto_open: bool,
     extension: bool,
-    union_cases: &'a [String],
-    values: &'a [String],
+    union_cases: Vec<(&'a str, bool)>,
+    values: Vec<(&'a str, bool)>,
+}
+
+/// FCS's names, each with whether it is public.
+///
+/// # Panics
+///
+/// If there isn't one flag for each name.
+pub fn flagged<'a>(names: &'a [String], public: &[bool]) -> Vec<(&'a str, bool)> {
+    assert_eq!(names.len(), public.len(), "a flag for each of {names:?}");
+    names
+        .iter()
+        .map(String::as_str)
+        .zip(public.iter().copied())
+        .collect()
 }
 
 /// The decoded rows name exactly the entities FCS's view lists, each with its union
@@ -287,8 +301,8 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: e.access == FcsAccess::Public,
             auto_open: e.auto_open,
             extension: e.extension,
-            union_cases: &e.union_cases,
-            values: &e.values,
+            union_cases: flagged(&e.union_cases, &e.public_union_cases),
+            values: flagged(&e.values, &e.public_values),
         })
         .collect();
     let mut decoded: Vec<EntityLine<'_>> = ours
@@ -303,8 +317,16 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: r.public,
             auto_open: r.auto_open,
             extension: r.extension,
-            union_cases: &r.union_cases,
-            values: &r.values,
+            union_cases: r
+                .union_cases
+                .iter()
+                .map(|c| (c.name.as_str(), c.public))
+                .collect(),
+            values: r
+                .values
+                .iter()
+                .map(|v| (v.name.as_str(), v.public))
+                .collect(),
         })
         .collect();
     theirs.sort();
@@ -398,7 +420,9 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         require_qualified_access: false,
         extension: false,
         union_cases: Vec::new(),
+        public_union_cases: Vec::new(),
         values: Vec::new(),
+        public_values: Vec::new(),
     };
     (ours, theirs)
 }

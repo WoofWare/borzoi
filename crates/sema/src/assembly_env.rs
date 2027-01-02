@@ -22,8 +22,6 @@ pub(crate) mod fsharp_core_names;
 mod il_types;
 mod type_index;
 
-// Name resolution doesn't ask this yet (#1981), so only the tests build it.
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod library_names;
 
 pub use existence::ExistenceInput;
@@ -835,6 +833,14 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
     }
 }
 
+/// An assembly with an `InternalsVisibleTo`: whom its attributes name, and
+/// what it declares, public or not.
+#[derive(Debug, Clone)]
+struct Friend {
+    grants: Vec<borzoi_assembly::grants::Grant>,
+    names: library_names::LibraryNames,
+}
+
 /// Types, modules and members from the DLLs a project references.
 ///
 /// Pass the same environment to name resolution, type inference and any later
@@ -848,6 +854,11 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
 /// [`Self::mark_referenced_assemblies_incomplete`] before resolving names.
 #[derive(Debug, Default, Clone)]
 pub struct AssemblyEnv {
+    /// The assemblies that have an `InternalsVisibleTo`, whoever it names.
+    friends: Vec<Friend>,
+    /// The name of the project's own assembly, which F# compares with what a
+    /// grant names; `None` if unknown, when every grant may name it.
+    project_name: Option<String>,
     nodes: Vec<EntityNode>,
     /// `namespace` → handles of its top-level `[<AutoOpen>]` modules. F# opens
     /// these into unqualified scope whenever their enclosing namespace is open
@@ -1258,6 +1269,11 @@ pub struct AssemblyProjectionInput {
     /// references. Use [`borzoi_assembly::EcmaView::qualified_names`], or
     /// `None` if unread.
     pub qualified_names: Option<Vec<String>>,
+    /// The assembly's `InternalsVisibleTo` attributes
+    /// ([`borzoi_assembly::EcmaView::internals_visible_to`]). F# lets each
+    /// project they name find its `internal` declarations too
+    /// (`AssemblyEnv::withholds`).
+    pub grants: Vec<borzoi_assembly::grants::Grant>,
 }
 
 /// How [`AssemblyEnv::abbreviation_target_at_path_splits`] finds the top-level
@@ -1590,10 +1606,99 @@ impl AssemblyEnv {
                         doc_id_dialect: None,
                         has_assembly_references: None,
                         qualified_names: None,
+                        grants: Vec::new(),
                     }
                 })
                 .collect(),
         )
+    }
+
+    /// Whether a use of the dotted `path` (a name by itself is a path of one),
+    /// written in a file that opens `reach`, may reach something that an
+    /// assembly whose `InternalsVisibleTo` may name the project declares and
+    /// doesn't make public (#2502). F# finds that too, for the project the
+    /// grant names, where we find only what everyone sees, so such a use gets
+    /// no answer.
+    ///
+    /// F# looks each name after the first up in whatever the name before it
+    /// can be. So a non-public module or namespace before the last name
+    /// matters only if it holds the next name, and then that name's own lookup
+    /// finds it, not public. Anything else non-public matters there: a type,
+    /// a value or a union case without fields (a value too), since the index
+    /// doesn't list the members that may follow it. In a type (`in_a_type`), the last name
+    /// can only be a type.
+    ///
+    /// With no `reach`, where more may be open than the file's `open`s say
+    /// (`Reach::at`), the first name is anything the library calls so.
+    ///
+    /// What the assembly's index doesn't list isn't asked about: a type
+    /// provider's types, the members of types, and everything in an assembly
+    /// whose F# signature can't be read.
+    pub(crate) fn withholds<S: AsRef<str>>(
+        &self,
+        path: &[S],
+        reach: Option<&library_names::Reach<'_>>,
+        in_a_type: bool,
+    ) -> bool {
+        let project = self.project_name.as_deref();
+        let friends = self.friends.iter();
+        let friends = friends.filter(|f| borzoi_assembly::grants::may_name(&f.grants, project));
+        friends.into_iter().any(|friend| {
+            let along = friend.names.along(path, reach);
+            let last = along.len().saturating_sub(1);
+            along.iter().enumerate().any(|(at, found)| {
+                found.iter().any(|found| {
+                    let is_a_type = matches!(found.what, library_names::What::Type { .. });
+                    let matters = match at == last {
+                        true => is_a_type || !in_a_type,
+                        false => !matches!(
+                            found.what,
+                            library_names::What::Module | library_names::What::Namespace
+                        ),
+                    };
+                    matters && !found.public
+                })
+            })
+        })
+    }
+
+    /// Record what the assembly `name` declares, if it has an
+    /// `InternalsVisibleTo` (`AssemblyEnv::withholds`).
+    fn add_friend(
+        &mut self,
+        name: &str,
+        existence: &ExistenceInput,
+        auto_opens: &[String],
+        grants: Vec<borzoi_assembly::grants::Grant>,
+    ) {
+        if grants.is_empty() {
+            return;
+        }
+        let mut names = library_names::LibraryNames::default();
+        names.add(name, existence, auto_opens);
+        self.friends.push(Friend { grants, names });
+    }
+
+    /// Forget every assembly's `InternalsVisibleTo`, as if none had any: what
+    /// the env answers without this rule.
+    #[cfg(feature = "test-support")]
+    pub fn forget_friends(&mut self) {
+        self.friends.clear();
+    }
+
+    /// Record the name of the project's own assembly, which a library's
+    /// `InternalsVisibleTo` may name (`AssemblyEnv::withholds`).
+    pub fn set_project_assembly_name(&mut self, name: Option<String>) {
+        self.project_name = name;
+    }
+
+    /// Whether any assembly's `InternalsVisibleTo` may name the project.
+    pub(crate) fn may_have_friend_names(&self) -> bool {
+        let project = self.project_name.as_deref();
+        let friends = self.friends.iter();
+        friends
+            .into_iter()
+            .any(|f| borzoi_assembly::grants::may_name(&f.grants, project))
     }
 
     /// Build the index from [`AssemblyProjectionInput`]s prepared by the host.
@@ -1626,6 +1731,7 @@ impl AssemblyEnv {
                 doc_id_dialect,
                 has_assembly_references,
                 qualified_names,
+                grants,
             } = input;
             let id = AssemblyId(
                 u32::try_from(env.assemblies.len()).expect("more than u32::MAX assemblies"),
@@ -1654,8 +1760,10 @@ impl AssemblyEnv {
             // *unnameable* such assembly (rootless, no supplied identity) makes the
             // identity set incomplete — it could be any name — so uniqueness must
             // decline (see [`Self::assembly_identities_incomplete`]).
-            env.existence.add(&existence, &roots);
             let identity = manifest_identity.or_else(|| roots.first().map(|r| r.assembly.clone()));
+            let name = identity.as_ref().map_or("", |i| i.name.as_str());
+            env.add_friend(name, &existence, &raw_auto_opens, grants);
+            env.existence.add(&existence, &roots);
             if identity.is_none() {
                 env.assembly_identities_incomplete = true;
             }
@@ -1932,10 +2040,14 @@ impl AssemblyEnv {
         let mut unreadable_namespaces: Vec<Vec<String>> = Vec::new();
         for view in views {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
-            match view.existence_index() {
-                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
-            }
+            let existence = match view.existence_index() {
+                Ok(index) => ExistenceInput::Read(index),
+                Err(_) => ExistenceInput::Unread,
+            };
+            let grants = view.internals_visible_to();
+            let name = &view.identity().name;
+            env.add_friend(name, &existence, &view.assembly_auto_opens()?, grants);
+            env.existence.add(&existence, &[]);
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
             } else {
@@ -9488,6 +9600,7 @@ pub(crate) mod from_views_tests {
             doc_id_dialect: None,
             has_assembly_references: None,
             qualified_names: None,
+            grants: Vec::new(),
         };
         let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
             input("Contributor.dll", vec![widget, marker]),
@@ -9642,6 +9755,7 @@ pub(crate) mod from_views_tests {
             doc_id_dialect: None,
             has_assembly_references: None,
             qualified_names: None,
+            grants: Vec::new(),
         }
     }
 

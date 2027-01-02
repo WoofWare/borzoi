@@ -2246,9 +2246,24 @@ fn run(extent: Extent) -> (Vec<Graded>, String) {
     let library = library(extent);
     let core = ensure_fsharp_core_dll();
     let env = env_of(&[&core, &ensure_system_runtime_dll(), library]);
+    // FCS names a project after its last file, the probe's, which the
+    // library's `InternalsVisibleTo` names or doesn't.
+    let named = |name: &str| {
+        let mut env = env.clone();
+        env.set_project_assembly_name(Some(name.to_string()));
+        env
+    };
+    let (friend, stranger) = (named(FRIEND), named("Stranger"));
     let pairs = pairs(&shapes, extent);
     let jobs = jobs(&pairs);
-    let graded = par_map(jobs.len(), |i| grade(&shapes, jobs[i], library, &env));
+    let graded = par_map(jobs.len(), |i| {
+        let env = if jobs[i][0].is_a_friends {
+            &friend
+        } else {
+            &stranger
+        };
+        grade(&shapes, jobs[i], library, env)
+    });
     assert_none(graded.iter().flat_map(|g| &g.failures));
     let read: usize = graded.iter().map(|g| g.read).sum();
     let asked = format!("{} pairs of {} shapes", pairs.len(), shapes.len());

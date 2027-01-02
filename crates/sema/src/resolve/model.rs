@@ -3392,6 +3392,10 @@ pub enum DeclineCause {
     /// For example, two unions can share a case name. Which case F# chooses may
     /// depend on whether the use is in a pattern or an expression.
     QualifiedNameDeclaredTwice,
+    /// A library whose `InternalsVisibleTo` may name the project declares
+    /// something of this name that isn't public, where the use may reach it.
+    /// F# finds that too, for the project the grant names (#2502).
+    FriendOnlyName,
 }
 
 impl DeclineCause {
@@ -3467,6 +3471,7 @@ impl DeclineCause {
         DeclineCause::EarlierTypeOutsideNamespace,
         DeclineCause::CaseRepresentationInaccessible,
         DeclineCause::QualifiedNameDeclaredTwice,
+        DeclineCause::FriendOnlyName,
     ];
 
     /// A stable snake_case name for comparing counts across runs.
@@ -3541,6 +3546,7 @@ impl DeclineCause {
             DeclineCause::EarlierTypeOutsideNamespace => "earlier_type_outside_namespace",
             DeclineCause::CaseRepresentationInaccessible => "case_representation_inaccessible",
             DeclineCause::QualifiedNameDeclaredTwice => "qualified_name_declared_twice",
+            DeclineCause::FriendOnlyName => "friend_only_name",
         }
     }
 }

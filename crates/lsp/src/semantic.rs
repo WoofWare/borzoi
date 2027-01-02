@@ -141,6 +141,9 @@ struct ReferencedAssemblyProjection {
     has_assembly_references: Option<bool>,
     /// `EcmaView::qualified_names`; `None` when unread.
     qualified_names: Option<Vec<String>>,
+    /// `EcmaView::internals_visible_to`. Not `#[serde(default)]`: an entry
+    /// that predates the field must miss rather than read as granting nobody.
+    grants: Vec<borzoi_assembly::grants::Grant>,
 }
 
 /// Why one referenced DLL contributed nothing to the [`AssemblyEnv`]. The two
@@ -1150,10 +1153,6 @@ impl SemanticState {
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
-        #[cfg_attr(
-            not(test),
-            expect(unused_mut, reason = "only a test makes one transient")
-        )]
         let mut set = resolve_reference_dlls(
             project,
             dotnet_root,
@@ -1168,6 +1167,12 @@ impl SemanticState {
             restore_env,
             observer.observer(),
         );
+        // The graph's entry is the project; its evaluated output name is the
+        // assembly name a library's `InternalsVisibleTo` is compared with.
+        set.project_name = graph
+            .nodes
+            .first()
+            .and_then(|node| node.output_name.clone());
         #[cfg(test)]
         if self.transient_resolutions > 0 {
             self.transient_resolutions -= 1;
@@ -3548,6 +3553,9 @@ enum EnvInputs {
         /// too. It is kept apart from `incomplete` because it decides the
         /// env's [`ReferenceShortfall`], which is cached with the env.
         not_built: bool,
+        /// [`ReferenceSet::project_name`], which decides whose
+        /// `InternalsVisibleTo` names the project.
+        project_name: Option<String>,
     },
     /// The resolution declined for `why` ([`ReferenceSet::declined`]): the
     /// env holds no DLL, and every reference the build has is missing from
@@ -3575,6 +3583,7 @@ impl EnvInputs {
                 dlls: refs.dlls.clone(),
                 incomplete,
                 not_built: refs.not_built().next().is_some(),
+                project_name: refs.project_name.clone(),
             },
         }
     }
@@ -3852,6 +3861,9 @@ fn build_env(
         observer,
     );
     env.note_missing_fsharp_core();
+    if let EnvInputs::Resolved { project_name, .. } = inputs {
+        env.set_project_assembly_name(project_name.clone());
+    }
     let (shortfall, mark) = match *inputs {
         EnvInputs::Resolved {
             incomplete,
@@ -3981,6 +3993,10 @@ struct ReferenceSet {
     declined: Option<ReferencesDeclined>,
     /// What judging the F# references' builds found ([`JudgedBuilds`]).
     builds: JudgedBuilds,
+    /// The name of the project's own assembly, as the evaluation has it
+    /// ([`crate::project_graph::ProjectNode::output_name`]); `None` if
+    /// unknown.
+    project_name: Option<String>,
 }
 
 /// What judging each referenced F# library's build
@@ -4025,6 +4041,7 @@ impl ReferenceSet {
             package_folders: Vec::new(),
             declined: Some(why),
             builds: JudgedBuilds::default(),
+            project_name: None,
         }
     }
 
@@ -4461,6 +4478,7 @@ fn resolve_reference_dlls(
         package_folders: resolved.package_folders,
         declined: None,
         builds,
+        project_name: None,
     };
     ReferenceSet {
         retryable: set.retryable || set.has_transient_failure(),
@@ -5468,6 +5486,7 @@ fn build_env_through<'a>(
                 doc_id_dialect: projection.doc_id_dialect,
                 has_assembly_references: projection.has_assembly_references,
                 qualified_names: projection.qualified_names,
+                grants: projection.grants,
             }
         })
         .collect();
@@ -5759,6 +5778,13 @@ fn enumerate_view_catching<V: EcmaView>(
                 catch_reader_panic(path, "assembly_refs", || !view.assembly_refs().is_empty());
             let qualified_names =
                 catch_reader_panic(path, "qualified_names", || view.qualified_names()).flatten();
+            // A reader panic may have hidden a grant of the project.
+            let grants =
+                catch_reader_panic(path, "internals_visible_to", || view.internals_visible_to())
+                    .unwrap_or_else(|| {
+                        let why = "the reader failed on its InternalsVisibleTo";
+                        vec![borzoi_assembly::grants::Grant::Unread(why.to_string())]
+                    });
             // Unreadable degrades to unknown: the gate then declines every
             // existence question this DLL could answer.
             let existence = catch_reader_panic(path, "existence_index", || view.existence_index())
@@ -5789,6 +5815,7 @@ fn enumerate_view_catching<V: EcmaView>(
                 doc_id_dialect,
                 has_assembly_references,
                 qualified_names,
+                grants,
             })
         }
         Err(err) => Err(format!("its types could not be enumerated: {err}")),
@@ -8757,6 +8784,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         };
         assert_eq!(set.unread().count(), 1);
         assert!(
@@ -8780,6 +8808,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         };
         assert_eq!(set.unread().count(), 1);
         assert!(!set.has_transient_failure());
@@ -9087,6 +9116,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds,
+            project_name: None,
         };
         assert_eq!(
             set.not_built().collect::<Vec<_>>(),
@@ -9234,6 +9264,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         };
         assert_eq!(
             set.unread().collect::<Vec<_>>(),
@@ -9271,6 +9302,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         };
 
         let unbuilt = set(vec![edge("A.fsproj", ReferenceOutcome::NotBuilt)]);
@@ -9331,6 +9363,7 @@ mod tests {
                 dlls: Vec::new(),
                 incomplete,
                 not_built,
+                project_name: None,
             };
             let (env, got, kept, _, _) = build_env(
                 &inputs,
@@ -9443,6 +9476,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         });
         let (env, shortfall, _, _, _) = build_env(
             &reached_nothing,
@@ -11227,6 +11261,7 @@ mod tests {
                     package_folders: Vec::new(),
                     declined: None,
                     builds: JudgedBuilds::default(),
+                    project_name: None,
                 };
                 let consumer = Path::new("Consumer.fsproj");
                 let key = consumer_key(consumer);
@@ -11258,6 +11293,7 @@ mod tests {
                     package_folders: Vec::new(),
                     declined: None,
                     builds: JudgedBuilds::default(),
+                    project_name: None,
                 };
                 let reported = report_reference_shortfall(
                     &consumer_key(Path::new("Consumer.fsproj")),

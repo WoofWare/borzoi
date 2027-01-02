@@ -3,8 +3,6 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all own_module_contest_grid::
 (input)	2718 pairs of 1220 shapes; F# records 28751 uses of the library's names
 (unread)	Contest.ModuleAbbreviationAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleActivePatternAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleClassAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleExceptionAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleInternalAbbreviationAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleInternalCaseAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleInternalClassAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleModuleAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModulePrivateCaseAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleQualifiedCaseAndRenamedLiteral.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndCase.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndGeneric.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndInternalModule.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndInternalRepresentationCase.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndInternalUnaugmentedCase.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndPlainException.Hd.ElsewhereOfLf Contest.ModuleRenamedLiteralAndUnaugmentedCase.Hd.ElsewhereOfLf Contest.OpenedRenamedLiteral.ElsewhereOfHd Contest.RenamedFromAutoOpenLiteral.Auto.ElsewhereOfHd Contest.RenamedFromExceptionProperty.Hd.ElsewhereOfHd Contest.RenamedFromLiteral.Hd.ElsewhereOfHd Contest.RenamedFromRecordProperty.Hd.ElsewhereOfHd Contest.RenamedFromUnionProperty.Hd.ElsewhereOfHd Contest.RenamedToAutoOpenLiteral.Auto.Hd Contest.RenamedToLiteral.Hd.Lf
-Enclosing, a friend's: NameAutoOpenValue then InternalCase	v1(Hd) a3(Hd)
-Enclosing, a friend's: NameAutoOpenValue then InternalCase: Hd is wrong	Contest.NameAutoOpenValue.Auto.Hd, not SemaOwnModuleGridsFixture:Contest.InternalCase.Cases.Hd:unioncase, in v1 a3
 Enclosing, a stranger's: NameAutoOpenValue then NamePrivateCase	e3(Hd) a2(Hd) o2(Hd)
 Enclosing, a stranger's: NameAutoOpenValue then NamePrivateCase: Hd is wrong	Contest.NameAutoOpenValue.Auto.Hd, not SemaOwnModuleGridsFixture:Contest.NamePrivateCase.Cases.Hd:unioncase, in e3 a2 o2
 Enclosing, a stranger's: NamePrivateCase then NameAutoOpenValue	e2(Hd) c1(Hd) q2(Hd) o1(Hd)
@@ -26,7 +24,6 @@ Enclosing: RenamedFromAutoOpenValue then ModuleLiteral	v1(Hd) a3(Hd)
 Enclosing: TypeStaticProperty then NameCase	p1(Hd)
 Everywhere, Core: RenamedFromAutoOpenValue then Nothing	e2(EwCore20) c1(EwCore20) q2(EwCore20) o1(EwCore20)
 Everywhere, Core: RenamedFromAutoOpenValue then Nothing: EwCore20 is wrong	Microsoft.FSharp.Collections.AutoOfEwCore20.ElsewhereOfEwCore20, not nothing, in e2 c1 q2 o1
-Everywhere, Namespace, a friend's: NamePrivateCase then NameAutoOpenValue	e3(EwNamespace9) a2(EwNamespace9) o2(EwNamespace9)
 Everywhere, Namespace, a stranger's: NamePrivateCase then NameCase	v1(EwNamespace9) p1(EwNamespace9)
 Everywhere, Namespace: NameAutoOpenValue then ModuleTypeBesideModule	v1(EwNamespace7) a3(EwNamespace7)
 Everywhere, Namespace: NameAutoOpenValue then TypeUnion	v1(EwNamespace7) a3(EwNamespace7)
@@ -35,7 +32,6 @@ EverywhereEnclosing, Core: NameAutoOpenValue then ModuleLiteral	e2(EwCore7) c1(E
 EverywhereEnclosing, Core: NameAutoOpenValue then ModuleLiteral: EwCore7 is wrong	Microsoft.FSharp.Collections.AutoOfEwCore7.EwCore7, not SemaOwnModuleGridsFixture:Contest.WithEwCore7.ModuleLiteral.EwCore7:module, in e2 q2 o1; Microsoft.FSharp.Collections.AutoOfEwCore7.EwCore7, not nothing, in c1
 EverywhereEnclosing, Core: RenamedFromAutoOpenValue then TypeStaticProperty	e3(EwCore20) a2(EwCore20) o2(EwCore20)
 EverywhereEnclosing, Core: RenamedFromAutoOpenValue then TypeStaticProperty: EwCore20 is wrong	Microsoft.FSharp.Collections.AutoOfEwCore20.ElsewhereOfEwCore20, not SemaOwnModuleGridsFixture:Contest.WithEwCore20.TypeStaticProperty.EwCore20:type, in e3 a2 o2
-EverywhereEnclosing, Namespace, a friend's: NamePrivateCase then NameCase	v1(EwNamespace9) p1(EwNamespace9)
 EverywhereEnclosing, Namespace: ModuleClass then NameAutoOpenValue	e2(EwNamespace2) c1(EwNamespace2) q2(EwNamespace2) o1(EwNamespace2)
 EverywhereEnclosing, Namespace: ModuleLiteral then NameAutoOpenValue	v1(EwNamespace1) a3(EwNamespace1)
 EverywhereEnclosing, Namespace: ModuleNothing then NameCase	v1(EwNamespace0) p1(EwNamespace0)
@@ -48,8 +44,6 @@ EverywhereEnclosing, Namespace: NamespaceNamespaceClass then NameAutoOpenValue	e
 EverywhereEnclosing, Namespace: NamespaceNamespaceClass then NameCase	a2(EwNamespace11)
 EverywhereEnclosing, Namespace: RenamedFromAutoOpenValue then Nothing	m1(EwNamespace20) m3(EwNamespace20) m5(EwNamespace20) m7(EwNamespace20) m9(EwNamespace20)
 EverywhereEnclosing, Namespace: TypeUnion then NameCase	a2(EwNamespace6)
-Opened, a friend's: NameCase then InternalCase	a2(Hd)
-Opened, a friend's: NameCase then InternalCase: Hd is wrong	Contest.NameCase.Cases.Hd, not SemaOwnModuleGridsFixture:Contest.InternalCase.Cases.Hd:unioncase, in a2
 Opened, a stranger's: NameCase then InternalCase	a2(Hd)
 Opened: MessageCase then ModuleLiteral	a2(Hd)
 Opened: ModuleClass then NameCase	a2(Hd)
