@@ -39,9 +39,11 @@ write_node!(v5::AnonType = 7, |n| [n.underscore().into_wire()]);
 write_node!(v5::AppExpr = 8, |n| [
     n.arg().into_wire(),
     n.func().into_wire(),
+    n.is_adjacent().into_wire(),
     n.is_atomic().into_wire(),
     n.is_bracket_indexer().into_wire(),
-    n.is_infix().into_wire()
+    n.is_infix().into_wire(),
+    n.is_prefix().into_wire()
 ]);
 write_node!(v5::AppType = 9, |n| [
     n.is_postfix().into_wire(),
@@ -161,6 +163,7 @@ write_node!(v5::ExternArg = 40, |n| [
     n.c_type_base().into_wire(),
     list(n.c_type_suffixes()),
     n.name().into_wire(),
+    n.null_positions().into_wire(),
     n.ty().into_wire()
 ]);
 write_node!(v5::ExternDecl = 41, |n| [
@@ -172,9 +175,11 @@ write_node!(v5::ExternDecl = 41, |n| [
     n.return_info().into_wire()
 ]);
 write_node!(v5::ExternRet = 42, |n| [
+    list(n.attributes()),
     n.c_type_base().into_wire(),
     list(n.c_type_suffixes()),
     n.is_void().into_wire(),
+    n.null_positions().into_wire(),
     n.ty().into_wire()
 ]);
 write_node!(v5::FixedExpr = 43, |n| [n.expr().into_wire()]);
@@ -201,6 +206,7 @@ write_node!(v5::GetSetAccessor = 48, |n| [
     list(n.attributes()),
     n.body().into_wire(),
     n.is_get().into_wire(),
+    n.is_inline().into_wire(),
     n.return_type().into_wire()
 ]);
 write_node!(v5::GetSetMember = 49, |n| [
@@ -209,13 +215,18 @@ write_node!(v5::GetSetMember = 49, |n| [
     n.doc().into_wire(),
     n.getter().into_wire(),
     n.head_pat().into_wire(),
+    n.is_inline().into_wire(),
+    n.is_setter_first().into_wire(),
     n.is_static().into_wire(),
     n.leading_keyword().into_wire(),
     n.name().into_wire(),
     n.setter().into_wire()
 ]);
 write_node!(v5::HashConstraintType = 50, |n| [n.inner().into_wire()]);
-write_node!(v5::HashDirectiveDecl = 51, |_n| []);
+write_node!(v5::HashDirectiveDecl = 51, |n| [
+    list(n.args()),
+    n.name().into_wire()
+]);
 write_node!(v5::IdentExpr = 52, |n| [n.ident().into_wire()]);
 write_node!(v5::IfThenElseExpr = 53, |n| [
     n.condition().into_wire(),
@@ -223,7 +234,10 @@ write_node!(v5::IfThenElseExpr = 53, |n| [
     n.has_else().into_wire(),
     n.then_branch().into_wire()
 ]);
-write_node!(v5::ImplFile = 54, |n| [list(n.modules())]);
+write_node!(v5::ImplFile = 54, |n| [
+    list(n.hash_directives()),
+    list(n.modules())
+]);
 write_node!(v5::ImplicitCtor = 55, |n| [
     n.access().into_wire(),
     n.args().into_wire(),
@@ -245,6 +259,7 @@ write_node!(v5::InheritMember = 59, |n| [
 write_node!(v5::InlineIlExpr = 60, |n| [
     list(n.args()),
     n.instruction().into_wire(),
+    list(n.return_types()),
     list(n.types())
 ]);
 write_node!(v5::InlineIlRepr = 61, |_n| []);
@@ -286,6 +301,7 @@ write_node!(v5::ListConsPat = 70, |n| [
 ]);
 write_node!(v5::LongIdent = 71, |n| [
     list(n.active_pat_names()),
+    n.active_pat_positions().into_wire(),
     list(n.idents())
 ]);
 write_node!(v5::LongIdentAppType = 72, |n| [
@@ -293,8 +309,12 @@ write_node!(v5::LongIdentAppType = 72, |n| [
     n.root().into_wire(),
     n.type_args().into_wire()
 ]);
-write_node!(v5::LongIdentExpr = 73, |n| [n.long_ident().into_wire()]);
+write_node!(v5::LongIdentExpr = 73, |n| [
+    n.is_optional().into_wire(),
+    n.long_ident().into_wire()
+]);
 write_node!(v5::LongIdentPat = 74, |n| [
+    n.access().into_wire(),
     n.active_pat_name().into_wire(),
     list(n.args()),
     n.head().into_wire(),
@@ -398,6 +418,7 @@ write_node!(v5::NamePatPair = 98, |n| [
 ]);
 write_node!(v5::NamePatPairs = 99, |n| [list(n.pairs())]);
 write_node!(v5::NamedPat = 100, |n| [
+    n.access().into_wire(),
     n.active_pat_name().into_wire(),
     n.ident().into_wire()
 ]);
@@ -483,8 +504,14 @@ write_node!(v5::RecordRepr = 124, |n| [
     n.access().into_wire(),
     list(n.fields())
 ]);
-write_node!(v5::SequentialExpr = 125, |n| [list(n.statements())]);
-write_node!(v5::SigFile = 126, |n| [list(n.modules())]);
+write_node!(v5::SequentialExpr = 125, |n| [
+    n.after_then().into_wire(),
+    list(n.statements())
+]);
+write_node!(v5::SigFile = 126, |n| [
+    list(n.hash_directives()),
+    list(n.modules())
+]);
 write_node!(v5::SignatureParameterType = 127, |n| [
     list(n.attributes()),
     n.is_optional().into_wire(),
@@ -552,6 +579,7 @@ write_node!(v5::TyparDecl = 142, |n| [
     n.is_head_type().into_wire()
 ]);
 write_node!(v5::TyparDecls = 143, |n| [
+    n.can_infer_more().into_wire(),
     n.constraint_clause().into_wire(),
     n.form().into_wire(),
     list(n.typars())
