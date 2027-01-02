@@ -412,34 +412,232 @@ let x = (42)
 
 ## What a reader refuses
 
-Bytes that are no `File`, and a `File` that is no tree: the format says what is
-well formed, and the tree's own constructors say what of that F# can be given.
-`borzoi-print-wire` stops at the first of either it finds, so bytes it says the
-tree refuses may be no `File` either. A
-construct marked with the version it is from is refused in a file of an earlier
-one, and one marked for a builder's body is refused in a list's or an array's.
-Each other refusal is documented at the constructor that makes it, in
-`crates/print/src/names.rs` for a name, under the grammar's name for it, in
-`crates/print/src/doc.rs` for a `DocText` or a `DocXml`, and for the rest in `crates/print/src/tree.rs`:
+Doggerel refuses bytes that are not a `File`. It also refuses some files that F# would reject, or
+that F# could read as something other than what the tree says. This section has every rule.
 
-| value | constructor |
-| --- | --- |
-| the `nowarn` of a file | `NoWarn` |
-| `WarningNumber`, `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang`, `SetterParams` | of the same name |
-| the `sections` of a file | `Sections` |
-| the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
-| the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
-| the `params` of a function or a lambda, of a member, and of a slot's `Method` | `Params`, `MemberParams`, `SlotParams` |
-| the `index` of a `Getter`, and of a slot's `Property` | `GetterIndex`, `SlotIndex` |
-| the `named` of an `Args` | `NamedArgs` |
-| the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
-| the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
-| the `Comp` of a `ListBody` | `ListComp` |
-| the `Expr` of a `Stmt`'s `Expr` | `StmtExpr` |
-| the `rank` of an array type | `ArrayRank` |
+A file that Doggerel accepts can still fail to compile. Doggerel doesn't look names up or check
+types, so it can't tell that a function doesn't exist or is given the wrong argument.
 
-A refusal names the value by its fields:
-`file.AnonModule.decls[0].Let.bindings`.
+Three things are allowed that you might not expect:
+
+- A list can be empty, unless the grammar has a `1` or a `2` after it. So a module, a namespace or a
+  file can have no declarations.
+- Any pattern can be a parameter, such as the `Typed` pattern in `let f (x : int) = x`.
+- Two sections can have the same namespace, if they don't declare the same names.
+
+Doggerel stops at the first problem that it finds. The message says what is wrong, and where in the
+file:
+
+```text
+rejected declaration (DuplicateTypar(TyparName("a"))) at file.contents.AnonModule.decls[0].Types.defs[0] (byte 20)
+```
+
+To find a message's rule, look for the words in bold that are in the message. A rule is for files in
+every version of F#, unless it starts with the versions that it is for.
+
+A number such as FS0037 is F#'s own error. It is from the latest F# that the rule is for, so an older
+version or an older compiler may accept the same file. An example without a number is a file that the
+latest F# accepts, or one that it only says it can't parse.
+
+### Versions and builders
+
+- **doesn't support**: a form that the grammar marks `from F# 8.0`, for example, in a file with an
+  older `language`.
+- **requires a computation expression builder**: a form that the grammar marks `in a builder's body`,
+  in a list or an array.
+
+### Names
+
+An `Ident` can be any text, such as `type` or `my value`, except:
+
+- **Empty**: no text.
+- **Wildcard**: `_`. A pattern, a `use` and a `self_id` each have a form for it.
+- **Unspellable**: a name with a backtick, a tab or a line break. F# has no way to write one.
+- **CompilerGenerated**: a name with an `@`, as in `a@b` (warning FS1104). F# uses these itself.
+- **OperatorLike**: a name made only of the characters `!$%&*+-./:<=>?^|~`, as in `+`, or one of `.[]`,
+  `.()`, `.()<-` and `.. ..`. To name an operator, use an `Operator`, which has its own rules.
+
+Some names are `Ident`s with more rules. In these, a capital letter is one of A to Z, or a capital
+from the Latin-1, basic Greek or basic Cyrillic letters.
+
+- **EntityName**: the name of a type, a module or a part of a namespace, if it has any of
+  `.+$&[]/\*"`, as in `A.B` (FS0883). Write a path as a list of names.
+- **UnionCaseName**: a name that isn't an `EntityName`, or doesn't start with a capital letter, as in
+  `circle` (FS0053). Two others are allowed: `op_Nil` for the case `[]`, and `op_ColonColon` for `::`.
+- **ExceptionName**: a name that isn't an `EntityName`, or doesn't start with a capital letter, as in
+  `failed` (FS0053).
+- **VarName**: a name after `as`, unless it starts with a small letter of those alphabets or with any
+  ASCII character that isn't a capital letter, as in `Whole`. F# could read others as a union case. It
+  also can't look like an active pattern, such as `|Even|`.
+
+A `TyparName` is the name of a type parameter without its `'`. It can't be:
+
+- **NotPlain**: anything but an ASCII letter and then ASCII letters, digits and underscores, as in
+  `a'`.
+- **Keyword**: a word that F# reserves, as in `type`.
+
+An `Operator` is the name of an operator, without parentheses. It can't be:
+
+- **Empty**: no text.
+- **NotOperatorChar**: a name with a character that isn't one of `!$%&*+-./<=>@^|~`, as in `?>`. The
+  only exception is `:=`. So the tree can't hold an operator with a `?`, although F# has some.
+- **Reserved**: a symbol that means something else to F#. These are `|`, `&`, `->`, `<-` and `~`, and
+  any name that starts with a `.`, that has `//`, `<@` or `@>` in it, or that has a `$` beside
+  something else.
+- **InvalidPrefix**: a name that starts with `~`, as in `~*` (FS1208). The ones that F# has are `~+`, `~-`, `~+.`,
+  `~-.`, `~%`, `~%%`, `~&`, `~&&`, and two or more `~` alone.
+
+An `InfixOperator` goes between two expressions, and a `PrefixOperator` before one. They can't be:
+
+- **InfixOperator**: an operator that only goes before an expression, as in `~-` (FS1208). These
+  start with `~`, or with `!` but not `!=`.
+- **Unnamed**: `?+` or `?-` as a prefix, since an `Operator` can't have a `?`.
+- **AddressOf**: `&` or `&&` as a prefix, which would take an address.
+- **NotAnOperator**: a prefix that isn't an `Operator`.
+- **NotPrefix**: any other prefix than `-`, `+`, `-.`, `+.`, `%`, `%%`, two or more `~`, or one that
+  starts with `!` but not `!=`, as in `~-` (FS1208). To negate something, use `-`.
+
+### Numbers and comments
+
+- **WarningNumber**: a number above 2147483647, as in `2147483648` (FS0203).
+- **DuplicateWarning**: a warning that the file's `nowarn` has twice, as in `#nowarn "44"` and then
+  `#nowarn "44"` (information FS3876).
+- **ArrayRank**: an array type with no dimension, or with more than 32.
+- **Blank**: a doc comment with nothing but white space in it.
+- **Character**: a doc comment with a carriage return, or with a character that XML can't have.
+- **ReadAsXml**: a `DocText` that F# would read as XML, because its first line that isn't empty starts
+  with `<`. Spaces before that don't count.
+- **ReadAsText**: a `DocXml` that F# would read as plain text, because that line doesn't.
+
+### Patterns
+
+The first two rules are about all of the patterns that give names to one piece of code: the
+parameters of a function, a lambda, a member or an accessor, or a `let!` with its `and!`s. Other
+patterns are checked alone. A name with a path isn't counted, and neither is one that starts with a
+capital letter, as it can be a union case.
+
+- **a name is bound twice**: as in `fun (x, x) -> x` (FS0038). This also refuses a few things that F# can
+  accept. One is a parameter whose pattern has the name of an earlier one inside it, such as
+  `fun x (Some x) -> x`. Another is a parameter called `_arg1`, `unitVar1` or the same with another
+  number, which are names that F# makes up itself.
+- **bind different names**: the two sides of an `Or`, as in `function Some x | None -> 1` (FS0018).
+- **ExprArg**: one of the `exprs` of a `Ctor` that F# can't read as an expression, as in
+  `let (|Given|) x y = y` and then `let f = function Given _ x -> x` (FS0723). Names, constants and
+  `null` are allowed, and so are tuples, lists, arrays and annotations of allowed patterns. A `Ctor` is
+  allowed if its own `last` is.
+- **AliasPat**: a `Pat` after `as` that is only a name without a path, unless it starts with a capital
+  letter. Use `Var`. Nor can a name without a path inside the `Pat` look like an active pattern, such
+  as `|Even|` (FS1209), or start with a character that is neither in ASCII nor in the alphabets in
+  [Names](#names).
+
+### Expressions and bindings
+
+- **NamedArgs**: an argument given twice by name, as in `System.String (c = 'a', c = 'b')` (FS0364).
+  An option such as `?c = None` counts too.
+- **ListComp**: a `Comp` with nothing in it but expressions, none of which is a `Do`. F# reads `[x; y]`
+  as two elements, so use `Elements`. Before F# 4.7 an `if` counts as an expression here, unless it has a
+  `yield` or a `Do` in it.
+- **StmtExpr**: a statement that is an expression, and that F# only reads as one in parentheses. These
+  are an `IfThenElse`, a `Match`, a `LetIn`, a `Sequential`, a `TryWith`, a `TryFinally`, a loop, a
+  `Typed`, and the operator `*` as a value. In a builder so is `a = b`. Most of these have a `Stmt` or a
+  `CompItem` to use. From F# 4.7 a list or an array can have any of them as an expression.
+
+A `let` can't be any of these. The message has `ModuleBindings` if it is a declaration, and
+`LocalBindings` if it is in an expression.
+
+- **ModuleBindings**, **LocalBindings**: an `inline` binding that isn't a function, as in
+  `let inline x = 1` (FS0832).
+- **ModuleBindings**, **LocalBindings**: a `mutable` binding in a `let rec`, as in
+  `let rec mutable x = 1` (FS0874).
+- **ModuleBindings**, **LocalBindings**: a `Pattern` in a `let rec`, unless it is `_`, as in
+  `let rec (x, y) = 1, 2` (FS3521).
+- **ModuleBindings**, **LocalBindings**: a `let rec` that has a name twice, as in
+  `let rec f x = 1` and then `and f x = 2` (FS0037). It also can't have both an operator and a name that
+  starts with `op_`, since those can be the same.
+- **LocalBindings**: a `let` in an expression that has an access modifier, as in
+  `let f () = (let private x = 1 in x)` (FS0646).
+- **LocalBindings**: a `let` in an expression that has an attribute, as in
+  `let f () = (let [<Literal>] X = 1 in X)` (FS0824).
+
+### Types
+
+- **DuplicateTypar**: a type parameter declared twice, as in `type T<'a, 'a> = { X : 'a }` (FS0037).
+- **UndeclaredTypar**: a type parameter that the type doesn't declare, as in `type T = { X : 'a }`
+  (FS0039). An exception can't declare any. An abstract member can use others, which are then its own.
+- **UnusedTypar**: a type parameter that an abbreviation doesn't use, as in `type T<'a> = int`
+  (FS0035).
+- **AnonymousType**: a `_` in an abbreviation, in the type of a field, or in an interface's
+  arguments, as in `type T = { X : _ }` (FS0715).
+- **DuplicateField**: two fields with one name, as in `type T = { X : int; X : int }` (FS0037).
+- **FieldNamedAsGenerated**: a field with the name that F# gives to one that has none, as in
+  `type T = | A of int * Item1 : int` (FS3176). In a union case these are `Item` for an only field,
+  and otherwise `Item1`, `Item2` and so on. In an exception they are `Data0`, `Data1` and so on.
+- **DuplicateCase**: two union cases with one name, as in `type T = | A | A` (FS0037).
+- **CaseNamedTags**: a union case called `Tags`, as in `type T = | Tags | B` (FS1219).
+- **CaseNamedAsTester**: from F# 9.0, a union case with the name of the property that tests for
+  another, as in `type T = | A | IsA` (FS0023).
+- **DuplicateTester**: from F# 9.0, two union cases that would be tested for by one property, as in
+  `type T = | op_Nil | Empty` (FS0438). Both have `IsEmpty`, and both `op_ColonColon` and
+  `Cons` have `IsCons`.
+- **DuplicateInterface**: an interface that one type implements twice (FS0888).
+- **InterfaceAtTwoTypes**: before F# 5.0, an interface that one type implements with different
+  arguments, such as `I<int>` and `I<string>` (FS3350).
+- **DuplicateParameter**: an abstract member with two parameters of one name, as in
+  `type T = abstract M : x : int * x : int -> int` (FS3550).
+- **OptionalInCurried**: an optional parameter of an abstract member that has more than one group of
+  parameters, as in `type T = abstract M : int -> ?x : int -> int` (FS0440).
+
+### Modules and namespaces
+
+The declarations of a module or a section can't use a name twice. Values, which include functions,
+are compared with each other, and so are types, exceptions and modules. Two types can have one name
+if they have different numbers of type parameters.
+
+Inside one module or section, the names in the compiled program can't clash either. An attribute can
+change one of those, and Doggerel can't tell which attributes do. So it looks at an attribute's
+argument if there is only one and it is given without a name. If all of the arguments are given by
+name, it looks at `compiledName` and `flags`. If what it looks at is a string, Doggerel assumes that
+the string might be a name.
+
+- **DuplicateValue**: two values with one name, as in `let x = 1` and then `let x = 2` (FS0037).
+- **DuplicateEntity**: two types, exceptions or modules with one name, as in `type T = { X : int }` and
+  then `exception T` (FS0037). A module can have the name of a type without type parameters, and F#
+  then compiles the module `T` as `TModule`. It compiles the exception `T` as `TException`. So those
+  names can be taken too.
+- **MayDuplicateValue**: two values that might have one name, as in `let size = 3` and then
+  `let get_size () = 4` (FS0037). F# can compile `size` to a method called `get_size`. The message is
+  also this one if one of the names is in a pattern, such as `let (x, y) = …`.
+- **WildcardMayClaimValue**: a `let _ = …` whose attribute might give it the name of another value.
+- **MayDuplicateEntity**: two types, exceptions or modules that might have one name. A module `T` might
+  be compiled as `TModule` if it has an attribute with an argument that Doggerel looks at, and that
+  isn't written as a constant.
+- **RenamesSeveralValues**: an attribute on a pattern that gives several names, as in
+  `[<CompiledName "P">] let (x, y) = 1, 2` (FS0755), if that attribute might set a name.
+- **UnreadableName**: an attribute on a type, or on any other value, with an argument that Doggerel
+  looks at and that isn't written as a constant. Two such arguments are `typeof<int>` and the name of a
+  literal.
+- **UnmodelledName**: a value whose name F# might read as an operator's, as in `let op_Addition = 1`.
+  These start with `op_`, or are in parentheses, which can be after `get_` or `set_`. Use an
+  `Operator`.
+- **ValueInNamespace**: a `let` or an expression directly in a namespace, as in `namespace N` and then
+  `let x = 1` (FS0201). Put it in a module. Only `()` and `do ()` are allowed.
+- **SectionsClash**: two sections that declare one name in the same namespace, as in `namespace N` and
+  then `type T = { X : int }` and then `namespace N` and then `type T = { X : int }` (FS0249). A section
+  `A.B` also takes the name `B` in `A`, so `A` can't have a module or an exception `B`, or a type `B`
+  without type parameters. Here only the names in
+  the file count, and `TModule` for a module that F# compiles as that. But in `namespace global`
+  compiled names count too, as they do inside one section.
+- **SectionsMayClash**: two sections that might do that, depending on what an attribute does.
+
+A recursive module or namespace has more rules, and so do the modules inside it. It can't have:
+
+- **RecDecls**: an `open` after anything but another `open`, as in `module rec M` and then `let x = 1` and
+  then `open System` (FS3200).
+- **RecDecls**: a module abbreviation after anything but an `open` or another abbreviation, as in
+  `module rec M` and then `let x = 1` and then `module L = List` (FS3201).
+- **RecDecls**: a `mutable` value, as in `module rec M` and then `let mutable x = 1` (FS0874).
+- **RecDecls**: a `let` with a `Pattern` other than `_`, as in `module rec M` and then
+  `let (x, y) = 1, 2` (FS3521).
 
 ## What the forms mean
 
