@@ -202,3 +202,44 @@ fn each_reader_names_its_schemas_digest() {
     let digests: BTreeSet<u64> = CASES.iter().map(|(_, s)| s.digest).collect();
     assert_eq!(digests.len(), CASES.len(), "two facades have one schema");
 }
+
+/// An author who doesn't read Rust has only the comments in the schema to learn from.
+#[test]
+fn each_node_and_field_has_a_comment_that_is_not_about_rust() {
+    for (case, schema) in CASES.iter() {
+        let nodes = case.schema.split("\nNode =\n").nth(1).expect("the nodes");
+        let nodes = nodes.split("\n\n").next().expect("their lines");
+        // What each comment is on: a node, or a field after its node.
+        let mut described: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in nodes.lines() {
+            // `  | 7 AnonType underscore:string?`, `  -- A …` and then `  --   underscore: The …`,
+            // with two more spaces on the other lines of a field's comment.
+            if line.starts_with("  | ") {
+                let node = line.split(' ').nth(4).expect("a name");
+                described.push((node, Vec::new()));
+                continue;
+            }
+            let (_, fields) = described.last_mut().expect("its node");
+            let comment = line.strip_prefix("  -- ").expect("a comment");
+            for word in ["Self", "eturns", "iterator", "has an error"] {
+                assert!(!comment.contains(word), "{}: {comment}", case.module);
+            }
+            match comment.strip_prefix("  ") {
+                None if fields.is_empty() => fields.push("the node"),
+                Some(text) if !text.starts_with(' ') => {
+                    fields.push(text.split([':', ' ']).next().expect("a name"));
+                }
+                _ => {}
+            }
+        }
+        let wanted = schema.nodes.iter().map(|(name, fields)| {
+            let fields = fields.iter().map(|field| field.name.as_str());
+            (
+                name.as_str(),
+                ["the node"].into_iter().chain(fields).collect(),
+            )
+        });
+        let wanted: Vec<(&str, Vec<&str>)> = wanted.collect();
+        assert_eq!(described, wanted, "{}", case.module);
+    }
+}
