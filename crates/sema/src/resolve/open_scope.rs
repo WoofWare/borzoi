@@ -16,9 +16,10 @@
 //! where a clone of either would copy every path the file has entered.
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::hash::{HashMap, HashSet};
-use crate::names::{NameTable, PathId, PathKey};
+use crate::names::{Name, NameTable, PathId, PathKey};
 
 use super::contributors::RecBlock;
 use super::model::{ItemId, OpenOpacity};
@@ -121,7 +122,20 @@ pub(super) struct OpenScope {
     /// wins) is sound. A *fully-modelled* open (only `let`s) does not bump it, so
     /// earlier opens stay resolvable. Block-scoped (reset per top-level block,
     /// saved/restored across nested modules) like `imports`.
-    pub(super) open_generation: usize,
+    ///
+    /// A barrier may hide only the names that one signature file spells
+    /// ([`Self::raise_signature_barrier`]), so an entry of an older generation is
+    /// stale if [`Self::hides`] says so.
+    open_generation: usize,
+    /// The generation that the last barrier which hides every name began.
+    full_barrier: usize,
+    /// The signature files with a barrier of their own since then, as indices of
+    /// [`ProjectItems::sig_screens`](super::model::ProjectItems::sig_screens), each
+    /// with the generation that its last one began.
+    signature_barriers: Vec<(usize, usize)>,
+    /// Which barriers these are: no two scopes of the process with others have the
+    /// same number ([`barrier_id`]).
+    barriers: usize,
     /// The start offset of the latest `open` (of any kind) in scope in this
     /// top-level block: an open is scoped to its module, so leaving a nested
     /// module restores it. The positional contest of the attribute and type
@@ -291,7 +305,84 @@ impl<'a> PrefixRef<'a> {
     }
 }
 
+/// The most signature files that a scope has barriers of their own for, so that a
+/// name asks no more than these. F#'s own source opens the modules of 29 in one file.
+const MAX_SIGNATURES: usize = 64;
+
+/// A number that this has not returned before.
+fn barrier_id() -> usize {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
 impl OpenScope {
+    /// The generation that an entry made now is of.
+    pub(super) fn open_generation(&self) -> usize {
+        self.open_generation
+    }
+
+    /// Hide every name that is in scope.
+    pub(super) fn raise_barrier(&mut self) {
+        self.raise_barriers(1);
+    }
+
+    /// [`Self::raise_barrier`], `count` times.
+    pub(super) fn raise_barriers(&mut self, count: usize) {
+        if count > 0 {
+            self.open_generation += count;
+            self.full_barrier = self.open_generation;
+            self.signature_barriers.clear();
+            self.barriers = barrier_id();
+        }
+    }
+
+    /// Hide every name that is in scope and that the signature file `signature`
+    /// spells. An `open` of it again moves its barrier. Past [`MAX_SIGNATURES`] files,
+    /// hide every name.
+    pub(super) fn raise_signature_barrier(&mut self, signature: usize) {
+        self.signature_barriers.retain(|&(s, _)| s != signature);
+        if self.signature_barriers.len() == MAX_SIGNATURES {
+            self.raise_barrier();
+            return;
+        }
+        self.open_generation += 1;
+        self.barriers = barrier_id();
+        self.signature_barriers
+            .push((signature, self.open_generation));
+    }
+
+    /// The generation that the last barrier of a signature file began which hides
+    /// `name`, or `0`. `spells` says whether the file spells it. `known` has the
+    /// answers so far.
+    pub(super) fn last_signature_barrier(
+        &self,
+        name: Name,
+        spells: impl Fn(usize) -> bool,
+        known: &mut HashMap<Name, (usize, usize)>,
+    ) -> usize {
+        match known.get(&name) {
+            Some(&(barriers, last)) if barriers == self.barriers => last,
+            _ => {
+                let barriers = self.signature_barriers.iter().rev();
+                let mut hiding = barriers.filter(|&&(signature, _)| spells(signature));
+                let last = hiding.next().map_or(0, |&(_, began)| began);
+                known.insert(name, (self.barriers, last));
+                last
+            }
+        }
+    }
+
+    /// Whether a barrier since `generation` hides a name, where `last` is its
+    /// [`Self::last_signature_barrier`].
+    pub(super) fn hides(&self, generation: usize, last: impl FnOnce() -> usize) -> bool {
+        if generation == self.open_generation {
+            return false;
+        }
+        // An entry that a module left behind can be of a later generation than
+        // the scope around it.
+        generation < self.full_barrier || generation > self.open_generation || generation < last()
+    }
+
     /// The scope at the start of a top-level block: only the implicit
     /// auto-opens are in scope (`imports` and `shortening`), no explicit open
     /// has raised any opacity, and the block's header supplies the rest.
@@ -311,6 +402,9 @@ impl OpenScope {
             module_open_prefixes: Vec::new(),
             assembly_open_prefixes: Vec::new(),
             open_generation: 0,
+            full_barrier: 0,
+            signature_barriers: Vec::new(),
+            barriers: barrier_id(),
             latest_open_pos: 0,
             pattern_suppressed_case_ids: HashSet::default(),
             opacity: OpenOpacityState::default(),
@@ -619,5 +713,133 @@ impl OpacityLevels {
             unmodelled: self.unmodelled && !before.unmodelled,
             ..OpenOpacity::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod barrier_tests {
+    use proptest::prelude::*;
+
+    use super::{BlockHeader, MAX_SIGNATURES, OpenScope};
+    use crate::hash::{HashMap, HashSet};
+    use crate::names::NameTable;
+
+    /// A step of a walk, over names and signature files that are numbers.
+    #[derive(Clone, Debug)]
+    enum Step {
+        /// An entry for a name comes into scope.
+        Enter(usize),
+        /// An `open` of a module of a signature file.
+        OpenSignature(usize),
+        /// An `open` that can bring in any name, or a replay of several.
+        OpenAny(usize),
+        /// A nested module begins, or the innermost one ends.
+        Begin,
+        End,
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            4 => (0..4usize).prop_map(Step::Enter),
+            4 => (0..3usize).prop_map(Step::OpenSignature),
+            1 => (0..3usize).prop_map(Step::OpenAny),
+            1 => Just(Step::Begin),
+            1 => Just(Step::End),
+        ]
+    }
+
+    proptest! {
+        /// A name is hidden exactly if, since its entry was made, there was an
+        /// `open` that can bring in any name, or one of a signature file that
+        /// spells it.
+        #[test]
+        fn barriers_agree_with_replaying_the_opens(
+            steps in prop::collection::vec(step(), 0..40),
+            writes in prop::collection::vec(prop::collection::hash_set(0..4usize, 0..3), 3),
+        ) {
+            let header = BlockHeader {
+                auto_open_type_shadow_names: HashMap::default(),
+                rec_module_names: HashSet::default(),
+                access_floor: None,
+                in_exporting_module: false,
+                attributed_module: None,
+                recursive: false,
+            };
+            let mut scope = OpenScope::block_start(Vec::new(), Vec::new(), header);
+            // The model: each entry with the `open`s since, where `None` can bring
+            // in any name.
+            let mut entries: Vec<(usize, usize, Vec<Option<usize>>)> = Vec::new();
+            let mut around = Vec::new();
+            let table = NameTable::default();
+            let names = ["a", "b", "c", "d"].map(|name| table.logical(name));
+            let mut known = HashMap::default();
+            for step in steps {
+                match step {
+                    Step::Enter(name) => entries.push((name, scope.open_generation(), Vec::new())),
+                    Step::OpenSignature(signature) => {
+                        scope.raise_signature_barrier(signature);
+                        entries.iter_mut().for_each(|e| e.2.push(Some(signature)));
+                    }
+                    Step::OpenAny(times) => {
+                        scope.raise_barriers(times);
+                        let opens = std::iter::repeat_n(None, times);
+                        entries.iter_mut().for_each(|e| e.2.extend(opens.clone()));
+                    }
+                    Step::Begin => around.push((scope.clone(), entries.clone())),
+                    // What a module opened ends with it, and so do its entries.
+                    Step::End => if let Some(outer) = around.pop() {
+                        (scope, entries) = outer;
+                    },
+                }
+                // An `open` of a file again adds nothing to ask.
+                prop_assert!(scope.signature_barriers.len() <= writes.len());
+                for (name, generation, opens) in &entries {
+                    let hidden = opens
+                        .iter()
+                        .any(|open| open.is_none_or(|signature| writes[signature].contains(name)));
+                    let spells = |signature: usize| writes[signature].contains(name);
+                    let last = scope.last_signature_barrier(names[*name], spells, &mut known);
+                    // What was asked before doesn't change an answer.
+                    let afresh =
+                        scope.last_signature_barrier(names[*name], spells, &mut HashMap::default());
+                    prop_assert_eq!(last, afresh);
+                    let ours = scope.hides(*generation, || last);
+                    prop_assert_eq!(ours, hidden, "name {} after {:?}", name, opens);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scope_asks_a_bounded_number_of_signatures() {
+        let header = BlockHeader {
+            auto_open_type_shadow_names: HashMap::default(),
+            rec_module_names: HashSet::default(),
+            access_floor: None,
+            in_exporting_module: false,
+            attributed_module: None,
+            recursive: false,
+        };
+        let mut scope = OpenScope::block_start(Vec::new(), Vec::new(), header);
+        for signature in (0..MAX_SIGNATURES).chain(0..MAX_SIGNATURES) {
+            scope.raise_signature_barrier(signature);
+        }
+        assert!(!scope.hides(0, || 0));
+
+        // A name asks each signature once, however often it is used.
+        let (name, mut known) = (NameTable::default().logical("a"), HashMap::default());
+        let asked = std::cell::Cell::new(0);
+        let spells = |_| {
+            asked.set(asked.get() + 1);
+            false
+        };
+        for _ in 0..3 {
+            scope.last_signature_barrier(name, spells, &mut known);
+        }
+        assert_eq!(asked.get(), MAX_SIGNATURES);
+
+        scope.raise_signature_barrier(MAX_SIGNATURES);
+        assert!(scope.hides(0, || 0));
+        assert!(scope.signature_barriers.is_empty());
     }
 }

@@ -211,7 +211,7 @@ impl<'a> Resolver<'a> {
                             item_entries.push(ScopeEntry::binding_named(
                                 name,
                                 Resolution::Item(id),
-                                self.scope.open_generation,
+                                self.scope.open_generation(),
                             ));
                         }
                         (Some(mask), Some((_, _, true))) => item_entries.push(mask),
@@ -255,7 +255,7 @@ impl<'a> Resolver<'a> {
                     self.record(range, res);
                     aliases.interned(range, res);
                     let mut entry =
-                        ScopeEntry::binding_named(name_id, res, self.scope.open_generation);
+                        ScopeEntry::binding_named(name_id, res, self.scope.open_generation());
                     // A maybe-literal module-level value contests the pattern
                     // namespace as a constant pattern (see
                     // [`ScopeEntry::maybe_constant_pattern`]).
@@ -269,7 +269,7 @@ impl<'a> Resolver<'a> {
                     param_entries.push(ScopeEntry::binding_named(
                         name_id,
                         res,
-                        self.scope.open_generation,
+                        self.scope.open_generation(),
                     ));
                 }
             }
@@ -515,7 +515,7 @@ impl<'a> Resolver<'a> {
                     self.record(range, res);
                     aliases.interned(range, res);
                     let mut entry =
-                        ScopeEntry::binding_named(name, res, self.scope.open_generation);
+                        ScopeEntry::binding_named(name, res, self.scope.open_generation());
                     if is_value {
                         // A class's `let` may be a `[<Literal>]` too.
                         entry.maybe_constant_pattern = is_attributed(&b);

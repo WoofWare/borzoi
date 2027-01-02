@@ -5,6 +5,8 @@
 //! parent [`resolve`](super) module; the fields here are `pub(super)` so those
 //! impl blocks (anywhere in the `resolve` module subtree) can reach them.
 
+use std::cell::RefCell;
+
 use super::Walk;
 use crate::hash::HashMap;
 use crate::recovery::SyntaxRecovery;
@@ -1119,6 +1121,8 @@ pub(super) struct Resolver<'a> {
     /// The file's additions to FCS's record-label table so far
     /// ([`LabelTable`]).
     pub(super) labels: LabelTable,
+    /// What [`OpenScope::last_signature_barrier`] has answered so far.
+    pub(super) signature_barriers: RefCell<HashMap<Name, (usize, usize)>>,
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,

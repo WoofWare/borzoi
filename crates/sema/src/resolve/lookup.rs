@@ -362,6 +362,17 @@ impl AssemblyFoldGroup {
     }
 }
 
+/// What we know of the modules that F# opens for an `open`, other than the ones that we
+/// read it as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpenedModules {
+    /// There are no others.
+    Known,
+    /// Another module of the project has the name, or the `open` goes through an
+    /// abbreviation. That can stand for several modules, and we follow it to one.
+    MaybeOthers,
+}
+
 impl<'a> Resolver<'a> {
     /// Push one source-ordered *opened* value entry per distinct bare name of
     /// `handle` into the current frame — the names an `open type T` (or the
@@ -395,7 +406,7 @@ impl<'a> Resolver<'a> {
             handle,
             open_pos,
             certain,
-            self.scope.open_generation,
+            self.scope.open_generation(),
         );
         self.lexical.module_frame().extend(entries);
     }
@@ -467,10 +478,10 @@ impl<'a> Resolver<'a> {
         };
         let Some(cases) = cases else {
             self.scope.opacity.raise_value();
-            self.scope.open_generation += 1;
+            self.scope.raise_barrier();
             return;
         };
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         let entries = cases.into_iter().map(|(name, res)| {
             let mut entry =
                 ScopeEntry::opened(self.assemblies.names(), &name, res, generation, open_pos);
@@ -822,7 +833,7 @@ impl<'a> Resolver<'a> {
         demote: bool,
         demote_cases: bool,
     ) {
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         // A name supplied by two *different* surfaces is a reference-order contest:
         // demote it. Within ONE surface, fold order decides (latest push wins), so
         // a repeated name there is not a collision. A surface's contestant type
@@ -1508,7 +1519,7 @@ impl<'a> Resolver<'a> {
         let handles = self.opened_assembly_modules(&namespace);
         let group = self.assembly_fold_group(&namespace, &handles, true);
         if group.barrier() {
-            self.scope.open_generation += 1;
+            self.scope.raise_barrier();
         }
         if group.hides_names() {
             self.scope.opacity.raise_dotted();
@@ -1547,7 +1558,7 @@ impl<'a> Resolver<'a> {
                 .any(|path| path.starts_with(namespace.as_slice()))
             && !self.preceding.opaque_hidden_value_module(&namespace);
         if bump_covered_by_screen {
-            self.scope.open_generation += 1;
+            self.scope.raise_barrier();
         }
         // The reading's **shortening prefix**. Opening a container enters every
         // nested module of it under its short name and then recurses into the
@@ -1642,7 +1653,7 @@ impl<'a> Resolver<'a> {
         // signature screen bounds must stale this fold's own assembly entries
         // too, so they go after it.
         if project_module_bump && !bump_covered_by_screen {
-            self.scope.open_generation += 1;
+            self.scope.raise_barrier();
         }
         // A project module may hold submodules and types we do not model, so a
         // dotted head through it stays conservative. No shortening prefix: the
@@ -1660,7 +1671,7 @@ impl<'a> Resolver<'a> {
     /// appends to the module frame and bumps the generation, so the appended
     /// entries and the generation's growth are all of it that a replay needs.
     fn record_fold(&mut self, fold: impl FnOnce(&mut Self)) -> RecordedFold {
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         let len = self.lexical.module_frame().len();
         fold(self);
         let entries = self.lexical.module_frame().entries()[len..]
@@ -1675,7 +1686,7 @@ impl<'a> Resolver<'a> {
             .collect();
         RecordedFold {
             entries,
-            barriers: self.scope.open_generation - generation,
+            barriers: self.scope.open_generation() - generation,
         }
     }
 
@@ -1704,9 +1715,9 @@ impl<'a> Resolver<'a> {
     pub(super) fn replay_own_namespace_fold(&mut self, open_pos: u32) {
         let namespace = self.enclosing_namespace().to_vec();
         self.push_signatured_slot_marks(&namespace, open_pos);
-        let generation = self.scope.open_generation;
-        self.scope.open_generation =
-            generation + self.lexical.replay_own_namespace_fold(generation, open_pos);
+        let generation = self.scope.open_generation();
+        let raised = self.lexical.replay_own_namespace_fold(generation, open_pos);
+        self.scope.raise_barriers(raised);
     }
 
     /// The walk state an `open` can perturb, captured before it so
@@ -1715,7 +1726,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn open_trace_snapshot(&self) -> OpenTraceSnapshot {
         OpenTraceSnapshot {
             opacity: self.scope.opacity.levels(),
-            generation: self.scope.open_generation,
+            generation: self.scope.open_generation(),
             entries: self.lexical.scopes.last().map_or(0, |f| f.len()),
             imports: self.scope.imports.len(),
             shortening: self.scope.open_shortening_prefixes.len(),
@@ -1742,7 +1753,7 @@ impl<'a> Resolver<'a> {
             opaque_value: raised.opaque_value,
             opaque_dotted: raised.opaque_dotted,
             unmodelled: raised.unmodelled,
-            staled_earlier: self.scope.open_generation > before.generation,
+            staled_earlier: self.scope.open_generation() > before.generation,
             imported_deferred: self.lexical.scopes.last().is_some_and(|f| {
                 f.entries()
                     .get(before.entries..)
@@ -2495,7 +2506,7 @@ impl<'a> Resolver<'a> {
         };
         // Collect first — the scans borrow `self.items` / `self.preceding`
         // immutably, while the push below borrows `self.scopes` mutably.
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         // The reference site (this `open`'s enclosing container) decides whether a
         // `private` value of `module_path` is accessible — F# hides it from an
         // `open` outside the container's subtree (oracle-pinned; on `main` such a
@@ -2779,7 +2790,7 @@ impl<'a> Resolver<'a> {
             .collect();
         contested.sort();
         contested.dedup();
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         let marks = contested.into_iter().map(|name| {
             ScopeEntry::contributor_mark(
                 self.assemblies.names(),
@@ -3042,7 +3053,7 @@ impl<'a> Resolver<'a> {
         let fragments_trusted =
             fragments.is_empty() || self.attribute_spellings_trusted(["AutoOpen"].into_iter());
         if !fragments_trusted {
-            self.scope.open_generation += 1;
+            self.scope.raise_barrier();
         }
         // The namespace's own constructible types fold file by file too: FCS
         // folds each file's direct tier before that file's fragments, so a type
@@ -3077,7 +3088,7 @@ impl<'a> Resolver<'a> {
                     self.assemblies.names(),
                     &name,
                     DeclineCause::OpenedTypeName,
-                    self.scope.open_generation,
+                    self.scope.open_generation(),
                     open_pos,
                 );
                 self.lexical.module_frame().push(entry);
@@ -3088,7 +3099,7 @@ impl<'a> Resolver<'a> {
             // no project type constructor, so it only declines — never a target).
             let evicting_types = self.direct_project_type_contestants(&frag_path);
             if !evicting_types.is_empty() {
-                let generation = self.scope.open_generation;
+                let generation = self.scope.open_generation();
                 let entries = evicting_types.into_iter().map(|(name, _)| {
                     ScopeEntry::opened_declined(
                         self.assemblies.names(),
@@ -3100,12 +3111,10 @@ impl<'a> Resolver<'a> {
                 });
                 self.lexical.module_frame().extend(entries);
             }
-            // A fragment bringing value-space names we cannot enumerate (an active
-            // pattern, an alias, an `extern`) bumps the generation before it folds,
-            // so its unenumerable name shadows (stales) everything folded earlier.
-            if self.module_has_hidden_values(&frag_path) {
-                self.scope.open_generation += 1;
-            }
+            // A fragment can bring in names that we cannot enumerate (an active
+            // pattern, an alias, an `extern`), and these shadow (stale) what was
+            // folded earlier.
+            self.raise_barrier_of_open(&frag_path, OpenedModules::Known);
             count +=
                 self.open_module_values(&frag_path, open_pos, OpenedMembers::Fragment(frag_file));
         }
@@ -3115,7 +3124,7 @@ impl<'a> Resolver<'a> {
                 self.assemblies.names(),
                 &name,
                 DeclineCause::OpenedTypeName,
-                self.scope.open_generation,
+                self.scope.open_generation(),
                 open_pos,
             );
             self.lexical.module_frame().push(entry);
@@ -3132,7 +3141,7 @@ impl<'a> Resolver<'a> {
         // pushes. `value_winners` / `ctor_winners` are non-empty only when
         // `fold_hidden` was false, so no barrier was raised in the loop and this
         // carries the same generation as the direct push — never stale.
-        let generation = self.scope.open_generation;
+        let generation = self.scope.open_generation();
         for (name, id) in value_winners {
             // Ordinary entry: a case serves the value AND constructor namespaces.
             // A maybe-literal winner keeps its constant-pattern flag; a case
@@ -3506,7 +3515,7 @@ impl<'a> Resolver<'a> {
                 self.assemblies.names(),
                 name,
                 Resolution::Deferred(DeferredReason::UnboundName),
-                self.scope.open_generation,
+                self.scope.open_generation(),
             )
         })
     }
@@ -3618,7 +3627,7 @@ impl<'a> Resolver<'a> {
                 if entry.from_open && self.scope.opacity.skips_opened_values() {
                     return Err(Some(DeclineCause::OpaqueOpen));
                 }
-                if entry.generation != self.scope.open_generation {
+                if self.entry_staled(entry) {
                     // Stale — a later residue-bearing open may shadow it, a
                     // project case included (codex round 22): defer.
                     return Err(Some(DeclineCause::OpenBarrierStaled));
@@ -7810,8 +7819,7 @@ impl<'a> Resolver<'a> {
     /// generations only grow along push order and the walk meets entries
     /// newest-first, so everything past a stale match is at least as stale.
     pub(super) fn lookup_entry(&self, name: &str) -> Option<&ScopeEntry> {
-        self.latest_entry(name)
-            .filter(|e| e.generation == self.scope.open_generation)
+        self.latest_entry(name).filter(|e| !self.entry_staled(e))
     }
 
     /// The latest in-scope value entry for `name` **regardless of generation
@@ -7875,10 +7883,65 @@ impl<'a> Resolver<'a> {
         let Some(entry) = entry else {
             return self.unfolded_implicit_surface(name);
         };
-        if entry.generation != self.scope.open_generation {
+        if self.entry_staled(entry) {
             return Some(DeclineCause::OpenBarrierStaled);
         }
         entry.decline
+    }
+
+    /// For an `open` of project module `path`: hide each earlier name that it may bring
+    /// in, other than those that the walk lists.
+    ///
+    /// If one signature file says all that it brings in, those are names that the file
+    /// spells, as F# checks later files against it. Otherwise they can be any. We don't
+    /// list all that a signature brings in, so with one a name can be hidden even if
+    /// `path` isn't known to have others.
+    pub(super) fn raise_barrier_of_open(&mut self, path: &[String], opened: OpenedModules) {
+        // Inside a file, its source counts and not its signature.
+        let (names, key) = (self.assemblies.names(), self.path_key(path));
+        let of_this_file = self.index.module_paths.contains(names, key)
+            || self.index.nested_module_exports.contains(names, key);
+        let signature = (!of_this_file && !self.preceding.opaque_hidden_value_module(path))
+            .then(|| self.preceding.signature_of_module(path))
+            .flatten();
+        let others = self.module_has_hidden_values(path);
+        match signature {
+            Some(signature) if opened == OpenedModules::Known || !others => {
+                self.scope.raise_signature_barrier(signature);
+            }
+            _ if others => self.scope.raise_barrier(),
+            _ => {}
+        }
+    }
+
+    /// What we know of the modules that `open written` opens.
+    ///
+    /// F# opens each module that `written` can name here, also one in a module that
+    /// opened itself. Which ones are in scope isn't asked: another module with the name
+    /// anywhere is enough.
+    pub(super) fn modules_opened_as(&self, written: &[String]) -> OpenedModules {
+        let head = written.first();
+        let abbreviated = head.is_some_and(|head| self.lexical_alias_target(head).is_some());
+        let name = written.last().map_or("", String::as_str);
+        let named = self.preceding.modules_named.get(name).copied();
+        let others = named.unwrap_or(0) > 1 || self.prescan.own_module_simple_names.contains(name);
+        match abbreviated || others {
+            true => OpenedModules::MaybeOthers,
+            false => OpenedModules::Known,
+        }
+    }
+
+    /// Whether an `open` since `entry` was made may have hidden it.
+    fn entry_staled(&self, entry: &ScopeEntry) -> bool {
+        self.scope.hides(entry.generation, || {
+            let name = self.assemblies.names().text(entry.name);
+            let spells = |signature: usize| {
+                let (screen, _) = &self.preceding.sig_screens[signature];
+                screen.can_bring_in(name)
+            };
+            let known = &mut self.signature_barriers.borrow_mut();
+            self.scope.last_signature_barrier(entry.name, spells, known)
+        })
     }
 
     /// Whether the latest in-scope entry for `head` was **staled by a
@@ -7897,7 +7960,7 @@ impl<'a> Resolver<'a> {
     /// cannot list could be a head with no entry to go stale.
     pub(super) fn head_entry_staled(&self, head: &str) -> bool {
         self.latest_entry(head)
-            .is_some_and(|e| e.generation != self.scope.open_generation)
+            .is_some_and(|e| self.entry_staled(e))
     }
 
     /// Whether any entry for `name` is in scope, staled or not.

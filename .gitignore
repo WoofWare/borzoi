@@ -49,6 +49,7 @@ crates/sema/tests/fixtures/own_module_grids_all_env/Generated.fs
 crates/sema/tests/fixtures/container_precedence_env/Generated.fs
 crates/sema/tests/fixtures/container_precedence_il_only_env/Generated.fs
 crates/sema/tests/fixtures/case_attr_env/Generated.fs
+crates/sema/tests/fixtures/open_chain_env/Generated.fs
 crates/sema/tests/fixtures/signature_attrs_env/Generated.fs
 crates/sema/tests/fixtures/signature_attrs_env/Generated.fsi
 crates/sema/tests/fixtures/ext_assembly_grid_env/Generated*.fs

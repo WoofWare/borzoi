@@ -201,6 +201,21 @@ pub fn invoke_fcs_dump_types_project(paths: &[&Path]) -> Vec<(String, String)> {
     invoke_fcs_dump_types_project_with_refs(paths, &[])
 }
 
+/// Check `paths` (Compile order, `.fsi` files included) as one project and return the
+/// names in scope at the end of the last, each with the file that declares it
+/// (`fcs-dump`'s `names-in-scope` of a project). The files can have errors.
+pub fn invoke_fcs_dump_names_in_scope(paths: &[&Path]) -> String {
+    let request = serde_json::json!({
+        "kind": "names-in-scope",
+        "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "refs": [],
+    })
+    .to_string();
+    let line = fcs_file_batch_pool().request_within(&request, PROJECT_TIMEOUT);
+    reject_batch_error(&line, "names-in-scope");
+    line
+}
+
 /// One member FCS reads as an extension in a referenced assembly
 /// (`fcs-dump`'s `extension-members` kind).
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -2936,6 +2951,27 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
                 .join("Release")
                 .join("net10.0")
                 .join("SemaCaseAttrFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library behind `signature_open_chain_diff`
+/// (`tests/fixtures/open_chain_env`, `SemaOpenChainFixture.dll`) once per test
+/// binary and return its `.dll` path. The test writes its source.
+pub fn ensure_open_chain_fixture_built(fsharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/open_chain_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build open chain fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaOpenChainFixture.dll")
         })
         .as_path()
 }
