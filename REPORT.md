@@ -1,22 +1,24 @@
-# `hint-path`, for round 2: a package's own `<Reference>` adds its DLL
+# `hint-path`, for round 3: two exact shapes, and nothing else
 
-**Commit:** `f2b5dd01a` on `claude/reference-items-make-references-incomplete`, one commit on `main` (`4f38c3a8b`). It restarts `claude/reference-items-with-hint-paths` after four rounds.
+**Commit:** `74372f438` on `claude/reference-items-make-references-incomplete`, one commit on `main` (`71dcd6d9b`). It restarts `claude/reference-items-with-hint-paths` after four rounds, and has had two.
 
-## What you asked for
+## Round 2's findings
 
-**No test project loses an answer any more.** Resolved names, over all files:
+| Finding | Now |
+|---|---|
+| 1. A name with a version, and a file of just that name | The name must be simple: ASCII letters, digits, `.`, `_` and `-` |
+| 2. `..` through a link: MSBuild and we open different files | The path is normalised once, as text, which is what MSBuild does. Only that value exists afterwards |
+| 3. Anything in a package called `NETStandard.Library` counts as replaced | Only what the published 2.0.3 writes counts: see below |
 
-| Test project | `main` | Without the rule | Now |
-|---|---|---|---|
-| `WoofWare.Expect.Test`, which has NUnit's runner on | 628 | 364 | **628** |
-| `WoofWare.Incremental.Test`, with NUnit's runner, and with MSTest | 9,926 | 6,493 | **9,926** |
-| `WoofWare.WeakHashTable.Test`, with NUnit's runner, and with MSTest | 2,081 | 929 | **2,081** |
+**An item of `NETStandard.Library` has another shape than you wrote.** The real package puts each DLL's path into `Include` and writes no `HintPath`. Its metadata are `Private`, `Visible`, `NuGetPackageId`, `NuGetPackageVersion` and `Facade`. So that's the shape. I also ask for the version 2.0.3: otherwise a local package of that name with newer DLLs would be the next hole, as a build might keep those and drop the framework's.
 
-(`main` has moved since the "without" column, and resolves 9 names fewer in `Incremental.Test`, with or without this change: 9,917.)
+**The hostile library found one more.** With `…/Extra.dll/`, MSBuild finds nothing, and Rust's path type drops the last slash, so we listed the DLL. Now the text itself must end in `/`, the name and `.dll`.
 
-In each of them, every DLL that the build gives the compiler is on our list.
+## What it costs: nothing
 
-**I couldn't pin the 628 in the gate.** The gate only restores its projects, and a test project whose library isn't built is incomplete for that reason alone. And a change to `nix/project-corpus.json` starts the dashboard's series anew. So my test pins what the number stands for: with a package that writes its item as MSTest does, the project is complete, and a type from that DLL resolves.
+- **The 50 projects, and one more:** each gives exactly as many answers with the rule as without it, and the same ones are complete.
+- **The test projects:** `WoofWare.Expect.Test` has its 628 answers. The copies of `WoofWare.Incremental.Test` and `WoofWare.WeakHashTable.Test`, with MSTest or with NUnit's runner, have as many as without them: 9,917 and 2,081.
+- **The genuine packages:** three versions of `NUnit3TestAdapter` (4.6 to 6.4), four of `MSTest.TestFramework` (2.2 to 4.5) and two of `MSTest.TestAdapter`, runners on. Each is complete, and our list is the build's, DLL by DLL.
 
 **Packages that write a `<Reference>`: 14 of the 166 that I read** from nuget.org, out of 175 popular ones that I asked for. I put each in a project for .NET 10, and built up to the references:
 
@@ -33,28 +35,27 @@ So of the packages whose items a .NET 10 project gets, MSTest's and NUnit's pass
 
 **Every .NET Framework project is incomplete now.** I didn't expect this one. The SDK itself writes `<Reference Include="System" />` and about nine more into each. On `main` we list none of those DLLs, and call the list complete, so it was wrong there. But such a project loses the answers that it had from FSharp.Core and its packages. None of the 50 real projects is one.
 
-## Round 1's findings
-
-| Finding | Now |
-|---|---|
-| 1. `SubType` and `ReferenceAssembly` change what the compiler gets | The list is turned round. An item may have `HintPath`, `Private`, `CopyToOutputDirectory` and `Visible`, and nothing else. MSTest's has the last two. Real builds show each to be harmless |
-| 2. A build keeps one of two DLLs of one assembly | Each DLL that an item adds is compared by its assembly's name with every other. That's where the DLLs are read anyway, so it costs no time |
-| 3. The tests lose the devshell's feed | Handed on. The feed's packages are hollow, with their contents in `NUGET_PACKAGES`, so that one goes along as a fallback folder. Nothing comes from nuget.org now |
-
-**MSBuild corrected me twice.** I'd have asked for the DLL's assembly to have the item's name, but a build takes any, unless the item asks for a version. (The file must have it: see the reviewer's break.) And `RequiredTargetFramework="net5.0"` does nothing, as MSBuild reads only a plain number there.
-
 ## The bug
 
 We ignored `<Reference>` items, and were certain all the same. With a `<Reference>` to a `Shadow.dll` that has an auto-opened `id`, we said that `id` was FSharp.Core's. The compiler binds it to Shadow's. And MSTest's `TestContext` comes from a DLL that we didn't list.
 
 ## The claim
 
-If the evaluated project has a `<Reference>` item, its references are incomplete, unless a file of a restored package wrote every one, and each is one of these:
+If the evaluated project has a `<Reference>` item, its references are incomplete, unless every such item has one of these two shapes:
 
-- **`NETStandard.Library`'s**, for exactly its DLLs on our list. For .NET Standard 2.1 a build drops them for the SDK's newer ones, so there we go by file name.
-- **Another package's, which adds its DLL:** its `HintPath` is a DLL in the same package, which is there. The item has that DLL's name, and no other metadata than the harmless ones. No other DLL has that file name or that assembly name, in any case of letters.
+**1. What the published `NETStandard.Library` 2.0.3 writes.** It adds nothing.
+- The package's own file wrote it, and the package is version 2.0.3.
+- `Include` is the path of a DLL with a simple name in the folder `ref` beside that file.
+- It has the `NuGetPackageId` `NETStandard.Library`, and otherwise at most `Private`, `Visible`, `NuGetPackageVersion` and `Facade`.
+- Together these DLLs are exactly the package's on our list. For .NET Standard 2.1, where the SDK's newer ones replace them, each must have the file name of one on our list.
 
-Also incomplete: if we can't know the list, or a file outside the SDK gives `Reference` a default by `<ItemDefinitionGroup>`.
+**2. What MSTest's and NUnit's packages write.** It adds its DLL.
+- A restored package's own file wrote it.
+- `Include` is a simple name, `X`, and `HintPath` ends in `/X.dll`, a file in the same package.
+- Otherwise it has at most `Private`, `CopyToOutputDirectory` and `Visible`.
+- No other DLL on our list has that file name or that assembly name, in any case of letters.
+
+Everything else is incomplete, also if we don't know the list or all of an item's metadata, or a file outside the SDK gives `Reference` a default by `<ItemDefinitionGroup>`. `AGENTS.md` says that a shape may be widened only with a real package that needs it and a real build that shows what comes of it.
 
 ## Not claimed
 
@@ -78,11 +79,12 @@ Issues that I filed: **#2553** (a framework that comes through a package or a pr
 - **If we give a list, it's MSBuild's,** in order, with the same file for each item.
 - **If we say nothing, MSBuild's list adds nothing:** it's empty, or all 113 of the package's. For 2.1 with the package, each must be the package's own.
 - **We do stay silent in every case that should be,** so doubting everything fails.
-- **Real builds:** 22 ways to name a DLL, each written by a package for two frameworks, and some by the project too: 50 projects. The test says for each what the compiler gets. Where we don't doubt the references, our list must be that one.
+- **Real builds:** 22 ways to name a DLL, written by a package, and the accepted ones also by the project and for .NET Standard. The test says for each what the compiler gets. Where we don't doubt the references, our list must be that one.
+- **Hostile names and paths,** from the hostile library, `DotDotThroughLink` among them, where another DLL lies at the link's `..`. The normal run has one of each family, and an ignored one has all 125. Of 12 families we're sure, and our DLLs are the build's. That list is pinned.
 
 The devshell has no targeting pack for .NET Standard 2.1, so the test packs one from the 2.0.3 DLLs. An evaluation doesn't read them. By hand, with the genuine pack from nuget.org and the 2.0.3 package: the compiler gets 121 DLLs of the pack, and none of the 113.
 
-I undid each of about 27 parts by itself, and a test fails for each. The two tests take a bit over a minute together.
+I undid each of the 14 parts of the two shapes, one at a time, and each breaks a test. Two didn't at first: one got a case (an item with metadata that only the other shape may have), and the other was redundant and is gone. The three tests take about 80 seconds together.
 
 ## Two fresh reviewers
 
@@ -105,15 +107,11 @@ What it found and I left: with a `Private` that isn't a boolean, the build fails
 
 ## Checks
 
-`14eb87eae` is the same change as `f2b5dd01a`, before the last rebase, which had no conflict.
+On `74372f438`: `cargo fmt`, clippy on the whole workspace, all tests of `borzoi-msbuild` (1,693 and 467) and the tests of this rule, the sweeps `msbuild` and `lsp`, and the whole project gate. All pass. Four gate steps failed at first because my disk was full, and passed when I ran them again.
 
-| Check | On | Result |
-|---|---|---|
-| fmt, clippy and strict docs for the whole workspace | `f2b5dd01a` | pass |
-| All tests of `borzoi` | `f2b5dd01a` | 1,279 + 843 pass, 0 fail |
-| featureless clippy and docs for `borzoi-msbuild` | `14eb87eae` | pass |
-| Project gate, all steps, and the sweeps `msbuild` and `lsp` | `14eb87eae` | pass, no manifest moved |
-| All tests of `borzoi-msbuild`, `borzoi-corpus-diff` and `borzoi-oracle-harness` | the version before | pass. Only files of `borzoi` have changed since |
+On `c10b5a645`, which differs in one redundant line of product code and one unit test: the featureless clippy, both strict rustdoc runs, and all tests of `borzoi` (1,288 and 847), `borzoi-corpus-diff` and `borzoi-oracle-harness`. All pass.
+
+`main` has moved on by five commits since. I haven't rebased.
 
 **Not checked:** macOS and Windows.
 
