@@ -760,8 +760,8 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &["type T =\n    abstract inline A : int -> int\n"],
         ),
         (
-            "abstract slot: accessors",
-            &["type T =\n    abstract A : int with get, set\n"],
+            "abstract slot: a property with groups of parameters",
+            &["type T =\n    abstract A : int -> int -> int with get, set\n"],
         ),
         (
             "abstract slot: named by an operator",

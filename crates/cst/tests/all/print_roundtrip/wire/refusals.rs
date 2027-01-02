@@ -80,7 +80,7 @@ fn slots(name: &str, renamed: Option<&str>) -> String {
         format!("{{(Plain [\"C\"]) (Value (Const (String \"{r}\")))}}")
     });
     format!(
-        "(Types [{{- [{attributes}] - \"{name}\" [] (Slots [{{- [] \"M\" [] (Name (Plain [\"t\"]))}}])}}])"
+        "(Types [{{- [{attributes}] - \"{name}\" [] (Slots [{{- [] \"M\" (Property [] Get (Name (Plain [\"t\"])))}}])}}])"
     )
 }
 
@@ -107,7 +107,8 @@ fn declarations() -> Vec<Row> {
         let [a, b] = args.map(|args| format!("(Interface {{{{(Plain [\"I\"]) [{args}]}} []}})"));
         format!("(Union [{{- \"A\" []}}] [{a} {b}])")
     };
-    let slot = |params: &str| format!("(Slots [{{- [] \"M\" [{params}] (Name (Plain [\"t\"]))}}])");
+    let slot = |signature: &str| format!("(Slots [{{- [] \"M\" {signature}}}])");
+    let method = |params: &str| slot(&format!("(Method [{params}] (Name (Plain [\"t\"])))"));
     let param = |label: &str| format!("{{{label} (Name (Plain [\"t\"]))}}");
     let (required, optional) = ("+{[] false \"x\"}", "+{[] true \"x\"}");
     let interface = LongIdent::single(id("I"));
@@ -132,14 +133,24 @@ fn declarations() -> Vec<Row> {
         },
         type_defn(
             "",
-            &slot(&format!("[{} {}]", param(required), param(optional))),
-            ".repr.Slots.slots[0].params",
+            &method(&format!("[{} {}]", param(required), param(optional))),
+            ".repr.Slots.slots[0].signature.Method.params",
             of(DuplicateParameter(id("x"))),
         ),
         type_defn(
             "",
-            &slot(&format!("[{}] [{}]", param("-"), param(optional))),
-            ".repr.Slots.slots[0].params",
+            &slot(&format!(
+                "(Property [{} {}] Get (Name (Plain [\"t\"])))",
+                param(required),
+                param(optional)
+            )),
+            ".repr.Slots.slots[0].signature.Property.index",
+            of(DuplicateParameter(id("x"))),
+        ),
+        type_defn(
+            "",
+            &method(&format!("[{}] [{}]", param("-"), param(optional))),
+            ".repr.Slots.slots[0].signature.Method.params",
             of(OptionalInCurried(id("x"))),
         ),
         decls(

@@ -251,7 +251,7 @@ src/Compiler/Facilities/SimulatedMSBuildReferenceResolver.fs	kept=18 dropped=1 d
 src/Compiler/Facilities/SimulatedMSBuildReferenceResolver.fsi	signature file
 src/Compiler/Facilities/TextLayoutRender.fs	kept=82 dropped=1 docs=4
 src/Compiler/Facilities/TextLayoutRender.fsi	signature file
-src/Compiler/Facilities/prim-lexing.fs	kept=15 dropped=8 docs=0 docs lost: 5 in a dropped declaration
+src/Compiler/Facilities/prim-lexing.fs	kept=16 dropped=7 docs=0 docs lost: 5 in a dropped declaration
 src/Compiler/Facilities/prim-lexing.fsi	signature file
 src/Compiler/Facilities/prim-parsing.fs	kept=18 dropped=8 docs=1 docs lost: 1 in a dropped declaration
 src/Compiler/Facilities/prim-parsing.fsi	signature file
@@ -554,7 +554,7 @@ src/FSharp.Core/reflect.fs	kept=101 dropped=7 docs=3
 src/FSharp.Core/reflect.fsi	signature file
 src/FSharp.Core/result.fs	kept=9 dropped=9
 src/FSharp.Core/result.fsi	signature file
-src/FSharp.Core/resumable.fs	kept=11 dropped=26 docs=1 docs lost: 12 in a dropped declaration
+src/FSharp.Core/resumable.fs	kept=12 dropped=25 docs=1 docs lost: 12 in a dropped declaration
 src/FSharp.Core/resumable.fsi	signature file
 src/FSharp.Core/seq.fs	kept=106 dropped=68
 src/FSharp.Core/seq.fsi	signature file
@@ -1110,7 +1110,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties02.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties03.fs	kept=7 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties04.fs	kept=6 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties05.fs	kept=15 dropped=6
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties05.fs	kept=18 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/RecursiveLetValues.fs	kept=7 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/StaticGenericField01.fs	kept=8 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/TupledIndexer.fs	kept=0 dropped=6
@@ -2045,7 +2045,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/HighPrecedence
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/HighPrecedenceApplication/RangeOperator01.fs	kept=0 dropped=16
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/LexicalAnalysisOfTypeApplications/LexicalAnalysisOfTypeApplications.fs	kept=5 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/InfixTokenPlusOne.fs	kept=8 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/MultilineNestedTypeArguments.fs	kept=1 dropped=3
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/MultilineNestedTypeArguments.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/OffsideExceptions.fs	kept=26 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/RelaxWhitespace2.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/Members/CheckEntityDefnEdgeCases.fs	kept=7 dropped=0
@@ -3614,7 +3614,7 @@ tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/libtest.fsx	kept=2770 dropped=148 docs=3
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/measures.fsx	kept=61 dropped=391
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/member-constrains-type-extension.fsx	kept=0 dropped=2
-tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/members_basics.fs	kept=739 dropped=237 docs=0 docs lost: 14 in a dropped declaration
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/members_basics.fs	kept=740 dropped=236 docs=0 docs lost: 14 in a dropped declaration
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/mix_curried_tupled.fsx	kept=8 dropped=1
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module.fsx	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module_in_namespace.fsx	kept=1 dropped=0
@@ -3714,7 +3714,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fsi	signature file
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/properties01.fsi	signature file
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/properties02.fs	kept=6 dropped=2
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/properties02.fs	kept=7 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/properties02.fsi	signature file
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/publicprivateinternal02.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/publicprivateinternal02.fsi	signature file
@@ -4785,7 +4785,7 @@ tests/fsharp/core/members/absil.fs	parse errors
 tests/fsharp/core/members/absil.fsi	signature file
 tests/fsharp/core/members/basics-hw-mutrec/test.fs	kept=14 dropped=1
 tests/fsharp/core/members/basics-hw/test.fsx	parse errors
-tests/fsharp/core/members/basics/test.fs	kept=775 dropped=256 docs=0 docs lost: 14 in a dropped declaration
+tests/fsharp/core/members/basics/test.fs	kept=776 dropped=255 docs=0 docs lost: 14 in a dropped declaration
 tests/fsharp/core/members/basics/test.fsi	signature file
 tests/fsharp/core/members/console/console2.fs	parse errors
 tests/fsharp/core/members/console/test.fsx	kept=7 dropped=2 docs=0 docs lost: 4 in a dropped declaration
@@ -5811,7 +5811,7 @@ tests/service/data/SyntaxTree/Measure/SynTypeTupleInMeasureTypeWithStartAndSlash
 tests/service/data/SyntaxTree/Member/Abstract - Method 01.fs	kept=2 dropped=0
 tests/service/data/SyntaxTree/Member/Abstract - Method 02.fs	parse errors
 tests/service/data/SyntaxTree/Member/Abstract - Property 01.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/Member/Abstract - Property 02.fs	kept=0 dropped=1
+tests/service/data/SyntaxTree/Member/Abstract - Property 02.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Member/Abstract - Property 03.fs	parse errors
 tests/service/data/SyntaxTree/Member/Abstract - Property 04.fs	parse errors
 tests/service/data/SyntaxTree/Member/Abstract - Property 05.fs	parse errors
@@ -6632,7 +6632,7 @@ vsintegration/src/FSharp.Editor/Telemetry/TelemetryReporter.fs	kept=25 dropped=2
 vsintegration/src/FSharp.LanguageService/BackgroundRequests.fs	kept=10 dropped=2
 vsintegration/src/FSharp.LanguageService/Colorize.fs	kept=14 dropped=4 docs=1 docs lost: 17 in a dropped declaration
 vsintegration/src/FSharp.LanguageService/Error.fs	kept=18 dropped=1 docs=1 docs lost: 2 in a dropped declaration
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs	kept=21 dropped=5 docs=1 docs lost: 8 in a dropped declaration
+vsintegration/src/FSharp.LanguageService/FSharpSource.fs	kept=22 dropped=4 docs=7 docs lost: 2 in a dropped declaration
 vsintegration/src/FSharp.LanguageService/GotoDefinition.fs	kept=9 dropped=0
 vsintegration/src/FSharp.LanguageService/IProjectSite.fs	kept=2 dropped=2 docs=0 docs lost: 15 in a dropped declaration
 vsintegration/src/FSharp.LanguageService/Intellisense.fs	kept=16 dropped=4 docs=0 docs lost: 4 in a dropped declaration
@@ -6734,7 +6734,7 @@ vsintegration/tests/Salsa/FSharpLanguageServiceTestable.fs	kept=18 dropped=1 doc
 vsintegration/tests/Salsa/SalsaUtils.fs	kept=96 dropped=0 docs=16
 vsintegration/tests/Salsa/SalsaUtils.fsi	signature file
 vsintegration/tests/Salsa/VsMocks.fs	kept=75 dropped=22 docs=0 docs lost: 2 in a dropped declaration
-vsintegration/tests/Salsa/salsa.fs	kept=58 dropped=16 docs=15 docs lost: 50 in a dropped declaration
+vsintegration/tests/Salsa/salsa.fs	kept=59 dropped=15 docs=50 docs lost: 15 in a dropped declaration
 vsintegration/tests/UnitTests/AssemblyResolver.fs	kept=4 dropped=1 docs=1
 vsintegration/tests/UnitTests/DocCommentIdParserTests.fs	kept=2 dropped=1
 vsintegration/tests/UnitTests/LegacyLanguageService/Tests.LanguageService.Completion.fs	kept=16 dropped=2 docs=0 docs lost: 3 in a dropped declaration

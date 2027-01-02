@@ -37,6 +37,7 @@ const WRAPPERS: &[(&str, Option<&str>)] = &[
     ("PrefixOnlyOperator", None),
     ("RecDecls", None),
     ("Sections", None),
+    ("SlotIndex", None),
     ("SlotParams", None),
     // Its other field is a marker of its type.
     ("StmtExpr", Some("expr")),
