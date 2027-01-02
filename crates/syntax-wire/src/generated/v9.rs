@@ -2400,9 +2400,9 @@ node_enum!(TypeDefnRepr {
 ///
 /// For example, `member val X = 1` has kind [`Self::Member`], as it has no
 /// clause. Adding `with get` gives [`Self::PropertyGet`], and `with get, set`
-/// gives [`Self::PropertyGetSet`]. The parser also recognises `with set` alone
-/// as [`Self::PropertySet`], even though the type checker rejects it in an
-/// auto-property.
+/// gives [`Self::PropertyGetSet`]. In an auto-property F# refuses `with set`
+/// alone, but only when it checks types, so it can still be
+/// [`Self::PropertySet`] here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutoPropertyKind {
     Member,
@@ -2475,8 +2475,10 @@ impl<'t> Answer<'t> for ExternCTypeSuffix<'t> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterpStringPart<'t> {
     /// The expression inside the braces and its optional format qualifier.
-    /// For `{x}`, `qualifier` is `None`. For `{x:N2}` it contains the text
-    /// `N2`. A quoted qualifier keeps its backticks.
+    /// For `{x}` there is no `qualifier`. For `{x:N2}` it contains the text
+    /// `N2`. A quoted qualifier keeps its backticks. In `{x,10}` the
+    /// expression is the tuple `x,10`. The `%d` of `%d{x}` is in the fragment
+    /// before, just before its `{`.
     Fill {
         expr: Expr<'t>,
         qualifier: Option<&'t str>,
@@ -2573,18 +2575,18 @@ impl<'t> Answer<'t> for MemberSigLeading {
 
 /// How a top-level module or namespace begins in the source file.
 ///
-/// Use [`ModuleOrNamespace::long_id`] to read the name. It returns `None`
-/// both for an anonymous module and for `namespace global`. The kind
-/// distinguishes those two cases.
+/// Use [`ModuleOrNamespace::long_id`] to read the name. Neither an
+/// anonymous module nor `namespace global` has one, and the kind says
+/// which of the two it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModuleOrNamespaceKind {
     /// An implicit module, as in a file that starts with `let x = 1`.
     Anon,
-    /// `namespace Foo.Bar` — `SynModuleOrNamespaceKind.DeclaredNamespace`.
+    /// `namespace Foo.Bar`.
     DeclaredNamespace,
     /// `namespace global` declares the global namespace.
     GlobalNamespace,
-    /// `module Foo` — `SynModuleOrNamespaceKind.NamedModule`.
+    /// `module Foo`.
     NamedModule,
 }
 
@@ -2633,26 +2635,26 @@ impl<'t> Answer<'t> for TupleSegment<'t> {
 /// For a constraint on the type itself, use [`TyparConstraint::self_constraint`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TyparConstraintKind {
-    /// `'a : comparison` — `WhereTyparIsComparable`.
+    /// `'a : comparison`.
     Comparable,
     /// `'a : delegate<args, ret>`. [`TyparConstraint::type_args`] yields
     /// the argument and return types in that order.
     Delegate,
     /// `'a : enum<'b>`. [`TyparConstraint::type_args`] yields the underlying type `'b`.
     Enum,
-    /// `'a : equality` — `WhereTyparIsEquatable`.
+    /// `'a : equality`.
     Equatable,
-    /// `'a : not null` — `WhereTyparNotSupportsNull`.
+    /// `'a : not null`.
     NotSupportsNull,
-    /// `'a : not struct` — `WhereTyparIsReferenceType`.
+    /// `'a : not struct`.
     ReferenceType,
     /// `'a :> T`. Use [`TyparConstraint::ty`] to read `T`.
     SubtypeOf,
-    /// `'a : null` — `WhereTyparSupportsNull`.
+    /// `'a : null`.
     SupportsNull,
-    /// `'a : unmanaged` — `WhereTyparIsUnmanaged`.
+    /// `'a : unmanaged`.
     Unmanaged,
-    /// `'a : struct` — `WhereTyparIsValueType`.
+    /// `'a : struct`.
     ValueType,
 }
 

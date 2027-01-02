@@ -14,12 +14,12 @@
 //! the F# 9 definitions. Preview has no published format.
 //!
 //! See `docs/syntax-wire.md` for the encoding.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::facade::Version;
 use crate::lock::{Line, Lock, Payload};
 use crate::shape::{Elem, Shape};
-use crate::{reformat, screaming_snake};
+use crate::{comments, reformat, screaming_snake};
 
 /// The format specification. Its table of values contributes to the schema ID.
 const DOCUMENT: &str = include_str!("../../../docs/syntax-wire.md");
@@ -126,13 +126,18 @@ const NOT_MARKABLE: &[&str] = &["ParsedInput", "RecordExprItem", "RecordReprItem
 
 /// The fields of [`MARKER`], in the order in which they are written.
 fn marker_fields() -> Vec<Field> {
-    let field = |name: &str, shape| Field {
+    let field = |name: &str, shape, doc: &str| Field {
         name: name.to_string(),
         shape,
+        doc: doc
+            .replace("\n///\n", "\n")
+            .replace("/// ", "")
+            .replace("\n", " "),
     };
+    let [identifiers, what] = MARKER_FIELD_DOCS;
     vec![
-        field("identifiers", Shape::Iter(Elem::Token)),
-        field("what", Shape::One(Elem::Token)),
+        field("identifiers", Shape::Iter(Elem::Token), identifiers),
+        field("what", Shape::One(Elem::Token), what),
     ]
 }
 
@@ -179,6 +184,8 @@ pub struct Head<'a> {
 struct Field {
     name: String,
     shape: Shape,
+    /// The accessor's doc comment, or nothing for part of an enum variant.
+    doc: String,
 }
 
 /// A value enum's variant.
@@ -196,6 +203,8 @@ struct Surface {
     /// Node types and their fields, indexed by the numeric tag in the file.
     /// [`MARKER`] is one of them.
     nodes: Vec<(String, Vec<Field>)>,
+    /// The doc comment of each node type's first syntax kind.
+    node_docs: BTreeMap<String, String>,
     /// Each dispatch enum's variants in the facade, `(variant, node)`. Use
     /// [`Surface::variants`] for those in the file.
     enums: BTreeMap<String, Vec<(String, String)>>,
@@ -249,6 +258,7 @@ fn field(known: &[&str], owner: &str, name: &str, shape: &Shape) -> Result<Optio
     Ok(shape.map(|shape| Field {
         name: name.to_string(),
         shape,
+        doc: String::new(),
     }))
 }
 
@@ -262,15 +272,24 @@ impl Surface {
             .collect();
         let mut enums: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         let mut values: BTreeMap<String, Vec<Variant>> = BTreeMap::new();
+        let marker_doc = "Syntax that this version of F# doesn't have. See docs/syntax-wire.md.";
+        let mut node_docs = BTreeMap::from([(MARKER.to_string(), marker_doc.to_string())]);
         for line in &head.lock.lines {
             match line {
                 Line::Accessor {
-                    owner, name, shape, ..
+                    owner,
+                    name,
+                    shape,
+                    delegate,
                 } => {
                     let fields = nodes.get_mut(owner).ok_or_else(|| {
                         format!("accessor `{owner}::{name}` belongs to an unknown node type")
                     })?;
-                    fields.extend(field(ANSWERED, owner, name, shape)?);
+                    if let Some(mut field) = field(ANSWERED, owner, name, shape)? {
+                        let method = delegate.as_ref().unwrap_or(name);
+                        field.doc = comments::of_accessor(owner, method)?.to_string();
+                        fields.push(field);
+                    }
                 }
                 Line::Enum {
                     name,
@@ -320,7 +339,12 @@ impl Surface {
                         fields,
                     });
                 }
-                Line::Node { .. } | Line::Derive { .. } | Line::AliasOf { .. } => {}
+                Line::Node { node, kind } => {
+                    if !node_docs.contains_key(node) {
+                        node_docs.insert(node.clone(), comments::of_kind(kind)?.to_string());
+                    }
+                }
+                Line::Derive { .. } | Line::AliasOf { .. } => {}
             }
         }
         if nodes.insert(MARKER.to_string(), marker_fields()).is_some() {
@@ -345,6 +369,7 @@ impl Surface {
             module: head.module.clone(),
             serves: head.serves.iter().map(|v| **v).collect(),
             nodes: nodes.into_iter().collect(),
+            node_docs,
             enums,
             values,
         })
@@ -403,25 +428,58 @@ fn schema_fields(fields: &[Field]) -> String {
         .collect()
 }
 
+/// The names that a comment can use: `Node`, `Node.field`, `Enum` and `Enum.Variant`.
+fn names(s: &Surface) -> BTreeSet<String> {
+    let nodes = s.nodes.iter();
+    let nodes = nodes.map(|(name, fields)| (name, fields.iter().map(|f| &f.name).collect()));
+    let enums = s.enums.iter();
+    let enums = enums.map(|(name, variants)| (name, variants.iter().map(|(v, _)| v).collect()));
+    let values = s.values.iter();
+    let values = values.map(|(name, variants)| (name, variants.iter().map(|v| &v.name).collect()));
+    let all = nodes.chain(enums).chain(values);
+    all.flat_map(|(name, parts): (_, Vec<&String>)| {
+        let parts: Vec<String> = parts.iter().map(|part| format!("{name}.{part}")).collect();
+        parts.into_iter().chain([name.clone()])
+    })
+    .collect()
+}
+
 /// Describes an encoded tree using the notation in `docs/syntax-wire.md`.
-fn schema(s: &Surface) -> String {
+fn schema(s: &Surface) -> Result<String, String> {
+    let known = names(s);
     let mut out = format!(
         "-- GENERATED by tools/astgen from crates/cst/facades/{}.lock. The notation, how each\n\
-         -- value is written, and what {MARKER} means are in docs/syntax-wire.md.\n\n\
+         -- value is written, and what {MARKER} means are in docs/syntax-wire.md.\n\
+         --\n\
+         -- Below each node is what it is, and what its fields are. A field with a `?` can be\n\
+         -- missing. \"Always seen\" says that it never was in the files that we tried. Those are the\n\
+         -- F# compiler's own sources and tests, and a few that we wrote. That isn't a promise, so if\n\
+         -- your generator needs such a field and it is missing, refuse the file.\n\n\
          File = schema:digest nodes:[Node]\n\nNode =\n",
         s.module
     );
     for (tag, (name, fields)) in s.nodes.iter().enumerate() {
         out.push_str(&format!("  | {tag} {name}{}\n", schema_fields(fields)));
+        out.push_str(&comments::of_node(&known, name, &s.node_docs[name])?);
+        for f in fields {
+            out.push_str(&comments::of_field(&known, name, &f.name, &f.doc)?);
+        }
     }
     for (name, variants) in &s.values {
         out.push_str(&format!("\n{name} =\n"));
+        let docs = crate::facade::value_docs(name);
+        let docs = docs.ok_or_else(|| format!("`{name}` has no doc comment"))?;
+        out.push_str(&comments::of_node(&known, name, &docs.doc.join(" "))?);
         for (tag, v) in variants.iter().enumerate() {
             out.push_str(&format!(
                 "  | {tag} {}{}\n",
                 v.name,
                 schema_fields(&v.fields)
             ));
+            let doc = docs.variants.iter().find(|variant| variant.name == v.name);
+            if let Some(doc) = doc.filter(|variant| !variant.doc.is_empty()) {
+                out.push_str(&comments::of_node(&known, name, &doc.doc.join(" "))?);
+            }
         }
     }
     for name in s.enums.keys() {
@@ -430,7 +488,7 @@ fn schema(s: &Surface) -> String {
             out.push_str(&format!("  | {variant} &{node}\n"));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Returns the schema ID that the writer puts in the file header.
@@ -441,7 +499,9 @@ fn schema_id(schema: &str) -> u64 {
         .split_once("| --- | --- |\n")
         .expect("the document has a table of values");
     let table = table.lines().take_while(|line| line.starts_with('|'));
-    let schema = schema.lines().filter(|line| !line.starts_with("--"));
+    let schema = schema
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"));
     table
         .chain(schema)
         .flat_map(str::split_whitespace)
@@ -895,7 +955,7 @@ pub fn outputs(
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = Vec::new();
     for s in &surfaces {
-        let schema = schema(s);
+        let schema = schema(s)?;
         let module = &s.module;
         out.push((reader_path(module), reader(s, schema_id(&schema))));
         out.push((writer_path(module), writer(s)));
@@ -915,8 +975,6 @@ pub fn outputs(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::facade::{PUBLISHED, checked_in_lock, versions};
     use crate::lock;
