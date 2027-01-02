@@ -92,6 +92,19 @@ no check for code a set skips (fixed); no target comparison (the
 differing-declaration case, added for this after the undo first failed
 nothing: the generative oracle's union can't see it).
 
+## Parked until the independent design review
+
+Parked at 86842964 (2 January). An independent reviewer gets the code, the
+three rounds and this report after the quota resets on 6 January. They
+pick the sample for the cost count; the large count isn't run.
+
+**For the reviewer:** the user has decided that find-references takes the
+solution as its scope (#175). That change and this one meet in the same
+handler (`handlers/references.rs`, `project_references` and the response's
+error), and #175 lands first. This one will then be rebased onto it and
+join the two reasons into one answer: `UsesDifferBySymbols` is a value for
+that reason.
+
 ## Codex round 3 (on 79a851d3): the rule, before I build it
 
 Findings: `static member P` with `()` only under `TRACE` (property or
