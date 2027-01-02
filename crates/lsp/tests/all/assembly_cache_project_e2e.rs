@@ -227,6 +227,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
                     cache: &probe,
                     installed: &installed,
                     doubted: &DoubtedDlls::default(),
+                    mounts: &borzoi::vfs::Mounts::default(),
                 },
                 &observer,
             );
@@ -407,6 +408,7 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
             cache,
             installed: &installed,
             doubted: &DoubtedDlls::default(),
+            mounts: &borzoi::vfs::Mounts::default(),
         },
         &observer,
     );
