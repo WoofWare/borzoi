@@ -1,9 +1,12 @@
 # An `and` after a property's accessor, only where F# has it
 
-**Commit:** `736896477` on `claude/and-after-an-accessor`, one commit on top of `main` at `d6fdcd59b`. `main` has moved since, and it merges
+**Commit:** `575b94790` on `claude/and-after-an-accessor`, one commit on top of `main` at `d6fdcd59b`. `main` has moved since, and it merges
 without conflicts.
 
-**Ready for review, and it is small:** about 110 changed lines in `decls_member.rs`, and a grid. It answers both of Codex's findings on `1858`, and takes
+**Round 1's finding is fixed.** The message for an early `and` now only says what's wrong: "the accessor before this `and` has not ended". Its advice
+to move the `and` was wrong where the body is further left than the `with`.
+
+**It is small:** about 110 changed lines in `decls_member.rs`, and a grid. It answers both of Codex's findings on `1858`, and takes
 over that branch's checks on accessors. You were right that `main` accepts all of this in types too.
 
 ## What it claims
@@ -62,8 +65,9 @@ I left two things out of the grid that `main` misreads for other reasons: `{ new
 | All `cst` tests, with every grid | `e31080de6` | pass |
 | Sweeps `parser-corpus`, `parser-corpus-diff`, `print-roundtrip`, `infer-corpus-dump` | `e31080de6` | pass |
 | Sweep `recovery` | `736896477` | passes, with the nine lines gone |
+| The accessor grids, and fmt | `575b94790` | pass |
 
-`736896477` is `e31080de6` without those nine lines.
+`736896477` is `e31080de6` without those nine lines, and `575b94790` differs from it only in that message.
 
 **Left to CI:** the other crates' tests, the other sweeps and the whole-project gate.
 
