@@ -1,86 +1,108 @@
 # The first of a `let rec` group's cases counts (#2601)
 
-**Commit:** 49d20d0d9 on `claude/first-active-pattern-of-a-rec-group`, one commit on `main` at af351f7b6.
-This is the second version. It gives no answer in the two places that Codex's first round and the earlier
-report left wrong.
+**Commit:** 1afef02fa on `claude/first-active-pattern-of-a-rec-group`, one commit on `main` at 500201656.
+This is the third version. It leaves `rec` modules and the parameters of a `rec` group's bindings exactly as on `main`.
 
 ## What it does
 
-1. **In a `let rec … and …` group** where two active patterns have a case of one name, we name the first
-   binding's, as F# does. That holds in a module, a function and a class.
-2. **In a `module rec`, or a module of a `namespace rec`,** F# takes all the `let`s for one group. If more
-   than one binding of the module has a case or a literal of a name, a pattern with that name gets no answer.
-   If only one has, it's answered as before.
-3. **A parameter of a `rec` group's own bindings** (`and h (Z k) = …`) gets no answer if the group has a case or a
-   literal of that name.
+In a `let rec … and …` group where two active patterns have a case of one name, we now name the first binding's,
+as F# does. That holds after the group and in its bodies, in a module, a function and a class.
 
-Rules 2 and 3 go by name only, not by order. An `open` of the module and a path through it are as before.
+The scope keeps `main`'s entries in `main`'s order. On top of them it gets a second, marked entry for each name that
+two bindings of the group share, with the first binding's last. The lookup of a pattern passes over the marked
+entries in a `rec` module or namespace, and while it reads the heads of a `rec` group's bindings. So those places
+see what `main` sees, and read arguments as `main` does.
 
 ## What it changes
 
-The grid (`let_group_case_grid`) now has `module rec`, `namespace rec` and the parameter as places. It
-runs each group with and without another `Z` around it. F# judges 2,608 uses:
+F# judges 2,608 uses in the grid (`let_group_case_grid`):
 
 | On `main` | Now | Uses |
 |---|---|---|
 | wrong | right | 272 |
-| wrong | no answer | 361 |
-| no answer | right | 95 |
-| right | right | 567 |
-| no answer | no answer | 1,269 |
-| right | **no answer** | 44 |
-| any | **wrong** | **0** |
+| wrong | no answer | 28 |
+| no answer | right | 74 |
+| right | wrong or no answer | **0** |
+| unchanged: 611 right, 333 wrong, 1,290 no answer | | 2,234 |
 
-The 44 are all in `rec` modules with separate `let`s, in the body of the second or third pattern. `main` has
-seen only the first `Z` by then, and the first is what F# takes. Keeping them would need a rule that goes by order.
+- **In the places we don't touch** (1,378 uses), every answer is the same as on `main`, compared target by target. 333 of
+  them are wrong, as on `main`. The issue below is about those.
+- **Everywhere else** (1,230 uses), none is wrong.
+- The 28 are groups whose first binding is the literal `Z`. F# takes the literal, and we give no answer.
 
-The 95 come from a small extra change: a function with parameters and an attribute no longer counts as a possible
-`[<Literal>]`.
+The manifest pins each use. A wrong one is allowed only in the untouched places.
 
-A second, small test has the program with `h (Z k)` from the last report and the one from Codex's finding.
-We now give no answer for `Z` in either.
-
-## What it costs in the corpus
-
-Nothing. Six of sema's corpus sweeps pass and no manifest moved. They pin how many answers each file gets, so a
-lost one would show. The code is rare too: of 6,400 F# files in the compiler's repository, four have a `rec`
-module or namespace and the same case name twice in the file, by a rough text search. No `let rec` group there
-shares a case.
+A second test has four programs about arguments: the one from the first report, one for each of the two findings of
+round 2, and the `module rec` one from round 1. It pins the line that we and F# name for the case and its
+arguments. It passes on `main` too, unchanged. I wrote the two for round 2 from the findings' text, so they may not
+be Codex's own programs.
 
 ## Checks, on the commit as pushed
 
 - `cargo fmt --check`, workspace clippy, featureless clippy and strict rustdoc for `borzoi-sema`: pass.
 - `borzoi-sema`'s tests: 1,975 + 382 + 4 passed, none failed. The harness's `hostile` tests: 90 passed.
-- Sweeps: `resolve-corpus`, `attr-resolution`, `silent-region`, `auto-open-member`, `infer-corpus-diff` and
-  `infer-corpus-dump` pass.
-- **Undone in parts:** the grid fails without the `rec` module rule, without the parameter rule, without counting
-  literals, and without the order in a module. I undid the order in functions and classes, and the attribute part,
-  only in the first version, where the grid failed each time.
+- Six corpus sweeps pass and no manifest moved: `resolve-corpus`, `attr-resolution`, `silent-region`,
+  `auto-open-member`, `infer-corpus-diff` and `infer-corpus-dump`.
+- `main` has gained one commit since (#2618). This merges with it cleanly; I haven't tested the merge.
 
-`main` has gained two commits since (#2609, #2612). This merges with them cleanly; I haven't tested the merge.
+- **Undone in parts:** without the module, function or class part, without either of the two conditions that leave
+  places alone, or if a function with an attribute counts as a literal, a test fails each time.
 
-**Not done:** no fresh tester has seen the second version, to save quota. The sweeps `infer-incremental` and
-`infer-extension-damage` ran only on the first version. Left to CI: those two, the other crates' tests, and the
-whole-project gate.
-
-## What it doesn't claim
-
-- **Another kind of declaration in a `rec` module:** an `exception Z` or a union case `Z` after the pattern still
-  takes the name from it, where F# takes the pattern's. That's #2147, and `main` does the same.
-- **A literal first in a group:** we give no answer, where F# takes the literal.
+**Not done:** no fresh tester has seen this version, to save quota. Left to CI: `infer-incremental`,
+`infer-extension-damage`, the other crates' tests and the whole-project gate.
 
 `claude/our-answers-at-every-name-1113` still stands on the first version. Its manifest may move when it's rebased.
 
-## Worth an issue?
+## Text for the issue
 
-Only a small one, for the missing answer. A text, if you want it:
-
-> **sema: a parameter of a `let rec` group's binding gets no answer where it uses the group's own active pattern**
+> **sema: in a `rec` module, and in the parameters of a `let rec` group, a shared active-pattern case goes to the wrong pattern**
+>
+> Two places are wrong on `main`, in programs that F# accepts.
+>
+> **1. A `module rec`, or a module of a `namespace rec`.** F# takes all of the module's `let`s for one group, so the
+> first declaration in the module counts. We take the last one before the use:
 >
 > ```fsharp
-> let rec (|Z|_|) (q: int) = if q = 0 then Some q else None
-> and h (Z k) = k
+> module rec First
+> let (|Z|W|) (q: int) = if q = 0 then Z else W
+> let rec (|Z|X|) (q: int) = if q = 0 then Z else X
+> and (|Z|Y|) (q: int) = if q = 0 then Z else Y
+> let u q = match q with Z -> 0 | _ -> 1      // F#: line 2. We say line 4.
 > ```
 >
-> F# reads the `Z` in `h (Z k)` as the group's case. We give no answer, because parameters are read before the
-> group's cases are in scope. Done when it gets F#'s answer, with `k` still a new name.
+> A literal counts as well. Here F# takes the first `Z`, and we give no answer:
+>
+> ```fsharp
+> module rec First
+> let (|Z|A|) (q: int) = if q = 0 then Z else A
+> let rec (|Z|B|) (q: int) = if q = 0 then Z else B
+> and [<Literal>] Z = 1
+> let u q = match q with Z -> 0 | _ -> 1
+> ```
+>
+> **2. A parameter of a `rec` group's binding.** It sees the group's own cases. We read it before they're in scope, and
+> take an outer one:
+>
+> ```fsharp
+> module First
+> let k = 1
+> let rec (|Z|_|) (k: int) (q: int) = if q = k then Some q else None
+> and (|Z|X|) (q: int) = if q = 0 then Z q else X
+> let f () =
+>     let rec (|Z|_|) (q: int) = if q = 0 then Some q else None
+>     and h (Z k) = k                         // F#: the Z one line up. We say line 4.
+>     0
+> ```
+>
+> **Giving no answer isn't a fix.** The case also says how its arguments are read, so a fix has to keep their shape.
+> Two attempts that took only the name away made right answers wrong:
+>
+> - If `Z` takes a parameter, then in `and h (Z k) = k`, `k` is the value `k` around the group. Without `Z`'s shape, `k` became
+>   a new name.
+> - In `match q with Z (K 1) v -> …` in a `module rec`, `K` is a function. Without `Z`'s shape, it was read as a
+>   pattern's constructor.
+>
+> In a `rec` module, kinds matter too (#2147): an exception or union case of the name loses to the pattern.
+>
+> `let_group_case_grid` has both places. **Done when** none of its rows has a `w`, and `the_arguments_of_a_shared_case`
+> gives F#'s line, or none, for every case, with the arguments no worse than now.
