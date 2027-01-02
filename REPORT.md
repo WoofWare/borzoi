@@ -1,6 +1,6 @@
 # `agrees`: tell a library's types of one name apart in the grids
 
-Branch `claude/grids-tell-apart-types-of-one-name`, commit `f1afa2efb`, one commit on `origin/main` `2142bee41`. Tests only. This replaces `393001e22`, with the finding of Codex's round 2 fixed.
+Branch `claude/grids-tell-apart-types-of-one-name`, commit `06f26224e`, one commit on `origin/main` `a86d0df5e`. Tests only. This replaces `f1afa2efb`, with both findings of Codex's round 3 fixed.
 
 ## In short
 
@@ -11,11 +11,16 @@ Branch `claude/grids-tell-apart-types-of-one-name`, commit `f1afa2efb`, one comm
   - **for whatever is declared inside something** (a constructor, a member, a union case, a nested type or module), the same path of types and modules around it, each by its compiled name (``Event`2``) and its number of type parameters.
 - `name_env_grid::names_exactly` is gone. Its two callers use `agrees`, which now checks more than it did.
 
+## The two findings of round 3
+
+- **Numbers were taken off a member's name too,** so a property ``Foo`1`` agreed with `Foo`. Now no name is taken apart. F# writes the types around a declaration by their F# names or by their compiled ones, so the comparison makes both spellings and wants one of them exactly.
+- **The test only counted that one declaration agreed.** Now each probe has the documentation id of the one it expects, written by hand. `agrees` doesn't use those ids. Nothing else in that namespace may agree, whatever its name is.
+
 ## The finding of round 2
 
 `A<T>.B` and `A.B<T>` in a C# library were taken for each other. Now one rule covers everything that is declared inside something, as you asked.
 
-It also showed the opposite mistake: F# writes the first one's full name as ``A`1.B``, so a right answer about it could never have agreed. The names are now compared without those numbers, as the path has them.
+It also showed the opposite mistake: F# writes the first one's full name as ``A`1.B``, so a right answer about it could never have agreed.
 
 ## The two findings of round 1
 
@@ -31,20 +36,20 @@ It also showed the opposite mistake: F# writes the first one's full name as ``A`
 
 ## How I know
 
-- **New test, `a_record_agrees_with_one_declaration_of_its_name`:** for 17 uses of `List`, `Event`, `Choice`, `Task`, `Task.Factory`, a type beside its module, and the nested C# types `A<T>.B`, `A.B<T>`, `A<T>.C<U>` and `A.C<T, U>`, it takes F#'s record and everything in the environment with that full name. Exactly one may agree:
-  - with the record as it is, and without its place;
-  - with every declaration at one place (the first finding).
-- None may agree if the record has no number (the second finding), another place, or around it another compiled name or one more parameter.
-- **Each part undone on its own** makes that test fail: a larger count, a missing count, the kind, the place, the name and the number of the type around it, the path around a nested type, and the numbers in F#'s full name. The last two are new, and I undid them on this version; the others on the one before.
+- **New test, `a_record_agrees_with_one_declaration_of_its_name`,** with 19 uses: `List`, `Event`, `Choice`, `Task`, `Task.Factory`, a type beside its module, the nested C# types `A<T>.B`, `A.B<T>`, `A<T>.C<U>` and `A.C<T, U>`, and the properties `Foo` and ``Foo`1``. Of everything in that namespace, only the expected one may agree:
+  - with F#'s record as it is, and without its place;
+  - with every declaration at one place.
+- None may agree if the record has no number, another place, or around it another compiled name or one more parameter.
+- **Each of nine parts undone on its own** makes that test fail, all on this version: a larger count, a missing count, the kind, the place, the name and the number of the type around it, the path around a nested type, the spelling by compiled names, and taking numbers off every part of a name.
 
 ## Checks
 
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, clippy on the workspace, featureless clippy (sema), strict rustdoc | pass |
-| The sema tests that use the comparison or the C# fixture (which has the four new types), with their groups | 626 pass |
+| The sema tests that use the comparison or one of the two fixtures that I added types to, with their groups | 632 pass |
 
-- The full sema tests passed on `a53d8f3e6` (381 + 1,961), before both rounds. I didn't run them again, to save quota.
+- The full sema tests passed on `a53d8f3e6` (381 + 1,961), before the review rounds. I didn't run them again, to save quota.
 - Left to CI: those, the other crates' suites, the sweeps and the project check.
 - The tests ran in the `gate` profile (optimised, with debug assertions).
 
