@@ -2702,7 +2702,14 @@ fn item<V: Version, K: Context>(
                 )
                     .prop_map(move |(name, value)| {
                         let scope = bind_use(&s2, &name);
-                        (CompItem::Use(UseBinding { name, value }), scope)
+                        (
+                            CompItem::Use(UseBinding {
+                                doc: None,
+                                name,
+                                value,
+                            }),
+                            scope,
+                        )
                     })
                     .boxed()
             }),
@@ -3804,7 +3811,11 @@ fn field_type(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<Type
 
 fn union_field(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<UnionField> {
     (prop::option::of(binder()), field_type(typars))
-        .prop_map(|(name, ty)| UnionField { name, ty })
+        .prop_map(|(name, ty)| UnionField {
+            doc: None,
+            name,
+            ty,
+        })
         .boxed()
 }
 

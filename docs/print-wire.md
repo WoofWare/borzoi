@@ -129,7 +129,7 @@ RecordField = doc:DocComment? attributes:[Attribute] is_mutable:bool name:Ident 
 
 UnionCase = doc:DocComment? name:UnionCaseName fields:[UnionField]
 
-UnionField = name:Ident? ty:Type
+UnionField = doc:DocComment? name:Ident? ty:Type
 
 ExceptionDefn = doc:DocComment? name:ExceptionName fields:[UnionField]
 
@@ -259,7 +259,7 @@ Comp* = init:[CompItem] last:Stmt
 CompItem =
   | 0 Stmt stmt:Stmt
   | 1 Let bindings:LetBindings
-  | 2 Use name:UseName value:Expr
+  | 2 Use doc:DocComment? name:UseName value:Expr
   | 3 LetBang binding:LetBang                   -- in a builder's body
   | 4 UseBang name:UseName value:Expr           -- in a builder's body
 
@@ -454,7 +454,8 @@ Where two forms look alike, or a name does not say enough:
 - A `DocComment` is the `///` lines before a declaration, without the slashes and the one space
   that follows them. A `\n` separates two lines. F# reads it as XML if the first line that isn't
   empty starts with `<`, and otherwise as plain text; the variant has to agree. The field `doc` of a
-  [syntax tree](syntax-wire.md#doc-comments) has the same form, so you can copy a comment.
+  [syntax tree](syntax-wire.md#doc-comments) has the same form, so you can copy a comment. F# has no
+  use for a comment on a `let!`, a `use!` or an `and!`, so none of those has a `doc`.
 - `[<A>]` and `[<A()>]` are both an attribute of `List Empty`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
   `MethodApp` passes an argument list, `f (a, b)`. So `f ()`, a call given

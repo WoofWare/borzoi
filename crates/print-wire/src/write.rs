@@ -402,7 +402,8 @@ impl Writer {
         self.list(case.fields(), Self::union_field)
     }
 
-    fn union_field(&mut self, UnionField { name, ty }: &UnionField) -> Written {
+    fn union_field(&mut self, UnionField { doc, name, ty }: &UnionField) -> Written {
+        self.doc(doc.as_ref())?;
         self.option(name.as_ref(), |w, name| {
             w.ident(name);
             Ok(())
@@ -1033,8 +1034,9 @@ impl Writer {
                 self.tag(1);
                 self.let_bindings(bindings.bindings())
             }
-            CompItem::Use(UseBinding { name, value }) => {
+            CompItem::Use(UseBinding { doc, name, value }) => {
                 self.tag(2);
+                self.doc(doc.as_ref())?;
                 self.use_name(name);
                 self.expr(value)
             }

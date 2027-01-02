@@ -436,7 +436,9 @@ impl Printer {
                 });
             }
             TypeRepr::Union { cases, .. } => {
-                let has_doc = cases.as_slice().iter().any(|case| case.doc().is_some());
+                let has_doc = cases.as_slice().iter().any(|case| {
+                    case.doc().is_some() || case.fields().iter().any(|f| f.doc.is_some())
+                });
                 for case in cases.as_slice() {
                     if has_doc {
                         self.newline_at(self.home + 2);
@@ -667,14 +669,23 @@ impl Printer {
 
     /// A union case or an exception, `name of fields`.
     fn case(&mut self, name: &Ident, fields: &[UnionField]) {
+        // As in a record, if any field has a doc comment, start a line for every
+        // field.
+        let has_doc = fields.iter().any(|field| field.doc.is_some());
         self.ident(name);
         for (i, field) in fields.iter().enumerate() {
             self.out.push_str(if i == 0 { " of " } else { " * " });
-            if let Some(name) = &field.name {
-                self.ident(name);
-                self.out.push_str(" : ");
+            if has_doc {
+                self.newline_at(self.home + 4);
             }
-            self.ty(&field.ty);
+            self.starting_here(|p| {
+                p.doc_lines(field.doc.as_ref());
+                if let Some(name) = &field.name {
+                    p.ident(name);
+                    p.out.push_str(" : ");
+                }
+                p.ty(&field.ty);
+            });
         }
     }
 
@@ -701,7 +712,14 @@ impl Printer {
     /// Print a doc comment above the declaration that follows, which starts in
     /// the current column.
     fn doc_lines(&mut self, doc: Option<&DocComment>) {
-        for line in doc.into_iter().flat_map(DocComment::lines) {
+        let Some(doc) = doc else { return };
+        // F# warns about a comment after other text on its line (FS3879), such as
+        // the `(` before a `let` in an expression.
+        let before = self.out.trim_end_matches(' ');
+        if !before.is_empty() && !before.ends_with('\n') {
+            self.newline_at(self.home);
+        }
+        for line in doc.lines() {
             self.out.push_str("///");
             if !line.is_empty() {
                 // Without the space, a line that starts with `/` would make this
@@ -1238,7 +1256,10 @@ impl Printer {
             match item {
                 CompItem::Stmt(s) => self.stmt(s),
                 CompItem::Let(bindings) => self.let_bindings(bindings.bindings()),
-                CompItem::Use(u) => self.use_binding("use ", &u.name, &u.value),
+                CompItem::Use(u) => {
+                    self.doc_lines(u.doc.as_ref());
+                    self.use_binding("use ", &u.name, &u.value);
+                }
                 CompItem::UseBang(u) => self.use_binding("use! ", &u.name, &u.value),
                 CompItem::LetBang(b) => {
                     self.out.push_str("let! ");
@@ -1795,9 +1816,12 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             ListBody::Range(r) => all(&mut [&r.from, &r.to].into_iter().chain(r.step.as_ref())),
             ListBody::Comp(c) => comp_on_one_line(c.comp(), budget),
         },
-        // A recursive group breaks the line before each `and`.
+        // A doc comment starts a line, and a recursive group breaks the line before
+        // each `and`.
         Expr::LetIn { bindings, body } => match bindings.bindings() {
-            LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
+            LetBindings::NonRec(b) => {
+                b.doc().is_none() && all(&mut [b.body(), &**body].into_iter())
+            }
             LetBindings::Rec(_) => false,
         },
         Expr::Object(object) => object.members.is_empty(),
@@ -2956,6 +2980,7 @@ mod tests {
                 .unwrap(),
             ),
             CompItem::Use(crate::tree::UseBinding {
+                doc: None,
                 name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
                 value: name("e"),
             }),

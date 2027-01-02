@@ -3,8 +3,8 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
 ConsumePlugin/Generated.fs	kept=2 dropped=0 docs=6
 ConsumePlugin/Generated2SwaggerGitea.fs	kept=497 dropped=0 docs=662 docs lost: 330 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=12 dropped=0 docs=12 docs lost: 8 on a `let` or `use` in an expression, 4 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedArgs.fs	kept=117 dropped=0 docs=66 docs lost: 44 on a `let` or `use` in an expression, 15 on a type extension (F# ignores it)
+ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=12 dropped=0 docs=20 docs lost: 4 on a type extension (F# ignores it)
+ConsumePlugin/GeneratedArgs.fs	kept=117 dropped=0 docs=110 docs lost: 15 on a type extension (F# ignores it)
 ConsumePlugin/GeneratedCapturingMock.fs	kept=50 dropped=0 docs=55
 ConsumePlugin/GeneratedCapturingMockNoAttributes.fs	kept=30 dropped=0 docs=39
 ConsumePlugin/GeneratedCatamorphism.fs	kept=8 dropped=0 docs=14
