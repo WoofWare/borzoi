@@ -1,13 +1,13 @@
 # #2197, second restart: no answer for a renamed property, and nothing else silenced
 
-Branch `claude/renamed-properties-by-type-2197`, one commit on `9536cf3ad`: `1bac28ae39bcfd1e468dec88f39fb192bfa5d2e7`.
+Branch `claude/renamed-properties-by-type-2197`, one commit on `5beb87a2c`: `99a86e98d6569790a4850d71ad6231b0c9e2d0b6`.
 
-It follows your five points. It is 306 lines of product code and 62 of comments.
+It follows your five points. It is 376 lines of product code and 72 of comments, with 74 of `main`'s lines replaced.
 
 ## What it claims
 
 - If a type has a property or event that `[<CompiledName>]` renames, none of its names gets an
-  answer on that type, or on a type that may inherit from it. Nor does the path in front of the name. (One case more: finding 1.)
+  answer on that type, or on a type that may inherit from it. Nor does the path in front of the name. (One case more: finding 1 of round 3.)
 - Its names are the F# one, the compiled one, and both with `get_` and `set_`. An event also has both with
   `add_` and `remove_`.
 - **Everything else is as on `main`.** No other name of the type changes, and no member is taken
@@ -18,6 +18,45 @@ hides or lists without the attribute (#2510).
 
 **One thing is wider than you wrote:** in `New.Shapes.T.Prop`, the module `Shapes` has no answer either, and
 not just `T`. `main` has one way to decline a path, which is the whole of it.
+
+## The findings of round 4
+
+1. **A parent's lookup reads no unrelated type any more.** There were two scans behind it, and not one:
+   - *The assembly by name* went over every type. There is one index of the DLLs by name now, made once per environment.
+     `unique_assembly_key_for_name`, which `main` uses for abbreviations, and `il_type_definition`, which the LSP uses, go through it as well, so
+     there is no second way to ask. A test holds it to the rule for every list of up to three DLLs whose names
+     differ in case, repeat or aren't known.
+   - *The type by name* went over its whole namespace, which for `System.Object` is all of `System`. `main` has an index by compiled
+     name already, so this is a lookup in that.
+
+   **Held by a count:** in tests, `AssemblyEnv::entity` counts its calls. `a_lookup_of_a_renamed_name_reads_no_unrelated_type` takes
+   first lookups on heirs of `System.Object`, of a type and of an interface of the same library. Each reads as many
+   types with 100 others beside each of these as with 3. Before the fix it was 514 against 29.
+2. **Both grids go through one function, `check`,** which asks F#, runs inference, and returns the faults of the program as a whole:
+   the binders that borzoi misses, and F#'s errors for no file.
+
+**What it costs on the corpus** (`sema_counts`, release build, each file against the BCL and FSharp.Core, where no property is renamed):
+
+| | allocations per byte of source, `main` → here | instructions, `main` → here |
+|---|---|---|
+| what it ran on | 290 files, 12.7 MB | FSharp.Core's 35 files, 1.6 MB (callgrind) |
+| `resolve_file` | 1.162 → 1.162 | 2,198.1 M → 2,197.1 M |
+| `infer_file` | 0.121 → 0.121 | 272.8 M → 271.6 M |
+| reading the libraries | | 1,008.4 M → 1,010.0 M (+0.16%): looking for renames |
+
+Each file is checked alone there, so F#'s other sources are missing for most of them. It says what an ordinary lookup
+costs, and not one of a renamed name: no library there has any.
+
+**What else is asked per receiver or per lookup?** I went through the change again:
+
+| what | how much it reads |
+|---|---|
+| is the name renamed anywhere | one set, made once per environment. For any other name, the lookup stops here |
+| a type's parents | once per type |
+| the levels above the type, and `main`'s chain of them | those levels only, for each lookup of a renamed name |
+| **a nested parent** | the types beside it in its enclosing type or module, once per heir. `main`'s `nested` does the same for each path through a module. I left it |
+| `open type` | the type's own names |
+| the reader | once per DLL |
 
 ## Is the list of names closed?
 
@@ -58,25 +97,11 @@ give a wrong answer if a name were missing from the list.
    metadata doesn't have it, so the grid adds one where a path writes `<1>`.
 4. **A module** is never asked for its parents.
 
-## The findings of round 2
+## Rounds 1 and 2, in short
 
-1. **Every lookup by name on a type asks `refuses` first.** `all_lookups_refuse_a_name_or_none_does` has your property: for
-   each type of four libraries and each of sixteen names, all of these refuse, or each has what it has without any renamed
-   property. Patterns have a unit test, as that lookup isn't public.
-2. **An error that F# reports for no file** fails the grid. It showed that F# can't find the members of types that
-   swap names, so those pairs are in the reader's tests and not in the grid.
-3. **The exemption** for a changed `static` holds only for a lost answer after an `open type`.
-
-## The findings of round 1
-
-1. **The preference for the plain type is gone,** also within one DLL. No package here has the case. In one DLL it was
-   right, and F#'s order there is known, so `Result2.Ok` now has no answer if `Result2<'a>` renames `Ok`. It is a
-   path that can mean either type, and borzoi gives none today if both simply have the name. The grid has both
-   forms.
-2. **A parent counts as read only if it is exactly the one that the reference means:** the assembly, the name, the number
-   of type parameters, and forwarders followed. `main` has that lookup (`il_type_definition`), which the
-   LSP's documentation uses. Anything short of one sure match refuses. Each type's parents are looked up once.
-3. **`get_X`** is used, and older and base types have it. They can't have `X` too, which F# rejects.
+- No preference for the plain type, across DLLs or in one. A parent counts as read only if it's exactly the one that the reference
+  means. Every lookup by name on a type asks `refuses` first, and a test compares them all. An error that F#
+  reports for no file fails the grid. The exemption for a changed `static` holds only after an `open type`.
 
 **The look through for the same form,** "we found something like it, so we're sure":
 
@@ -144,8 +169,9 @@ refuses the name or to another of its name, or the module in front of it.
   test states: after `open type`, a renamed property that becomes static can withdraw an answer.
 - The reader's own tests have the dotted name, in a reference assembly where only the signature shows it,
   and what the accessors say where the signature can't be read.
+- `a_lookup_of_a_renamed_name_reads_no_unrelated_type` and `an_assembly_name_is_one_dlls_or_nothing`: above.
 - A unit test has what a parent's reference can and can't mean, and the lookups on an instance.
-- **I undid 19 parts one at a time** in round 1, eight more in round 2, five in round 3, and seven in this one. Each fails a test.
+- **I undid 19 parts one at a time** in round 1, eight more in round 2, five in round 3, seven in round 4, and seven in this one. Each fails a test.
 
 ## What it costs
 
@@ -156,17 +182,17 @@ refuses the name or to another of its name, or the module in front of it.
 
 ## Checks
 
-On this commit (`main` has one more since, the lexer's #2606, and it merges cleanly):
+On this commit (`main` has one more since, #2612, and it merges cleanly):
 
 - `cargo fmt --check` and Clippy on the workspace, and strict rustdoc for `assembly` and `sema`: clean.
-- All of `borzoi-assembly` (600, 506, 7), `borzoi-sema`'s 383 library tests, and 296 others of it: the four of
-  `renamed_properties_diff`, and those of libraries and of members on an instance.
+- **All of `borzoi-assembly`** (600, 506, 7) **and `borzoi-sema`** (385, 1,977, 4). No manifest moves.
+- `borzoi`'s tests of documentation and completion (88 and 181), as they use `il_type_definition` too.
 - The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 
-**Not repeated, to save quota:** all of `borzoi-sema`, and the round 1 reviewer's 26 sets, both last run on round 2's code;
-and the comparison of the reader over 210 DLLs (round 1's).
+**Not repeated:** the round 1 reviewer's 26 sets (last on round 2's code), and the comparison of the reader over 210
+DLLs (round 1's).
 
-**Left to CI:** all of `borzoi-sema`, `borzoi`, `borzoi-corpus-diff`, the sweeps, and the gate's other steps.
+**Left to CI:** the rest of `borzoi`, `borzoi-corpus-diff`, the sweeps, and the gate's other steps.
 
 ## For the 1981 session
 
