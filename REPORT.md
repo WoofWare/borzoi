@@ -1,4 +1,43 @@
-# 2502-withhold, part A: now 44b7867df, on names-in-reach 8a0feeefb
+# 2502-withhold, part A: now bb5495af4, on names-in-reach 8a0feeefb
+
+## Update: Codex round 1 (eight findings) fixed
+
+**No single resolver function takes every use apart**, so I repaired my
+reading rather than hook the resolver: dotted paths go through three
+`Segments` sites, bare names (the common case, the issue's `C1`) through
+the name tables each `open` contributes, case patterns and attributes
+through their own. The repair reuses the resolver's `rooting::split_root`
+and `extension_names::parenthesised_operator`.
+
+1. `global.`: a path starting with it is read from the root alone (no
+   `open`s), and `open global.B` opens `B` (`split_root`).
+2. `U.C2`: a union's cases are listed behind the union's name too.
+3. One entry per friend library (`Friend { grants, names }`), so an
+   unreadable index can't shift the grants.
+4. `Ops.(++)` and a bare `a +! b`: operators by their compiled name
+   (`op_PlusPlus`), as the index lists them.
+5. Every definition in the file keeps its answer, whatever it is.
+6. A header's path is kept once, with a length per prefix.
+7. `friend_assembly` asserts by itself that F# binds `C1` to `B.Whole.C1`.
+8. `AssemblyEnv::forget_friends` (test-support), which
+   `BORZOI_HIDE_GRANTS` now uses: no friends at all.
+
+**Grid dimension, how a use is written:** bare, in backticks, paths of two
+and three names, from `global.`, a case behind its type (the decoy union
+now has the cell's name), an operator (new kind) bare, in parentheses and
+behind its module, and a definition of the name in the project.
+
+**Undo checks:** 5 bites in the grid ("a definition's answer went"). 2
+doesn't in the grid (main gives `U.N` no answer when two opened unions share
+the name), so a unit test holds it and fails without it. 1, 4 and the
+backticks are held by a unit test of the reading, each form directly.
+
+**Checks:** fmt, workspace clippy, featureless clippy sema/assembly, strict
+docs; tests: lsp, corpus-diff pass; sema all but `library_names_diff` (the
+fcs-dump timeout under load), which passes alone with the longer timeout.
+PawPrint.Test and Expect.Test: unchanged, 6 and 4 withheld.
+
+---
 
 ## Update: rebased onto step 4's final version
 
