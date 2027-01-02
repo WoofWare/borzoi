@@ -30,9 +30,17 @@
 //!     so the source is byte-identical and FCS is not fed BOMs its real consumers
 //!     would have stripped.
 //!
-//! Build optimised, feed both sides the same path list:
-//!   cargo build -p borzoi-cst --release --example parse_bench
-//!   target/release/examples/parse_bench 6 < paths.txt
+//! Feed both sides the same path list. Link the loop against the release
+//! library directly. Building this as a Cargo example would enable the
+//! crate's dev-dependencies, including a second tree builder for comparison.
+//!
+//! ```sh
+//! cargo build --release -p borzoi-cst --lib
+//! rustc --edition=2024 -O -L dependency=target/release/deps \
+//!   --extern borzoi_cst=target/release/libborzoi_cst.rlib \
+//!   crates/cst/examples/parse_bench.rs -o target/parse_bench
+//! target/parse_bench 6 < paths.txt
+//! ```
 
 use std::collections::HashSet;
 use std::io::Read;
