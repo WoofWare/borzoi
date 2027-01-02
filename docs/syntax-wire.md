@@ -64,7 +64,130 @@ What a facade's accessors answer is written as it is, but for this:
   `ActivePatName`'s `name_range`, has no field, and one that answers with a name
   and its range has the name for its field.
 
-A comment is not here, unless it is the doc comment of a declaration.
+### What a tree leaves out
+
+If Doggerel reads a file as F# does, then the tree says all that F#'s own syntax tree says, except for
+these:
+
+- Where anything is in the file. So the tree has the word `__LINE__`, and not its value.
+- The path of the file. If a file has neither a namespace nor a module declaration at its top, F# names its
+  module after the file, so the tree doesn't have that name. It is a module whose `is_anon` is true.
+- Comments, unless they are the doc comments of declarations.
+- `#nowarn` and `#warnon`.
+- `#if`, `#else` and `#endif`. The tree has the code that the symbols in the [manifest](generator-manifest.md)
+  select, which might not be the symbols that the project is built with. Nothing says that there is other code,
+  or that this code has a condition.
+- Words and signs that can be there or not without a difference, such as the `in` after a `let`, the `|` before
+  a first case, or `;;`.
+- Which of two ways to write the same thing the file uses: `elif` or `else if`; `for x in xs -> y` or
+  `for x in xs do yield y`; `A<int>.B` or `A<int>.B< >`; `exception E` or `exception E with`, where
+  nothing follows the `with`; a separator after the last field of a record, or none; and, in a call such
+  as `(^a : (static member M : ^a -> int) x)`, `^a` or `(^a)` before the colon.
+
+This is tested, but not proven. If two files that mean different things have the same tree, and this list
+doesn't say why, then that is a bug.
+
+### Names and paths
+
+A `LongIdent` is a path, such as `System.Int32`. Most of its `idents` are names, but some aren't:
+
+| not a name | where it can be |
+| --- | --- |
+| `_` | the first part of `GetSetMember.name`, `LongIdentPat.head` |
+| an operator | any part of `DotGetExpr.long_ident`, `LongIdentExpr.long_ident`, `RecordField.field_name`; the last part of `GetSetMember.name`, `LongIdentPat.head` |
+| `base` | the first part of `LongIdentExpr.long_ident`, `RecordField.field_name` |
+| `global` | the first part of any path, but for `DotGetExpr.long_ident`, `ExternDecl.name`, `LongIdentAppType.path`, `ModuleAbbrevDecl.ident`, `ModuleOrNamespace.long_id`, `NestedModuleDecl.long_id` |
+| `mod` | any part of `DotGetExpr.long_ident`, `LongIdentExpr.long_ident`, `RecordField.field_name`; the last part of `GetSetMember.name`, `LongIdentPat.head` |
+| `new` | the whole of `LongIdentPat.head` |
+| `or` | any part of `DotGetExpr.long_ident`, `LongIdentExpr.long_ident`, `RecordField.field_name`; the last part of `GetSetMember.name`, `LongIdentPat.head` |
+
+For example, there is one in each of `member _.P = 1`, `List.(@)`, `base.Dispose`, `global.System.Int32`,
+`7 mod 2` and the constructor `new (x) = T(x, 1)`. The field `ident` of a `NamedPat` or a `ValSig` can be
+`mod`, `or` or an operator too.
+
+An operator has the text that it has in the file. So `.. ..`, which makes a range with a step, can have any
+number of spaces in it.
+
+To tell one of these from a name, look at it before you take the backticks off. A name that has
+backticks is always a name: `` ``global`` `` is one, and `global` isn't.
+
+**If you copy a path to a print tree, look for `global` first.** An `Ident` takes the text of any word, so
+if you copy this one, you get a name that is printed in backticks. Then ``` ``global``.System.Int32 ``` is a
+path from something that is called `global`. Instead, use the `Global` form of an
+[`EntityRef` or a `ValueRef`](print-wire.md), with the names that come after it, or refuse the path.
+
+The others can't go wrong without an error, or don't matter, but for one operator:
+
+- An `Ident` refuses an operator and `_`. The print tree has other nodes for operators. **But it takes
+  `.. ..` with more than one space in it**, and prints that as a name in backticks. If you copy the
+  definition of this operator, you define a function with an odd name instead. So look for it, whatever
+  spaces it has.
+- In F#, `base` and `mod` mean the same with backticks as without.
+- `or` is only there if the file has `(or)`, which Doggerel reads and F# doesn't. So that file doesn't
+  compile.
+- `new` is only in a `MemberMethod` whose `leading_keyword` is `New`.
+
+**The name of an active pattern** in parentheses, such as `(|Even|_|)`, isn't in `idents` at all. It is in one of
+these fields:
+
+| field | where the name is |
+| --- | --- |
+| `LongIdentPat.active_pat_name` | after the `head`, as in the pattern `Numbers.(\|Even\|_\|) x` or the member `x.(\|Even\|_\|) y` |
+| `NamedPat.active_pat_name` | in place of the `ident` |
+| `ValSig.active_pat_name` | in place of the `ident` |
+| `LongIdent.active_pat_names` | in any other path, as in the expression `Numbers.(\|Even\|_\|) x`. `active_pat_positions` says how many of the `idents` come before each |
+
+So if you copy a path and not this, look at the field and refuse if it has something. The `name` of a
+`GetSetMember` doesn't say that there is one: look at the `active_pat_name` of its `head_pat`.
+
+F# reads ``` ``|Even|_|`` ``` as the name of an active pattern too, and that one is like any other name in
+backticks: it is one of the `idents`, or the `ident`. As an `Ident`, it still means the active pattern.
+
+### Fields that are easy to miss
+
+These pairs mean different things, and most of them differ in only one field:
+
+| F# | how they differ |
+| --- | --- |
+| `-x`, a negation, and `(-) x`, a function that subtracts from `x` | `is_prefix` of the `AppExpr` is true for the first |
+| `(f x)[0]`, which can be an index, and `(f x) [0]`, which is a call | `is_adjacent` of the `AppExpr` is true for the first |
+| `f(?x = y)`, which passes an option, and `f(x = y)`, which passes a value | in the first, the name is a `LongIdentExpr` whose `is_optional` is true. In the second, it is an `IdentExpr` |
+| `extern string \| null f()` and `extern string f()` | `null_positions` of the `ExternRet` is empty for the second. An `ExternArg` has it too |
+| `T(1) then f ()` and `T(1); f ()`, in a constructor | in the first, `after_then` of the `SequentialExpr` has the position of `f ()` |
+| `let private a, b = 1, 2` and `let a, b = 1, 2` | in the first, the `NamedPat` of `a` has an `access`. A modifier before the name of a whole binding is the `access` of the `Binding` |
+
+A [print tree](print-wire.md) has no form for an `extern`, for a `then` like this one, or for a modifier inside a
+pattern. So if you copy to a print tree, refuse those.
+
+A directive such as `#r "a.dll"` is usually one of the `decls` of its module or namespace. If it comes before
+the file's first `namespace`, it is in the `hash_directives` of the file.
+
+`__LINE__`, `__SOURCE_FILE__` and `__SOURCE_DIRECTORY__` are here as those words, without their values.
+On another line or in another file, they mean something else. So if you copy expressions, refuse these,
+unless that is what you want.
+
+### Units of measure
+
+F#'s parser doesn't know which names in a type are units of measure. So a product that is written with a
+space has the same form in the tree as a type that is written after its argument:
+
+| F# | the argument of the outer type |
+| --- | --- |
+| `float<kg m>` | an `AppType` with `is_postfix`. Its `type_name` is `m`, and its `type_args` are `kg` |
+| `ResizeArray<int list>` | an `AppType` with `is_postfix`. Its `type_name` is `list`, and its `type_args` are `int` |
+
+If you copy the first as you would the second, you get `float<m<kg>>`, which F# refuses (FS0707). The same
+happens with `[<Measure>] type N = kg m`. The tree can't tell you which of the two it is. So either refuse
+a type with `is_postfix` unless you know its name, such as `list` or `option`, or tell your users to write
+`kg * m`.
+
+The other forms are safe, or can't be mistaken for something else:
+
+- `kg * m` is a `TupleType`, as `int * string` is. If you copy it as a tuple, F# reads it as the product.
+- `m / s` is a `TupleType` with a `Slash` in it, and `m^2` is a `MeasurePowerType`. A print tree has no form
+  for either, so refuse them.
+- After a number, as in `1.0<kg m>`, there can only be units. They have nodes of their own, such as
+  `MeasureSeq` for this product. A print tree has no form for these either.
 
 ### Doc comments
 
@@ -145,7 +268,11 @@ or an `AutoProperty`, the fields `getter_access` and `setter_access` hold those 
 `AbstractSlot` has none of these fields, because F# refuses a modifier there.
 
 A property whose accessors have bodies, such as `member x.P with get () = 1`, is a `GetSetMember`.
-Its accessors are in the fields `getter` and `setter`, and each has its own `access`.
+Its accessors are in the fields `getter` and `setter`, and each has its own `access`. The property
+or one accessor can be `inline`, so both have `is_inline`. F# checks the accessors in the order in which
+they are written, so a property can compile in one order and not in the other. A print tree always
+writes the getter first. So if `is_setter_first` is true, refuse instead of copying the property to a print
+tree.
 
 ### Syntax that the version doesn't have
 
@@ -193,6 +320,16 @@ with the attribute `[<MyMarker>]`, a generator looks at every declaration. If a 
 To look for a type by its name, compare the last part of the name in the same way. But if something
 isn't in `identifiers`, that only tells you about names. It tells you nothing else about what is hidden,
 such as whether it is a type. Nor does it tell you about an operator, whose name is not an identifier.
+
+**An `Unsupported` among the declarations might be an `open`, or something like one.** An `open` can change what
+the code after it means, and doesn't mention the names that it changes. So none of them has to be in
+`identifiers`. This matters if you copy code from a declaration, along with the `open`s before it. If there is
+an `Unsupported` before the declaration, in the same module or namespace or in one around it, then refuse.
+
+If you leave out the `open`s, the code that you copy can mean something else without an error, even if you can
+see every `open`. For example, after `open Outer`, `System.Int32` can be a type in `Outer.System`, and `+` can be
+an operator that `Outer` defines. The namespace or module that the code is in matters in the same way, because
+the code can use what is in there without an `open`.
 
 If a node has two lists that can contain the same thing, or that divide things between them, then the
 `Unsupported` is in both. These are `decls` and `sig_decls`, and the `members` and `extra_impls` of an
