@@ -58,7 +58,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use borzoi_print::names::{Ident, LongIdent, VarName};
+use borzoi_print::names::{EntityRef, Ident, LongIdent, ValueRef, VarName};
 use borzoi_print::tree::{AliasPat, AsAlias, Const, ExprArg, Pat, Type};
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{DefaultVersion, LanguageFeature, LanguageVersion, Version};
@@ -345,7 +345,7 @@ fn build(s: &Shape) -> Result<P, Box<P>> {
     let boxed = |p: &Shape| build(p).map(Box::new);
     Ok(match s {
         Shape::Wildcard => Pat::Wildcard,
-        Shape::Name(n) => Pat::Name(path(n)),
+        Shape::Name(n) => Pat::Name(ValueRef::Plain(path(n))),
         Shape::Ctor(head, args) => {
             let (last, exprs) = args.split_last().expect("an argument");
             let exprs = exprs
@@ -358,7 +358,7 @@ fn build(s: &Shape) -> Result<P, Box<P>> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Pat::Ctor {
-                name: path(head),
+                name: ValueRef::Plain(path(head)),
                 exprs,
                 last: boxed(last)?,
             }
@@ -398,7 +398,7 @@ fn build(s: &Shape) -> Result<P, Box<P>> {
             )
             .expect("a field"),
         ),
-        Shape::IsInst => Pat::IsInst(Type::Name(path("int"))),
+        Shape::IsInst => Pat::IsInst(Type::Name(EntityRef::Plain(path("int")))),
     })
 }
 
@@ -423,11 +423,15 @@ fn shape_of(p: &P) -> Shape {
             .find(|n| n.split('.').eq(segments.iter().copied()))
             .unwrap_or_else(|| panic!("no shape spells the path {segments:?}"))
     };
+    let named = |name: &ValueRef| match name {
+        ValueRef::Plain(path) => spelled(path),
+        ValueRef::Global(_) => panic!("no shape spells a name from `global`"),
+    };
     match p {
         Pat::Wildcard => Shape::Wildcard,
-        Pat::Name(name) => Shape::Name(spelled(name)),
+        Pat::Name(name) => Shape::Name(named(name)),
         Pat::Ctor { name, exprs, last } => Shape::Ctor(
-            spelled(name),
+            named(name),
             super::ctor_args(exprs, last).map(shape_of).collect(),
         ),
         Pat::Const(c) => {
@@ -460,7 +464,11 @@ fn shape_of(p: &P) -> Shape {
                 .collect(),
         ),
         Pat::IsInst(ty) => {
-            assert_eq!(*ty, Type::Name(path("int")), "no shape tests this type");
+            assert_eq!(
+                *ty,
+                Type::Name(EntityRef::Plain(path("int"))),
+                "no shape tests this type"
+            );
             Shape::IsInst
         }
     }

@@ -18,7 +18,7 @@
 //! assert_eq!(Ident::new("_"), Err(IdentError::Wildcard));
 //! ```
 
-use crate::vec::Vec1;
+use crate::vec::{Vec1, Vec2};
 
 /// F# keywords, reserved words and internal token names that need quoting.
 pub(crate) const QUOTED_WORDS: &[&str] = &[
@@ -388,7 +388,8 @@ pub fn is_active_pattern_spelling(text: &str) -> bool {
     text.len() >= 3 && text.starts_with('|') && text.ends_with('|')
 }
 
-/// A path such as `A.B.c`, with one [`Ident`] per component.
+/// A path such as `A.B.c`, with one [`Ident`] per component. Where F# also takes
+/// `global.A.B.c`, the tree has an [`EntityRef`] or a [`ValueRef`] instead.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LongIdent(pub Vec1<Ident>);
 
@@ -401,6 +402,98 @@ impl LongIdent {
     /// The segments, in order.
     pub fn segments(&self) -> &[Ident] {
         self.0.as_slice()
+    }
+}
+
+/// The name of a type, an attribute, a module or a namespace, where it is used and
+/// not where it is declared. For example, `IDisposable` or `global.System.Int32`.
+///
+/// F# looks a [`Self::Plain`] name up in the namespaces and modules that are open
+/// before it tries the root. Suppose that a file has `open Outer`, and that
+/// `Outer` has a namespace `System`. Then `System.Int32` means
+/// `Outer.System.Int32`. Use [`Self::Global`] for a full name that has to mean the
+/// same thing whatever is open.
+///
+/// F# doesn't find a declaration of a `namespace global` in the same file from
+/// `global` (FS0039).
+///
+/// ```
+/// use borzoi_print::names::{EntityRef, Ident, LongIdent};
+/// use borzoi_print::vec::Vec1;
+///
+/// let id = |name| Ident::new(name).unwrap();
+/// let int32 = LongIdent(Vec1::new(id("System"), vec![id("Int32")]));
+/// // `global.System.Int32`
+/// let full = EntityRef::Global(int32);
+/// // `int`
+/// let short = EntityRef::single(id("int"));
+/// assert_ne!(full, short);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EntityRef {
+    /// `A.B`
+    Plain(LongIdent),
+    /// `global.A.B`, which F# looks up from the root.
+    Global(LongIdent),
+}
+
+impl EntityRef {
+    /// The plain name `ident`.
+    pub fn single(ident: Ident) -> Self {
+        EntityRef::Plain(LongIdent::single(ident))
+    }
+
+    /// The name without any `global.` before it.
+    pub fn path(&self) -> &LongIdent {
+        match self {
+            EntityRef::Plain(path) | EntityRef::Global(path) => path,
+        }
+    }
+}
+
+impl From<LongIdent> for EntityRef {
+    fn from(path: LongIdent) -> Self {
+        EntityRef::Plain(path)
+    }
+}
+
+/// A name in an expression or a pattern, such as `x`, `List.map`, `Some` or
+/// `global.Shop.Size.Small`. In a pattern, a plain name can also bind a variable.
+///
+/// [`EntityRef`] says when to use [`Self::Global`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ValueRef {
+    /// `x` or `A.B.c`
+    Plain(LongIdent),
+    /// `global.A.B.c`, which F# looks up from the root. There are at least two
+    /// names after `global`. With only one, F# ignores the `global` in an
+    /// expression, and refuses the name in a pattern (FS0039). To construct a type
+    /// that is in no namespace, use `new`, whose type is an [`EntityRef`].
+    Global(Vec2<Ident>),
+}
+
+impl ValueRef {
+    /// The plain name `ident`. In a pattern this can bind a variable.
+    pub fn single(ident: Ident) -> Self {
+        ValueRef::Plain(LongIdent::single(ident))
+    }
+
+    /// The name's only segment, if it is plain and has one. A name that binds a
+    /// variable has to be like that.
+    pub fn as_single(&self) -> Option<&Ident> {
+        match self {
+            ValueRef::Plain(path) => match path.segments() {
+                [only] => Some(only),
+                _ => None,
+            },
+            ValueRef::Global(_) => None,
+        }
+    }
+}
+
+impl From<LongIdent> for ValueRef {
+    fn from(path: LongIdent) -> Self {
+        ValueRef::Plain(path)
     }
 }
 

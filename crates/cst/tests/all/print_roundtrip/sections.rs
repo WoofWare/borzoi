@@ -64,7 +64,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use borzoi_print::names::{EntityPath, LongIdent};
+use borzoi_print::names::{EntityPath, EntityRef, LongIdent, ValueRef};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, Attribute, Const, ConstructorArgs, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
@@ -217,10 +217,10 @@ const MAY_NAME: &str = "a type an attribute may name";
 
 /// `CompilationRepresentationFlags.None`, flags that suffix no module.
 fn no_flags<V: Version>() -> Expr<V> {
-    Expr::Name(LongIdent(Vec1::new(
+    Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
         ident("CompilationRepresentationFlags"),
         vec![ident("None")],
-    )))
+    ))))
 }
 
 impl Contents {
@@ -301,7 +301,7 @@ impl Contents {
             Contents::ModuleX => vec![module_x()],
             Contents::ModuleAbbrevX => vec![ModuleDecl::ModuleAbbrev {
                 name: ident(x),
-                target: LongIdent::single(ident("List")),
+                target: EntityRef::single(ident("List")),
             }],
             Contents::UnionXException => {
                 vec![types(vec![(
@@ -321,7 +321,7 @@ impl Contents {
             }
             Contents::UnsuffixedModuleX => {
                 let unsuffixed = Attribute {
-                    name: LongIdent::single(ident("CompilationRepresentation")),
+                    name: EntityRef::single(ident("CompilationRepresentation")),
                     args: ConstructorArgs::Value(no_flags()),
                 };
                 vec![module(x, vec![unsuffixed], &n.v)]
@@ -970,7 +970,10 @@ fn read_attributes<V: Version>(
     let mut compiled = None;
     let mut suffixed = false;
     for a in attributes {
-        let name: Vec<&str> = a.name.segments().iter().map(|s| s.as_str()).collect();
+        let EntityRef::Plain(path) = &a.name else {
+            panic!("no cell has an attribute from `global`");
+        };
+        let name: Vec<&str> = path.segments().iter().map(|s| s.as_str()).collect();
         // The one argument, and the name it is passed by.
         let (by_name, arg) = match &a.args {
             ConstructorArgs::Value(arg) => (None, arg),

@@ -39,8 +39,8 @@ use std::fmt::Debug;
 use std::rc::Rc;
 
 use borzoi_print::names::{
-    EntityName, ExceptionName, Ident, InfixOperator, LongIdent, Operator, PrefixOperator,
-    UnionCaseName, ValueName, VarName,
+    EntityName, EntityRef, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, UnionCaseName, ValueName, ValueRef, VarName,
 };
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
@@ -110,16 +110,16 @@ fn path(s: &str) -> LongIdent {
 }
 
 fn name<V: Version>(s: &str) -> Expr<V> {
-    Expr::Name(path(s))
+    Expr::Name(ValueRef::Plain(path(s)))
 }
 
 fn named(s: &str) -> Type {
-    Type::Name(path(s))
+    Type::Name(EntityRef::Plain(path(s)))
 }
 
 fn app(head: &str, arg: Type) -> Type {
     Type::App {
-        head: path(head),
+        head: EntityRef::Plain(path(head)),
         args: Vec1::new(arg, Vec::new()),
     }
 }
@@ -251,8 +251,10 @@ impl Active {
 
     /// The active pattern `name` names, if it names one. No name the
     /// generator binds hides one (`no_drawn_name_hides_an_active_pattern`).
-    pub fn named(name: &LongIdent) -> Option<Active> {
-        Active::ALL.into_iter().find(|a| *name == path(a.name()))
+    pub fn named(name: &ValueRef) -> Option<Active> {
+        Active::ALL
+            .into_iter()
+            .find(|a| *name == ValueRef::Plain(path(a.name())))
     }
 
     /// The types of the expressions it takes, in order.
@@ -309,7 +311,7 @@ impl Active {
 
 /// Whether F# reads the last argument of `name` applied after `exprs` as an
 /// expression: every argument of an active pattern that gives nothing.
-pub fn last_is_expression<V: Version>(name: &LongIdent, exprs: &[ExprArg<V>]) -> bool {
+pub fn last_is_expression<V: Version>(name: &ValueRef, exprs: &[ExprArg<V>]) -> bool {
     Active::named(name).is_some_and(|a| a.last(exprs.len()) == Some(Last::Expression))
 }
 
@@ -554,14 +556,15 @@ fn arg<V: Version>(ty: &Ty, sc: &Sc, depth: u32, singles: bool) -> Option<BoxedS
         .filter(|n| singles || n.segments().len() > 1)
         .collect();
     if !names.is_empty() {
-        alts.push((4, prop::sample::select(names).prop_map(Pat::Name).boxed()));
+        let names = prop::sample::select(names).prop_map(|name| Pat::Name(name.into()));
+        alts.push((4, names.boxed()));
     }
     if let Some(c) = const_of(ty) {
         alts.push((2, c.prop_map(Pat::Const).boxed()));
     }
     let applied = |f: &'static str, x: BoxedStrategy<Pat<V>>| {
         x.prop_map(move |x| Pat::Ctor {
-            name: path(f),
+            name: ValueRef::Plain(path(f)),
             exprs: Vec::new(),
             last: Box::new(x),
         })
@@ -577,7 +580,7 @@ fn arg<V: Version>(ty: &Ty, sc: &Sc, depth: u32, singles: bool) -> Option<BoxedS
         }
         Ty::Option(t) => {
             if singles {
-                alts.push((1, Just(Pat::Name(path("None"))).boxed()));
+                alts.push((1, Just(Pat::Name(ValueRef::Plain(path("None")))).boxed()));
             }
             if let Some(x) = part(t) {
                 alts.push((2, applied("Some", x)));
@@ -636,7 +639,7 @@ fn arg<V: Version>(ty: &Ty, sc: &Sc, depth: u32, singles: bool) -> Option<BoxedS
                 if let Some(x) = arg::<V>(a, sc, d, singles) {
                     applications.push(
                         x.prop_map(move |x| Pat::Ctor {
-                            name: f.clone(),
+                            name: ValueRef::Plain(f.clone()),
                             exprs: Vec::new(),
                             last: Box::new(x),
                         })
@@ -651,7 +654,7 @@ fn arg<V: Version>(ty: &Ty, sc: &Sc, depth: u32, singles: bool) -> Option<BoxedS
                 applications.push(
                     (x, y)
                         .prop_map(move |(x, y)| Pat::Ctor {
-                            name: f.clone(),
+                            name: ValueRef::Plain(f.clone()),
                             exprs: vec![expr_arg(x)],
                             last: Box::new(y),
                         })
@@ -705,12 +708,7 @@ fn pat_raw<V: Version>(
         alts.push((
             4,
             binder()
-                .prop_map(move |n| {
-                    (
-                        Pat::Name(LongIdent::single(n.clone())),
-                        vec![(n, t.clone())],
-                    )
-                })
+                .prop_map(move |n| (Pat::Name(ValueRef::single(n.clone())), vec![(n, t.clone())]))
                 .boxed(),
         ));
     }
@@ -748,7 +746,7 @@ fn pat_raw<V: Version>(
                         .prop_map(|(p, b)| {
                             (
                                 Pat::Ctor {
-                                    name: path("Failure"),
+                                    name: ValueRef::Plain(path("Failure")),
                                     exprs: Vec::new(),
                                     last: Box::new(p),
                                 },
@@ -815,14 +813,14 @@ fn pat_raw<V: Version>(
             }
         }
         Ty::Option(t) => {
-            alts.push(leaf(Pat::Name(path("None"))));
+            alts.push(leaf(Pat::Name(ValueRef::Plain(path("None")))));
             alts.push((
                 2,
                 pat::<V>(t, sc, d, binds)
                     .prop_map(|(p, b)| {
                         (
                             Pat::Ctor {
-                                name: path("Some"),
+                                name: ValueRef::Plain(path("Some")),
                                 exprs: Vec::new(),
                                 last: Box::new(p),
                             },
@@ -924,7 +922,7 @@ fn pat_raw<V: Version>(
                         Err(n) => AsAlias::Pat(
                             AliasPat::new(
                                 V::NonVariablePatternsToRightOfAsPatterns::WITNESS?,
-                                Pat::Name(LongIdent::single(n)),
+                                Pat::Name(ValueRef::single(n)),
                             )
                             .ok()?,
                         ),
@@ -1005,7 +1003,7 @@ fn pat_raw<V: Version>(
                     let (last, bound) = if binds && own_name && !own.is_empty() {
                         let n = ident(own[pick.index(own.len())]);
                         (
-                            Pat::Name(LongIdent::single(n.clone())),
+                            Pat::Name(ValueRef::single(n.clone())),
                             vec![(n, at.clone())],
                         )
                     } else {
@@ -1013,7 +1011,7 @@ fn pat_raw<V: Version>(
                     };
                     (
                         Pat::Ctor {
-                            name: path(active.name()),
+                            name: ValueRef::Plain(path(active.name())),
                             exprs: args.into_iter().map(expr_arg).collect(),
                             last: Box::new(last),
                         },
@@ -1040,7 +1038,7 @@ fn pat_raw<V: Version>(
                 .prop_map(move |(before, mut last)| {
                     (
                         Pat::Ctor {
-                            name: path(active.name()),
+                            name: ValueRef::Plain(path(active.name())),
                             exprs: before.into_iter().map(expr_arg).collect(),
                             last: Box::new(last.remove(0)),
                         },
@@ -1061,7 +1059,7 @@ fn narrowed<V: Version>(p: &Pat<V>, ty: &Ty) -> Option<Ty> {
     let Pat::IsInst(tested) = p else {
         return Some(ty.clone());
     };
-    let Type::Name(path) = tested else {
+    let Type::Name(EntityRef::Plain(path)) = tested else {
         return None;
     };
     match path.segments() {
@@ -1304,9 +1302,9 @@ fn renamed<V: Version>(p: &Pat<V>, renaming: &HashMap<Ident, Ident>) -> Pat<V> {
     let one = |p: &Pat<V>| renamed(p, renaming);
     let new = |n: &Ident| renaming.get(n).unwrap_or(n).clone();
     match p {
-        Pat::Name(path) => match path.segments() {
-            [only] => Pat::Name(LongIdent::single(new(only))),
-            _ => p.clone(),
+        Pat::Name(name) => match name.as_single() {
+            Some(only) => Pat::Name(ValueRef::single(new(only))),
+            None => p.clone(),
         },
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => p.clone(),
         Pat::Ctor { name, exprs, last } => Pat::Ctor {
@@ -1393,7 +1391,8 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
     let mut alts: Vec<(u32, BoxedStrategy<Expr<V>>)> = Vec::new();
     let names = sc.of_type(ty);
     if !names.is_empty() {
-        alts.push((3, prop::sample::select(names).prop_map(Expr::Name).boxed()));
+        let names = prop::sample::select(names).prop_map(|name| Expr::Name(name.into()));
+        alts.push((3, names.boxed()));
     }
     if let Some(c) = constants(ty) {
         alts.push((3, c));
@@ -1631,7 +1630,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     Err(n) => AsAlias::Pat(
                         AliasPat::new(
                             V::NonVariablePatternsToRightOfAsPatterns::WITNESS?,
-                            Pat::Name(LongIdent::single(n)),
+                            Pat::Name(ValueRef::single(n)),
                         )
                         .ok()?,
                     ),
@@ -1649,7 +1648,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                         let used = Expr::App {
                             func: bx(name("ignore")),
                             arg: bx(Expr::Typed {
-                                expr: bx(Expr::Name(LongIdent::single(n.clone()))),
+                                expr: bx(Expr::Name(ValueRef::single(n.clone()))),
                                 ty: named(tested),
                             }),
                         };
@@ -1736,7 +1735,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
     alts.push(rule(1, ty, sc, d, |ty, sc, d| {
         let t = ty.clone();
         let applied = |name, ty| Expr::TypeApp {
-            head: TypeAppHead::Name(path(name)),
+            head: TypeAppHead::Name(ValueRef::Plain(path(name))),
             args: Vec1::new(ty, Vec::new()),
         };
         (expr::<V>(ty, sc, d), 0..4)
@@ -1783,7 +1782,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                 };
                 let new = Expr::New {
                     ty: NamedType {
-                        name: path(name),
+                        name: EntityRef::Plain(path(name)),
                         args: Vec::new(),
                     },
                     args: Box::new(args),
@@ -1937,7 +1936,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                 prop::sample::select(targets)
                     .prop_flat_map(move |(target, t)| {
                         expr::<V>(&t, &sc, d).prop_map(move |value| Expr::Set {
-                            target: target.clone(),
+                            target: ValueRef::Plain(target.clone()),
                             value: bx(value),
                         })
                     })
@@ -2399,8 +2398,8 @@ fn nameof<V: Version>(sc: &Sc) -> BoxedStrategy<Expr<V>> {
         )
     });
     // The prelude's values are always in scope, or what hides them is.
-    let value =
-        prop::sample::select(sc.vars.clone()).prop_map(|v| (Expr::Name(v.path), type_of(&v.ty)));
+    let value = prop::sample::select(sc.vars.clone())
+        .prop_map(|v| (Expr::Name(ValueRef::Plain(v.path)), type_of(&v.ty)));
     prop_oneof![value, operator]
         .prop_map(|(e, ty)| Expr::App {
             func: bx(name("nameof")),
@@ -2427,13 +2426,16 @@ fn overloaded_by_arity<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     (prop::option::of(variable()), variable())
         .prop_flat_map(move |(x, y)| {
             let first = match &x {
-                Some(x) => Pat::Name(LongIdent::single(x.clone())),
+                Some(x) => Pat::Name(ValueRef::single(x.clone())),
                 None => Pat::Wildcard,
             };
             let outer = Rc::new(outer.with(x.map(|x| local(&x, Ty::Str))));
-            let second = Pat::Name(LongIdent::single(y.clone()));
+            let second = Pat::Name(ValueRef::single(y.clone()));
             let inner = Rc::new(outer.with([local(&y, Ty::Str)]));
-            let length = Expr::Name(LongIdent(Vec1::new(y, vec![ident("Length")])));
+            let length = Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
+                y,
+                vec![ident("Length")],
+            ))));
             let body = expr::<V>(&Ty::Int, &inner, d).prop_map(move |e| Expr::Infix {
                 op: infix("+"),
                 lhs: bx(length.clone()),
@@ -3092,15 +3094,15 @@ fn comp_clauses<V: Version, K: Context>(
 fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     let attribute = prop_oneof![
         Just(Attribute {
-            name: path("A"),
+            name: EntityRef::Plain(path("A")),
             args: ConstructorArgs::List(Args::Empty),
         }),
         Just(Attribute {
-            name: path("AAttribute"),
+            name: EntityRef::Plain(path("AAttribute")),
             args: ConstructorArgs::List(Args::Empty),
         }),
         int_const::<V>().prop_map(|n| Attribute {
-            name: path("B"),
+            name: EntityRef::Plain(path("B")),
             args: ConstructorArgs::Value(n),
         }),
     ];
@@ -3132,7 +3134,7 @@ fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
         .prop_map(|(spelling, name, by_name)| {
             let arg = Expr::Const(Const::String(name.to_owned()));
             Attribute {
-                name: path(spelling),
+                name: EntityRef::Plain(path(spelling)),
                 args: if by_name {
                     ConstructorArgs::List(Args::Named {
                         positional: Vec::new(),
@@ -3446,7 +3448,11 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                             _ => None,
                         })
                         .collect();
-                    (ModuleDecl::Open(m), s.with(opened), Vec::new())
+                    (
+                        ModuleDecl::Open(EntityRef::Plain(m)),
+                        s.with(opened),
+                        Vec::new(),
+                    )
                 })
                 .boxed(),
         ));
@@ -3466,7 +3472,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                         (
                             ModuleDecl::ModuleAbbrev {
                                 name: name.clone(),
-                                target: LongIdent::single(target),
+                                target: EntityRef::single(target),
                             },
                             (*s).clone(),
                             Vec::new(),
@@ -3687,7 +3693,10 @@ pub fn pat_uses<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
 /// expression, onto `out`: every name there is a use, an applied function's
 /// too. `None`, `Some` and `Failure` are F#'s own, and no value's.
 pub fn arg_uses<V: Version>(e: &Pat<V>, out: &mut Vec<String>) {
-    let mut value = |n: &LongIdent| {
+    let mut value = |n: &ValueRef| {
+        let ValueRef::Plain(n) = n else {
+            panic!("the prelude has no namespace to name from `global`");
+        };
         let own = ["None", "Some", "Failure"].iter().any(|o| *n == path(o));
         if !own {
             out.push(n.segments()[0].as_str().to_owned());
@@ -3735,7 +3744,7 @@ fn args_clear_of_binders<V: Version>(pats: &[Pat<V>]) -> bool {
 pub fn pat_names<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
     match p {
         Pat::Name(n) => {
-            if let [only] = n.segments()
+            if let Some(only) = n.as_single()
                 && only.as_str() != "None"
             {
                 out.push(only.as_str().to_owned());
@@ -4066,7 +4075,7 @@ fn every_admitted_alias_checks() {
                 access: None,
                 name: ValueName::Ident(ident("f")),
                 params: admitted_params(vec![Pat::Typed {
-                    pat: Box::new(Pat::Name(path("x"))),
+                    pat: Box::new(Pat::Name(ValueRef::Plain(path("x")))),
                     ty: named("int"),
                 }]),
             },
@@ -4093,7 +4102,7 @@ fn every_admitted_alias_checks() {
     let pats: Vec<AliasPat<Preview>> = names
         .iter()
         .flat_map(|n| {
-            let bare = Pat::Name(LongIdent::single(n.clone()));
+            let bare = Pat::Name(ValueRef::single(n.clone()));
             let typed = Pat::Typed {
                 pat: Box::new(bare.clone()),
                 ty: named("int"),
@@ -4142,7 +4151,7 @@ fn every_admitted_alias_checks() {
 /// must admit exactly the sections FCS accepts.
 #[test]
 fn namespace_values_are_refused_exactly() {
-    use borzoi_print::names::EntityPath;
+    use borzoi_print::names::{EntityPath, EntityRef};
     use borzoi_print::print_impl_file;
     use borzoi_print::tree::{Namespace, NamespaceName, Sections};
     use borzoi_print::version::DefaultVersion;
@@ -4168,12 +4177,12 @@ fn namespace_values_are_refused_exactly() {
         ("unit", D::Expr(Expr::Const(Const::Unit))),
         ("do ()", D::Expr(Expr::Do(bx(Expr::Const(Const::Unit))))),
         ("do (u)", D::Expr(Expr::Do(bx(name("u"))))),
-        ("open", D::Open(path("System"))),
+        ("open", D::Open(EntityRef::Plain(path("System")))),
         (
             "abbreviation",
             D::ModuleAbbrev {
                 name: ident("A"),
-                target: path("List"),
+                target: EntityRef::Plain(path("List")),
             },
         ),
         (
@@ -4391,9 +4400,9 @@ fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
 #[test]
 fn a_renaming_leaves_an_argument_alone() {
     type P = Pat<borzoi_print::version::DefaultVersion>;
-    let name = |s: &str| P::Name(path(s));
+    let name = |s: &str| P::Name(ValueRef::Plain(path(s)));
     let keep = |arg: &str, last: P| P::Ctor {
-        name: path("Keep"),
+        name: ValueRef::Plain(path("Keep")),
         exprs: vec![expr_arg(name(arg))],
         last: Box::new(last),
     };
@@ -4418,7 +4427,10 @@ fn is_arg<V: Version>(
     sc: &Scope,
     used: &mut BTreeSet<String>,
 ) -> Result<(), String> {
-    fn value(n: &LongIdent, sc: &Scope, used: &mut BTreeSet<String>) -> Result<Ty, String> {
+    fn value(n: &ValueRef, sc: &Scope, used: &mut BTreeSet<String>) -> Result<Ty, String> {
+        let ValueRef::Plain(n) = n else {
+            return Err(format!("{n:?} is no value in scope"));
+        };
         used.insert(n.segments()[0].as_str().to_owned());
         sc.vars
             .iter()
@@ -4428,7 +4440,7 @@ fn is_arg<V: Version>(
     }
     let no = || Err(format!("{e:?} is no expression of {ty:?}"));
     match (e, ty) {
-        (Pat::Name(n), Ty::Option(_)) if *n == path("None") => Ok(()),
+        (Pat::Name(n), Ty::Option(_)) if *n == ValueRef::Plain(path("None")) => Ok(()),
         (Pat::Name(n), _) => {
             let at = value(n, sc, used)?;
             if at == *ty {
@@ -4458,10 +4470,10 @@ fn is_arg<V: Version>(
             _,
         ) if *annotation == type_of(ty) => is_arg(pat, ty, sc, used),
         (Pat::Ctor { name, exprs, last }, _) => {
-            let function = if *name == path("Some") {
+            let function = if *name == ValueRef::Plain(path("Some")) {
                 let Ty::Option(t) = ty else { return no() };
                 Ty::fun((**t).clone(), ty.clone())
-            } else if *name == path("Failure") {
+            } else if *name == ValueRef::Plain(path("Failure")) {
                 Ty::fun(Ty::Str, Ty::Exn)
             } else {
                 value(name, sc, used)?
@@ -4484,7 +4496,7 @@ fn is_arg<V: Version>(
 /// a binder: a single name that is not an applied function's.
 fn holds_single_name<V: Version>(e: &Pat<V>) -> bool {
     match e {
-        Pat::Name(n) => n.segments().len() == 1,
+        Pat::Name(n) => n.as_single().is_some(),
         Pat::Ctor { exprs, last, .. } => super::ctor_args(exprs, last).any(holds_single_name),
         Pat::Tuple(es) => es.as_slice().iter().any(holds_single_name),
         Pat::List(es) | Pat::Array(es) => es.iter().any(holds_single_name),
@@ -4511,10 +4523,8 @@ struct Signature {
 /// generator draws by ([`Active`]), so that the two are held to each other
 /// by every drawn pattern, and this one to the prelude by FCS
 /// (`the_reference_reads_each_active_pattern_as_fcs_does`).
-fn signature(name: &LongIdent, ty: &Ty) -> Option<Option<Signature>> {
-    let [only] = name.segments() else {
-        return None;
-    };
+fn signature(name: &ValueRef, ty: &Ty) -> Option<Option<Signature>> {
+    let only = name.as_single()?;
     let at = |subject: Ty, signature: Signature| (*ty == subject).then_some(signature);
     Some(match only.as_str() {
         // `(|DivBy|_|) (n: int) (x: int) : unit option`
@@ -4591,8 +4601,8 @@ fn binds_at<V: Version>(
         Ok(out)
     }
     match (p, ty) {
-        (Pat::Name(path), _) => Ok(match path.segments() {
-            [only] if only.as_str() != "None" => {
+        (Pat::Name(name), _) => Ok(match name.as_single() {
+            Some(only) if only.as_str() != "None" => {
                 BTreeMap::from([(only.as_str().to_owned(), ty.clone())])
             }
             _ => BTreeMap::new(),
@@ -4624,13 +4634,9 @@ fn binds_at<V: Version>(
                     Err(format!("{p:?} takes {} expressions", params.len()))
                 }
             }
-            None => match (name.segments(), ty, exprs.as_slice()) {
-                ([only], Ty::Option(t), []) if only.as_str() == "Some" => {
-                    binds_at(last, t, sc, used)
-                }
-                ([only], Ty::Exn, []) if only.as_str() == "Failure" => {
-                    binds_at(last, &Ty::Str, sc, used)
-                }
+            None => match (name.as_single().map(Ident::as_str), ty, exprs.as_slice()) {
+                (Some("Some"), Ty::Option(t), []) => binds_at(last, t, sc, used),
+                (Some("Failure"), Ty::Exn, []) => binds_at(last, &Ty::Str, sc, used),
                 _ => Err(format!("{p:?} is no pattern of {ty:?}")),
             },
         },
@@ -4738,11 +4744,11 @@ fn pats_in<'a, V: Version>(p: &'a Pat<V>, out: &mut Vec<&'a Pat<V>>) {
 fn argument_classes<V: Version>(p: &Pat<V>) -> BTreeSet<&'static str> {
     fn forms<V: Version>(e: &Pat<V>, out: &mut BTreeSet<&'static str>) {
         match e {
-            Pat::Name(n) if *n == path("None") => {
+            Pat::Name(n) if *n == ValueRef::Plain(path("None")) => {
                 out.insert("`None`");
             }
             Pat::Name(n) => {
-                out.insert(if n.segments().len() == 1 {
+                out.insert(if n.as_single().is_some() {
                     "a name"
                 } else {
                     "a name in a module"
@@ -4771,13 +4777,17 @@ fn argument_classes<V: Version>(p: &Pat<V>) -> BTreeSet<&'static str> {
                 forms(pat, out);
             }
             Pat::Ctor { name, exprs, last } => {
-                out.insert(if *name == path("Some") || *name == path("Failure") {
-                    "`Some` or `Failure` applied"
-                } else if exprs.is_empty() {
-                    "a function applied to one"
-                } else {
-                    "a function applied to two"
-                });
+                out.insert(
+                    if *name == ValueRef::Plain(path("Some"))
+                        || *name == ValueRef::Plain(path("Failure"))
+                    {
+                        "`Some` or `Failure` applied"
+                    } else if exprs.is_empty() {
+                        "a function applied to one"
+                    } else {
+                        "a function applied to two"
+                    },
+                );
                 super::ctor_args(exprs, last).for_each(|e| forms(e, out));
             }
             _ => unreachable!("{e:?} is no expression"),
@@ -5034,7 +5044,7 @@ fn the_reference_reads_no_type_off_a_leaf() {
             (
                 // `DivBy 3 (_ : int)`: what `DivBy` gives is a `unit`.
                 Pat::Ctor {
-                    name: path("DivBy"),
+                    name: ValueRef::Plain(path("DivBy")),
                     exprs: vec![expr_arg(Pat::Const(Const::Int32(3)))],
                     last: Box::new(annotated(&Ty::Int)),
                 },
@@ -5043,7 +5053,7 @@ fn the_reference_reads_no_type_off_a_leaf() {
             (
                 // `Keep true 3` of a `string`, which is what `Keep` gives.
                 Pat::Ctor {
-                    name: path("Keep"),
+                    name: ValueRef::Plain(path("Keep")),
                     exprs: vec![expr_arg(Pat::Const(Const::Bool(true)))],
                     last: Box::new(Pat::Const(Const::Int32(3))),
                 },
@@ -5110,7 +5120,7 @@ fn the_reference_reads_each_active_pattern_as_fcs_does() {
     fn any<V: Version>(ty: &Ty) -> Pat<V> {
         Pat::Typed {
             pat: Box::new(Pat::Ctor {
-                name: path("failwith"),
+                name: ValueRef::Plain(path("failwith")),
                 exprs: Vec::new(),
                 last: Box::new(Pat::Const(Const::String(String::new()))),
             }),
@@ -5130,7 +5140,7 @@ fn the_reference_reads_each_active_pattern_as_fcs_does() {
     /// expression of each of `params` and to `last` ([`match_of`]).
     fn file<V: Version>(subject: &Ty, active: &str, params: &[Ty], last: Pat<V>) -> ImplFile<V> {
         let pat = Pat::Ctor {
-            name: path(active),
+            name: ValueRef::Plain(path(active)),
             exprs: params.iter().map(|t| expr_arg(any(t))).collect(),
             last: Box::new(last),
         };
@@ -5163,7 +5173,7 @@ fn the_reference_reads_each_active_pattern_as_fcs_does() {
         let patterns = [("DivBy", Ty::Int), ("Keep", Ty::Obj), ("Given", Ty::Str)];
         let mut rows = Vec::new();
         for (name, home) in &patterns {
-            let read = |ty: &Ty| signature(&path(name), ty).expect("an active pattern");
+            let read = |ty: &Ty| signature(&path(name).into(), ty).expect("an active pattern");
             for subject in &subjects {
                 // A type the pattern neither takes, gives nor matches here.
                 let other = if *subject == Ty::Record {
@@ -5459,11 +5469,11 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             pat: Box::new(p),
             ty: named("int"),
         };
-        let c = || Pat::Name(path("c"));
+        let c = || Pat::Name(ValueRef::Plain(path("c")));
         let keep = || Pat::Ctor {
-            name: path("Keep"),
+            name: ValueRef::Plain(path("Keep")),
             exprs: vec![expr_arg(c())],
-            last: Box::new(Pat::Name(path("y"))),
+            last: Box::new(Pat::Name(ValueRef::Plain(path("y")))),
         };
         let pair = |a: Pat<V>, b: Pat<V>| Pat::Tuple(Vec2::new(a, b, Vec::new()));
         vec![

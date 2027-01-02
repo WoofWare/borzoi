@@ -47,6 +47,7 @@ mod extensions;
 mod fantomas;
 mod gates;
 mod generate;
+mod global_names;
 mod head;
 mod index;
 mod interfaces;

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::decode::decode_base64;
+use super::decode::{GLOBAL_KEYWORD, decode_base64};
 use super::model::*;
 
 // ============================================================================
@@ -503,16 +503,9 @@ fn fcs_ident_list_texts(idents: &Value) -> Vec<String> {
                 .get("idText")
                 .and_then(Value::as_str)
                 .expect("Ident record has idText");
-            // FCS spells a `global` path head as the single-backtick-quoted
-            // `` `global` `` (a keyword reused as an identifier); our parser
-            // emits the bare `global` text, so strip a surrounding single
-            // backtick pair to line both sides up. A double-backtick-quoted
-            // user identifier (`` ``My Mod`` ``) already has clean `idText`, so
-            // this is a no-op there.
-            t.strip_prefix('`')
-                .and_then(|s| s.strip_suffix('`'))
-                .unwrap_or(t)
-                .to_string()
+            // The keyword `global` is [`GLOBAL_KEYWORD`] here. An identifier in
+            // double backticks (`` ``My Mod`` ``) has its text without them.
+            t.to_string()
         })
         .collect()
 }
@@ -570,27 +563,20 @@ fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, id)| {
-            if let Some(tv) = trivia.get(i)
-                && let Some(text) = ident_original_notation(tv)
-            {
-                return text;
-            }
             let t = id
                 .get("idText")
                 .and_then(Value::as_str)
                 .expect("Ident record has idText");
-            // FCS spells a `global` path head as the single-backtick-quoted
-            // `` `global` `` (a keyword reused as an identifier); our parser
-            // emits the bare `global` text, so strip a surrounding single
-            // backtick pair to line both sides up. A double-backtick-quoted
-            // user identifier (`` ``My Mod`` ``) already has clean `idText`
-            // (the lexer's backtick-normalisation removed the quotes), so this
-            // single-pair strip is a no-op there. Mirrors the same strip in
-            // [`fcs_ident_list_texts`] for the module/namespace-header path.
-            t.strip_prefix('`')
-                .and_then(|s| s.strip_suffix('`'))
-                .unwrap_or(t)
-                .to_string()
+            // The trivia of the keyword `global` says `global`, and so does the
+            // `idText` of the identifier ` ``global`` `. The `idText` of the keyword
+            // is what tells the two apart.
+            if t != GLOBAL_KEYWORD
+                && let Some(tv) = trivia.get(i)
+                && let Some(text) = ident_original_notation(tv)
+            {
+                return text;
+            }
+            t.to_string()
         })
         .collect()
 }
@@ -1800,8 +1786,8 @@ fn fcs_with_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedWithAcces
 
 /// The source name of a `SynIdent(ident: Ident, trivia: IdentTrivia option)` —
 /// the `OriginalNotation` spelling when FCS mangled an operator (`(+)` →
-/// `idText "op_Addition"` + `OriginalNotation "+"`), otherwise the
-/// backtick-stripped `idText`. The single-`SynIdent` analogue of
+/// `idText "op_Addition"` + `OriginalNotation "+"`), otherwise the `idText`.
+/// The single-`SynIdent` analogue of
 /// [`fcs_syn_long_ident_segments`]' per-segment rule (`SynValSig.ident`, …).
 fn fcs_syn_ident_name(syn_ident: &Value) -> String {
     let id_fields = fields(syn_ident);
@@ -1814,10 +1800,7 @@ fn fcs_syn_ident_name(syn_ident: &Value) -> String {
         .get("idText")
         .and_then(Value::as_str)
         .expect("SynIdent ident has idText");
-    raw.strip_prefix('`')
-        .and_then(|s| s.strip_suffix('`'))
-        .unwrap_or(raw)
-        .to_string()
+    raw.to_string()
 }
 
 /// The `SynField` of one item of a record type's field list
@@ -2106,7 +2089,7 @@ fn fcs_auto_property_keyword(v: &Value) -> NormalisedLeadingKeyword {
 /// `Ident option` (`null` ⇒ `None`, else the `idText`).
 /// `AppliesToGetterAndSetter` and `Range` are elided.
 fn fcs_attribute(v: &Value) -> NormalisedAttribute {
-    let type_name = fcs_syn_long_ident(
+    let type_name = fcs_syn_long_ident_segments(
         v.get("TypeName")
             .expect("SynAttribute record has TypeName field"),
     );
@@ -2154,36 +2137,6 @@ fn fcs_attribute_lists(v: &Value) -> Vec<Vec<NormalisedAttribute>> {
                 .iter()
                 .map(fcs_attribute)
                 .collect()
-        })
-        .collect()
-}
-
-/// Read a `SynLongIdent` DU value (`SynLongIdent of id: Ident list *
-/// dotRanges * trivia: IdentTrivia option list`) into its `Ident.idText`
-/// segments, preferring the trivia's `OriginalNotation` spelling when FCS
-/// mangled an operator ident (same rule as the inline `SynExpr.LongIdent`
-/// reader).
-fn fcs_syn_long_ident(v: &Value) -> Vec<String> {
-    let li = fields(v);
-    let idents = li[0]
-        .as_array()
-        .expect("SynLongIdent ident list must be array");
-    let trivia = li[2]
-        .as_array()
-        .expect("SynLongIdent trivia list must be array");
-    idents
-        .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            if let Some(tv) = trivia.get(i)
-                && let Some(text) = ident_original_notation(tv)
-            {
-                return text;
-            }
-            id.get("idText")
-                .and_then(Value::as_str)
-                .expect("Ident record has idText")
-                .to_string()
         })
         .collect()
 }
@@ -4225,9 +4178,7 @@ fn fcs_measure(v: &Value) -> NormalisedMeasure {
     let f = fields(v);
     match case {
         // `Named(longId: LongIdent, range)` — field 0 is a plain `Ident list`
-        // (not a `SynLongIdent`), so reuse the shared ident-list reader, which
-        // strips the `` `global` `` mangling FCS gives a `GLOBAL` path head to
-        // line up with our bare `global`.
+        // (not a `SynLongIdent`), so reuse the shared ident-list reader.
         "Named" => NormalisedMeasure::Named(fcs_ident_list_texts(&f[0])),
         // `Var(typar: SynTypar, range)`.
         "Var" => NormalisedMeasure::Var(fcs_syntypar(&f[0])),

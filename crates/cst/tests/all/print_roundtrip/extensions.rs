@@ -67,10 +67,7 @@ const EXTENSION: [Part; 4] = {
             ("Microsoft.FSharp.Data.UnitSystems.SI.UnitNames.metre", Kept),
             ("System.Collections.Generic.List<'a>", Kept),
             ("System.Collections.Generic.Dictionary<'k, 'v>", Kept),
-            (
-                "global.System.Int32",
-                Declined("type extension: `global` in its type's name"),
-            ),
+            ("global.System.Int32", Kept),
         ],
         &[
             (" with\n    ", Kept),

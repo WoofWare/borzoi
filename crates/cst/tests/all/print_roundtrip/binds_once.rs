@@ -101,7 +101,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use borzoi_print::names::{Ident, LongIdent, VarName, leads_stably_uppercase};
+use borzoi_print::names::{EntityRef, Ident, LongIdent, ValueRef, VarName, leads_stably_uppercase};
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, Const, Expr, ExprArg, InBuilder, LetBang, LinearPat, Params, Pat,
     PatRefusal, Type,
@@ -266,8 +266,8 @@ impl Walk {
     /// `TcPat` over `p`.
     fn take(&mut self, p: &P) {
         match p {
-            Pat::Name(path) => {
-                if let [only] = path.segments()
+            Pat::Name(name) => {
+                if let Some(only) = name.as_single()
                     && !leads_stably_uppercase(only.as_str())
                 {
                     self.bind(only.as_str());
@@ -343,7 +343,7 @@ fn id(text: &str) -> Ident {
 }
 
 fn name(text: &str) -> P {
-    Pat::Name(LongIdent::single(id(text)))
+    Pat::Name(ValueRef::single(id(text)))
 }
 
 /// `head` applied to `args`, if the tree reads each of them before the last
@@ -351,7 +351,7 @@ fn name(text: &str) -> P {
 fn ctor(head: &str, mut args: Vec<P>) -> Option<P> {
     let last = args.pop().expect("one");
     Some(Pat::Ctor {
-        name: LongIdent::single(id(head)),
+        name: ValueRef::single(id(head)),
         exprs: args
             .into_iter()
             .map(|e| ExprArg::new(e).ok())
@@ -389,10 +389,10 @@ fn full() -> Alphabet {
             name("Ē"),
             Pat::Const(Const::Int32(1)),
             Pat::Null,
-            Pat::IsInst(Type::Name(LongIdent::single(id("int")))),
-            Pat::Name(LongIdent(
+            Pat::IsInst(Type::Name(EntityRef::single(id("int")))),
+            Pat::Name(ValueRef::Plain(LongIdent(
                 Vec1::from_vec(vec![id("A"), id("B")]).expect("one"),
-            )),
+            ))),
             Pat::List(Vec::new()),
             Pat::Array(Vec::new()),
         ],
@@ -717,18 +717,19 @@ fn in_domain(p: &P) -> bool {
     match p {
         Pat::Wildcard | Pat::Const(Const::Int32(_)) => true,
         Pat::Const(_) | Pat::Null | Pat::IsInst(_) => false,
-        Pat::Name(path) => match path.segments() {
-            [only] => VarName::new(only.clone()).is_ok(),
-            _ => false,
-        },
-        Pat::Ctor { name, exprs, last } => match (name.segments(), exprs.as_slice()) {
-            ([head], []) if head.as_str() == "One" => in_domain(last),
-            ([head], [e]) if head.as_str() == "Ap" => is_expression(e.pat()) && in_domain(last),
-            ([head], [e, f]) if head.as_str() == "Ap2" => {
-                is_expression(e.pat()) && is_expression(f.pat()) && in_domain(last)
+        Pat::Name(name) => name
+            .as_single()
+            .is_some_and(|only| VarName::new(only.clone()).is_ok()),
+        Pat::Ctor { name, exprs, last } => {
+            match (name.as_single().map(Ident::as_str), exprs.as_slice()) {
+                (Some("One"), []) => in_domain(last),
+                (Some("Ap"), [e]) => is_expression(e.pat()) && in_domain(last),
+                (Some("Ap2"), [e, f]) => {
+                    is_expression(e.pat()) && is_expression(f.pat()) && in_domain(last)
+                }
+                _ => false,
             }
-            _ => false,
-        },
+        }
         Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().all(in_domain),
         Pat::List(ps) | Pat::Array(ps) => ps.iter().all(in_domain),
         Pat::Cons { head, tail } => in_domain(head) && in_domain(tail),
@@ -762,9 +763,7 @@ fn in_domain(p: &P) -> bool {
 /// expression built of [`VALUES`], constants, tuples and lists.
 fn is_expression(e: &P) -> bool {
     match e {
-        Pat::Name(path) => {
-            matches!(path.segments(), [only] if VALUES.contains(&only.as_str()))
-        }
+        Pat::Name(name) => (name.as_single()).is_some_and(|only| VALUES.contains(&only.as_str())),
         Pat::Const(Const::Int32(_)) => true,
         Pat::Tuple(es) => es.as_slice().iter().all(is_expression),
         Pat::List(es) | Pat::Array(es) => es.iter().all(is_expression),
@@ -880,13 +879,14 @@ impl Infer {
         match p {
             Pat::Wildcard => true,
             Pat::Const(_) => self.unify(ty, &Ty::Int),
-            Pat::Name(path) => {
-                names.insert(path.segments()[0].as_str().to_owned(), ty.clone());
+            Pat::Name(name) => {
+                let only = name.as_single().expect("a pattern of the domain");
+                names.insert(only.as_str().to_owned(), ty.clone());
                 true
             }
             Pat::Ctor { name, exprs, last } => {
-                match (name.segments()[0].as_str(), exprs.as_slice()) {
-                    ("One", []) => {
+                match (name.as_single().map(Ident::as_str), exprs.as_slice()) {
+                    (Some("One"), []) => {
                         let a = self.fresh();
                         self.unify(ty, &Ty::One(Box::new(a.clone()))) && self.pat(last, &a, names)
                     }
@@ -986,12 +986,14 @@ pub(super) fn render(p: &P) -> String {
     let all = |ps: &[P], sep: &str| ps.iter().map(render).collect::<Vec<_>>().join(sep);
     match p {
         Pat::Wildcard => "_".to_owned(),
-        Pat::Name(path) => path
-            .segments()
-            .iter()
-            .map(Ident::as_str)
-            .collect::<Vec<_>>()
-            .join("."),
+        Pat::Name(name) => {
+            let (first, segments) = match name {
+                ValueRef::Plain(path) => (None, path.segments()),
+                ValueRef::Global(segments) => (Some("global"), segments.as_slice()),
+            };
+            let names = first.into_iter().chain(segments.iter().map(Ident::as_str));
+            names.collect::<Vec<_>>().join(".")
+        }
         Pat::Const(Const::Int32(n)) => n.to_string(),
         Pat::Const(Const::Unit) => "()".to_owned(),
         Pat::Ctor { name, exprs, last } => format!(
@@ -1021,7 +1023,11 @@ pub(super) fn render(p: &P) -> String {
             fields
                 .as_slice()
                 .iter()
-                .map(|(f, p)| format!("{} = {}", render(&Pat::Name(f.clone())), render(p)))
+                .map(|(f, p)| format!(
+                    "{} = {}",
+                    render(&Pat::Name(ValueRef::Plain(f.clone()))),
+                    render(p)
+                ))
                 .collect::<Vec<_>>()
                 .join("; ")
         ),
@@ -1795,8 +1801,10 @@ fn simple_pat<'a>(q: &'a P, counter: &mut usize) -> SimplePat<'a> {
     };
     let (name, pushed) = match q {
         Pat::Typed { pat, .. } => return simple_pat(pat, counter),
-        Pat::Name(path) => match path.segments() {
-            [only] if !leads_stably_uppercase(only.as_str()) => (only.as_str().to_owned(), None),
+        Pat::Name(name) => match name.as_single() {
+            Some(only) if !leads_stably_uppercase(only.as_str()) => {
+                (only.as_str().to_owned(), None)
+            }
             _ => (draw(), Some(q)),
         },
         Pat::As {
@@ -1814,8 +1822,8 @@ fn simple_pat<'a>(q: &'a P, counter: &mut usize) -> SimplePat<'a> {
 fn collect(p: &P, out: &mut BTreeSet<String>, rules: Rules) {
     let mut each = |ps: &mut dyn Iterator<Item = &P>| ps.for_each(|p| collect(p, out, rules));
     match p {
-        Pat::Name(path) => {
-            if let [only] = path.segments()
+        Pat::Name(name) => {
+            if let Some(only) = name.as_single()
                 && !leads_stably_uppercase(only.as_str())
             {
                 out.insert(only.as_str().to_owned());
@@ -1936,9 +1944,9 @@ fn parameters_alphabet() -> Alphabet {
         name("x"),
         name("y"),
         name("X"),
-        Pat::Name(LongIdent(
+        Pat::Name(ValueRef::Plain(LongIdent(
             Vec1::from_vec(vec![id("A"), id("B")]).expect("one"),
-        )),
+        ))),
         Pat::Const(Const::Unit),
         name("_arg"),
     ];

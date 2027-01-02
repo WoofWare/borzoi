@@ -43,9 +43,8 @@ fn diff_ast_open_multiple() {
 
 /// Phase 8.1 — `open global.System`. `global` is a valid leading path
 /// segment (FCS's `path` production). FCS stores it as an ident with
-/// `idText = "`global`"` and `IdentTrivia.OriginalNotation "global"`; the
-/// normaliser prefers the original notation, so both sides project
-/// `["global", "System"]`.
+/// `idText = "`global`"` and `IdentTrivia.OriginalNotation "global"`, and the
+/// normaliser writes the `idText` on both sides.
 #[test]
 fn diff_ast_open_global() {
     assert_asts_match("open global.System\nlet x = 1\n");
@@ -525,8 +524,8 @@ fn diff_ast_module_abbrev_then_let() {
 }
 
 /// Phase 8.5 — a `global`-rooted RHS. FCS's `path` accepts `global` as the
-/// head segment; the `SynLongIdent` stores it via `IdentTrivia.OriginalNotation`,
-/// which the normaliser unwraps to `"global"` on both sides.
+/// head segment, whose `idText` is `` `global` ``, and the normaliser writes that
+/// on both sides.
 #[test]
 fn diff_ast_module_abbrev_global_rhs() {
     assert_asts_match("module M = global.System\n");
@@ -660,9 +659,8 @@ fn diff_ast_attribute_multiline_aligned_leading_semicolon() {
 }
 
 /// Phase 10.5 — a `global`-qualified attribute path. FCS's `path` production
-/// accepts `global` only as the head segment; the `SynLongIdent` stores it via
-/// `IdentTrivia.OriginalNotation`, which the normaliser prefers so both sides
-/// project `"global"`. Mirrors the expr long-ident parser's `global` handling.
+/// accepts `global` only as the head segment, whose `idText` is `` `global` ``, and
+/// the normaliser writes that on both sides. Mirrors the expr long-ident parser's `global` handling.
 #[test]
 fn diff_ast_attribute_global_qualified_path() {
     assert_asts_match("[<global.System.Obsolete>] let x = 1\n");

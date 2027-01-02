@@ -16,7 +16,10 @@
 //! can add a level at each step.
 
 use crate::doc::DocComment;
-use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
+use crate::names::{
+    EntityPath, EntityRef, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName,
+    ValueRef,
+};
 use crate::tree::{
     AbstractSlot, Access, Accessors, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
@@ -204,14 +207,14 @@ impl Printer {
             ModuleDecl::Expr(e) => self.expr(e),
             ModuleDecl::Open(target) => {
                 self.out.push_str("open ");
-                self.long_ident(target);
+                self.entity_ref(target);
             }
             ModuleDecl::NestedModule(_) => unreachable!("printed above"),
             ModuleDecl::ModuleAbbrev { name, target } => {
                 self.out.push_str("module ");
                 self.ident(name);
                 self.out.push_str(" = ");
-                self.long_ident(target);
+                self.entity_ref(target);
             }
             ModuleDecl::Types(defns) => {
                 for (i, defn) in defns.as_slice().iter().enumerate() {
@@ -226,7 +229,7 @@ impl Printer {
             }
             ModuleDecl::Extension(e) => {
                 self.out.push_str("type ");
-                self.long_ident(e.name());
+                self.entity_ref(e.name());
                 self.typars(e.typars());
                 self.members(e.members(), depth, |p, m, _| p.member(m));
             }
@@ -545,7 +548,7 @@ impl Printer {
     }
 
     fn named_type(&mut self, i: &NamedType) {
-        self.long_ident(&i.name);
+        self.entity_ref(&i.name);
         if !i.args.is_empty() {
             self.type_args(&i.args);
         }
@@ -696,7 +699,7 @@ impl Printer {
         self.out.push_str("[<");
         self.starting_here(|p| {
             p.separated(attrs, "; ", |p, a| {
-                p.long_ident(&a.name);
+                p.entity_ref(&a.name);
                 match &a.args {
                     ConstructorArgs::List(Args::Empty) => {}
                     // `argument` parenthesises, so this is `A(arg)`.
@@ -737,7 +740,7 @@ impl Printer {
         match e {
             Expr::Const(c) => self.constant(c),
             Expr::Null => self.out.push_str("null"),
-            Expr::Name(name) => self.long_ident(name),
+            Expr::Name(name) => self.value_ref(name),
             Expr::OpValue(op) => self.operator_value(op),
             Expr::App { func, arg } => {
                 self.application_head(func);
@@ -792,7 +795,7 @@ impl Printer {
             Expr::FieldGet { expr, field } => self.member_access(expr, field),
             Expr::TypeApp { head, args } => {
                 match head {
-                    TypeAppHead::Name(name) => self.long_ident(name),
+                    TypeAppHead::Name(name) => self.value_ref(name),
                     TypeAppHead::Member { expr, name } => self.member_access(expr, name),
                 }
                 // The `<` must touch the name, or it is a less-than.
@@ -852,7 +855,7 @@ impl Printer {
                 self.out.push_str(" }");
             }
             Expr::Set { target, value } => {
-                self.long_ident(target);
+                self.value_ref(target);
                 self.out.push_str(" <- ");
                 self.expr(value);
             }
@@ -969,7 +972,7 @@ impl Printer {
             }
             Expr::Computation { builder, body } => {
                 match &**builder {
-                    Expr::Name(name) => self.long_ident(name),
+                    Expr::Name(name) => self.value_ref(name),
                     other => self.expr(other),
                 }
                 self.out.push_str(" { ");
@@ -1013,7 +1016,7 @@ impl Printer {
         // F# reads unchanged fields directly from `r`. Even writing
         // `(r)` makes it copy the record to a local first.
         match e {
-            Expr::Name(name) => self.long_ident(name),
+            Expr::Name(name) => self.value_ref(name),
             _ => self.expr(e),
         }
     }
@@ -1079,7 +1082,7 @@ impl Printer {
         // binds more tightly, so `!(f) (a)` applies `!(f)` to `a`.
         // But `-(f) (a)` negates the result of `f a`, so wrap `-(f)`.
         match func {
-            Expr::Name(name) => self.long_ident(name),
+            Expr::Name(name) => self.value_ref(name),
             Expr::FieldGet { .. }
             | Expr::TypeApp { .. }
             | Expr::App { .. }
@@ -1456,9 +1459,9 @@ impl Printer {
         self.out.push('(');
         match p {
             Pat::Wildcard => self.out.push('_'),
-            Pat::Name(name) => self.long_ident(name),
+            Pat::Name(name) => self.value_ref(name),
             Pat::Ctor { name, exprs, last } => {
-                self.long_ident(name);
+                self.value_ref(name);
                 for e in exprs {
                     self.out.push(' ');
                     self.pat(e.pat());
@@ -1544,9 +1547,9 @@ impl Printer {
     fn ty(&mut self, t: &Type) {
         self.out.push('(');
         match t {
-            Type::Name(name) => self.long_ident(name),
+            Type::Name(name) => self.entity_ref(name),
             Type::App { head, args } => {
-                self.long_ident(head);
+                self.entity_ref(head);
                 self.type_args(args.as_slice());
             }
             Type::Var(name) => self.typar(name),
@@ -1587,6 +1590,26 @@ impl Printer {
             self.out.push_str("``");
             self.out.push_str(id.as_str());
             self.out.push_str("``");
+        }
+    }
+
+    fn entity_ref(&mut self, name: &EntityRef) {
+        if let EntityRef::Global(_) = name {
+            self.out.push_str("global.");
+        }
+        self.long_ident(name.path());
+    }
+
+    fn value_ref(&mut self, name: &ValueRef) {
+        match name {
+            ValueRef::Plain(path) => self.long_ident(path),
+            ValueRef::Global(segments) => {
+                self.out.push_str("global");
+                for segment in segments.as_slice() {
+                    self.out.push('.');
+                    self.ident(segment);
+                }
+            }
         }
     }
 
@@ -1841,7 +1864,7 @@ fn clauses_one_line<V: Version>(
 #[cfg(test)]
 mod tests {
     use super::print_impl_file;
-    use crate::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
+    use crate::names::{EntityRef, Ident, InfixOperator, LongIdent, Operator, ValueName, ValueRef};
     use crate::tree::{
         AbstractSlot, Accessors, Attribute, Const, ConstructorArgs, Getter, GetterIndex, InBuilder,
         InCollection, InstanceMember, InterfaceImpl, ListBody, MemberBody, MemberDefn,
@@ -1881,7 +1904,7 @@ mod tests {
     }
 
     fn name(s: &str) -> Expr {
-        Expr::Name(LongIdent::single(id(s)))
+        Expr::Name(ValueRef::single(id(s)))
     }
 
     fn binding(head: BindingHead, body: Expr) -> Binding {
@@ -1968,7 +1991,7 @@ mod tests {
                 let printed = file(vec![ModuleDecl::Let(
                     ModuleBindings::new(LetBindings::NonRec(Box::new(value(
                         "x",
-                        Expr::Name(LongIdent::single(ident)),
+                        Expr::Name(ValueRef::single(ident)),
                     ))))
                     .unwrap(),
                 )]);
@@ -2118,7 +2141,7 @@ mod tests {
     fn constructors_and_methods_use_the_same_argument_syntax() {
         let new = |args| Expr::New {
             ty: NamedType {
-                name: LongIdent(Vec1::new(id("A"), vec![id("T")])),
+                name: EntityRef::Plain(LongIdent(Vec1::new(id("A"), vec![id("T")]))),
                 args: Vec::new(),
             },
             args: Box::new(args),
@@ -2189,9 +2212,9 @@ mod tests {
     #[test]
     fn a_type_application_is_bare_before_a_member_and_an_argument() {
         use crate::tree::{Type, TypeAppHead};
-        let int = || Vec1::new(Type::Name(LongIdent::single(id("int"))), Vec::new());
+        let int = || Vec1::new(Type::Name(EntityRef::single(id("int"))), Vec::new());
         let applied = |head| Expr::TypeApp { head, args: int() };
-        let c = || applied(TypeAppHead::Name(LongIdent::single(id("C"))));
+        let c = || applied(TypeAppHead::Name(ValueRef::single(id("C"))));
         let get = |e, f: &str| Expr::FieldGet {
             expr: Box::new(e),
             field: id(f),
@@ -2225,7 +2248,7 @@ mod tests {
         );
         assert_eq!(
             let_x(Expr::TypeApp {
-                head: TypeAppHead::Name(LongIdent::single(id("f"))),
+                head: TypeAppHead::Name(ValueRef::single(id("f"))),
                 args: var
             }),
             "let x = (f<'T, (_)>)\n"
@@ -2279,7 +2302,7 @@ mod tests {
     fn nested_lambdas_need_no_extra_parentheses() {
         let fun = |x: &str, body| Expr::Lambda {
             params: crate::tree::Params::new(Vec1::new(
-                Pat::Name(LongIdent::single(id(x))),
+                Pat::Name(ValueRef::single(id(x))),
                 Vec::new(),
             ))
             .unwrap(),
@@ -2342,9 +2365,9 @@ mod tests {
     #[test]
     fn parentheses_distinguish_pattern_bindings_from_functions() {
         let some_x = Pat::Ctor {
-            name: LongIdent::single(id("Some")),
+            name: ValueRef::single(id("Some")),
             exprs: Vec::new(),
-            last: Box::new(Pat::Name(LongIdent::single(id("x")))),
+            last: Box::new(Pat::Name(ValueRef::single(id("x")))),
         };
         let decl = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
@@ -2604,7 +2627,7 @@ mod tests {
                 CompItem::LetBang(
                     LetBang::new(
                         Available,
-                        Pat::Name(LongIdent::single(id("x"))),
+                        Pat::Name(ValueRef::single(id("x"))),
                         name("a"),
                         Vec::new(),
                     )
@@ -2636,7 +2659,7 @@ mod tests {
     fn and_bang_lines_up_with_let_bang() {
         let and = |p: &str, e: &str| crate::tree::AndBang::<DefaultVersion> {
             gate: Available,
-            pat: Pat::Name(LongIdent::single(id(p))),
+            pat: Pat::Name(ValueRef::single(id(p))),
             value: name(e),
         };
         for (value, text) in [
@@ -2645,7 +2668,7 @@ mod tests {
         ] {
             let let_bang = LetBang::new(
                 Available,
-                Pat::Name(LongIdent::single(id("x"))),
+                Pat::Name(ValueRef::single(id("x"))),
                 value,
                 vec![and("y", "b"), and("z", "c")],
             )
@@ -2794,7 +2817,7 @@ mod tests {
         let clauses = || {
             Vec1::new(
                 crate::tree::CompClause::<DefaultVersion, InBuilder> {
-                    pat: LinearPat::new(Pat::Name(LongIdent::single(id("p")))).unwrap(),
+                    pat: LinearPat::new(Pat::Name(ValueRef::single(id("p")))).unwrap(),
                     guard: None,
                     body: ret("a"),
                 },
@@ -2850,7 +2873,7 @@ mod tests {
                 body: body(),
             },
             Stmt::ForEach {
-                pat: LinearPat::new(Pat::Name(LongIdent::single(id("i")))).unwrap(),
+                pat: LinearPat::new(Pat::Name(ValueRef::single(id("i")))).unwrap(),
                 source: ForSource::Expr(name("e")),
                 body: body(),
             },
@@ -2909,7 +2932,7 @@ mod tests {
             CompItem::LetBang(
                 LetBang::new(
                     Available,
-                    Pat::Name(LongIdent::single(id("y"))),
+                    Pat::Name(ValueRef::single(id("y"))),
                     name("e"),
                     Vec::new(),
                 )
@@ -3036,7 +3059,7 @@ mod tests {
     #[test]
     fn clauses_with_and_finally_align_with_the_enclosing_statement() {
         let clause = |p: &str, r: &str| crate::tree::CompClause::<DefaultVersion, InBuilder> {
-            pat: LinearPat::new(Pat::Name(LongIdent::single(id(p)))).unwrap(),
+            pat: LinearPat::new(Pat::Name(ValueRef::single(id(p)))).unwrap(),
             guard: None,
             body: ret(r),
         };
@@ -3110,7 +3133,7 @@ mod tests {
         assert_eq!(let_x(literal), "let x = ([(a); (b)])\n");
         let comprehension = Expr::Array(Some(Box::new(list_comp(CollectionComp::stmt(
             ListStmt::ForEach {
-                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))).unwrap(),
+                pat: LinearPat::new(Pat::Name(ValueRef::single(id("y")))).unwrap(),
                 source: ForSource::Expr(name("ys")),
                 body: Box::new(CollectionComp {
                     init: vec![ListItem::Stmt(ListStmt::Yield(name("y")))],
@@ -3269,7 +3292,7 @@ mod tests {
         };
         Expr::Object(Box::new(InterfaceImpl {
             interface: NamedType {
-                name: LongIdent::single(id("I")),
+                name: EntityRef::single(id("I")),
                 args: Vec::new(),
             },
             members: vec![member; n],
@@ -3476,11 +3499,11 @@ mod tests {
     fn attributes_that_break_lines_print_in_linear_space() {
         let attributes = || {
             vec![Attribute::<DefaultVersion> {
-                name: LongIdent::single(id("A")),
+                name: EntityRef::single(id("A")),
                 args: ConstructorArgs::Value(two_statements()),
             }]
         };
-        let int = || Type::Name(LongIdent::single(id("int")));
+        let int = || Type::Name(EntityRef::single(id("int")));
         let label = |i: usize| id(&format!("x{i:04}"));
         let param = |i| SlotParam {
             label: Some(ParamLabel {
@@ -3541,7 +3564,7 @@ mod tests {
     #[test]
     fn a_wide_type_header_is_not_repeated_per_line() {
         let attribute = |e| Attribute::<DefaultVersion> {
-            name: LongIdent::single(id("A")),
+            name: EntityRef::single(id("A")),
             args: ConstructorArgs::Value(e),
         };
         let text = |attributes: Vec<_>, name: &str, typars: Vec<crate::names::TyparName>| {
@@ -3550,7 +3573,7 @@ mod tests {
                 attributes: vec![attribute(two_statements())],
                 is_mutable: false,
                 name: id("x"),
-                ty: Type::Name(LongIdent::single(id("int"))),
+                ty: Type::Name(EntityRef::single(id("int"))),
             };
             let repr = TypeRepr::Record {
                 fields: Vec1::new(field, Vec::new()),
@@ -3683,7 +3706,7 @@ mod tests {
             file(vec![ModuleDecl::NestedModule(NestedModule {
                 doc: None,
                 attributes: vec![crate::tree::Attribute {
-                    name: LongIdent::single(id("A")),
+                    name: EntityRef::single(id("A")),
                     args,
                 }],
                 access: None,
@@ -3703,7 +3726,7 @@ mod tests {
     fn only_nested_unit_patterns_need_extra_parentheses() {
         type Params = crate::tree::Params<DefaultVersion>;
         let unit = || Pat::Const(Const::Unit);
-        let x = || Pat::Name(LongIdent::single(id("x")));
+        let x = || Pat::Name(ValueRef::single(id("x")));
         let pair = Pat::Tuple(Vec2::new(unit(), x(), Vec::new()));
         let params = || Params::new(Vec1::new(unit(), vec![pair.clone(), unit()])).unwrap();
 
@@ -3762,7 +3785,7 @@ mod tests {
             decls.push(ModuleDecl::Expr(Expr::Const(Const::Unit)));
             let attributes = if with_attribute {
                 vec![crate::tree::Attribute {
-                    name: LongIdent::single(id("T")),
+                    name: EntityRef::single(id("T")),
                     args: ConstructorArgs::List(Args::Empty),
                 }]
             } else {

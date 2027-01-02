@@ -10,8 +10,8 @@
 //! gated construct exactly where the version's gate has a witness.
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
-    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
+    EntityName, EntityPath, EntityRef, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, ValueRef, VarName,
 };
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
@@ -146,6 +146,23 @@ fn long_ident() -> BoxedStrategy<LongIdent> {
         .boxed()
 }
 
+fn entity_ref() -> BoxedStrategy<EntityRef> {
+    prop_oneof![
+        3 => long_ident().prop_map(EntityRef::Plain),
+        1 => long_ident().prop_map(EntityRef::Global),
+    ]
+    .boxed()
+}
+
+fn value_ref() -> BoxedStrategy<ValueRef> {
+    prop_oneof![
+        3 => long_ident().prop_map(ValueRef::Plain),
+        1 => prop::collection::vec(ident(), 2..=3)
+            .prop_map(|ids| ValueRef::Global(Vec2::from_vec(ids).expect("two"))),
+    ]
+    .boxed()
+}
+
 fn operator() -> BoxedStrategy<Operator> {
     prop_oneof![
         3 => prop::sample::select(OPERATORS).prop_map(str::to_owned),
@@ -267,13 +284,13 @@ fn constant() -> BoxedStrategy<Const> {
 
 fn ty() -> BoxedStrategy<Type> {
     let leaf = prop_oneof![
-        3 => long_ident().prop_map(Type::Name),
+        3 => entity_ref().prop_map(Type::Name),
         1 => typar().prop_map(Type::Var),
         1 => Just(Type::Anon),
     ];
     leaf.prop_recursive(3, 12, 3, |inner| {
         prop_oneof![
-            (long_ident(), prop::collection::vec(inner.clone(), 1..=3)).prop_map(|(head, args)| {
+            (entity_ref(), prop::collection::vec(inner.clone(), 1..=3)).prop_map(|(head, args)| {
                 Type::App {
                     head,
                     args: Vec1::from_vec(args).expect("non-empty"),
@@ -317,7 +334,7 @@ fn as_alias<V: Version>(pat: BoxedStrategy<Pat<V>>) -> BoxedStrategy<AsAlias<V>>
 fn expr_arg<V: Version>() -> BoxedStrategy<ExprArg<V>> {
     let expr = |p: Pat<V>| ExprArg::new(p).expect("a pattern F# reads as an expression");
     let leaf = prop_oneof![
-        4 => long_ident().prop_map(Pat::Name),
+        4 => value_ref().prop_map(Pat::Name),
         2 => constant().prop_map(Pat::Const),
         1 => Just(Pat::Null),
     ];
@@ -325,7 +342,7 @@ fn expr_arg<V: Version>() -> BoxedStrategy<ExprArg<V>> {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
             (
-                long_ident(),
+                value_ref(),
                 prop::collection::vec(inner.clone().prop_map(expr), 0..=1),
                 b.clone()
             )
@@ -361,7 +378,7 @@ fn params<V: Version>(max: usize) -> BoxedStrategy<Params<V>> {
 pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     let leaf = prop_oneof![
         1 => Just(Pat::Wildcard),
-        4 => long_ident().prop_map(Pat::Name),
+        4 => value_ref().prop_map(Pat::Name),
         2 => constant().prop_map(Pat::Const),
         1 => Just(Pat::Null),
         1 => ty().prop_map(Pat::IsInst),
@@ -370,7 +387,7 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
             (
-                long_ident(),
+                value_ref(),
                 prop::collection::vec(expr_arg(), 0..=1),
                 b.clone()
             )
@@ -441,7 +458,7 @@ fn attributes<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec<Attr
     prop_oneof![
         3 => Just(Vec::new()),
         1 => prop::collection::vec(
-            (long_ident(), args).prop_map(|(name, args)| Attribute { name, args }),
+            (entity_ref(), args).prop_map(|(name, args)| Attribute { name, args }),
             1..=2,
         ),
     ]
@@ -781,7 +798,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
     let mut leaves: Vec<(u32, BoxedStrategy<Expr<V>>)> = vec![
         (3, constant().prop_map(Expr::Const).boxed()),
         (1, Just(Expr::Null).boxed()),
-        (4, long_ident().prop_map(Expr::Name).boxed()),
+        (4, value_ref().prop_map(Expr::Name).boxed()),
         (1, operator().prop_map(Expr::OpValue).boxed()),
     ];
     if let Some(gate) = V::AccessorFunctionShorthand::WITNESS {
@@ -841,7 +858,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 .prop_map(|(expr, from, to)| Expr::Slice { expr, from, to }),
             interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
             (
-                long_ident(),
+                entity_ref(),
                 prop::collection::vec(ty(), 0..=2),
                 constructor_args(inner.clone())
             )
@@ -854,7 +871,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 }),
             (
                 prop_oneof![
-                    long_ident().prop_map(TypeAppHead::Name),
+                    value_ref().prop_map(TypeAppHead::Name),
                     (b.clone(), ident())
                         .prop_map(|(expr, name)| TypeAppHead::Member { expr, name }),
                 ],
@@ -875,7 +892,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                         None => applied,
                     }
                 }),
-            (long_ident(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
+            (value_ref(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
             (params(2), b.clone()).prop_map(|(params, body)| Expr::Lambda { params, body }),
             clauses(inner.clone()).prop_map(Expr::Function),
             (b.clone(), clauses(inner.clone()))
@@ -921,7 +938,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 .prop_map(|(pat, source, body)| Expr::ForEach { pat, source, body }),
             (
                 prop_oneof![
-                    3 => long_ident().prop_map(Expr::Name),
+                    3 => value_ref().prop_map(Expr::Name),
                     1 => inner.clone(),
                 ]
                 .prop_map(Box::new),
@@ -1002,7 +1019,7 @@ fn type_members<V: Version>() -> BoxedStrategy<Vec<TypeMember<V>>> {
 
 fn interface_impl<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InterfaceImpl<V>> {
     (
-        long_ident(),
+        entity_ref(),
         prop::collection::vec(ty(), 0..=2),
         prop::collection::vec(instance_member(expr), 0..=2),
     )
@@ -1022,9 +1039,7 @@ fn member<V: Version>() -> BoxedStrategy<Member<V>> {
 }
 
 fn instance_member<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InstanceMember<V>> {
-    // The lowering declines `global` there, quoted or not (#1641).
-    let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
-    let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
+    let mut self_ids = vec![ident().prop_map(SelfId::Name).boxed()];
     if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
         self_ids.push(Just(SelfId::Underscore(gate)).boxed());
     }
@@ -1089,11 +1104,8 @@ fn accessors<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Accessor
 }
 
 fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
-    // The lowering declines a type of `global`, quoted or not (#1641).
-    let name =
-        long_ident().prop_filter("`global`", |name| name.0.as_slice()[0].as_str() != "global");
     (
-        name,
+        entity_ref(),
         prop::collection::vec(typar(), 0..=2),
         prop::collection::vec(member(), 1..=2),
     )
@@ -1196,8 +1208,8 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
                 ModuleBindings::new(b).ok().map(ModuleDecl::Let)
             }),
         2 => expr().prop_map(ModuleDecl::Expr),
-        1 => long_ident().prop_map(ModuleDecl::Open),
-        1 => (ident(), long_ident())
+        1 => entity_ref().prop_map(ModuleDecl::Open),
+        1 => (ident(), entity_ref())
             .prop_map(|(name, target)| ModuleDecl::ModuleAbbrev { name, target }),
         2 => prop::collection::vec(type_defn(), 1..=2)
             .prop_map(|ds| ModuleDecl::Types(Vec1::from_vec(ds).expect("non-empty"))),

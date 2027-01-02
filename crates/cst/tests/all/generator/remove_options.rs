@@ -118,6 +118,8 @@ const TYPES: &[&str] = &[
     "int option",
     "Choice<int, string>",
     "float<Attrs.kg * Attrs.kg>",
+    "global.System.DateTime",
+    "global.OPTION.Of<global.System.Int32>",
 ];
 
 /// Ways to write the option of a type `_`: the plugin takes the option off.
@@ -133,6 +135,7 @@ const OTHERS: &[&str] = &[
     "(_) option -> int",
     "Microsoft.FSharp.Core.option<_>",
     "OPTION.Of<_>",
+    "global.Microsoft.FSharp.Core.option<_>",
     "Result<option<_>, string>",
 ];
 
@@ -144,6 +147,7 @@ const FIELD_ATTRIBUTES: &[&str] = &[
     "[<Attrs.Mark>] ",
     "[<Attrs.Mark ; Attrs.Other>] ",
     "[<Attrs.Mark>] [<Attrs.OtherAttribute>] ",
+    "[<global.Attrs.Mark>] ",
 ];
 
 const NAMESPACES: &[&str] = &["N", "N.M", "Other", "Deep.Er.X"];
@@ -163,6 +167,7 @@ const MARKS: &[&str] = &[
     "[<RemoveOptions>]",
     "[<RemoveOptionsAttribute>]",
     "[<WoofWare.Myriad.Plugins.RemoveOptions>]",
+    "[<global.WoofWare.Myriad.Plugins.RemoveOptions>]",
     "[<RemoveOptions()>]",
     "[<``RemoveOptions``>]",
     "[<Attrs.Mark ; RemoveOptions>]",
@@ -624,16 +629,6 @@ const REFUSED: &[Refused] = &[
     Refused {
         source: "namespace Z\n[<!>]\ntype Bad = { F : string | null }",
         says: "has a field F: a type with `null`",
-        plugins: None,
-    },
-    Refused {
-        source: "namespace Z\n[<!>]\ntype Bad = { F : global.System.Int32 option }",
-        says: "has a field F: a path from `global`",
-        plugins: None,
-    },
-    Refused {
-        source: "namespace Z\n[<!>]\ntype Bad = { [<global.System.Obsolete>] F : int }",
-        says: "has a field F: a path from `global`",
         plugins: None,
     },
     Refused {

@@ -60,7 +60,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use borzoi_print::names::{EntityName, Ident, InfixOperator, LongIdent, Operator, VarName};
+use borzoi_print::names::{
+    EntityName, EntityRef, Ident, InfixOperator, LongIdent, Operator, ValueRef, VarName,
+};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Accessors, AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
@@ -633,7 +635,7 @@ fn path(s: &str) -> LongIdent {
 
 /// Whether `e` is the name `dotted`.
 fn names<V: Version>(e: &Expr<V>, dotted: &str) -> bool {
-    matches!(e, Expr::Name(name) if *name == path(dotted))
+    matches!(e, Expr::Name(name) if *name == ValueRef::Plain(path(dotted)))
 }
 
 /// The one name `alias` binds, if it is a name.
@@ -641,10 +643,7 @@ fn alias_name<V: Version>(alias: &AsAlias<V>) -> Option<&Ident> {
     match alias {
         AsAlias::Var(v) => Some(v.ident()),
         AsAlias::Pat(a) => match a.pat() {
-            Pat::Name(name) => match name.segments() {
-                [only] => Some(only),
-                _ => None,
-            },
+            Pat::Name(name) => name.as_single(),
             _ => None,
         },
     }
@@ -661,7 +660,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         } => {
             let named = matches!(
                 &**expr,
-                Expr::Name(n) if n.segments() == std::slice::from_ref(name)
+                Expr::Name(n) if *n == ValueRef::single(name.clone())
             );
             (named && annotation == ty) || at(expr)
         }
@@ -773,9 +772,9 @@ fn nested_function<V: Version>(arg: &Expr<V>) -> Option<Nested> {
         };
         matches!(
             (y, first),
-            (Pat::Name(y), Expr::Name(read))
-                if matches!((y.segments(), read.segments()),
-                    ([y], [of, member]) if y == of && member.as_str() == "Length")
+            (Pat::Name(y), Expr::Name(ValueRef::Plain(read)))
+                if matches!((y.as_single(), read.segments()),
+                    (Some(y), [of, member]) if y == of && member.as_str() == "Length")
         )
     };
     match &**body {
@@ -965,11 +964,11 @@ struct Row<V: Version> {
 }
 
 fn name<V: Version>(s: &str) -> Expr<V> {
-    Expr::Name(path(s))
+    Expr::Name(ValueRef::Plain(path(s)))
 }
 
 fn named(s: &str) -> Type {
-    Type::Name(path(s))
+    Type::Name(EntityRef::Plain(path(s)))
 }
 
 fn unit<V: Version>() -> Expr<V> {
@@ -1099,7 +1098,7 @@ fn picks<V: Version>(xs: &[&str]) -> ImplFile<V> {
 /// `fun x -> body`, of `body`'s one parameter.
 fn fun<V: Version>(x: &str, body: Expr<V>) -> Expr<V> {
     Expr::Lambda {
-        params: parameters(Vec1::new(Pat::Name(path(x)), Vec::new())),
+        params: parameters(Vec1::new(Pat::Name(ValueRef::Plain(path(x))), Vec::new())),
         body: Box::new(body),
     }
 }
@@ -1115,7 +1114,10 @@ fn length_function<V: Version>(null: bool) -> Expr<V> {
     if null {
         clauses.push(clause(Pat::Null, name("a")));
     }
-    clauses.push(clause(Pat::Name(path("y")), name("y.Length")));
+    clauses.push(clause(
+        Pat::Name(ValueRef::Plain(path("y"))),
+        name("y.Length"),
+    ));
     Expr::Function(Vec1::from_vec(clauses).expect("non-empty"))
 }
 
@@ -1370,7 +1372,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
                 Expr::Lambda {
                     params: parameters(Vec1::new(
                         Pat::Typed {
-                            pat: Box::new(Pat::Name(path("x"))),
+                            pat: Box::new(Pat::Name(ValueRef::Plain(path("x")))),
                             ty: named("int"),
                         },
                         Vec::new(),
@@ -1504,7 +1506,8 @@ fn rows<V: Version>() -> Vec<Row<V>> {
     ));
     // A name F# could read as a constructor's is an alias only as a pattern.
     if let Some(gate) = V::NonVariablePatternsToRightOfAsPatterns::WITNESS {
-        let alias = AliasPat::new(gate, Pat::Name(path("Item"))).expect("no variable");
+        let alias =
+            AliasPat::new(gate, Pat::Name(ValueRef::Plain(path("Item")))).expect("no variable");
         rows.push(row(
             Site::TypeTestAlias,
             Counted(&[1]),
@@ -2025,10 +2028,10 @@ fn an_argument_no_file_holds_is_undrawn() {
 #[test]
 fn arguments_are_read_off_the_pattern() {
     type P = Pat<V8_0>;
-    let name = |s: &str| P::Name(path(s));
+    let name = |s: &str| P::Name(ValueRef::Plain(path(s)));
     let arg = |p: P| ExprArg::new(p).expect("an expression");
     let ctor = |head: &str, exprs: Vec<P>, last: P| P::Ctor {
-        name: path(head),
+        name: ValueRef::Plain(path(head)),
         exprs: exprs.into_iter().map(arg).collect(),
         last: Box::new(last),
     };
