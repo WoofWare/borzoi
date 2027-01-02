@@ -23,7 +23,7 @@
 
 mod bounds;
 mod meaning;
-mod refusals;
+pub mod refusals;
 pub mod schema;
 
 use std::collections::BTreeSet;
@@ -388,7 +388,7 @@ fn of_contents(contents: &str) -> String {
 }
 
 /// A file of the grammar with `file` for its `ImplFile`, at `language`.
-fn file_bytes(language: &str, file: &str) -> Vec<u8> {
+pub fn file_bytes(language: &str, file: &str) -> Vec<u8> {
     let mut out = Vec::new();
     schema::value("Language", language).encode(&mut out);
     schema::value("ImplFile", file).encode(&mut out);
