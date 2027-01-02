@@ -133,7 +133,16 @@ UnionField = name:Ident? ty:Type
 
 ExceptionDefn = doc:DocComment? name:ExceptionName fields:[UnionField]
 
-AbstractSlot = doc:DocComment? attributes:[Attribute] name:Ident params:[[SlotParam 1]] ty:Type
+AbstractSlot = doc:DocComment? attributes:[Attribute] name:Ident signature:SlotSignature
+
+SlotSignature =
+  | 0 Method params:[[SlotParam 1] 1] return_type:Type
+  | 1 Property index:[SlotParam] accessors:SlotAccessors ty:Type
+
+SlotAccessors =
+  | 0 Get
+  | 1 Set
+  | 2 GetSet
 
 SlotParam = label:ParamLabel? ty:Type
 
@@ -414,8 +423,8 @@ Each other refusal is documented at the constructor that makes it, in
 | the `sections` of a file | `Sections` |
 | the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
 | the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
-| the `params` of a function or a lambda, of a member, and of a slot | `Params`, `MemberParams`, `SlotParams` |
-| the `index` of a `Getter` | `GetterIndex` |
+| the `params` of a function or a lambda, of a member, and of a slot's `Method` | `Params`, `MemberParams`, `SlotParams` |
+| the `index` of a `Getter`, and of a slot's `Property` | `GetterIndex`, `SlotIndex` |
 | the `named` of an `Args` | `NamedArgs` |
 | the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
 | the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
@@ -467,9 +476,12 @@ Where two forms look alike, or a name does not say enough:
 - `Computation`'s builder is never `seq`, whose body F# reads as a list's.
 - In a `Pat`'s `Ctor`, `exprs` are an active pattern's arguments, which F# reads
   as expressions, and `last` is the pattern matched.
-- Each group of an `AbstractSlot`'s or a member's `params` is one parenthesised
-  list of arguments: a slot of `params` `[[a b] [c]]` and `ty` `t` is
-  `a * b -> c -> t`. No group at all is a property.
+- Each group of a `Method`'s or a member's `params` is one parenthesised list of
+  arguments. A `Method` whose `params` are `[[a b] [c]]` and whose `return_type` is
+  `t` is `a * b -> c -> t`.
+- A `Property` with no `index` is `abstract P : t`, and has ` with set` or ` with get, set`
+  after it if its `accessors` are `Set` or `GetSet`. The `index` of
+  `abstract Item : a * b -> t with get` has the two parameters `a` and `b`.
 - A `ParamGroup`'s `Unit` is `()`.
 - A `MemberBody`'s `Expr` is what follows the name of `member this.M (a) : t = e`. `Accessors` is
   the `with get (i) : t = e and set (i) (v) : unit = e` of a property.

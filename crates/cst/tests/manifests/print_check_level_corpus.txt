@@ -981,6 +981,7 @@ tests/service/data/SyntaxTree/LeadingKeyword/LetKeyword.fs	same
 tests/service/data/SyntaxTree/LeadingKeyword/LetRecKeyword.fs	same
 tests/service/data/SyntaxTree/Member/Abstract - Method 01.fs	same
 tests/service/data/SyntaxTree/Member/Abstract - Property 01.fs	same
+tests/service/data/SyntaxTree/Member/Abstract - Property 02.fs	same
 tests/service/data/SyntaxTree/MemberFlag/SynMemberDefnAbstractSlotHasCorrectKeyword.fs	same
 tests/service/data/SyntaxTree/ModuleMember/Let 01.fs	same
 tests/service/data/SyntaxTree/ModuleMember/Let 06.fs	same

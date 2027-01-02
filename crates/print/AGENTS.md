@@ -106,11 +106,15 @@ member on a line of its own, as F# separates two by layout alone and refuses an
 attribute on one that follows the `with`. One of a class, of several interfaces, or
 with a binding for a member is declined. `print_roundtrip::objects` holds it to FCS as
 `interfaces` holds a type's, with what may stand before and after it.
-An abstract slot's parameters are grouped too (`tree::SlotParams`), by the
-parentheses in its type. Each may have a name, and one with a name may have
-attributes and be optional (`?x`); F# refuses attributes with no name, a name twice
-in one slot, and an optional parameter among curried ones, and so does the tree. It
-checks neither the slot's name nor its types, as F# reports what it refuses of either.
+An abstract slot is a method or a property (`tree::SlotSignature`). A method's
+parameters are grouped too, by the parentheses in its type. Each may have a name, and
+one with a name may have attributes and be optional (`?x`); F# refuses attributes with
+no name, a name twice in one slot, and an optional parameter among curried ones, and so
+does the tree. A property says which accessors it has, and may have an index, which is one
+group of parameters, as F# refuses more (FS0701). `abstract P : int` and
+`abstract P : int with get` are one tree, printed as the first. The tree checks neither the
+slot's name nor its types, as F# reports what it refuses of either, such as a setter of a
+`unit` with no index (FS0252).
 `print_roundtrip::slots` holds a type of slots alone to FCS: a table of slot types to
 the method or property F# compiles each to; every small type, with parentheses at any
 position, and a list of programs that declare, call and implement such types, to the

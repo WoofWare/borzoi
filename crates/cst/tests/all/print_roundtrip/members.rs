@@ -297,12 +297,18 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
 /// What the records of `of_text` say F# compiled `M` to, as [`Param::compiled`]
 /// writes it: its signature, with `|` between curried groups, which a
 /// signature alone does not tell from commas. The records name each group's
-/// type variables afresh, from `'a`.
+/// type variables afresh, from `'a`. The getter and the setter of a property each
+/// have a signature, and there is `; ` between them.
 pub(super) fn compiled(of_text: &Clean, host: &Clean) -> String {
     let members = of_text.beyond(host, Currency::Definitions);
-    let [member] = members.as_slice() else {
-        panic!("not one definition beyond the type's own: {members:?}")
-    };
+    assert!(!members.is_empty(), "no definition beyond the type's own");
+    let mut compiled: Vec<String> = members.iter().map(signature_of).collect();
+    compiled.sort();
+    compiled.join("; ")
+}
+
+/// What one definition compiles to, as [`compiled`] writes it.
+fn signature_of(member: &serde_json::Value) -> String {
     let signature = member["Signature"].as_str().expect("a signature");
     let (kind, rest) = signature.split_once(':').expect("a kind");
     let short = |ty: &str| {

@@ -1750,33 +1750,101 @@ impl<V: Version> TypeExtension<V> {
 
 /// An abstract property or method declaration, also called a slot.
 ///
-/// For `abstract Find : key : string -> int`, put the parameter `key` of
-/// type `string` in `params` and the return type `int` in `ty`. F# checks
-/// the types and whether this declaration conflicts with another member.
-///
-/// If the method returns a function, put the whole function type in `ty`.
-/// For example, `int -> (string -> bool)` takes one argument and returns
-/// a function. To declare `int -> string -> bool`, supply two parameter
-/// groups and use `bool` as the return type.
+/// F# checks the types and whether this declaration conflicts with another
+/// member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbstractSlot<V: Version> {
     pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
-    pub params: SlotParams<V>,
-    pub ty: Type,
+    pub signature: SlotSignature<V>,
 }
 
-/// The parameter groups of an [`AbstractSlot`]. Use [`Self::none`] for a
-/// property. For a method with no arguments, use a single group containing
-/// one parameter of type `unit`.
+/// What an [`AbstractSlot`] declares, and its types.
+///
+/// To declare `abstract Count : int` and
+/// `abstract Item : key : string -> int with get, set`:
+///
+/// ```
+/// use borzoi_print::names::{EntityName, EntityRef, Ident};
+/// use borzoi_print::tree::{
+///     AbstractSlot, ImplFile, ModuleDecl, ModuleDecls, ParamLabel, SlotAccessors, SlotIndex,
+///     SlotParam, SlotSignature, Type, TypeDefn, TypeRepr,
+/// };
+/// use borzoi_print::print_impl_file;
+/// use borzoi_print::vec::Vec1;
+/// use borzoi_print::version::V7_0;
+///
+/// let id = |name: &str| Ident::new(name).unwrap();
+/// let named = |name: &str| Type::Name(EntityRef::single(id(name)));
+/// let slot = |name, signature| AbstractSlot {
+///     doc: None,
+///     attributes: vec![],
+///     name: id(name),
+///     signature,
+/// };
+///
+/// let count = SlotSignature::Property {
+///     index: SlotIndex::none(),
+///     accessors: SlotAccessors::Get,
+///     ty: named("int"),
+/// };
+/// let key = ParamLabel { attributes: vec![], is_optional: false, name: id("key") };
+/// let item = SlotSignature::Property {
+///     index: SlotIndex::new(vec![SlotParam { label: Some(key), ty: named("string") }]).unwrap(),
+///     accessors: SlotAccessors::GetSet,
+///     ty: named("int"),
+/// };
+/// let slots = Vec1::new(slot("Count", count), vec![slot("Item", item)]);
+/// let store = EntityName::new(id("IStore")).unwrap();
+/// let store = TypeDefn::new(vec![], None, store, vec![], TypeRepr::Slots(slots)).unwrap();
+/// let declarations = ModuleDecls::new(vec![ModuleDecl::Types(Vec1::new(store, vec![]))]);
+/// let file = ImplFile::<V7_0>::AnonModule(declarations.unwrap());
+/// assert_eq!(print_impl_file(&file), "\
+/// type IStore =
+///   abstract Count : (int)
+///   abstract Item : key : (string) -> (int) with get, set
+/// ");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotSignature<V: Version> {
+    /// `a : int * b : string -> bool`. If the method returns a function, put
+    /// the whole function type in `return_type`. For example,
+    /// `int -> (string -> bool)` takes one argument and returns a function. To
+    /// declare `int -> string -> bool`, supply two groups of parameters, and
+    /// `bool` as the return type.
+    Method {
+        params: SlotParams<V>,
+        return_type: Type,
+    },
+    /// `int`, `int with get, set` or `key : string -> int with get, set`. Name
+    /// the property `Item` to give it the syntax `x.[key]`.
+    Property {
+        index: SlotIndex<V>,
+        accessors: SlotAccessors,
+        /// The type of the value. If this is `unit` and there is no index, F#
+        /// rejects a setter (FS0252).
+        ty: Type,
+    },
+}
+
+/// The accessors that an implementation of an abstract property has to have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotAccessors {
+    Get,
+    Set,
+    GetSet,
+}
+
+/// The parameters of an abstract method. For a method with no arguments, use
+/// one group that has one parameter, of type `unit`.
 ///
 /// The grouping determines how callers pass arguments. For example,
 /// `int * string -> bool` takes two arguments in one group. To accept a
 /// single pair, use one parameter of type [`Type::Tuple`]. Its signature
 /// is `(int * string) -> bool`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SlotParams<V: Version>(Vec<Vec1<SlotParam<V>>>);
+pub struct SlotParams<V: Version>(Vec1<Vec1<SlotParam<V>>>);
 
 impl<V: Version> SlotParams<V> {
     /// Checks the parameter names and whether optional parameters are allowed.
@@ -1786,31 +1854,63 @@ impl<V: Version> SlotParams<V> {
     /// Returns [`DeclRefusal::DuplicateParameter`] if a name occurs twice,
     /// even across groups. Returns [`DeclRefusal::OptionalInCurried`] if
     /// any parameter is optional and there is more than one group.
-    pub fn new(groups: Vec<Vec1<SlotParam<V>>>) -> Result<Self, DeclRefusal> {
-        let labels = || {
-            let params = groups.iter().flat_map(|group| group.as_slice());
-            params.filter_map(|param| param.label.as_ref())
-        };
-        if let Some(name) = first_duplicate(labels().map(|label| &label.name)) {
-            return Err(DeclRefusal::DuplicateParameter(name.clone()));
-        }
-        if let (2.., Some(label)) = (groups.len(), labels().find(|label| label.is_optional)) {
+    pub fn new(groups: Vec1<Vec1<SlotParam<V>>>) -> Result<Self, DeclRefusal> {
+        let params = || groups.as_slice().iter().flat_map(|group| group.as_slice());
+        distinct_labels(params())?;
+        let mut labels = params().filter_map(|param| param.label.as_ref());
+        if let (2.., Some(label)) = (
+            groups.as_slice().len(),
+            labels.find(|label| label.is_optional),
+        ) {
             return Err(DeclRefusal::OptionalInCurried(label.name.clone()));
         }
         Ok(SlotParams(groups))
     }
 
-    /// Declares a property such as `abstract Count : int`.
-    pub fn none() -> Self {
-        SlotParams(Vec::new())
+    pub fn groups(&self) -> &[Vec1<SlotParam<V>>] {
+        self.0.as_slice()
+    }
+}
+
+/// The index of an abstract property, with a parameter for each argument in
+/// the brackets of `x.[i, j]`. Use [`Self::none`] for a property that has no
+/// index.
+///
+/// An index of one `unit` is not the same as none: F# takes it for none in a
+/// getter but not in a setter, and so rejects a property that has both
+/// (FS0436).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotIndex<V: Version>(Vec<SlotParam<V>>);
+
+impl<V: Version> SlotIndex<V> {
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::DuplicateParameter`] if a name occurs twice.
+    pub fn new(params: Vec<SlotParam<V>>) -> Result<Self, DeclRefusal> {
+        distinct_labels(params.iter())?;
+        Ok(SlotIndex(params))
     }
 
-    pub fn groups(&self) -> &[Vec1<SlotParam<V>>] {
+    pub fn none() -> Self {
+        SlotIndex(Vec::new())
+    }
+
+    pub fn params(&self) -> &[SlotParam<V>] {
         &self.0
     }
 }
 
-/// A parameter in an abstract method signature. Set `label` to `None`
+fn distinct_labels<'a, V: Version>(
+    params: impl Iterator<Item = &'a SlotParam<V>>,
+) -> Result<(), DeclRefusal> {
+    let names = params.filter_map(|param| param.label.as_ref().map(|label| &label.name));
+    match first_duplicate(names) {
+        Some(name) => Err(DeclRefusal::DuplicateParameter(name.clone())),
+        None => Ok(()),
+    }
+}
+
+/// A parameter of an abstract method, or of the index of an abstract property. Set `label` to `None`
 /// for a type alone, such as `int`, or supply a label for `?x : int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotParam<V: Version> {
