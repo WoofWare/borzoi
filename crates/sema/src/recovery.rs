@@ -24,10 +24,31 @@ pub enum SyntaxRecovery {
     Reported(Arc<[TextRange]>),
     /// The caller didn't keep the recovery errors. No declaration is known to
     /// be intact.
-    Unretained,
+    Unretained {
+        /// Whether the parse recovered anywhere, which every reading of one
+        /// parse agrees on ([`Self::parse_recovered`]).
+        recovered: bool,
+    },
 }
 
 impl SyntaxRecovery {
+    /// Whether the parse recovered anywhere. Every reading of one parse says
+    /// the same, so resolution may read this and stay the same under any of
+    /// them.
+    pub fn parse_recovered(&self) -> bool {
+        match self {
+            SyntaxRecovery::Reported(errors) => !errors.is_empty(),
+            SyntaxRecovery::Unretained { recovered } => *recovered,
+        }
+    }
+
+    /// [`Self::Unretained`] for `parse`.
+    pub fn unretained(parse: &Parse) -> Self {
+        SyntaxRecovery::Unretained {
+            recovered: parse.recovery_errors().next().is_some(),
+        }
+    }
+
     /// Collect recovery errors from the parse that produced your tree. Warnings
     /// and [language-version
     /// errors](borzoi_cst::parser::DiagnosticClass::Legality) don't count,
@@ -76,15 +97,15 @@ impl SyntaxRecovery {
         {
             SyntaxRecovery::of(parse)
         } else {
-            SyntaxRecovery::Unretained
+            SyntaxRecovery::unretained(parse)
         }
     }
 
     /// Use this when you only need name resolution. This skips the extra checks
     /// for a guessed language version and leaves recovery information
     /// unavailable for later inference.
-    pub const fn without_inference() -> Self {
-        SyntaxRecovery::Unretained
+    pub fn without_inference(parse: &Parse) -> Self {
+        SyntaxRecovery::unretained(parse)
     }
 
     /// Was the entire file up to the end of `node` free of parser recovery? Use
@@ -93,7 +114,7 @@ impl SyntaxRecovery {
     /// top-level declaration.
     pub fn clean_through(&self, node: &SyntaxNode) -> bool {
         match self {
-            SyntaxRecovery::Unretained => false,
+            SyntaxRecovery::Unretained { .. } => false,
             SyntaxRecovery::Reported(spans) => {
                 let end = node.text_range().end();
                 spans.iter().all(|span| span.start() >= end)
@@ -147,7 +168,7 @@ impl SyntaxRecovery {
     /// `false` if recovery information is unavailable.
     pub fn clean_before(&self, offset: TextSize) -> bool {
         match self {
-            SyntaxRecovery::Unretained => false,
+            SyntaxRecovery::Unretained { .. } => false,
             SyntaxRecovery::Reported(spans) => spans.iter().all(|span| span.start() >= offset),
         }
     }
@@ -157,7 +178,7 @@ impl SyntaxRecovery {
     /// recovery information is unavailable.
     pub fn declaration_is_intact(&self, node: &SyntaxNode) -> bool {
         let spans = match self {
-            SyntaxRecovery::Unretained => return false,
+            SyntaxRecovery::Unretained { .. } => return false,
             // The overwhelmingly common case, and the reason this is affordable
             // to ask per annotation node: a file that parsed clean answers
             // without touching the tree at all.
@@ -213,7 +234,7 @@ impl SyntaxRecovery {
     /// to the declaration before it stops at the previous region.
     pub(crate) fn damaged_regions(&self, root: &SyntaxNode) -> Option<Vec<TextRange>> {
         let spans = match self {
-            SyntaxRecovery::Unretained => return Some(vec![root.text_range()]),
+            SyntaxRecovery::Unretained { .. } => return Some(vec![root.text_range()]),
             SyntaxRecovery::Reported(spans) if spans.is_empty() => return None,
             SyntaxRecovery::Reported(spans) => spans,
         };
@@ -462,7 +483,10 @@ mod tests {
         let parsed = parse("module M\nlet v : System.String = failwith \"\"\n");
         assert!(parsed.errors.is_empty());
         let root = ImplFile::cast(parsed.root.clone()).expect("impl file");
-        assert!(!SyntaxRecovery::Unretained.declaration_is_intact(&annotation(root.syntax())));
+        assert!(
+            !SyntaxRecovery::Unretained { recovered: false }
+                .declaration_is_intact(&annotation(root.syntax()))
+        );
     }
 
     /// A member's annotation is judged against its own member, not the whole

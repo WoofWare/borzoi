@@ -255,7 +255,11 @@ fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
     let files: Vec<ProjectFile> = srcs
         .into_iter()
         .zip(qnofs)
-        .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
+        .zip(&sources)
+        .map(|((file, qnof), source)| {
+            let parse = source.parse().expect("parsed");
+            ProjectFile::new(file, qnof, SyntaxRecovery::without_inference(parse))
+        })
         .collect();
     let env = Arc::new(AssemblyEnv::default());
     let resolved = Arc::new(resolve_project_files(&files, env.as_ref()));
