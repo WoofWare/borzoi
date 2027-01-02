@@ -1,3 +1,55 @@
+# #2473 restart, before round 7
+
+Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
+`8c194cb`, on `origin/main` `42082c8` (#2620, #1981's step four). main
+has moved once more since; I didn't rebase again.
+
+## The rebase
+
+- **It didn't touch the commit's product code.** Its diff under
+  `crates/sema/src` and `crates/lsp/src` is line for line what it was
+  before.
+- The only conflicts were two adjacent lines, in `boundaries.tsv` and
+  `tests/all/main.rs`, where #2620's `library_names_diff` and this
+  commit's `lent_module_scaling` sit side by side. Both are kept, in
+  sorted order.
+
+## Round 6's finding (the cost test)
+
+`lent_module_scaling` now also compares the whole project with the twin
+that builds no table (`Twin::Plain`), in allocations and retained bytes.
+So a cost the two table-building projects share no longer cancels out:
+the kept twin alone would hide one. I planted a copy of the project's
+whole table into each later file's prescan. The test then fails, for
+example `modules+files`: retained bytes past the twin 10,256 → 443,428,
+and allocations 6,523 → 110,667. Without the plant it passes.
+
+## Figures against main
+
+- **Pinned project corpus:** 26,716, today's main's figure (it was
+  26,728 before #2620). No manifest line moved, so **0 of the answers
+  change**.
+- **`resolve-corpus`:** 22,894 matches.
+- **`infer-corpus-dump`:** 25,333 / 20,251, main's current figures, with
+  no manifest movement.
+
+## Checks
+
+On `8c194cb`, all passed:
+
+- fmt;
+- workspace clippy;
+- featureless sema clippy;
+- strict rustdoc, both ways;
+- `hostile::`;
+- `cargo test -p borzoi-oracle-harness`;
+- `cargo test -p borzoi-sema` (2,379 tests);
+- `cargo test -p borzoi` (2,155 tests);
+- the four sweeps;
+- the project corpus.
+
+---
+
 # #2473 restart, round 6
 
 Branch `claude/modules-that-open-themselves-per-file-2473`: one commit,
