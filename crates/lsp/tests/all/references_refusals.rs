@@ -328,6 +328,19 @@ enum ReferencesClass {
     RefusedOtherwise,
 }
 
+/// The name a manifest line gives [`UsesUnknown::ThroughSignature`], whose
+/// message names a file, and whether `message` is one.
+fn through_a_signature(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::ThroughSignature {
+        signature: std::path::PathBuf::from("/F.fsi"),
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("/F.fsi")
+        .expect("the message names the signature file");
+    (message.starts_with(before) && message.ends_with(after)).then_some("through a signature")
+}
+
 /// The handler's own reasons, beside hover's, by the name a manifest line
 /// gives them.
 fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
@@ -337,6 +350,7 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("undecided defines", UsesUnknown::UndecidedDefines),
         ("not analysed", UsesUnknown::NotAnalysed),
         ("possible label", UsesUnknown::PossibleLabel),
+        ("signature not known", UsesUnknown::SignatureNotKnown),
     ]
 }
 
@@ -371,9 +385,9 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
-                                ReferencesClass::Refused(name)
-                            })
+                            .map(|(name, _)| name)
+                            .or_else(|| through_a_signature(&message))
+                            .map_or(ReferencesClass::RefusedOtherwise, ReferencesClass::Refused)
                     }
                 }
             }
@@ -694,9 +708,11 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         ),
         "hover shows only the literal's type"
     );
-    // Undecided `#if` symbols, an unused public value in the project that
-    // does not evaluate, and `Inner` in the signature file, the last two
-    // with the declaration left out.
+    // Undecided `#if` symbols; an unused public value in the project that
+    // does not evaluate, with the declaration left out, where whether a
+    // signature file pairs with the file isn't known, so it gets no list; and
+    // `Inner` in the signature file, which another file may name through
+    // the signature, so it gets no list.
     let (undecided, _) = empty_beside(Situation::UndecidedDefines, at("let used", 4), true);
     assert_eq!(
         undecided,
@@ -704,13 +720,21 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         "undecided #if symbols"
     );
     let (unused, _) = empty_beside(Situation::NotEvaluating, at("unusedPublic", 0), false);
-    assert_eq!(unused, ReferencesClass::Empty, "unusedPublic");
+    assert_eq!(
+        unused,
+        ReferencesClass::Refused("signature not known"),
+        "unusedPublic"
+    );
     let inner = answers(
         Situation::Signature,
         "Sig.fsi",
         SIGNATURE.find("Inner").unwrap(),
     );
-    assert_eq!(inner.without_declaration, ReferencesClass::Empty, "Inner");
+    assert_eq!(
+        inner.without_declaration,
+        ReferencesClass::Refused("through a signature"),
+        "Inner"
+    );
     // Every refusal is hover's reason or one of the handler's own.
     for (situation, cursors) in &by_situation {
         for (file, byte, a) in cursors {
@@ -758,7 +782,10 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
     // or gives hover's explanation of why there is no definition, hover is
     // silent, shows only an expression's type or explains, and definition
     // finds nothing. A possible label's sentence says only that
-    // find-references can't tell, and hover and definition may know the name.
+    // find-references can't tell, and hover and definition may know the name;
+    // a target used through a signature is known, and its sentence says
+    // only that those uses aren't followed; and one whose file's signature
+    // isn't known may be known too, and its sentence says only that.
     let mut contradicted = Vec::new();
     let mut unknown_beside = 0;
     let mut labels_known = 0;
@@ -771,6 +798,7 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
                             labels_known += 1;
                         }
                     }
+                    ReferencesClass::Refused("through a signature" | "signature not known") => {}
                     ReferencesClass::Refused(_) | ReferencesClass::RefusedWithHoversReason => {
                         unknown_beside += 1;
                         if a.definition || a.hover == HoverClass::Describes {

@@ -588,10 +588,11 @@ fn local_resolution_short_circuits_to_cursor_file() {
     assert_eq!(locs.len(), 3, "{locs:#?}");
 }
 
+/// A file of a partial project (an `Import` is missing), which the project's
+/// analysis doesn't serve, is answered alone, and whether a signature file
+/// pairs with it isn't known: so even a name of its own gets no list.
 #[test]
-fn orphan_file_falls_back_to_single_file_references() {
-    // Partial project (unresolved Import) → single-file fallback exercised.
-    // A local reference still yields multiple matches.
+fn a_partial_projects_file_gives_no_list() {
     let tmp = TempDir::new().unwrap();
     let proj = tmp.path().join("P.fsproj");
     let f = tmp.path().join("Lib.fs");
@@ -609,9 +610,10 @@ fn orphan_file_falls_back_to_single_file_references() {
     let mut state = crate::common::state();
     state.docs.insert(uri.clone(), src.to_string());
 
-    let locs = run(&mut state, &uri, 0, 4, true);
-    // Binder + 2 uses = 3 references.
-    assert_eq!(locs.len(), 3, "{locs:#?}");
+    assert_eq!(
+        references::handle(&mut state, params(&uri, 0, 4, true)),
+        Err(references::UsesUnknown::SignatureNotKnown)
+    );
 }
 
 /// References on an attribute name list the attribute occurrence itself: the
@@ -832,4 +834,152 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     let src = "open Microsoft.FSharp.Core.Operators\nlet sqrt = 1\nlet root = sqrt 4.0\n";
     let (mut state, uri) = orphan_state(src);
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
+}
+
+/// Where the project's analysis doesn't serve the cursor's file, and the
+/// project's Compile set is uncertain (here, an `Import` is missing), whether
+/// a signature file pairs with the file isn't known, so there is no list: in
+/// a signature file, naming it, and in an implementation file, saying that it
+/// isn't known. Where every project beside the file has a certain Compile
+/// set without it, nothing pairs with it, so a local there keeps its list;
+/// where one of two projects side by side is uncertain, in either order of
+/// their names, it isn't known.
+#[test]
+fn a_file_the_projects_analysis_does_not_serve_gives_no_list() {
+    let sig = "module Q\ntype Box =\n    { Count: int }\nval height : Box -> int\n";
+    let imp = "module Q\nlet height (x: int) =\n    let y = x + 1\n    y\n";
+    let user = "module U\nlet h = Q.height 3\n";
+    let certain = "<Project><ItemGroup><Compile Include=\"U.fs\" /></ItemGroup></Project>";
+    let uncertain = "<Project><Import Project=\"Missing.props\" /><ItemGroup><Compile Include=\"U.fs\" /></ItemGroup></Project>";
+    let project_of = |projects: &[(&str, &str)]| {
+        let tmp = TempDir::new().unwrap();
+        for (name, xml) in projects {
+            write(&tmp.path().join(name), xml);
+        }
+        let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+        let mut uris = Vec::new();
+        for (name, text) in [("Q.fsi", sig), ("Q.fs", imp), ("U.fs", user)] {
+            let path = tmp.path().join(name);
+            write(&path, text);
+            let uri = Uri::from_file_path(&path).unwrap();
+            state.docs.insert(uri.clone(), text.to_string());
+            uris.push(uri);
+        }
+        (tmp, state, uris)
+    };
+    let (_tmp, mut state, uris) = project_of(&[("P.fsproj", uncertain)]);
+    for (line, text) in sig.lines().enumerate() {
+        for character in 0..=text.len() as u32 {
+            let answer =
+                references::handle(&mut state, params(&uris[0], line as u32, character, true));
+            assert!(
+                answer.is_err(),
+                "in Q.fsi at {line}:{character}: {answer:?}"
+            );
+        }
+    }
+    // `Box` is a name the file analysed alone knows, and the file is a
+    // signature, whatever the project's analysis.
+    match references::handle(&mut state, params(&uris[0], 1, 5, true)) {
+        Err(references::UsesUnknown::ThroughSignature { signature }) => {
+            assert!(signature.ends_with("Q.fsi"), "{signature:?}");
+        }
+        other => panic!("at Q.fsi's `Box`: {other:?}"),
+    }
+    for (line, character) in [(1, 5), (2, 8)] {
+        assert_eq!(
+            references::handle(&mut state, params(&uris[1], line, character, true)),
+            Err(references::UsesUnknown::SignatureNotKnown),
+            "in Q.fs at {line}:{character}"
+        );
+    }
+    let (_tmp, mut state, uris) = project_of(&[("P.fsproj", certain)]);
+    let local = references::handle(&mut state, params(&uris[1], 2, 8, true)).expect("a list");
+    assert_eq!(local.len(), 2, "{local:?}");
+    for projects in [
+        [("A.fsproj", certain), ("B.fsproj", uncertain)],
+        [("A.fsproj", uncertain), ("B.fsproj", certain)],
+    ] {
+        let (_tmp, mut state, uris) = project_of(&projects);
+        assert_eq!(
+            references::handle(&mut state, params(&uris[1], 2, 8, true)),
+            Err(references::UsesUnknown::SignatureNotKnown),
+            "{projects:?}"
+        );
+    }
+}
+
+/// What the handler answers at `line`, `character` of `file`, in a project
+/// that compiles `files` in order.
+fn answer_in_project_of(
+    files: &[(&str, &str)],
+    file: usize,
+    line: u32,
+    character: u32,
+    include_declaration: bool,
+) -> Result<Vec<Location>, references::UsesUnknown> {
+    let tmp = TempDir::new().unwrap();
+    let items: String = files
+        .iter()
+        .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+        .collect();
+    write(
+        &tmp.path().join("P.fsproj"),
+        &format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
+    );
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    let mut uris = Vec::new();
+    for (name, text) in files {
+        let path = tmp.path().join(name);
+        write(&path, text);
+        let uri = Uri::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), (*text).to_string());
+        uris.push(uri);
+    }
+    references::handle(
+        &mut state,
+        params(&uris[file], line, character, include_declaration),
+    )
+}
+
+/// A later file names a value that a signature file declares through the
+/// signature, and the search doesn't follow those uses, so the list from the
+/// implementation's declaration left them out: here it was empty, though
+/// `U.fs` uses `height`. Asked at the declaration in `Q.fs` or at the use,
+/// there is no list, and the refusal names the signature; asked in `Q.fsi`
+/// there is none either. With no signature the list holds the use, and a
+/// local of the file with a signature keeps its list.
+#[test]
+fn a_value_a_signature_declares_gives_no_list() {
+    let sig = "module Q\nval height : int -> int\n";
+    let imp = "module Q\nlet height (x: int) =\n    let y = x + 1\n    y\n";
+    let user = "module U\nlet h = Q.height 3\n";
+    let files = [("Q.fsi", sig), ("Q.fs", imp), ("U.fs", user)];
+    // The analyzer doesn't track a signature's names, so it refuses there
+    // for that.
+    let in_signature = answer_in_project_of(&files, 0, 1, 5, false);
+    assert!(in_signature.is_err(), "{in_signature:?}");
+    for (file, line, character) in [(1, 1, 5), (2, 1, 11)] {
+        match answer_in_project_of(&files, file, line, character, false) {
+            Err(references::UsesUnknown::ThroughSignature { signature }) => {
+                assert!(signature.ends_with("Q.fsi"), "{signature:?}");
+            }
+            other => panic!("at file {file}: {other:?}"),
+        }
+    }
+    let local = answer_in_project_of(&files, 1, 2, 8, true).expect("a local's list");
+    assert_eq!(local.len(), 2, "{local:?}");
+    let alone =
+        answer_in_project_of(&[("Q.fs", imp), ("U.fs", user)], 0, 1, 5, false).expect("a list");
+    let starts: Vec<(bool, u32, u32)> = alone
+        .iter()
+        .map(|l| {
+            (
+                l.uri.as_str().ends_with("U.fs"),
+                l.range.start.line,
+                l.range.start.character,
+            )
+        })
+        .collect();
+    assert_eq!(starts, vec![(true, 1, 8)]);
 }

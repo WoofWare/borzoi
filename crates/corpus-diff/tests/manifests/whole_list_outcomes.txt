@@ -35,15 +35,13 @@ kinds/Kinds.fsproj Space2.fs references whole lists	1 declarations
 linked/Linked.fsproj Use.fs references whole lists	6 declarations
 linked/Linked.fsproj X.fs references whole lists	11 declarations
 linked/Linked.fsproj X.fs:14:6-11 "Shape" references whole list	not compared: its declaration is shared by records of constructor, several symbols at once
-linked/Linked.fsproj X.fs:21:7-8 "A" references whole list	differs
-linked/Linked.fsproj X.fs:21:7-8 "A" references whole list missing linked/Linked.fsproj Use.fs:12:3-6	-
-linked/Linked.fsproj X.fs:22:7-8 "B" references whole list	differs
-linked/Linked.fsproj X.fs:22:7-8 "B" references whole list missing linked/Linked.fsproj Use.fs:13:3-6	-
-linked/Linked.fsproj X.fs:22:7-8 "B" references whole list missing linked/Linked.fsproj Use.fs:8:9-12	-
-linked/Linked.fsproj X.fs:24:6-9 "Rec" references whole list	differs
-linked/Linked.fsproj X.fs:24:6-9 "Rec" references whole list missing linked/Linked.fsproj Use.fs:9:8-13	-
-linked/Linked.fsproj X.fs:27:5-6 "f" references whole list	differs
-linked/Linked.fsproj X.fs:27:5-6 "f" references whole list missing linked/Linked.fsproj Use.fs:10:9-12	-
-linked/Linked.fsproj X.fs:28:5-6 "g" references whole list	differs
-linked/Linked.fsproj X.fs:28:5-6 "g" references whole list missing linked/Linked.fsproj Use.fs:10:17-20	-
+linked/Linked.fsproj X.fs:20:6-7 "U" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:21:7-8 "A" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:22:7-8 "B" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:24:6-9 "Rec" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:25:6-10 "Wrap" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:27:5-6 "f" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:28:5-6 "g" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:29:5-10 "ident" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
+linked/Linked.fsproj X.fs:30:5-10 "anonV" references whole list	declined: This symbol may be used through a signature file, linked/X.fsi, and find-references can't list uses made through a signature file yet. This doesn't mean it has no uses.
 linked/Linked.fsproj X.fs:3:6-9 "Box" references whole list	not compared: its declaration is shared by records of constructor, several symbols at once
