@@ -14,7 +14,7 @@ use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0x68a7eb3c332e926e,
+    schema: 0xc1355826f85a0068,
     nodes: NODES,
     root: PARSED_INPUT,
 };
@@ -121,14 +121,20 @@ impl<'t> AppExpr<'t> {
     pub fn func(self) -> Option<Expr<'t>> {
         self.0.get(1)
     }
-    pub fn is_atomic(self) -> bool {
+    pub fn is_adjacent(self) -> bool {
         self.0.get(2)
     }
-    pub fn is_bracket_indexer(self) -> bool {
+    pub fn is_atomic(self) -> bool {
         self.0.get(3)
     }
-    pub fn is_infix(self) -> bool {
+    pub fn is_bracket_indexer(self) -> bool {
         self.0.get(4)
+    }
+    pub fn is_infix(self) -> bool {
+        self.0.get(5)
+    }
+    pub fn is_prefix(self) -> bool {
+        self.0.get(6)
     }
 }
 
@@ -541,8 +547,11 @@ impl<'t> ExternArg<'t> {
     pub fn name(self) -> Option<&'t str> {
         self.0.get(3)
     }
-    pub fn ty(self) -> Option<LongIdent<'t>> {
+    pub fn null_positions(self) -> Vec<usize> {
         self.0.get(4)
+    }
+    pub fn ty(self) -> Option<LongIdent<'t>> {
+        self.0.get(5)
     }
 }
 
@@ -572,17 +581,23 @@ impl<'t> ExternDecl<'t> {
 node_type!(ExternRet, 43);
 
 impl<'t> ExternRet<'t> {
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
+        self.0.iter(0)
+    }
     pub fn c_type_base(self) -> Option<ExternCTypeBase<'t>> {
-        self.0.get(0)
+        self.0.get(1)
     }
     pub fn c_type_suffixes(self) -> impl Iterator<Item = ExternCTypeSuffix<'t>> + 't {
-        self.0.iter(1)
+        self.0.iter(2)
     }
     pub fn is_void(self) -> bool {
-        self.0.get(2)
+        self.0.get(3)
+    }
+    pub fn null_positions(self) -> Vec<usize> {
+        self.0.get(4)
     }
     pub fn ty(self) -> Option<LongIdent<'t>> {
-        self.0.get(3)
+        self.0.get(5)
     }
 }
 
@@ -668,8 +683,11 @@ impl<'t> GetSetAccessor<'t> {
     pub fn is_get(self) -> bool {
         self.0.get(4)
     }
-    pub fn return_type(self) -> Option<Type<'t>> {
+    pub fn is_inline(self) -> bool {
         self.0.get(5)
+    }
+    pub fn return_type(self) -> Option<Type<'t>> {
+        self.0.get(6)
     }
 }
 
@@ -691,17 +709,23 @@ impl<'t> GetSetMember<'t> {
     pub fn head_pat(self) -> Option<LongIdentPat<'t>> {
         self.0.get(4)
     }
-    pub fn is_static(self) -> bool {
+    pub fn is_inline(self) -> bool {
         self.0.get(5)
     }
-    pub fn leading_keyword(self) -> MemberLeading {
+    pub fn is_setter_first(self) -> bool {
         self.0.get(6)
     }
-    pub fn name(self) -> Option<LongIdent<'t>> {
+    pub fn is_static(self) -> bool {
         self.0.get(7)
     }
-    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+    pub fn leading_keyword(self) -> MemberLeading {
         self.0.get(8)
+    }
+    pub fn name(self) -> Option<LongIdent<'t>> {
+        self.0.get(9)
+    }
+    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+        self.0.get(10)
     }
 }
 
@@ -714,6 +738,15 @@ impl<'t> HashConstraintType<'t> {
 }
 
 node_type!(HashDirectiveDecl, 52);
+
+impl<'t> HashDirectiveDecl<'t> {
+    pub fn args(self) -> impl Iterator<Item = &'t str> + 't {
+        self.0.iter(0)
+    }
+    pub fn name(self) -> Option<&'t str> {
+        self.0.get(1)
+    }
+}
 
 node_type!(IdentExpr, 53);
 
@@ -743,8 +776,11 @@ impl<'t> IfThenElseExpr<'t> {
 node_type!(ImplFile, 55);
 
 impl<'t> ImplFile<'t> {
-    pub fn modules(self) -> impl Iterator<Item = ModuleOrNamespace<'t>> + 't {
+    pub fn hash_directives(self) -> impl Iterator<Item = HashDirectiveDecl<'t>> + 't {
         self.0.iter(0)
+    }
+    pub fn modules(self) -> impl Iterator<Item = ModuleOrNamespace<'t>> + 't {
+        self.0.iter(1)
     }
 }
 
@@ -818,8 +854,11 @@ impl<'t> InlineIlExpr<'t> {
     pub fn instruction(self) -> Option<&'t str> {
         self.0.get(1)
     }
-    pub fn types(self) -> impl Iterator<Item = Type<'t>> + 't {
+    pub fn return_types(self) -> impl Iterator<Item = Type<'t>> + 't {
         self.0.iter(2)
+    }
+    pub fn types(self) -> impl Iterator<Item = Type<'t>> + 't {
+        self.0.iter(3)
     }
 }
 
@@ -959,8 +998,11 @@ impl<'t> LongIdent<'t> {
     pub fn active_pat_names(self) -> impl Iterator<Item = ActivePatName<'t>> + 't {
         self.0.iter(0)
     }
+    pub fn active_pat_positions(self) -> Vec<usize> {
+        self.0.get(1)
+    }
     pub fn idents(self) -> impl Iterator<Item = &'t str> + 't {
-        self.0.iter(1)
+        self.0.iter(2)
     }
 }
 
@@ -981,28 +1023,34 @@ impl<'t> LongIdentAppType<'t> {
 node_type!(LongIdentExpr, 75);
 
 impl<'t> LongIdentExpr<'t> {
-    pub fn long_ident(self) -> Option<LongIdent<'t>> {
+    pub fn is_optional(self) -> bool {
         self.0.get(0)
+    }
+    pub fn long_ident(self) -> Option<LongIdent<'t>> {
+        self.0.get(1)
     }
 }
 
 node_type!(LongIdentPat, 76);
 
 impl<'t> LongIdentPat<'t> {
-    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
+    pub fn access(self) -> Option<&'t str> {
         self.0.get(0)
     }
+    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
+        self.0.get(1)
+    }
     pub fn args(self) -> impl Iterator<Item = Pat<'t>> + 't {
-        self.0.iter(1)
+        self.0.iter(2)
     }
     pub fn head(self) -> Option<LongIdent<'t>> {
-        self.0.get(2)
-    }
-    pub fn name_pat_pairs(self) -> Option<NamePatPairs<'t>> {
         self.0.get(3)
     }
-    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+    pub fn name_pat_pairs(self) -> Option<NamePatPairs<'t>> {
         self.0.get(4)
+    }
+    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+        self.0.get(5)
     }
 }
 
@@ -1308,11 +1356,14 @@ impl<'t> NamePatPairs<'t> {
 node_type!(NamedPat, 102);
 
 impl<'t> NamedPat<'t> {
-    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
+    pub fn access(self) -> Option<&'t str> {
         self.0.get(0)
     }
-    pub fn ident(self) -> Option<&'t str> {
+    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
         self.0.get(1)
+    }
+    pub fn ident(self) -> Option<&'t str> {
+        self.0.get(2)
     }
 }
 
@@ -1601,16 +1652,22 @@ impl<'t> RecordRepr<'t> {
 node_type!(SequentialExpr, 127);
 
 impl<'t> SequentialExpr<'t> {
+    pub fn after_then(self) -> Vec<usize> {
+        self.0.get(0)
+    }
     pub fn statements(self) -> impl Iterator<Item = Expr<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
 }
 
 node_type!(SigFile, 128);
 
 impl<'t> SigFile<'t> {
-    pub fn modules(self) -> impl Iterator<Item = ModuleOrNamespace<'t>> + 't {
+    pub fn hash_directives(self) -> impl Iterator<Item = HashDirectiveDecl<'t>> + 't {
         self.0.iter(0)
+    }
+    pub fn modules(self) -> impl Iterator<Item = ModuleOrNamespace<'t>> + 't {
+        self.0.iter(1)
     }
 }
 
@@ -1817,14 +1874,17 @@ impl<'t> TyparDecl<'t> {
 node_type!(TyparDecls, 145);
 
 impl<'t> TyparDecls<'t> {
-    pub fn constraint_clause(self) -> Option<TyparConstraints<'t>> {
+    pub fn can_infer_more(self) -> bool {
         self.0.get(0)
     }
-    pub fn form(self) -> TyparDeclsForm {
+    pub fn constraint_clause(self) -> Option<TyparConstraints<'t>> {
         self.0.get(1)
     }
+    pub fn form(self) -> TyparDeclsForm {
+        self.0.get(2)
+    }
     pub fn typars(self) -> impl Iterator<Item = TyparDecl<'t>> + 't {
-        self.0.iter(2)
+        self.0.iter(3)
     }
 }
 
@@ -2914,6 +2974,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::Option(Elem::Node(EXPR)),
             },
             Field {
+                name: "is_adjacent",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
                 name: "is_atomic",
                 shape: Shape::One(Elem::Bool),
             },
@@ -2923,6 +2987,10 @@ static NODES: &[NodeType] = &[
             },
             Field {
                 name: "is_infix",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "is_prefix",
                 shape: Shape::One(Elem::Bool),
             },
         ],
@@ -3391,6 +3459,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::Option(Elem::Text),
             },
             Field {
+                name: "null_positions",
+                shape: Shape::List(Elem::U32),
+            },
+            Field {
                 name: "ty",
                 shape: Shape::Option(Elem::Node(&[73])),
             },
@@ -3429,6 +3501,10 @@ static NODES: &[NodeType] = &[
         name: "ExternRet",
         fields: &[
             Field {
+                name: "attributes",
+                shape: Shape::List(Elem::Node(&[18])),
+            },
+            Field {
                 name: "c_type_base",
                 shape: Shape::Option(Elem::Value(EXTERN_C_TYPE_BASE)),
             },
@@ -3439,6 +3515,10 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "is_void",
                 shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "null_positions",
+                shape: Shape::List(Elem::U32),
             },
             Field {
                 name: "ty",
@@ -3545,6 +3625,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::One(Elem::Bool),
             },
             Field {
+                name: "is_inline",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
                 name: "return_type",
                 shape: Shape::Option(Elem::Node(TYPE)),
             },
@@ -3574,6 +3658,14 @@ static NODES: &[NodeType] = &[
                 shape: Shape::Option(Elem::Node(&[76])),
             },
             Field {
+                name: "is_inline",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "is_setter_first",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
                 name: "is_static",
                 shape: Shape::One(Elem::Bool),
             },
@@ -3600,7 +3692,16 @@ static NODES: &[NodeType] = &[
     },
     NodeType {
         name: "HashDirectiveDecl",
-        fields: &[],
+        fields: &[
+            Field {
+                name: "args",
+                shape: Shape::List(Elem::Text),
+            },
+            Field {
+                name: "name",
+                shape: Shape::Option(Elem::Text),
+            },
+        ],
     },
     NodeType {
         name: "IdentExpr",
@@ -3632,10 +3733,16 @@ static NODES: &[NodeType] = &[
     },
     NodeType {
         name: "ImplFile",
-        fields: &[Field {
-            name: "modules",
-            shape: Shape::List(Elem::Node(&[99])),
-        }],
+        fields: &[
+            Field {
+                name: "hash_directives",
+                shape: Shape::List(Elem::Node(&[52])),
+            },
+            Field {
+                name: "modules",
+                shape: Shape::List(Elem::Node(&[99])),
+            },
+        ],
     },
     NodeType {
         name: "ImplicitCtor",
@@ -3716,6 +3823,10 @@ static NODES: &[NodeType] = &[
             Field {
                 name: "instruction",
                 shape: Shape::Option(Elem::Text),
+            },
+            Field {
+                name: "return_types",
+                shape: Shape::List(Elem::Node(TYPE)),
             },
             Field {
                 name: "types",
@@ -3883,6 +3994,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::List(Elem::Node(&[1])),
             },
             Field {
+                name: "active_pat_positions",
+                shape: Shape::List(Elem::U32),
+            },
+            Field {
                 name: "idents",
                 shape: Shape::List(Elem::Text),
             },
@@ -3907,14 +4022,24 @@ static NODES: &[NodeType] = &[
     },
     NodeType {
         name: "LongIdentExpr",
-        fields: &[Field {
-            name: "long_ident",
-            shape: Shape::Option(Elem::Node(&[73])),
-        }],
+        fields: &[
+            Field {
+                name: "is_optional",
+                shape: Shape::One(Elem::Bool),
+            },
+            Field {
+                name: "long_ident",
+                shape: Shape::Option(Elem::Node(&[73])),
+            },
+        ],
     },
     NodeType {
         name: "LongIdentPat",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "active_pat_name",
                 shape: Shape::Option(Elem::Node(&[1])),
@@ -4292,6 +4417,10 @@ static NODES: &[NodeType] = &[
         name: "NamedPat",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "active_pat_name",
                 shape: Shape::Option(Elem::Node(&[1])),
             },
@@ -4617,17 +4746,29 @@ static NODES: &[NodeType] = &[
     },
     NodeType {
         name: "SequentialExpr",
-        fields: &[Field {
-            name: "statements",
-            shape: Shape::List(Elem::Node(EXPR)),
-        }],
+        fields: &[
+            Field {
+                name: "after_then",
+                shape: Shape::List(Elem::U32),
+            },
+            Field {
+                name: "statements",
+                shape: Shape::List(Elem::Node(EXPR)),
+            },
+        ],
     },
     NodeType {
         name: "SigFile",
-        fields: &[Field {
-            name: "modules",
-            shape: Shape::List(Elem::Node(&[99])),
-        }],
+        fields: &[
+            Field {
+                name: "hash_directives",
+                shape: Shape::List(Elem::Node(&[52])),
+            },
+            Field {
+                name: "modules",
+                shape: Shape::List(Elem::Node(&[99])),
+            },
+        ],
     },
     NodeType {
         name: "SignatureParameterType",
@@ -4869,6 +5010,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "TyparDecls",
         fields: &[
+            Field {
+                name: "can_infer_more",
+                shape: Shape::One(Elem::Bool),
+            },
             Field {
                 name: "constraint_clause",
                 shape: Shape::Option(Elem::Node(&[143])),

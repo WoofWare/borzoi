@@ -5,7 +5,7 @@
 use crate::common::{
     assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_fcs_accepts_ours_rejects,
     assert_asts_match_fcs_rejects_ours_accepts, assert_asts_match_with_diagnostic,
-    assert_parse_verdicts_match,
+    assert_parse_verdicts_match, assert_sig_asts_match,
 };
 
 // ---- Phase 8.1: `open` declarations ------------------------------------
@@ -5522,6 +5522,59 @@ fn diff_ast_member_dotted_operator_get_set() {
 #[test]
 fn diff_ast_member_dotted_active_pattern_get_set() {
     assert_asts_match("type T() =\n  member x.(|Foo|_|) with get() = None\n");
+}
+
+/// Directives before the first namespace are in no module: F# keeps them beside its
+/// modules. Its lexer skips some forms of `#light`, and the rest are directives.
+#[test]
+fn diff_directives_before_the_first_namespace() {
+    for directives in [
+        "#I \"a\"",
+        "#r \"a\" \"b\" c 1\n\n#load \"d\"",
+        "#``r`` \"a\"",
+        "#light",
+        "(* c *) #light  ",
+        "(* c *) #light \"on\"",
+        "#light // c",
+        "#light (* c *)",
+        "#light 1",
+        "#light a",
+        "#light\"on\"",
+        "# light",
+        "#``light``",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let file = |rest: &str| format!("{directives}\n{rest}").replace('\n', newline);
+            assert_asts_match(&file("namespace N\ntype T = int\n"));
+            assert_sig_asts_match(&file("namespace N\ntype T = int\n"));
+            assert_asts_match(&file("let x = 1\n"));
+        }
+    }
+}
+
+/// A property with accessors whose whole name is an operator or an active
+/// pattern. F# makes that a path, where the name of a static member without
+/// accessors is a `Named` pattern.
+#[test]
+fn diff_get_set_member_named_by_an_operator_alone() {
+    for name in [
+        "(+)",
+        "(*)",
+        "( % )",
+        "(/)",
+        "(>>=.)",
+        "(|Foo|_|)",
+        "private (+)",
+        "op_Addition",
+        "``+``",
+    ] {
+        for accessors in ["get () = 1", "set v = ()", "set v = () and get () = 1"] {
+            assert_asts_match(&format!(
+                "type T() =\n  static member {name} with {accessors}\n"
+            ));
+        }
+        assert_asts_match(&format!("type T() =\n  static member {name} = 1\n"));
+    }
 }
 
 // ---------------------------------------------------------------------------

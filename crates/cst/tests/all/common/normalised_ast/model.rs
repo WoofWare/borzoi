@@ -18,6 +18,9 @@ pub struct NormalisedImplFile {
     /// code, in source order. FCS's parse tree exposes only kind + range here,
     /// not parsed warning numbers, so the normalised model carries kind only.
     pub warn_directives: Vec<NormalisedWarnDirectiveKind>,
+    /// The directives before the first namespace, each as its name and arguments:
+    /// FCS's `ParsedImplFileInput.hashDirectives`.
+    pub hash_directives: Vec<(String, Vec<NormalisedHashDirectiveArg>)>,
     pub modules: Vec<NormalisedModule>,
 }
 
@@ -31,6 +34,8 @@ pub struct NormalisedSigFile {
     /// Parsed-file trivia warning directives (`#nowarn` / `#warnon`) in active
     /// code, in source order. See [`NormalisedImplFile::warn_directives`].
     pub warn_directives: Vec<NormalisedWarnDirectiveKind>,
+    /// See [`NormalisedImplFile::hash_directives`].
+    pub hash_directives: Vec<(String, Vec<NormalisedHashDirectiveArg>)>,
     pub modules: Vec<NormalisedSigModule>,
 }
 
@@ -972,9 +977,12 @@ pub struct NormalisedBinding {
     /// of it, for every binding but a bang binder, and parses the unannotated
     /// `let f x = e : T` to that same wrapped expression, so this field is what
     /// tells the two apart. A `:` with no type after it is
-    /// [`NormalisedType::FromParseError`]. The attributes (`: [<A>] T`) are
-    /// elided.
+    /// [`NormalisedType::FromParseError`]. The attributes (`: [<A>] T`) are in
+    /// the type too, where both sides compare them.
     pub return_type: Option<NormalisedType>,
+    /// The attributes on the return type of an `extern`, `extern [<A>] int f()`,
+    /// which its type doesn't have. Empty for every other binding.
+    pub extern_return_attributes: Vec<Vec<NormalisedAttribute>>,
     pub expr: NormalisedExpr,
 }
 
@@ -1537,9 +1545,14 @@ pub enum NormalisedExpr {
     },
     /// `SynExpr.Sequential` — flattened to an n-ary list to match how
     /// FCS's right-leaning `Sequential(_, _, e1, Sequential(_, _, e2,
-    /// e3, …))` projects. The debug-point flag, `isTrueSeq`, range,
+    /// e3, …))` projects. The debug-point flag, range,
     /// and trivia are elided.
-    Sequential(Vec<NormalisedExpr>),
+    Sequential {
+        statements: Vec<NormalisedExpr>,
+        /// The positions in `statements` of those that come after a `then`, as in
+        /// `new () = T(1) then f ()`: FCS's `isTrueSeq` is `false` before one.
+        after_then: Vec<usize>,
+    },
     /// `SynExpr.InterpolatedString of contents *
     ///                                 synStringKind: SynStringKind *
     ///                                 range` (`SyntaxTree.fsi:970`).

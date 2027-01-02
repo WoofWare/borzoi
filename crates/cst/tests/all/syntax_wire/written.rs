@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
+use borzoi_cst::syntax::SyntaxKind;
 use borzoi_syntax_wire::{WriteError, write};
 
 use super::drawn::places;
 use super::schema::File;
-use super::{CASES, case_of, compare};
+use super::{CASES, Id, case_of, compare};
 use crate::common::{collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source};
 
-fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
+pub fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
     let options = ParseOptions {
         file_kind,
         symbols: &HashSet::new(),
@@ -25,6 +26,29 @@ fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
 fn published() -> impl Iterator<Item = LanguageVersion> {
     CASES.iter().flat_map(|(case, _)| case.versions).copied()
 }
+
+/// The nodes that no accessor answers with, each in the node whose accessors say what is in
+/// it, as `Binding`'s `return_type` does of a `BINDING_RETURN_INFO`.
+const THROUGH_THE_PARENT: &[(SyntaxKind, SyntaxKind)] = &[
+    (SyntaxKind::ATTRIBUTE_TARGET, SyntaxKind::ATTRIBUTE),
+    (SyntaxKind::BINDING_RETURN_INFO, SyntaxKind::BINDING),
+    (
+        SyntaxKind::BINDING_RETURN_INFO,
+        SyntaxKind::GET_SET_ACCESSOR,
+    ),
+    (
+        SyntaxKind::CONSTRAINT_TYPE_ARGS,
+        SyntaxKind::TYPAR_CONSTRAINT,
+    ),
+    (SyntaxKind::CONST_EXPR, SyntaxKind::HASH_DIRECTIVE_DECL),
+    (SyntaxKind::DO_EXPR, SyntaxKind::MEMBER_DO),
+    // The directives before a file's first namespace.
+    (SyntaxKind::ERROR, SyntaxKind::IMPL_FILE),
+    (SyntaxKind::ERROR, SyntaxKind::SIG_FILE),
+    (SyntaxKind::NEW_EXPR, SyntaxKind::OBJ_EXPR),
+    (SyntaxKind::SELF_CONSTRAINT, SyntaxKind::TYPAR_CONSTRAINT),
+    (SyntaxKind::TYPAR_CONSTRAINTS, SyntaxKind::TYPE_DEFN),
+];
 
 /// Holds `parse` to its wire, and gives the file it is, or `None` if the parse has
 /// an error and so no wire.
@@ -42,7 +66,19 @@ fn check_parse(parse: &Parse) -> Result<Option<File>, String> {
         compared = compare((case.parsed)(parse), root);
     })
     .map_err(|e| e.to_string())?;
-    let nodes = compared?.len();
+    let compared = compared?;
+    let nodes = compared.len();
+    for node in parse.root.descendants() {
+        let under = node.parent().map(|parent| parent.kind());
+        if !compared.contains_key(&Id::Parsed(node.clone()))
+            && !THROUGH_THE_PARENT.contains(&(node.kind(), under.expect("a parent")))
+        {
+            return Err(format!(
+                "no accessor reaches the {:?} in a {under:?}",
+                node.kind()
+            ));
+        }
+    }
     let marker = schema.types("Unsupported")[0];
     if file.nodes.iter().any(|(ty, _)| *ty == marker) {
         return Err("the wire has an `Unsupported`".to_owned());
@@ -98,7 +134,7 @@ fn check_files(files: &[PathBuf]) -> (Filled, usize) {
     (all, wires)
 }
 
-fn corpus_files() -> Vec<PathBuf> {
+pub fn corpus_files() -> Vec<PathBuf> {
     collect_fsharp_corpus_files(&corpus_root()).expect("walk the corpus")
 }
 
@@ -195,6 +231,29 @@ const FIXTURES: &[(&str, FileKind, &[&str])] = &[
         FileKind::Sig,
         &["MemberSig.setter_access? true"],
     ),
+    (
+        "let f<'a, .. > (x : 'a) = x\n",
+        FileKind::Impl,
+        &["TyparDecls.can_infer_more true"],
+    ),
+    (
+        "let f (private A b) = b\n",
+        FileKind::Impl,
+        &["LongIdentPat.access? true"],
+    ),
+    (
+        "#I \"a\"\nnamespace N\ntype T = int\n",
+        FileKind::Sig,
+        &["SigFile.hash_directives[] true"],
+    ),
+    (
+        "extern string | null f(string | null x)\n",
+        FileKind::Impl,
+        &[
+            "ExternArg.null_positions[] true",
+            "ExternRet.null_positions[] true",
+        ],
+    ),
 ];
 
 /// What the fixtures fill, at every published version.
@@ -254,8 +313,14 @@ const UNFILLED: &[&str] = &[
 ];
 
 /// Those that none fills in one facade, as the syntax is newer than each version it
-/// is of: `static abstract` is from F# 7, and `'T & #I` from F# 8.
+/// is of: `static abstract` is from F# 7, `'T & #I` from F# 8, and `| null` from F# 9.
 const TOO_NEW: &[(&str, &str)] = &[
+    ("v4_6", "ExternArg.null_positions[] true"),
+    ("v4_6", "ExternRet.null_positions[] true"),
+    ("v5", "ExternArg.null_positions[] true"),
+    ("v5", "ExternRet.null_positions[] true"),
+    ("v8", "ExternArg.null_positions[] true"),
+    ("v8", "ExternRet.null_positions[] true"),
     ("v4_6", "AbstractSlot.is_static true"),
     ("v4_6", "MemberSigLeading::StaticAbstract"),
     ("v4_6", "MemberSigLeading::StaticAbstractMember"),
