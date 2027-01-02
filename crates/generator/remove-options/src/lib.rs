@@ -64,7 +64,7 @@
 //!   parameter of `shorten` use those names. A field type that refers to an
 //!   unqualified `Short`, even inside `Short list`, would also clash.
 //! * Use names that need no backticks in namespaces, record names, field
-//!   names, field types and field attributes. Avoid paths starting with `global`.
+//!   names, field types and field attributes.
 //! * Use field types and attributes that the generator can copy. It rejects
 //!   struct tuples and field attributes with an explicit target or argument.
 //!
@@ -83,6 +83,7 @@
 //! has a default and that the generated module won't clash with an existing
 //! module `R` or type `RModule`. The generator omits the source file's `open`
 //! declarations, so you may need to qualify names in field types and attributes.
+//! A name such as `global.System.Int32` is copied as it is.
 //! When multiplying units of measure, use `kg * m`. The generator reads
 //! `kg m` as a generic type and writes `m<kg>`, which F# rejects (FS0707).
 //!
@@ -97,7 +98,8 @@ mod read;
 
 use borzoi_generator_author::{Given, Stop};
 use borzoi_print::names::{
-    EntityName, EntityPath, Ident, InfixOperator, LongIdent, Operator, ValueName,
+    EntityName, EntityPath, EntityRef, Ident, InfixOperator, LongIdent, Operator, ValueName,
+    ValueRef,
 };
 use borzoi_print::tree::{
     Access, Args, Attribute, Binding, BindingHead, ConstructorArgs, Expr, ImplFile, LetBindings,
@@ -337,15 +339,15 @@ fn generate_record_section(
         doc: None,
         attributes: vec![
             Attribute {
-                name: generated_path(["RequireQualifiedAccess"]),
+                name: EntityRef::Plain(generated_path(["RequireQualifiedAccess"])),
                 args: ConstructorArgs::List(Args::Empty),
             },
             Attribute {
-                name: generated_path(["CompilationRepresentation"]),
-                args: ConstructorArgs::Value(Expr::Name(generated_path([
+                name: EntityRef::Plain(generated_path(["CompilationRepresentation"])),
+                args: ConstructorArgs::Value(Expr::Name(ValueRef::Plain(generated_path([
                     "CompilationRepresentationFlags",
                     "ModuleSuffix",
-                ]))),
+                ])))),
             },
         ],
         access: None,
@@ -411,10 +413,10 @@ fn option_argument(ty: v11::Type<'_>) -> Option<v11::Type<'_>> {
 
 /// Checks whether the field type refers to an unqualified `Short` anywhere.
 /// For example, `Short list` would refer to the generated record, but
-/// `M.Short` and `Short<int>` are distinct types.
+/// `M.Short`, `global.Short` and `Short<int>` are distinct types.
 fn references_short(ty: &Type) -> bool {
     match ty {
-        Type::Name(name) => matches!(name.segments(), [only] if only.as_str() == COPY),
+        Type::Name(name) => *name == EntityRef::single(generated_ident(COPY)),
         Type::App { args, .. } => args.as_slice().iter().any(references_short),
         Type::Fun { arg, ret } => references_short(arg) || references_short(ret),
         Type::Tuple(items) => items.as_slice().iter().any(references_short),
@@ -441,7 +443,10 @@ fn define_shorten(record: &Ident, fields: &[Field]) -> Result<ModuleBindings<V>,
     let input = || generated_ident(PARAMETER);
     let values = fields.iter().map(|Field { copied, was_option }| {
         let field = &copied.name;
-        let value = Expr::Name(LongIdent(Vec1::new(input(), vec![field.clone()])));
+        let value = Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
+            input(),
+            vec![field.clone()],
+        ))));
         let value = if *was_option {
             let default =
                 report_constructor_error(Ident::new(&format!("Default{}", field.as_str())))?;
@@ -457,8 +462,8 @@ fn define_shorten(record: &Ident, fields: &[Field]) -> Result<ModuleBindings<V>,
         fields: Vec1::from_vec(values.collect::<Result<_, String>>()?).ok_or("has no fields")?,
     };
     let param = Pat::Typed {
-        pat: Box::new(Pat::Name(LongIdent::single(input()))),
-        ty: Type::Name(LongIdent::single(record.clone())),
+        pat: Box::new(Pat::Name(ValueRef::single(input()))),
+        ty: Type::Name(EntityRef::single(record.clone())),
     };
     let head = BindingHead::Function {
         access: None,
@@ -467,7 +472,7 @@ fn define_shorten(record: &Ident, fields: &[Field]) -> Result<ModuleBindings<V>,
     };
     let body = Expr::Typed {
         expr: Box::new(copy),
-        ty: Type::Name(generated_path([COPY])),
+        ty: Type::Name(EntityRef::Plain(generated_path([COPY]))),
     };
     let binding = report_constructor_error(Binding::new(Vec::new(), false, head, body))?;
     report_constructor_error(ModuleBindings::new(LetBindings::NonRec(Box::new(binding))))
@@ -480,8 +485,11 @@ fn default_with(value: Expr<V>, default: LongIdent) -> Expr<V> {
         op: pipe.expect("an infix operator"),
         lhs: Box::new(value),
         rhs: Box::new(Expr::App {
-            func: Box::new(Expr::Name(generated_path(["Option", "defaultWith"]))),
-            arg: Box::new(Expr::Name(default)),
+            func: Box::new(Expr::Name(ValueRef::Plain(generated_path([
+                "Option",
+                "defaultWith",
+            ])))),
+            arg: Box::new(Expr::Name(ValueRef::Plain(default))),
         }),
     }
 }

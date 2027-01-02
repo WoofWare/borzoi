@@ -173,8 +173,8 @@ const FORMS: &[&str] = &[
 ];
 
 /// Right-hand sides beside the grid: the other identifier FCS's grammar gives
-/// an `OriginalNotation`, applied, and in backticks.
-const NEIGHBOURS: &[&str] = &["global p", "``global`` p", "global.p", "p"];
+/// an `OriginalNotation`, applied, at the start of a path, and in backticks.
+const NEIGHBOURS: &[&str] = &["global p", "``global`` p", "global.p", "``global``.p", "p"];
 
 /// `op` in `form`.
 fn fill(form: &str, op: &str) -> String {

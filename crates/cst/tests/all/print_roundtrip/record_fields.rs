@@ -12,7 +12,7 @@
 //! it calls. The expected argument values here cover what the checker omits (#1609).
 
 use super::duplicates::{ident, int};
-use borzoi_print::names::LongIdent;
+use borzoi_print::names::ValueRef;
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, Const, ConstructorArgs, Expr, ImplFile, ListBody, ModuleDecl, NamedArgs, TypeRepr,
@@ -77,7 +77,7 @@ fn fields<V: Version>() -> Vec<(&'static str, Vec<ConstructorArgs<V>>)> {
         ),
         (
             "[<B (x)>] ",
-            vec![Value(Expr::Name(LongIdent::single(ident("x"))))],
+            vec![Value(Expr::Name(ValueRef::single(ident("x"))))],
         ),
         ("[<N(P = 1)>] ", vec![named(vec![], "P", one())]),
         ("[<N(1, P = 1)>] ", vec![named(vec![one()], "P", one())]),

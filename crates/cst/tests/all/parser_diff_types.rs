@@ -1291,8 +1291,8 @@ fn measure_power_head_rejects_spaced_type_args() {
 // (`global.System.Int32`, `global.string`), spelling the head segment as the
 // single-backtick-quoted identifier `` `global` `` (the keyword reused as an
 // identifier) exactly as in expression position. The whole path is a
-// `SynType.LongIdent(["global"; …])`. The normaliser strips a single
-// surrounding backtick pair per segment, so both sides line up on `global`.
+// `SynType.LongIdent(["global"; …])`. The normaliser writes the
+// keyword as `` `global` `` on both sides.
 
 /// A `global`-rooted qualified type `global.System.Int32` →
 /// `LongIdent(["global"; "System"; "Int32"])`.

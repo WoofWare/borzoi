@@ -422,9 +422,10 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         (with(&[0x80, 0x02]), Malformed::OutOfRange),
         (claims(&most), Malformed::Truncated),
         (claims(&[5, 1, 1, 1, 1]), Malformed::Truncated),
-        // `Expr (Name [])`, `Expr (Tuple [Null])`, and `Expr (Const (String …))`
-        // of a byte no UTF-8 text holds.
-        (from(3, &[1, 2, 0]), Malformed::TooFew),
+        // `Expr (Name (Plain []))`, `Expr (Name (Global ["A"]))`, `Expr (Tuple [Null])`,
+        // and `Expr (Const (String …))` of a byte no UTF-8 text holds.
+        (from(3, &[1, 2, 0, 0]), Malformed::TooFew),
+        (from(3, &[1, 2, 1, 1, 1, b'A']), Malformed::TooFew),
         (from(3, &[1, 8, 1, 1]), Malformed::TooFew),
         (from(3, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
         // `Expr (Tuple [OpValue "\x1a"])`: too short a list, before what the

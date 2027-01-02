@@ -175,10 +175,22 @@ A type variable it is given is bare, as F# refuses `nameof<('T)>`.
 `print_roundtrip::type_app` holds it to FCS as `index` holds a get, by a grid of
 spellings and a list of uses, and both read a use's declarations apart from it, as
 the tree need not hold them.
-Two spellings lower to a tree that prints as another program in every form that
-holds a path or a type, a type application among them: a path that starts with
-`global`, and a measure product (`kg m`, which prints as `m<(kg)>`). #1562 owns
-both, so one met in a new form is no defect of that form.
+A name that is used, and not declared, is a `names::EntityRef` if it has to be a
+type, an attribute, a module or a namespace, and a `names::ValueRef` in an
+expression or a pattern. Each is `A.B` or `global.A.B`. The names of a record's
+fields and of `_.A.B` are plain `LongIdent`s, as F# refuses `global` there. A
+`ValueRef` has at least two names after its `global.`: F# ignores the `global` in
+the expression `global.C ()`, and refuses the pattern `global.C`. An identifier
+called `global` is something else, and is printed in backticks.
+`print_roundtrip::global_names` grades all this against FCS. Each use follows an
+`open` of a namespace that hides the real one. It has to check as its printing
+does, and has to be another program, or none, without its `global.`. The
+declarations that are in no namespace are in an assembly there, as F# doesn't find
+one in the same file (FS0039).
+One spelling lowers to a tree that prints as another program in every form that
+holds a type, a type application among them: a measure product (`kg m`, which
+prints as `m<(kg)>`). #1562 owns it, so one met in a new form is no defect of
+that form.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

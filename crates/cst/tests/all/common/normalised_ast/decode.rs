@@ -346,11 +346,18 @@ pub fn collapse_interp_brace_digraphs(body: &str) -> String {
     out
 }
 
+/// FCS's text for the keyword `global` at the start of a path, `global.A.B`. An
+/// identifier of that name, ` ``global``.A.B `, has the text `global`.
+pub const GLOBAL_KEYWORD: &str = "`global`";
+
 /// `` ``foo bar`` `` → `foo bar`; `foo` → `foo`. FCS stores the unquoted
 /// text in `Ident.idText` (no backticks survive the lexer's normalisation).
 /// A two-token operator name (`.. ..`, `<@ @>`, `<@@ @@>`) reads as FCS
-/// spells it, with one space.
+/// spells it, with one space. The keyword `global` is [`GLOBAL_KEYWORD`].
 pub(super) fn strip_backticks(text: &str) -> &str {
+    if text == "global" {
+        return GLOBAL_KEYWORD;
+    }
     // A two-token operator name is one token spanning both of its tokens and
     // the spaces between them; FCS spells it with one space whatever the
     // spacing.

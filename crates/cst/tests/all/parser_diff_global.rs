@@ -13,8 +13,8 @@
 //! `global` with no `.` qualification is **valid** (FCS accepts it), whereas a
 //! bare `base` is a parse error.
 //!
-//! The normalised-AST projector strips a single surrounding backtick pair from
-//! each `SynLongIdent` segment, so both sides line up on the bare `global` text.
+//! The normaliser writes the keyword `global` as `` `global` ``, as FCS does, so that
+//! it differs from the identifier ` ``global`` `.
 
 use crate::common::assert_asts_match;
 

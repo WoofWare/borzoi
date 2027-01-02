@@ -761,6 +761,7 @@
 "``^^`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("^^"), arg: Ident("p") }
 "``^`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("^"), arg: Ident("p") }
 "``global`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("global"), arg: Ident("p") }
+"``global``.p"	agree: LongIdent(["global", "p"])
 "``~!`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("~!"), arg: Ident("p") }
 "``~%%`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("~%%"), arg: Ident("p") }
 "``~%`` p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("~%"), arg: Ident("p") }
@@ -1163,8 +1164,8 @@
 "f~~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~", arg: Const(Int32(1)) } }
 "f~~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~~", arg: Ident("p") } }
 "f~~~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~~", arg: Const(Int32(1)) } }
-"global p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["global"]), arg: Ident("p") }
-"global.p"	agree: LongIdent(["global", "p"])
+"global p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["`global`"]), arg: Ident("p") }
+"global.p"	agree: LongIdent(["`global`", "p"])
 "p"	agree: Ident("p")
 "~ 1"	both-reject(FS3563)
 "~ 1.0"	both-reject(FS3563)

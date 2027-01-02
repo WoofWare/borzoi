@@ -657,9 +657,10 @@ const HEAD: [Part; 7] = {
             ("member M.", Kept),
             ("member a.", Kept),
             ("member this . ", Kept),
+            ("member ``global``.", Kept),
             (
                 "member global.",
-                Declined("member: `global` as a self identifier"),
+                Declined("member: the keyword `global` as a self identifier"),
             ),
             ("member inline this.", Declined("member: inline")),
             ("member private this.", ACCESS),

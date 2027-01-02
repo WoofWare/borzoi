@@ -12,12 +12,15 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::path::Path;
 
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::ImplFile;
 use borzoi_print::version::{LanguageVersion, Version};
 
-use crate::common::{fcs_check_diagnostics_at, fcs_parse_had_errors, par_map};
+use crate::common::{
+    fcs_check_diagnostics_at, fcs_check_diagnostics_beside, fcs_parse_had_errors, par_map,
+};
 
 /// The names a checked tree may use, each with the type its slot natively
 /// takes (a condition `bool`, a loop's source a sequence, a statement or `do!`
@@ -306,13 +309,22 @@ pub fn check_report(failures: &[CheckFailure]) -> String {
 /// sit in another module after [`PRELUDE`]): each error's line, from 1, code
 /// and message.
 pub fn check_standalone_errors(source: &str, lang: LanguageVersion) -> Vec<(u64, i64, String)> {
+    check_standalone_errors_beside(source, &[], lang)
+}
+
+/// As [`check_standalone_errors`], with references to the assemblies `refs`.
+pub fn check_standalone_errors_beside(
+    source: &str,
+    refs: &[&Path],
+    lang: LanguageVersion,
+) -> Vec<(u64, i64, String)> {
     let mut tmp = tempfile::Builder::new()
         .prefix("Checked")
         .suffix(".fs")
         .tempfile()
         .expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
-    let json = fcs_check_diagnostics_at(tmp.path(), &lang.to_string());
+    let json = fcs_check_diagnostics_beside(tmp.path(), refs, &lang.to_string());
     let record: serde_json::Value = serde_json::from_str(&json).expect("check JSON");
     record["Diagnostics"]
         .as_array()

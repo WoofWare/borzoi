@@ -22,7 +22,7 @@ mod remove_options;
 mod run;
 mod schema;
 mod skipped_directives;
-mod step;
+pub mod step;
 pub mod version_1;
 mod versions;
 

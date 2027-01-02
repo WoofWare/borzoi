@@ -20,7 +20,7 @@
 
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
-use borzoi_print::names::{Ident, LongIdent, VarName};
+use borzoi_print::names::{EntityRef, Ident, LongIdent, ValueRef, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs,
@@ -118,7 +118,7 @@ fn id(s: &str) -> Ident {
 }
 
 fn var(s: &str) -> Pat {
-    Pat::Name(LongIdent::single(id(s)))
+    Pat::Name(ValueRef::single(id(s)))
 }
 
 /// Build the pair `(first, second)` at the centre of the pattern.
@@ -152,14 +152,14 @@ impl Shape {
         };
         match self {
             Shape::CtorLastArg => Pat::Ctor {
-                name: LongIdent::single(id("Some")),
+                name: ValueRef::single(id("Some")),
                 exprs: Vec::new(),
                 last: boxed(inner),
             },
             // The last argument is a constant: it binds nothing, and F# reads
             // the whole as an expression, as it must for the level around it.
             Shape::CtorEarlierArg => Pat::Ctor {
-                name: LongIdent::single(id("A")),
+                name: ValueRef::single(id("A")),
                 exprs: vec![ExprArg::new(inner).expect("an expression")],
                 last: boxed(Pat::Const(Const::Int32(1))),
             },
@@ -177,7 +177,7 @@ impl Shape {
             },
             Shape::Typed => Pat::Typed {
                 pat: boxed(inner),
-                ty: Type::Name(LongIdent::single(id("int"))),
+                ty: Type::Name(EntityRef::single(id("int"))),
             },
             Shape::AsPat => Pat::As {
                 pat: boxed(inner),
@@ -222,12 +222,12 @@ impl Shape {
 fn variant_after(pat: Option<&Pat>) -> Option<Pat> {
     let two = || Vec2::new(Pat::Wildcard, Pat::Wildcard, Vec::new());
     let boxed = || Box::new(Pat::Wildcard);
-    let int = || Type::Name(LongIdent::single(id("int")));
+    let int = || Type::Name(EntityRef::single(id("int")));
     Some(match pat {
         None => Pat::Wildcard,
         Some(Pat::Wildcard) => var("x"),
         Some(Pat::Name(_)) => Pat::Ctor {
-            name: LongIdent::single(id("Some")),
+            name: ValueRef::single(id("Some")),
             exprs: Vec::new(),
             last: Box::new(Pat::Wildcard),
         },
@@ -389,7 +389,7 @@ fn keep_result_for_drop<T: Send + 'static, E: Send + 'static>(
 }
 
 fn y() -> Expr<DefaultVersion> {
-    Expr::Name(LongIdent::single(id("y")))
+    Expr::Name(ValueRef::single(id("y")))
 }
 
 /// `(_, pat)`, a group of a member's parameters.
@@ -400,7 +400,7 @@ fn two_args(pat: Pat) -> ParamGroup<DefaultVersion> {
 /// `[<CompiledName("f")>]`.
 fn compiled_name() -> Attribute<DefaultVersion> {
     Attribute {
-        name: LongIdent::single(id("CompiledName")),
+        name: EntityRef::single(id("CompiledName")),
         args: ConstructorArgs::Value(Expr::Const(Const::String("f".to_owned()))),
     }
 }

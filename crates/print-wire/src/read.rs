@@ -5,9 +5,9 @@
 
 use borzoi_print::doc::{DocComment, DocError, DocText, DocXml};
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
-    OperatorError, PrefixOperator, PrefixOperatorError, TyparName, TyparNameError, UnionCaseName,
-    ValueName, VarName,
+    EntityName, EntityPath, EntityRef, ExceptionName, Ident, IdentError, InfixOperator, LongIdent,
+    Operator, OperatorError, PrefixOperator, PrefixOperatorError, TyparName, TyparNameError,
+    UnionCaseName, ValueName, ValueRef, VarName,
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
@@ -545,6 +545,22 @@ impl<V> Reader<'_, V> {
         self.list1(Self::ident).at("segments").map(LongIdent)
     }
 
+    fn entity_ref(&mut self) -> Read<EntityRef> {
+        Ok(match self.uint()? {
+            0 => EntityRef::Plain(self.long_ident().at("Plain.path")?),
+            1 => EntityRef::Global(self.long_ident().at("Global.path")?),
+            tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
+    fn value_ref(&mut self) -> Read<ValueRef> {
+        Ok(match self.uint()? {
+            0 => ValueRef::Plain(self.long_ident().at("Plain.path")?),
+            1 => ValueRef::Global(self.list2(Self::ident).at("Global.segments")?),
+            tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
     fn entity_path(&mut self) -> Read<EntityPath> {
         self.list1(Self::entity_name).at("segments").map(EntityPath)
     }
@@ -672,7 +688,7 @@ impl<V: Version> Reader<'_, V> {
         let decl = match self.uint()? {
             0 => self.arm(|r| Ok(ModuleDecl::Let(r.module_bindings().at("Let.bindings")?))),
             1 => self.arm(|r| Ok(ModuleDecl::Expr(r.expr().at("Expr.expr")?))),
-            2 => self.arm(|r| Ok(ModuleDecl::Open(r.long_ident().at("Open.path")?))),
+            2 => self.arm(|r| Ok(ModuleDecl::Open(r.entity_ref().at("Open.name")?))),
             3 => self.arm(|r| {
                 Ok(ModuleDecl::NestedModule(NestedModule {
                     doc: r.doc().at("NestedModule.doc")?,
@@ -685,7 +701,7 @@ impl<V: Version> Reader<'_, V> {
             4 => self.arm(|r| {
                 Ok(ModuleDecl::ModuleAbbrev {
                     name: r.ident().at("ModuleAbbrev.name")?,
-                    target: r.long_ident().at("ModuleAbbrev.target")?,
+                    target: r.entity_ref().at("ModuleAbbrev.target")?,
                 })
             }),
             5 => self.arm(|r| {
@@ -736,7 +752,7 @@ impl<V: Version> Reader<'_, V> {
     fn attributes(&mut self) -> Read<Vec<Attribute<V>>> {
         self.list(|r| {
             Ok(Attribute {
-                name: r.long_ident().at("name")?,
+                name: r.entity_ref().at("name")?,
                 args: r.constructor_args().at("args")?,
             })
         })
@@ -944,13 +960,13 @@ impl<V: Version> Reader<'_, V> {
 
     fn named_type(&mut self) -> Read<NamedType> {
         Ok(NamedType {
-            name: self.long_ident().at("name")?,
+            name: self.entity_ref().at("name")?,
             args: self.list(Self::ty).at("args")?,
         })
     }
 
     fn type_extension(&mut self) -> Read<TypeExtension<V>> {
-        let name = self.long_ident().at("name")?;
+        let name = self.entity_ref().at("name")?;
         let typars = self.list(Self::typar).at("typars")?;
         let members = self.list1(Self::member).at("members")?;
         self.declaration_result(TypeExtension::new(name, typars, members))
@@ -1069,7 +1085,7 @@ impl<V: Version> Reader<'_, V> {
         let expr = match self.uint()? {
             0 => self.arm(|r| Ok(Expr::Const(r.constant().at("Const.value")?))),
             1 => Ok(Expr::Null),
-            2 => self.arm(|r| Ok(Expr::Name(r.long_ident().at("Name.path")?))),
+            2 => self.arm(|r| Ok(Expr::Name(r.value_ref().at("Name.name")?))),
             3 => self.arm(|r| Ok(Expr::OpValue(r.operator().at("OpValue.op")?))),
             4 => self.arm(|r| {
                 Ok(Expr::App {
@@ -1115,7 +1131,7 @@ impl<V: Version> Reader<'_, V> {
             }),
             13 => self.arm(|r| {
                 Ok(Expr::Set {
-                    target: r.long_ident().at("Set.target")?,
+                    target: r.value_ref().at("Set.target")?,
                     value: r.boxed().at("Set.value")?,
                 })
             }),
@@ -1267,7 +1283,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn type_app_head(&mut self) -> Read<TypeAppHead<V>> {
         match self.uint()? {
-            0 => self.arm(|r| Ok(TypeAppHead::Name(r.long_ident().at("Name.path")?))),
+            0 => self.arm(|r| Ok(TypeAppHead::Name(r.value_ref().at("Name.name")?))),
             1 => self.arm(|r| {
                 Ok(TypeAppHead::Member {
                     expr: r.boxed().at("Member.expr")?,
@@ -1542,10 +1558,10 @@ impl<V: Version> Reader<'_, V> {
         self.enter()?;
         let pat = match self.uint()? {
             0 => Ok(Pat::Wildcard),
-            1 => self.arm(|r| Ok(Pat::Name(r.long_ident().at("Name.path")?))),
+            1 => self.arm(|r| Ok(Pat::Name(r.value_ref().at("Name.name")?))),
             2 => self.arm(|r| {
                 Ok(Pat::Ctor {
-                    name: r.long_ident().at("Ctor.name")?,
+                    name: r.value_ref().at("Ctor.name")?,
                     exprs: r.list(Self::expr_arg).at("Ctor.exprs")?,
                     last: r.boxed_pat().at("Ctor.last")?,
                 })
@@ -1623,10 +1639,10 @@ impl<V: Version> Reader<'_, V> {
     fn ty(&mut self) -> Read<Type> {
         self.enter()?;
         let ty = match self.uint()? {
-            0 => self.arm(|r| Ok(Type::Name(r.long_ident().at("Name.path")?))),
+            0 => self.arm(|r| Ok(Type::Name(r.entity_ref().at("Name.name")?))),
             1 => self.arm(|r| {
                 Ok(Type::App {
-                    head: r.long_ident().at("App.head")?,
+                    head: r.entity_ref().at("App.head")?,
                     args: r.list1(Self::ty).at("App.args")?,
                 })
             }),

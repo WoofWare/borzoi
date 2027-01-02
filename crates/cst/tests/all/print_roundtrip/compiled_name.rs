@@ -234,11 +234,7 @@ fn values(p: &P) -> usize {
 fn collect_bound(p: &P, out: &mut std::collections::BTreeSet<String>) {
     use borzoi_print::tree::{AsAlias, Pat};
     match p {
-        Pat::Name(path) => {
-            if let [only] = path.segments() {
-                out.insert(only.as_str().to_owned());
-            }
-        }
+        Pat::Name(name) => out.extend(name.as_single().map(|only| only.as_str().to_owned())),
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
         Pat::Ctor { last, .. } => collect_bound(last, out),
         Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| collect_bound(p, out)),
@@ -622,13 +618,13 @@ fn the_domain_beyond_every_site_size_is_refused_exactly() {
 /// so no local binding can be marked `CompiledName`.
 #[test]
 fn a_local_binding_takes_no_attribute() {
-    use borzoi_print::names::{Ident, LongIdent};
+    use borzoi_print::names::{EntityRef, Ident};
     use borzoi_print::tree::{
         Attribute, BindingHead, Const, ConstructorArgs, Expr, LetBindings, Pat,
     };
     type V = DefaultVersion;
     let attribute = Attribute::<V> {
-        name: LongIdent::single(Ident::new("CompiledName").expect("an identifier")),
+        name: EntityRef::single(Ident::new("CompiledName").expect("an identifier")),
         args: ConstructorArgs::Value(Expr::Const(Const::String("Q".to_owned()))),
     };
     let binding = Binding::new(

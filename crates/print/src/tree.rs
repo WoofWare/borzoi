@@ -18,8 +18,8 @@ use std::marker::PhantomData;
 
 use crate::doc::DocComment;
 use crate::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
-    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
+    EntityName, EntityPath, EntityRef, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, ValueRef, VarName,
 };
 use crate::vec::{Vec1, Vec2};
 use crate::version::{Available, Gate, LanguageFeature, Unavailable, Version};
@@ -162,7 +162,7 @@ pub enum Access {
 /// An attribute, `[<Name(args)>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute<V: Version> {
-    pub name: LongIdent,
+    pub name: EntityRef,
     pub args: ConstructorArgs<V>,
 }
 
@@ -254,12 +254,12 @@ pub enum ModuleDecl<V: Version> {
     Let(ModuleBindings<V>),
     /// An expression evaluated for its effect.
     Expr(Expr<V>),
-    /// `open A.B`
-    Open(LongIdent),
+    /// `open A.B` or `open global.A.B`
+    Open(EntityRef),
     /// `module M = …`
     NestedModule(NestedModule<V>),
     /// `module M = A.B`
-    ModuleAbbrev { name: Ident, target: LongIdent },
+    ModuleAbbrev { name: Ident, target: EntityRef },
     /// `type A = … and B = …`
     Types(Vec1<TypeDefn<V>>),
     /// `type T with …`
@@ -885,7 +885,11 @@ fn possible_compiled_names<V: Version>(
                 Expr::Const(Const::String(s)) => out.push(s.clone()),
                 Expr::Const(_) => {}
                 _ => {
-                    let name: Vec<&str> = a.name.segments().iter().map(Ident::as_str).collect();
+                    let path = a.name.path().segments().iter().map(Ident::as_str);
+                    let name = match a.name {
+                        EntityRef::Plain(_) => path.collect::<Vec<_>>(),
+                        EntityRef::Global(_) => std::iter::once("global").chain(path).collect(),
+                    };
                     return Err(DeclRefusal::UnreadableName(name.join(".")));
                 }
             }
@@ -1391,7 +1395,7 @@ pub enum DeclRefusal {
     DuplicateInterface(NamedType),
     /// The target version predates F# 5, so a type can't implement both
     /// `I<int>` and `I<string>`, for example (FS3350).
-    InterfaceAtTwoTypes(LongIdent),
+    InterfaceAtTwoTypes(EntityRef),
     /// Two parameters of an abstract slot have this name (FS3550).
     DuplicateParameter(Ident),
     /// A curried abstract member has an optional parameter (FS0440).
@@ -1687,7 +1691,7 @@ pub struct InterfaceImpl<V: Version> {
 /// `IComparable<int>`. Use this to name an interface or call a constructor.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NamedType {
-    pub name: LongIdent,
+    pub name: EntityRef,
     pub args: Vec<Type>,
 }
 
@@ -1699,7 +1703,7 @@ pub struct NamedType {
 /// compiles those members as functions in that module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeExtension<V: Version> {
-    name: LongIdent,
+    name: EntityRef,
     typars: Vec<TyparName>,
     members: Vec1<Member<V>>,
 }
@@ -1716,7 +1720,7 @@ impl<V: Version> TypeExtension<V> {
     ///
     /// Returns [`DeclRefusal::DuplicateTypar`] if two parameters share a name.
     pub fn new(
-        name: LongIdent,
+        name: EntityRef,
         typars: Vec<TyparName>,
         members: Vec1<Member<V>>,
     ) -> Result<Self, DeclRefusal> {
@@ -1730,7 +1734,7 @@ impl<V: Version> TypeExtension<V> {
         })
     }
 
-    pub fn name(&self) -> &LongIdent {
+    pub fn name(&self) -> &EntityRef {
         &self.name
     }
 
@@ -1907,7 +1911,7 @@ pub enum MemberBody<V: Version> {
 /// implements `abstract Item : string -> int with get, set`:
 ///
 /// ```
-/// use borzoi_print::names::{Ident, LongIdent};
+/// use borzoi_print::names::{Ident, EntityRef, ValueRef};
 /// use borzoi_print::tree::{
 ///     Accessors, Expr, Getter, GetterIndex, ImplFile, InstanceMember, InterfaceImpl,
 ///     MemberBody, MemberDefn, ModuleDecl, ModuleDecls, NamedType, Pat, SelfId, Setter,
@@ -1917,8 +1921,8 @@ pub enum MemberBody<V: Version> {
 /// use borzoi_print::print_impl_file;
 ///
 /// let id = |name: &str| Ident::new(name).unwrap();
-/// let pat = |name: &str| Pat::Name(LongIdent::single(id(name)));
-/// let var = |name: &str| Box::new(Expr::Name(LongIdent::single(id(name))));
+/// let pat = |name: &str| Pat::Name(ValueRef::single(id(name)));
+/// let var = |name: &str| Box::new(Expr::Name(ValueRef::single(id(name))));
 ///
 /// // `find key` and `add key value`.
 /// let found = Expr::App { func: var("find"), arg: var("key") };
@@ -1947,7 +1951,7 @@ pub enum MemberBody<V: Version> {
 ///     },
 /// };
 /// let store = Expr::Object(Box::new(InterfaceImpl {
-///     interface: NamedType { name: LongIdent::single(id("IStore")), args: vec![] },
+///     interface: NamedType { name: EntityRef::single(id("IStore")), args: vec![] },
 ///     members: vec![item],
 /// }));
 /// let declarations = ModuleDecls::new(vec![ModuleDecl::Expr(store)]).unwrap();
@@ -2372,7 +2376,7 @@ impl Float64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAppHead<V: Version> {
     /// `f` or `A.B.f`.
-    Name(LongIdent),
+    Name(ValueRef),
     /// The member `M` in `(e).M<int>`.
     Member { expr: Box<Expr<V>>, name: Ident },
 }
@@ -2403,8 +2407,8 @@ pub enum Expr<V: Version> {
     Const(Const),
     /// `null`
     Null,
-    /// A name or dotted path, `x` or `A.B.c`.
-    Name(LongIdent),
+    /// A name or dotted path, `x`, `A.B.c` or `global.A.B.c`.
+    Name(ValueRef),
     /// An operator as a value, `( + )`.
     OpValue(Operator),
     /// Applies `func` to a single value, as in `f x`. A tuple counts as
@@ -2489,7 +2493,7 @@ pub enum Expr<V: Version> {
     },
     /// Assigns a value to a name or path, as in `point.X <- 1`.
     Set {
-        target: LongIdent,
+        target: ValueRef,
         value: Box<Expr<V>>,
     },
     /// `fun p1 p2 -> e`
@@ -3108,16 +3112,16 @@ pub struct MatchClause<V: Version> {
 pub enum Pat<V: Version> {
     /// The wildcard `_` matches any value without binding a name.
     Wildcard,
-    /// A name or dotted path, such as `x`, `Red` or `A.B`. The F# compiler
+    /// A name or dotted path, such as `x`, `Red`, `A.B` or `global.A.B`. The F# compiler
     /// uses the names in scope to decide whether `Red` matches a union case
     /// or binds a variable.
-    Name(LongIdent),
+    Name(ValueRef),
     /// A union case, exception or active pattern with arguments.
     /// For `Some x`, put `x` in `last` and leave `exprs` empty.
     /// For a parameterised active pattern such as `MultipleOf 3 x`, put
     /// `3` in `exprs` and `x` in `last`.
     Ctor {
-        name: LongIdent,
+        name: ValueRef,
         exprs: Vec<ExprArg<V>>,
         last: Box<Pat<V>>,
     },
@@ -3171,11 +3175,7 @@ impl<V: Version> Pat<V> {
                 }
             };
             match pat {
-                Pat::Name(path) => {
-                    if let [only] = path.segments() {
-                        out.push(only.clone());
-                    }
-                }
+                Pat::Name(name) => out.extend(name.as_single().cloned()),
                 Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
                 Pat::Ctor { exprs, last, .. } => {
                     left.push(Left::Pat(last));
@@ -3206,16 +3206,13 @@ impl<V: Version> Pat<V> {
     fn contains_ambiguous_alias_name(&self) -> bool {
         let one = |p: &Pat<V>| p.contains_ambiguous_alias_name();
         match self {
-            Pat::Name(path) => match path.segments() {
-                [only] => {
-                    let text = only.as_str();
-                    crate::names::is_active_pattern_spelling(text)
-                        || !(text.starts_with(|c: char| c.is_ascii())
-                            || VarName::new(only.clone()).is_ok()
-                            || crate::names::leads_stably_uppercase(text))
-                }
-                _ => false,
-            },
+            Pat::Name(name) => name.as_single().is_some_and(|only| {
+                let text = only.as_str();
+                crate::names::is_active_pattern_spelling(text)
+                    || !(text.starts_with(|c: char| c.is_ascii())
+                        || VarName::new(only.clone()).is_ok()
+                        || crate::names::leads_stably_uppercase(text))
+            }),
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => false,
             Pat::Ctor { exprs, last, .. } => exprs.iter().any(|e| one(e.pat())) || one(last),
             Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().any(one),
@@ -3317,10 +3314,9 @@ impl<V: Version> AliasPat<V> {
         // Unicode tables to decide whether a name starts with a capital
         // (#1053), which affects whether it can name a constructor.
         let bare_var = match &pat {
-            Pat::Name(path) => match path.segments() {
-                [only] => !crate::names::leads_stably_uppercase(only.as_str()),
-                _ => false,
-            },
+            Pat::Name(name) => name
+                .as_single()
+                .is_some_and(|only| !crate::names::leads_stably_uppercase(only.as_str())),
             _ => false,
         };
         let refused = bare_var || pat.contains_ambiguous_alias_name();
@@ -3467,8 +3463,8 @@ fn collect_disjoint_bindings<'a, V: Version + 'a>(
         };
         // Each pattern contributes one set once all its steps have run.
         match pat {
-            Pat::Name(path) => sets.push(Bound::of(match path.segments() {
-                [only] => match counted {
+            Pat::Name(name) => sets.push(Bound::of(match name.as_single() {
+                Some(only) => match counted {
                     // When Unicode versions disagree, count the name.
                     // This can reject `Ā | _` even if F# recognises
                     // `Ā` as a literal (#1457).
@@ -3477,7 +3473,7 @@ fn collect_disjoint_bindings<'a, V: Version + 'a>(
                     }
                     Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
                 },
-                _ => HashSet::new(),
+                None => HashSet::new(),
             })),
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => sets.push(none()),
             // A union case or exception takes one argument. For an active
@@ -3569,12 +3565,12 @@ impl<V: Version> LinearPat<V> {
     /// [reason](PatRefusal) and the original pattern.
     ///
     /// ```
-    /// use borzoi_print::names::{Ident, LongIdent};
+    /// use borzoi_print::names::{Ident, ValueRef};
     /// use borzoi_print::tree::{LinearPat, Pat, PatRefusal};
     /// use borzoi_print::vec::Vec2;
     /// use borzoi_print::version::V8_0;
     ///
-    /// let x = Pat::<V8_0>::Name(LongIdent::single(Ident::new("x").unwrap()));
+    /// let x = Pat::<V8_0>::Name(ValueRef::single(Ident::new("x").unwrap()));
     /// let pair = Pat::Tuple(Vec2::new(x.clone(), x, vec![]));
     /// let (reason, original) = LinearPat::new(pair.clone()).unwrap_err();
     /// assert_eq!(reason, PatRefusal::BoundTwice);
@@ -3680,10 +3676,10 @@ impl<V: Version> Params<V> {
 /// An F# type, as written in a type annotation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
-    /// A named type, `int` or `System.String`.
-    Name(LongIdent),
+    /// A named type, `int`, `System.String` or `global.System.String`.
+    Name(EntityRef),
     /// A generic type applied to arguments, `Map<int, string>`.
-    App { head: LongIdent, args: Vec1<Type> },
+    App { head: EntityRef, args: Vec1<Type> },
     /// A type variable, `'a`.
     Var(TyparName),
     /// A function type such as `string -> int`.

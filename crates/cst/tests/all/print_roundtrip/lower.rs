@@ -21,8 +21,9 @@
 //! ([`argument`]).
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
-    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
+    EntityName, EntityPath, EntityRef, ExceptionName, Ident, IdentError, InfixOperator, LongIdent,
+    Operator, PrefixOperator, TyparName, UnionCaseName, ValueName, ValueRef, VarName,
+    is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
@@ -40,13 +41,13 @@ use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
 
 use crate::common::normalised_ast::{
-    NamedKind, NormalisedAccess, NormalisedAccessor, NormalisedArgPats, NormalisedAttribute,
-    NormalisedBinding, NormalisedConst, NormalisedDecl, NormalisedExpr, NormalisedLeadingKeyword,
-    NormalisedMatchClause, NormalisedMember, NormalisedModule, NormalisedModuleKind,
-    NormalisedOpenTarget, NormalisedPat, NormalisedPropKind, NormalisedRecordDeclItem,
-    NormalisedRecordItem, NormalisedRoot, NormalisedTupleSegment, NormalisedTypar, NormalisedType,
-    NormalisedTypeDefn, NormalisedTypeDefnKind, NormalisedTypeRepr, NormalisedUnionCase,
-    NormalisedUnionCaseKind, fun_body_scaffold,
+    GLOBAL_KEYWORD, NamedKind, NormalisedAccess, NormalisedAccessor, NormalisedArgPats,
+    NormalisedAttribute, NormalisedBinding, NormalisedConst, NormalisedDecl, NormalisedExpr,
+    NormalisedLeadingKeyword, NormalisedMatchClause, NormalisedMember, NormalisedModule,
+    NormalisedModuleKind, NormalisedOpenTarget, NormalisedPat, NormalisedPropKind,
+    NormalisedRecordDeclItem, NormalisedRecordItem, NormalisedRoot, NormalisedTupleSegment,
+    NormalisedTypar, NormalisedType, NormalisedTypeDefn, NormalisedTypeDefnKind,
+    NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind, fun_body_scaffold,
 };
 
 /// Why something has no tree: the construct the tree does not model.
@@ -476,7 +477,7 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
         }
         NormalisedDecl::Open {
             target: NormalisedOpenTarget::ModuleOrNamespace(path),
-        } => Ok(ModuleDecl::Open(long_ident(path)?)),
+        } => Ok(ModuleDecl::Open(entity_ref(path)?)),
         NormalisedDecl::Open {
             target: NormalisedOpenTarget::Type(_),
         } => decline("open type"),
@@ -486,7 +487,7 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
             long_id,
         } => Ok(ModuleDecl::ModuleAbbrev {
             name: ident(name)?,
-            target: long_ident(long_id)?,
+            target: entity_ref(long_id)?,
         }),
         NormalisedDecl::Types(defns) => match defns.as_slice() {
             [d] if is_extension(d) => type_extension(d).map(ModuleDecl::Extension),
@@ -556,14 +557,9 @@ fn type_extension<V: Version>(d: &NormalisedTypeDefn) -> L<TypeExtension<V>> {
     if let Some(ctor) = implicit_ctor {
         return Err(member_kind(ctor));
     }
-    // The keyword and the quoted name are one in the normalised tree (#1641),
-    // and F# keeps them apart.
-    if long_id.first().is_some_and(|name| name == "global") {
-        return decline("type extension: `global` in its type's name");
-    }
     let members = members.iter().map(member).collect::<L<Vec<_>>>()?;
     TypeExtension::new(
-        long_ident(long_id)?,
+        entity_ref(long_id)?,
         typars.iter().map(typar_decl).collect::<L<_>>()?,
         Vec1::from_vec(members).ok_or(Decline("type extension: no members"))?,
     )
@@ -749,10 +745,8 @@ fn self_id<V: Version>(name: &str) -> L<SelfId<V>> {
             .map(SelfId::Underscore)
             .ok_or(Decline("member: `_.` before its version"));
     }
-    if name == "global" {
-        // The keyword and the quoted name are one in the normalised tree
-        // (#1641), and F# keeps them apart.
-        return decline("member: `global` as a self identifier");
+    if name == GLOBAL_KEYWORD {
+        return decline("member: the keyword `global` as a self identifier");
     }
     ident(name).map(SelfId::Name)
 }
@@ -1361,7 +1355,7 @@ fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attrib
                 return decline("attribute target");
             }
             Ok(Attribute {
-                name: long_ident(&a.type_name)?,
+                name: entity_ref(&a.type_name)?,
                 args: match argument_list(&a.arg) {
                     Some(elements) => ConstructorArgs::List(args(elements)?),
                     None => ConstructorArgs::Value(expr(&a.arg)?),
@@ -1403,18 +1397,18 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         N::Paren(inner) => return expr(inner),
         N::Const(c) => Expr::Const(constant(c)?),
         N::Null => Expr::Null,
-        N::Ident(name) => Expr::Name(LongIdent::single(ident(name)?)),
+        N::Ident(name) => Expr::Name(ValueRef::single(ident(name)?)),
         N::LongIdent(path) => match path.as_slice() {
+            [single] if single == GLOBAL_KEYWORD => return decline("expr: `global` alone"),
             [single] if Ident::new(single).is_err() => {
                 Expr::OpValue(Operator::new(single).map_err(|_| Decline("operator name"))?)
             }
-            // FCS parses a name as `SynExpr.Ident`. The names it parses as a
-            // path of one are an active pattern's, `(|X|_|)`, and `global`,
-            // which is no name.
+            // FCS parses a name as `SynExpr.Ident`. The only other name it parses
+            // as a path of one is an active pattern's, `(|X|_|)`.
             [single] if !is_active_pattern_spelling(single) => {
-                return decline("expr: `global`");
+                return decline("expr: a path of one name");
             }
-            _ => Expr::Name(long_ident(path)?),
+            _ => Expr::Name(value_ref(path)?),
         },
         N::OptionalLongIdent(_) => return decline("expr: `?x` that names no argument"),
         N::Tuple {
@@ -1644,7 +1638,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             body: b(body)?,
         },
         N::LongIdentSet { long_dot_id, value } => Expr::Set {
-            target: long_ident(long_dot_id)?,
+            target: value_ref(long_dot_id)?,
             value: b(value)?,
         },
         N::Lazy { expr: e } => Expr::Lazy(b(e)?),
@@ -1677,7 +1671,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
 fn copied<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     let read = expr(e)?;
     if !matches!(e, NormalisedExpr::Ident(_))
-        && matches!(&read, Expr::Name(name) if name.segments().len() == 1)
+        && matches!(&read, Expr::Name(ValueRef::Plain(name)) if name.segments().len() == 1)
     {
         return decline("expr: copy of a name not written bare");
     }
@@ -2397,13 +2391,13 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
     Ok(match p {
         P::Paren(inner) => return pat(inner),
         P::Wildcard => Pat::Wildcard,
-        P::Named(name) => Pat::Name(LongIdent::single(ident(name)?)),
+        P::Named(name) => Pat::Name(ValueRef::single(ident(name)?)),
         P::LongIdent {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
         } if typars.is_none() => {
-            let name = long_ident(head)?;
+            let name = value_ref(head)?;
             let mut args = args.iter().map(pat).collect::<L<Vec<_>>>()?;
             match args.pop() {
                 None => Pat::Name(name),
@@ -2499,8 +2493,8 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
         return decline("pat: a pattern after `as` before F# 6");
     }
     let p = pat(p)?;
-    if let Pat::Name(path) = &p
-        && let [only] = path.segments()
+    if let Pat::Name(name) = &p
+        && let Some(only) = name.as_single()
         && let Ok(v) = VarName::new(only.clone())
     {
         return Ok(AsAlias::Var(v));
@@ -2518,7 +2512,7 @@ fn ty(t: &NormalisedType) -> L<Type> {
     let b = |t: &NormalisedType| ty(t).map(Box::new);
     Ok(match t {
         T::Paren(inner) => return ty(inner),
-        T::LongIdent(path) => Type::Name(long_ident(path)?),
+        T::LongIdent(path) => Type::Name(entity_ref(path)?),
         T::Anon => Type::Anon,
         T::Var {
             name,
@@ -2551,7 +2545,7 @@ fn ty(t: &NormalisedType) -> L<Type> {
                 return decline("type: application of a non-name");
             };
             Type::App {
-                head: long_ident(head)?,
+                head: entity_ref(head)?,
                 args: vec1(type_args, ty)?,
             }
         }
@@ -2613,6 +2607,24 @@ fn entity_path(path: &[String]) -> L<EntityPath> {
     Vec1::from_vec(names)
         .map(EntityPath)
         .ok_or(Decline("name: empty path"))
+}
+
+fn entity_ref(path: &[String]) -> L<EntityRef> {
+    match path.split_first() {
+        Some((first, rest)) if first == GLOBAL_KEYWORD => long_ident(rest).map(EntityRef::Global),
+        _ => long_ident(path).map(EntityRef::Plain),
+    }
+}
+
+fn value_ref(path: &[String]) -> L<ValueRef> {
+    match path.split_first() {
+        Some((first, rest)) if first == GLOBAL_KEYWORD => {
+            Vec2::from_vec(long_ident(rest)?.0.into_vec())
+                .map(ValueRef::Global)
+                .ok_or(Decline("name: `global.` with one name after it"))
+        }
+        _ => long_ident(path).map(ValueRef::Plain),
+    }
 }
 
 fn long_ident(path: &[String]) -> L<LongIdent> {
