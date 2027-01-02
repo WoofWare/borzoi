@@ -61,9 +61,10 @@ On this change, before I rebased it from `af351f7`, without a conflict:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
 - The grid and `parser_panic_sweep`: 9 passed.
 
-All `cst` tests, the `parser-corpus-diff` sweep and `layout_perturbation_sweep` are running on this
-commit, and the grid is among them. `main` has changed the parser since `af351f7`. I'll add the
-results here.
+On this commit, on today's `main`:
+- All `cst` tests, the grid among them: 5,881 passed, none failed.
+- The `parser-corpus-diff` sweep and `layout_perturbation_sweep` are running. I'll add the results
+  here.
 
 **Left to CI:** the other sweeps, and everything that depends on `cst`.
 
