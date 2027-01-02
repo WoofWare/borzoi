@@ -1,12 +1,14 @@
 //! `let`-binding processing: interning, scheduling, and RHS resolution.
 
 use crate::FcsRange as _;
-use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind, TextRange};
+use borzoi_cst::syntax::{
+    AstNode, Binding, Expr, LetDecl, LetOrUseExpr, Pat, SyntaxKind, SyntaxToken, TextRange,
+};
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
-use crate::def::{DefId, DefKind};
+use crate::def::{DefId, DefKind, id_text};
 use crate::diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::names::Name;
 
 use super::decl_path::ExportName;
@@ -63,7 +65,151 @@ fn is_attributed(binding: &Binding) -> bool {
         })
 }
 
+/// Whether the value that `binding` declares may be a constant that a pattern can
+/// mean. A function with parameters never is, whatever its attributes.
+fn may_be_constant(binding: &Binding) -> bool {
+    let is_function = |head: &Pat| matches!(head, Pat::LongIdent(f) if f.args().next().is_some());
+    is_attributed(binding) && !binding.pat().as_ref().is_some_and(is_function)
+}
+
+/// A binding of a group, and of its entries those that a pattern can mean.
+type WithPatterns = (Binding, Vec<ScopeEntry>);
+
+/// Of the `entries` that `binding` brings into scope, those that a pattern can mean: the
+/// cases of its active pattern, and a constant.
+fn for_patterns<'e>(
+    binding: &Binding,
+    entries: impl Iterator<Item = &'e ScopeEntry>,
+) -> Vec<ScopeEntry> {
+    let constant = may_be_constant(binding);
+    entries
+        .filter(|e| e.pattern_only || (constant && e.maybe_constant_pattern))
+        .cloned()
+        .collect()
+}
+
+/// How a use of a case or constant tells its parameters from the pattern for its result:
+/// by how many parameters there are, and, if there are any, by whether the active pattern
+/// is total ([`Resolver::split_active_pattern_args`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Split {
+    parameters: usize,
+    total: bool,
+}
+
+/// The [`Split`] of what `binding` declares, or `None` if its text doesn't say: F# goes by
+/// the type, and a body that is a function takes more parameters than are written.
+fn written_split(binding: &Binding) -> Option<Split> {
+    let head = binding.pat()?;
+    let Some(pattern) = active_pat_name_of(&head) else {
+        return Some(Split {
+            parameters: 0,
+            total: false,
+        });
+    };
+    let parameters = active_pattern_param_arity(&head)?;
+    let is_case = |t: &SyntaxToken| t.kind() == SyntaxKind::IDENT_TOK;
+    let total = pattern.case_tokens().all(|t| is_case(&t));
+    // Only the body of a pattern with more than one case makes its result with them.
+    let cases: Vec<String> = match total && pattern.case_tokens().count() > 1 {
+        true => pattern
+            .case_tokens()
+            .map(|t| id_text(&t).to_string())
+            .collect(),
+        false => Vec::new(),
+    };
+    is_certainly_no_function(binding.expr()?, &cases).then_some(Split {
+        parameters,
+        total: total && parameters > 0,
+    })
+}
+
+/// Whether the text of `body` shows that its value is no function. All the results that
+/// it may have are of one type, so one that shows it is enough: a constant, a tuple, a
+/// record or a list, or an option or one of `cases`, with or without an argument.
+fn is_certainly_no_function(body: Expr, cases: &[String]) -> bool {
+    let mut results = vec![body];
+    while let Some(result) = results.pop() {
+        match result {
+            Expr::Const(_)
+            | Expr::InterpString(_)
+            | Expr::Tuple(_)
+            | Expr::Record(_)
+            | Expr::AnonRecd(_)
+            | Expr::ArrayOrList(_) => return true,
+            Expr::Paren(e) => results.extend(e.inner()),
+            Expr::Sequential(e) => results.extend(e.statements().last()),
+            Expr::LetOrUse(e) => results.extend(e.body()),
+            Expr::IfThenElse(e) => {
+                results.extend(e.then_branch());
+                results.extend(e.else_branch());
+            }
+            Expr::Match(e) => results.extend(e.clauses().filter_map(|c| c.result())),
+            Expr::Try(e) => {
+                results.extend(e.try_expr());
+                results.extend(e.with_clauses().filter_map(|c| c.result()));
+            }
+            Expr::App(e) if e.is_infix() => {}
+            Expr::App(e) => {
+                if let Some(function @ Expr::Ident(_)) = e.func() {
+                    results.push(function);
+                }
+            }
+            Expr::Ident(e) => {
+                let name = e.ident().map(|t| id_text(&t).to_string());
+                let options = ["Some", "None", "ValueSome", "ValueNone"];
+                if name.is_some_and(|n| options.contains(&n.as_str()) || cases.contains(&n)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl<'a> Resolver<'a> {
+    /// What a `rec` group puts in scope after all of its entries, where more than one
+    /// of its bindings has a case or a constant of a name: those of `group`, which has
+    /// each binding with its entries [`for_patterns`], with the first binding's last.
+    ///
+    /// FCS adds a `rec` group from its last binding back to its first (`AddLocalVals`),
+    /// so the first one counts. An `open` of the module and a path through it read its
+    /// declarations in the order of the source instead, where the last one counts.
+    ///
+    /// Which one counts also decides how the arguments of a use are read. So a name is
+    /// left out, and the last one counts, unless all of its bindings show the same
+    /// [`Split`].
+    fn first_of_group(group: &[WithPatterns]) -> Vec<ScopeEntry> {
+        let mut of_name: HashMap<Name, Vec<usize>> = HashMap::default();
+        for (i, (_, entries)) in group.iter().enumerate() {
+            for entry in entries {
+                let bindings = of_name.entry(entry.name).or_default();
+                if bindings.last() != Some(&i) {
+                    bindings.push(i);
+                }
+            }
+        }
+        of_name.retain(|_, bindings| bindings.len() > 1);
+        if of_name.is_empty() {
+            return Vec::new();
+        }
+        let splits: Vec<Option<Split>> = group.iter().map(|(b, _)| written_split(b)).collect();
+        of_name.retain(|_, bindings| {
+            let first = splits[bindings[0]];
+            first.is_some() && bindings.iter().all(|b| splits[*b] == first)
+        });
+        let first_last = group.iter().rev().flat_map(|(_, entries)| entries);
+        first_last
+            .filter(|e| of_name.contains_key(&e.name))
+            .map(|e| ScopeEntry {
+                pattern_only: true,
+                first_of_group: true,
+                ..e.clone()
+            })
+            .collect()
+    }
+
     /// Process a top-level `let` / `let rec [… and …]` group. The head value
     /// binders become exported [`ItemId`]s; the curried-argument binders become
     /// [`Resolution::Local`] parameters visible only in that binding's RHS.
@@ -74,10 +220,11 @@ impl<'a> Resolver<'a> {
     /// group, so the RHSs are resolved first and the items added afterwards.
     /// Either way the items persist in the module frame for later decls.
     pub(super) fn module_let(&mut self, let_decl: &LetDecl) {
-        let prepared: Vec<PreparedBinding> = let_decl
-            .bindings()
-            .map(|b| self.prepare_binding(&b))
-            .collect();
+        let is_rec = let_decl.is_rec();
+        let bindings: Vec<Binding> = let_decl.bindings().collect();
+        let prepared: Vec<PreparedBinding> = self.with_group_heads(is_rec, |r| {
+            bindings.iter().map(|b| r.prepare_binding(b)).collect()
+        });
 
         // A *module-level* active pattern (a binding with case entries) is a
         // value-namespace member an `open` of this module brings into pattern
@@ -93,10 +240,21 @@ impl<'a> Resolver<'a> {
         // not — FCS resolves a case used as a *pattern* in the recognizer's own
         // non-`rec` body as a fresh variable, not the case. Either way they
         // persist in the module frame for later decls.
-        let is_rec = let_decl.is_rec();
         if is_rec {
             self.add_eager_entries(&prepared);
             self.add_items(&prepared);
+            let group: Vec<WithPatterns> = bindings
+                .into_iter()
+                .zip(&prepared)
+                .map(|(b, p)| {
+                    let entries = p.eager_entries.iter().chain(&p.item_entries);
+                    let entries = for_patterns(&b, entries);
+                    (b, entries)
+                })
+                .collect();
+            for e in Self::first_of_group(&group) {
+                self.lexical.module_frame().push(e);
+            }
             self.resolve_rhss(&prepared);
         } else {
             // A non-`rec` group's binders are not in scope in any of its RHSs, yet
@@ -373,7 +531,7 @@ impl<'a> Resolver<'a> {
         // parameter binders (scope that binding's RHS). Each binder is interned
         // and records its own self-resolution here, regardless of visibility
         // timing — exactly as `prepare_binding` does for the module-level form.
-        let (value_entries, per_binding) = self.prepare_local_bindings(e.bindings());
+        let (value_entries, per_binding) = self.prepare_local_bindings(e.bindings(), e.is_rec());
 
         // `let rec`: value binders (and active-pattern cases) visible to every RHS
         // *and* the body, so push the frame before resolving RHSs. Plain `let`:
@@ -409,10 +567,31 @@ impl<'a> Resolver<'a> {
     pub(super) fn prepare_local_bindings(
         &mut self,
         bindings: impl Iterator<Item = Binding>,
+        is_rec: bool,
     ) -> (Vec<ScopeEntry>, Vec<PreparedLocalBinding>) {
+        let (mut value_entries, per_binding, group) =
+            self.with_group_heads(is_rec, |r| r.prepare_local_heads(bindings));
+        if is_rec {
+            value_entries.extend(Self::first_of_group(&group));
+        }
+        (value_entries, per_binding)
+    }
+
+    /// [`Self::prepare_local_bindings`] up to [`Self::first_of_group`], and what that
+    /// takes: each binding with its entries [`for_patterns`].
+    fn prepare_local_heads(
+        &mut self,
+        bindings: impl Iterator<Item = Binding>,
+    ) -> (
+        Vec<ScopeEntry>,
+        Vec<PreparedLocalBinding>,
+        Vec<WithPatterns>,
+    ) {
+        let mut group = Vec::new();
         let mut value_entries: Vec<ScopeEntry> = Vec::new();
         let mut per_binding: Vec<PreparedLocalBinding> = Vec::new();
         for b in bindings {
+            let before = value_entries.len();
             let mut params = Vec::new();
             let mut ap_cases = Vec::new();
             // This binding's generic parameters (`let f<'T> (x: 'T) = …`),
@@ -532,8 +711,10 @@ impl<'a> Resolver<'a> {
                 self.lexical.typar_scopes.pop();
             }
             per_binding.push((params, ap_cases, typar_frame, b.expr()));
+            let entries = for_patterns(&b, value_entries[before..].iter());
+            group.push((b, entries));
         }
-        (value_entries, per_binding)
+        (value_entries, per_binding, group)
     }
 
     /// Resolve each local-let binding's RHS with that binding's curried

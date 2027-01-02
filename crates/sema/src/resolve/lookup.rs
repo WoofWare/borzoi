@@ -3588,8 +3588,13 @@ impl<'a> Resolver<'a> {
     ) -> Result<&ScopeEntry, Option<DeclineCause>> {
         let mut skipped_literal = false;
         let key = NameKey::of(self.assemblies.names(), name);
+        let only_source_order =
+            self.scope.recursive_module_active || self.windows.in_rec_group_heads();
         for frame in self.lexical.scopes.iter().rev() {
             for entry in frame.named_rev(key) {
+                if entry.first_of_group && only_source_order {
+                    continue;
+                }
                 // A contributor mark: the name may be a case the walk does not
                 // model, unless the contributor is a constructible type, which
                 // never enters the pattern table.
