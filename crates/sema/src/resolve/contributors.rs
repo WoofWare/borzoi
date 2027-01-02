@@ -82,6 +82,9 @@ impl Contribution {
 pub(super) struct RecBlock {
     pub(super) all: Contribution,
     pub(super) modules: Contribution,
+    /// The names that more than one `let` of the innermost module may give a pattern:
+    /// all of a `rec` module's `let`s are one group to F#, and we don't say which counts.
+    pub(super) contested_cases: BTreeSet<String>,
 }
 
 /// What one file's declarations contribute to later files through routes the
@@ -918,6 +921,11 @@ impl Resolver<'_> {
         let decls: Vec<ModuleDecl> = decls.collect();
         self.scope.rec_augmentation_heads =
             std::rc::Rc::new(self.rec_module_augmentation_heads(&decls));
+        let lets = decls.iter().filter_map(|d| match d {
+            ModuleDecl::Let(let_decl) => Some(let_decl.bindings()),
+            _ => None,
+        });
+        let contested_cases = self.contested_in_patterns(lets.flatten());
         let all = self.decls_contribution(decls.iter().cloned());
         let modules = self.decls_contribution(
             decls
@@ -928,6 +936,7 @@ impl Resolver<'_> {
         let mut active = self.scope.rec_block.take().unwrap_or_default();
         active.all.merge(&all);
         active.modules.merge(&modules);
+        active.contested_cases = contested_cases;
         self.scope.rec_block = Some(active);
     }
 

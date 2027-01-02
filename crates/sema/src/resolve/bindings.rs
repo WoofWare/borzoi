@@ -1,10 +1,14 @@
 //! `let`-binding processing: interning, scheduling, and RHS resolution.
 
+use std::collections::BTreeSet;
+
 use crate::FcsRange as _;
-use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind, TextRange};
+use borzoi_cst::syntax::{
+    AstNode, Binding, Expr, LetDecl, LetOrUseExpr, Pat, SyntaxKind, TextRange,
+};
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
-use crate::def::{DefId, DefKind};
+use crate::def::{DefId, DefKind, id_text};
 use crate::diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
 use crate::hash::HashSet;
 use crate::names::Name;
@@ -63,7 +67,70 @@ fn is_attributed(binding: &Binding) -> bool {
         })
 }
 
+/// Whether the value that `binding` declares may be a constant that a pattern can
+/// mean. A function with parameters never is, whatever its attributes.
+fn may_be_constant(binding: &Binding) -> bool {
+    let is_function = |head: &Pat| matches!(head, Pat::LongIdent(f) if f.args().next().is_some());
+    is_attributed(binding) && !binding.pat().as_ref().is_some_and(is_function)
+}
+
 impl<'a> Resolver<'a> {
+    /// The names that `binding` may give a pattern: its active pattern's cases, or the
+    /// constant that it may declare.
+    fn names_for_patterns(&self, binding: &Binding) -> BTreeSet<String> {
+        let Some(head) = binding.pat() else {
+            return BTreeSet::new();
+        };
+        if let Some(pattern) = active_pat_name_of(&head) {
+            let cases = pattern.case_tokens();
+            let cases = cases.filter(|t| t.kind() == SyntaxKind::IDENT_TOK);
+            return cases.map(|t| id_text(&t).to_string()).collect();
+        }
+        if !may_be_constant(binding) {
+            return BTreeSet::new();
+        }
+        let none = HashSet::default();
+        pattern_names(&head, BinderRole::Let, &none, self.assemblies)
+            .into_iter()
+            .filter_map(|name| match name {
+                PatternName::Binder(def) => Some(self.assemblies.names().text(def.name()).into()),
+                PatternName::Alias { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The names that more than one of `bindings` may give a pattern
+    /// ([`Self::names_for_patterns`]).
+    pub(super) fn contested_in_patterns(
+        &self,
+        bindings: impl Iterator<Item = Binding>,
+    ) -> BTreeSet<String> {
+        let (mut once, mut contested) = (BTreeSet::new(), BTreeSet::new());
+        for name in bindings.flat_map(|b| self.names_for_patterns(&b)) {
+            if !once.insert(name.clone()) {
+                contested.insert(name);
+            }
+        }
+        contested
+    }
+
+    /// A frame to read the parameters of a group's bindings under. In a `rec` group
+    /// they see the group's cases, which are not in scope yet, so a pattern there that
+    /// has the name of one names nothing.
+    fn group_cases_undecided(&self, bindings: &[Binding], is_rec: bool) -> Frame {
+        let bindings = if is_rec { bindings } else { &[] };
+        let names = bindings.iter().flat_map(|b| self.names_for_patterns(b));
+        let (table, generation) = (self.assemblies.names(), self.scope.open_generation);
+        Frame::new(
+            names
+                .map(|name| ScopeEntry {
+                    pattern_only: true,
+                    ..ScopeEntry::undecided_case(table, &name, generation)
+                })
+                .collect(),
+        )
+    }
+
     /// Process a top-level `let` / `let rec [… and …]` group. The head value
     /// binders become exported [`ItemId`]s; the curried-argument binders become
     /// [`Resolution::Local`] parameters visible only in that binding's RHS.
@@ -74,10 +141,13 @@ impl<'a> Resolver<'a> {
     /// group, so the RHSs are resolved first and the items added afterwards.
     /// Either way the items persist in the module frame for later decls.
     pub(super) fn module_let(&mut self, let_decl: &LetDecl) {
-        let prepared: Vec<PreparedBinding> = let_decl
-            .bindings()
-            .map(|b| self.prepare_binding(&b))
-            .collect();
+        let is_rec = let_decl.is_rec();
+        let bindings: Vec<Binding> = let_decl.bindings().collect();
+        let undecided = self.group_cases_undecided(&bindings, is_rec);
+        self.lexical.scopes.push(undecided);
+        let prepared: Vec<PreparedBinding> =
+            bindings.iter().map(|b| self.prepare_binding(b)).collect();
+        self.lexical.scopes.pop();
 
         // A *module-level* active pattern (a binding with case entries) is a
         // value-namespace member an `open` of this module brings into pattern
@@ -88,15 +158,17 @@ impl<'a> Resolver<'a> {
         }
 
         // Active-pattern cases follow the same `rec` discipline as ordinary value
-        // binders (added alongside [`Self::add_items`]): a `rec` recognizer's
+        // binders ([`Self::add_binding`]): a `rec` recognizer's
         // cases are in scope for every RHS in the group, a non-`rec` one's are
         // not — FCS resolves a case used as a *pattern* in the recognizer's own
         // non-`rec` body as a fresh variable, not the case. Either way they
         // persist in the module frame for later decls.
-        let is_rec = let_decl.is_rec();
         if is_rec {
-            self.add_eager_entries(&prepared);
-            self.add_items(&prepared);
+            // FCS adds a `rec` group from its last binding back to its first
+            // (`AddLocalVals`), so of two cases of one name the first counts here.
+            // An `open` of this module and a path through it read its declarations
+            // in the order of the source instead, where the last one counts.
+            prepared.iter().rev().for_each(|p| self.add_binding(p));
             self.resolve_rhss(&prepared);
         } else {
             // A non-`rec` group's binders are not in scope in any of its RHSs, yet
@@ -113,8 +185,7 @@ impl<'a> Resolver<'a> {
                 })
                 .collect();
             self.with_pending_items(pending, |r| r.resolve_rhss(&prepared));
-            self.add_eager_entries(&prepared);
-            self.add_items(&prepared);
+            prepared.iter().for_each(|p| self.add_binding(p));
         }
     }
 
@@ -123,7 +194,6 @@ impl<'a> Resolver<'a> {
     /// arguments become interned parameter locals (likewise). Nothing is pushed
     /// into a scope yet — the caller controls visibility timing.
     pub(super) fn prepare_binding(&mut self, binding: &Binding) -> PreparedBinding {
-        let attributed = is_attributed(binding);
         let mut item_entries = Vec::new();
         let mut param_entries = Vec::new();
         let mut eager_entries = Vec::new();
@@ -259,7 +329,7 @@ impl<'a> Resolver<'a> {
                     // A maybe-literal module-level value contests the pattern
                     // namespace as a constant pattern (see
                     // [`ScopeEntry::maybe_constant_pattern`]).
-                    entry.maybe_constant_pattern = attributed;
+                    entry.maybe_constant_pattern = may_be_constant(binding);
                     item_entries.push(entry);
                 } else {
                     // A curried argument of a function binding — a parameter.
@@ -373,7 +443,7 @@ impl<'a> Resolver<'a> {
         // parameter binders (scope that binding's RHS). Each binder is interned
         // and records its own self-resolution here, regardless of visibility
         // timing — exactly as `prepare_binding` does for the module-level form.
-        let (value_entries, per_binding) = self.prepare_local_bindings(e.bindings());
+        let (value_entries, per_binding) = self.prepare_local_bindings(e.bindings(), e.is_rec());
 
         // `let rec`: value binders (and active-pattern cases) visible to every RHS
         // *and* the body, so push the frame before resolving RHSs. Plain `let`:
@@ -406,12 +476,20 @@ impl<'a> Resolver<'a> {
     /// binder is interned and self-resolved here; the caller controls the `rec`
     /// visibility timing (push the value frame before or after
     /// [`Self::resolve_local_let_rhss`]).
+    ///
+    /// The value entries are in the order that the scope takes them, newest last: for
+    /// a `rec` group that is from its last binding back to its first, as in
+    /// [`Self::module_let`].
     pub(super) fn prepare_local_bindings(
         &mut self,
         bindings: impl Iterator<Item = Binding>,
+        is_rec: bool,
     ) -> (Vec<ScopeEntry>, Vec<PreparedLocalBinding>) {
         let mut value_entries: Vec<ScopeEntry> = Vec::new();
         let mut per_binding: Vec<PreparedLocalBinding> = Vec::new();
+        let bindings: Vec<Binding> = bindings.collect();
+        let undecided = self.group_cases_undecided(&bindings, is_rec);
+        self.lexical.scopes.push(undecided);
         for b in bindings {
             let mut params = Vec::new();
             let mut ap_cases = Vec::new();
@@ -518,7 +596,7 @@ impl<'a> Resolver<'a> {
                         ScopeEntry::binding_named(name, res, self.scope.open_generation);
                     if is_value {
                         // A class's `let` may be a `[<Literal>]` too.
-                        entry.maybe_constant_pattern = is_attributed(&b);
+                        entry.maybe_constant_pattern = may_be_constant(&b);
                         value_entries.push(entry);
                     } else {
                         params.push(entry);
@@ -532,6 +610,10 @@ impl<'a> Resolver<'a> {
                 self.lexical.typar_scopes.pop();
             }
             per_binding.push((params, ap_cases, typar_frame, b.expr()));
+        }
+        self.lexical.scopes.pop();
+        if is_rec {
+            value_entries.reverse();
         }
         (value_entries, per_binding)
     }
@@ -563,32 +645,28 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub(super) fn add_items(&mut self, prepared: &[PreparedBinding]) {
-        for p in prepared {
-            for e in &p.item_entries {
-                // Record the value in the container's declared-name view at
-                // *scope-entry* time — for a non-`rec` group this is after the RHSs
-                // resolve, so a binding's own RHS does not see the not-yet-in-scope
-                // binder (`let Pal = Pal.Color.Red` must resolve `Pal` cross-file, not
-                // stop on the same-file binder); for a `rec` group it is before, as the
-                // binder is in scope in its own RHS. Mirrors the scope-frame timing.
-                self.mark_decl(self.assemblies.names().text(e.name)).value = true;
-                self.lexical.module_frame().push(e.clone());
-            }
+    /// Bring the names of one binding of a group into the module's frame: the cases of
+    /// its active pattern, and its values. [`Self::module_let`] says when, and in which
+    /// order for the bindings of a group. They stay for the container's later
+    /// declarations.
+    fn add_binding(&mut self, prepared: &PreparedBinding) {
+        let rec_block = self.scope.rec_block.as_ref();
+        for e in &prepared.eager_entries {
+            let name = self.assemblies.names().text(e.name);
+            let mut e = e.clone();
+            // F# takes all of a `rec` module's `let`s for one group, wherever they stand.
+            e.undecided_case = rec_block.is_some_and(|b| b.contested_cases.contains(&*name));
+            self.lexical.module_frame().push(e);
         }
-    }
-
-    /// Add the active-pattern *case* entries of the group to the current module
-    /// frame, alongside [`Self::add_items`] and on the same `rec` schedule (see
-    /// [`Self::module_let`]): before the RHSs for a `rec` group, after them
-    /// otherwise. Either way the cases persist in the module frame for later
-    /// decls in the container — like union cases, at the definition's source
-    /// position.
-    pub(super) fn add_eager_entries(&mut self, prepared: &[PreparedBinding]) {
-        for p in prepared {
-            for e in &p.eager_entries {
-                self.lexical.module_frame().push(e.clone());
-            }
+        for e in &prepared.item_entries {
+            // Record the value in the container's declared-name view at
+            // *scope-entry* time — for a non-`rec` group this is after the RHSs
+            // resolve, so a binding's own RHS does not see the not-yet-in-scope
+            // binder (`let Pal = Pal.Color.Red` must resolve `Pal` cross-file, not
+            // stop on the same-file binder); for a `rec` group it is before, as the
+            // binder is in scope in its own RHS. Mirrors the scope-frame timing.
+            self.mark_decl(self.assemblies.names().text(e.name)).value = true;
+            self.lexical.module_frame().push(e.clone());
         }
     }
 
