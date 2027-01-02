@@ -9,6 +9,7 @@
 //! every pattern head — so its lookahead/emitter live in [`super::pat`]
 //! ([`Parser::peek_dotted_opname_pat_head`], [`Parser::open_dotted_opname_pat_head`]).
 
+use super::decls_type::WithHolder;
 use super::*;
 
 /// What a member's head is.
@@ -314,7 +315,7 @@ impl<'src> Parser<'src> {
     /// member-block item (a body-close `OBLOCKEND`, or anything else).
     pub(super) fn parse_object_model_repr(&mut self) {
         self.builder.start_node(SyntaxKind::OBJECT_MODEL_REPR);
-        self.parse_member_block_items();
+        self.parse_member_block_items(WithHolder::Type, true);
         self.builder.finish_node(); // OBJECT_MODEL_REPR
     }
 
@@ -377,7 +378,7 @@ impl<'src> Parser<'src> {
             self.bump_into(SyntaxKind::ERROR);
         }
         // Members (9.7–9.11); the loop stops at the raw `end` (not a member item).
-        self.parse_member_block_items();
+        self.parse_member_block_items(WithHolder::Type, true);
         // The inner member block's close `OBLOCKEND` (FCS's public token dump
         // swallows it, but our real stream carries `Virtual::BlockEnd` — see the
         // harness note in `tests/all/common/mod.rs`). `class`/`interface`
@@ -540,6 +541,31 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // INLINE_IL_REPR
     }
 
+    /// Note the member at the cursor if `holder` can't hold one of its kind. FCS's
+    /// `objectImplementationMember` is a `member`, a `static member` or an `override`,
+    /// and in an object expression has a body (FS3168).
+    fn check_member_held(&mut self, item: ObjectModelItem, holder: WithHolder) {
+        let Some((keyword, span)) = self.next_non_trivia_raw_at_pos_with_span() else {
+            return;
+        };
+        let held = match item {
+            _ if !holder.is_implementation() => true,
+            ObjectModelItem::Member => keyword != Token::Default,
+            ObjectModelItem::AutoProperty => {
+                keyword != Token::Default && holder == WithHolder::ClassInterface
+            }
+            _ => false,
+        };
+        if !held {
+            self.member_errors.push(ParseError {
+                message: "this kind of member can't implement an interface or stand in an \
+                          object expression"
+                    .to_string(),
+                span,
+            });
+        }
+    }
+
     /// Parse the items of a member block — one or more `member …` / class-local
     /// `let` items — into the **current** open node, consuming each item's own
     /// RHS-close `OBLOCKEND` and the inter-item `ODECLEND`/`OBLOCKSEP`
@@ -551,7 +577,16 @@ impl<'src> Parser<'src> {
     /// 9.13b) — the latter two route the members into the outer
     /// `SynTypeDefn.members` slot. Caller has verified
     /// [`Self::peek_is_object_model_start`].
-    pub(super) fn parse_member_block_items(&mut self) {
+    ///
+    /// `holder` says which members may stand here ([`Self::check_member_held`]), and
+    /// `in_block` whether they opened a layout block. Those of an interface in an object
+    /// expression may have none (`{ new I interface J with⏎ member … }`, with the `member`
+    /// no further right than the `interface`).
+    pub(super) fn parse_member_block_items(&mut self, holder: WithHolder, in_block: bool) {
+        // See the field. It lasts to the end of this list.
+        let assumed_outside = self.assume_member_blocks;
+        self.assume_member_blocks |= !in_block;
+        let left_before = self.block_ends_left;
         loop {
             // Leading attribute lists on a member (phase 10.7f). In repr/member
             // position a leading `[<` can only be an attributed member, so parse
@@ -580,6 +615,9 @@ impl<'src> Parser<'src> {
                 None
             };
             let item = self.classify_object_model_item();
+            if let Some(item) = item {
+                self.check_member_held(item, holder);
+            }
             // Attributes attach to a `member`/`new` (10.7f), abstract slot (10.7g),
             // auto-property (10.7h), `val` field (10.7i), or a class-local
             // `let`/`use`/`static let` binding (10.7l, `SynBinding.attributes` on
@@ -621,11 +659,12 @@ impl<'src> Parser<'src> {
             // RHS-close `OBLOCKEND`); a `val` field has none.
             let has_rhs_block = match item {
                 Some(ObjectModelItem::Member) => {
-                    // A regular `member …` has an offside `= <expr>` RHS block; a
-                    // get/set property (9.14) instead consumes its own `OEND`
-                    // close, so it takes the no-RHS-block terminator (like a `val`
-                    // field). `parse_member_defn_at` returns which form it parsed.
-                    !self.parse_member_defn_at(member_cp)
+                    // A regular `member …` has an offside `= <expr>` RHS block,
+                    // unless it follows another on the line; a get/set property
+                    // (9.14) consumes its own `OEND` close, so it takes the
+                    // no-RHS-block terminator (like a `val` field).
+                    // `parse_member_defn_at` returns which it was.
+                    self.parse_member_defn_at(member_cp)
                 }
                 Some(ObjectModelItem::ClassLet) => {
                     // Class-local `let`/`let rec` (phase 9.8b) — same grammar as a
@@ -633,7 +672,12 @@ impl<'src> Parser<'src> {
                     // leading `[<…>]` attribute run (phase 10.7l) is threaded via
                     // `member_cp` so the lists wrap into the node as leading
                     // children of the head binding (`SynBinding.attributes`).
+                    let is_light = matches!(
+                        self.peek(),
+                        Some((Ok(FilteredToken::Virtual(Virtual::Let)), _))
+                    );
                     self.parse_let_decl_at(member_cp, SyntaxKind::MEMBER_LET_BINDINGS);
+                    self.assume_member_blocks |= !is_light;
                     true
                 }
                 Some(ObjectModelItem::StaticClassLet) => {
@@ -754,7 +798,7 @@ impl<'src> Parser<'src> {
                     // `member val X = e` leaves the RHS-close like a member.
                     // Threads `member_cp` so a leading `[<A>] member val …`
                     // attaches (10.7h).
-                    !self.parse_auto_property_at(member_cp)
+                    self.parse_auto_property_at(member_cp)
                 }
                 Some(ObjectModelItem::NewCtor) => {
                     // An explicit constructor `new(args) = …` (9.10b) — a member
@@ -786,13 +830,21 @@ impl<'src> Parser<'src> {
                     // arrives at the terminator with only the outer body's
                     // separator pending — the no-RHS-block terminator (like a
                     // `val` field).
-                    self.parse_interface_member(false);
+                    let no_members = self.parse_interface_member(WithHolder::ClassInterface);
+                    self.assume_member_blocks |= no_members;
                     false
+                }
+                // A `let` right of the type stays in it where a member before has left a
+                // block's end, and takes this one instead.
+                None if self.block_ends_left > left_before && self.peek_let_right_of_type() => {
+                    self.block_ends_left -= 1;
+                    true
                 }
                 None => break,
             };
             self.consume_object_model_item_terminator(has_rhs_block);
         }
+        self.assume_member_blocks = assumed_outside;
     }
 
     /// Consume an object-model item's trailing layout virtuals, leaving the
@@ -883,6 +935,42 @@ impl<'src> Parser<'src> {
                 self.bump_into(kind);
             }
         }
+    }
+
+    /// Note a member whose RHS has no block of its own, and so leaves the `OBLOCKEND` that
+    /// may come next to what holds it.
+    fn leave_block_end(&mut self) {
+        self.member_without_block = true;
+        self.block_ends_left += usize::from(matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+        ));
+    }
+
+    /// Whether a `let`, or attributes and a `let`, come after the blocks that end at the
+    /// cursor with no separator, as they stand right of the type. For FCS the type has
+    /// ended, but we have an error for one of the module's there (WoofWare/borzoi#2118).
+    pub(super) fn peek_let_right_of_type(&self) -> bool {
+        let mut in_attributes = false;
+        let mut attributed = false;
+        let mut ahead = self.filtered.pos();
+        while let Some((Ok(token), _)) = self.filtered.tokens().get(ahead) {
+            match token {
+                FilteredToken::Raw(Token::GreaterRBrack) => in_attributes = false,
+                _ if in_attributes => {}
+                FilteredToken::Raw(Token::LBrackLess) => {
+                    in_attributes = true;
+                    attributed = true;
+                }
+                FilteredToken::Virtual(Virtual::BlockEnd | Virtual::DeclEnd) => {}
+                FilteredToken::Virtual(Virtual::BlockSep) if attributed => {}
+                FilteredToken::Virtual(Virtual::Let) => return attributed,
+                FilteredToken::Raw(Token::Let | Token::Use) => return true,
+                _ => return false,
+            }
+            ahead += 1;
+        }
+        false
     }
 
     /// Parse a class-body `do <expr>` binding (phase 9.8d) into a
@@ -1006,13 +1094,11 @@ impl<'src> Parser<'src> {
     /// (`pars.fsy:2194`); caller has classified `[static] member val` via
     /// [`Self::classify_object_model_item`].
     ///
-    /// Returns `true` iff a `with get[, set]` clause was present. That clause
-    /// sits *after* the RHS-close `OBLOCKEND` in the filtered stream (`… <expr>
-    /// OBLOCKEND OWITH get , set OEND …`), so when present this consumes the
-    /// RHS-close (as a child of the node, preserving source order) and the
-    /// clause's `OEND`; the caller then passes `has_rhs_block = false` to the
-    /// terminator. A plain `member val X = e` leaves its RHS-close like a member
-    /// (returns `false`).
+    /// A `with get[, set]` clause sits *after* the RHS-close `OBLOCKEND` in the
+    /// filtered stream (`… <expr> OBLOCKEND OWITH get , set OEND …`), so with one this
+    /// consumes the RHS-close (as a child of the node, preserving source order) and
+    /// the clause's `OEND`. A plain `member val X = e` leaves its RHS-close like a
+    /// member, and it returns whether it does, as [`Self::parse_member_defn_at`] does.
     ///
     /// With `outer_cp = Some(checkpoint)` the caller has already emitted leading
     /// `ATTRIBUTE_LIST`s (phase 10.7h) after the checkpoint; the `AUTO_PROPERTY`
@@ -1091,13 +1177,20 @@ impl<'src> Parser<'src> {
         }
         // `= <expr>` — the initialiser. Reuses the binding RHS parser, which
         // leaves the RHS-close `OBLOCKEND` at the cursor for the terminator.
-        self.parse_let_equals_rhs(false);
-        // Optional `with get[, set]`. It follows the RHS-close `OBLOCKEND`, so
-        // peek *past* that close for the `OWITH`.
-        let has_get_set = matches!(
-            self.next_non_trivia_filtered_after_pos(),
-            Some(FilteredToken::Virtual(Virtual::With))
-        );
+        let opened_block = self.parse_let_equals_rhs(false) || self.assume_member_blocks;
+        // Optional `with get[, set]`. It follows the RHS-close `OBLOCKEND`, where
+        // the RHS has a block, so peek *past* that close for the `OWITH`.
+        let has_get_set = if opened_block {
+            matches!(
+                self.next_non_trivia_filtered_after_pos(),
+                Some(FilteredToken::Virtual(Virtual::With))
+            )
+        } else {
+            matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
+            )
+        };
         if has_get_set {
             // Consume the RHS-close `OBLOCKEND` inside the node so the get/set
             // tokens (which follow it) stay in source order under AUTO_PROPERTY,
@@ -1106,7 +1199,10 @@ impl<'src> Parser<'src> {
             self.parse_member_sig_get_set_clause(false);
         }
         self.builder.finish_node(); // AUTO_PROPERTY
-        has_get_set
+        if !opened_block {
+            self.leave_block_end();
+        }
+        opened_block && !has_get_set
     }
 
     /// Parse a member-signature `with get[, set]` accessor clause — FCS's
@@ -1191,8 +1287,22 @@ impl<'src> Parser<'src> {
             }
             break;
         }
-        // The with-clause's `OEND` (zero-width close).
-        self.eat_zero_width_virtual(Virtual::End);
+        self.close_accessor_clause();
+    }
+
+    /// Consume the `OEND` that closes an accessor clause's `OWITH`, zero-width
+    /// and inside the property's node. FCS's grammar needs one, and LexFilter
+    /// gives none before something else on the clause's line, so
+    /// `member _.P with get () = 1; member _.N = 2` is an error.
+    fn close_accessor_clause(&mut self) {
+        if !self.eat_zero_width_virtual(Virtual::End) {
+            let end = self.source.len();
+            let span = self.peek().map_or(end..end, |(_, span)| span.clone());
+            self.member_errors.push(ParseError {
+                message: "expected the property to end after its accessors".to_string(),
+                span,
+            });
+        }
     }
 
     /// Parse one `member …` definition into a [`SyntaxKind::MEMBER_DEFN`]
@@ -1212,9 +1322,12 @@ impl<'src> Parser<'src> {
     /// then branch on the next token: a `Virtual::With` (OWITH) opens the get/set
     /// clause (retro-wrap as `GET_SET_MEMBER`), anything else is the regular
     /// `= <expr>` RHS (retro-wrap leading-kw under `MEMBER_DEFN`, head under
-    /// `BINDING`). Returns `true` iff a get/set member was parsed — it consumes
-    /// its own close (the clause's `OEND`), so the caller takes the no-RHS-block
-    /// terminator. Caller has verified [`Self::peek_is_object_model_start`].
+    /// `BINDING`). Caller has verified [`Self::peek_is_object_model_start`].
+    ///
+    /// Returns whether it leaves an RHS-close `OBLOCKEND` for the terminator. A get/set
+    /// member consumes its own close (the clause's `OEND`). LexFilter opens no block for the
+    /// RHS of a member that follows another on its line: in `with member _.M = 1; member
+    /// _.N = 2`, the `OBLOCKEND` after the `2` is the `with`'s.
     ///
     /// With `outer_cp = Some(checkpoint)` the caller has already emitted one or
     /// more leading `ATTRIBUTE_LIST`s (phase 10.7f) after the checkpoint; the
@@ -1320,7 +1433,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::GET_SET_MEMBER);
             self.parse_get_set_clause(access_consumed);
             self.builder.finish_node(); // GET_SET_MEMBER
-            true
+            false
         } else {
             self.builder.start_node_at(cp, SyntaxKind::MEMBER_DEFN);
             self.builder.start_node_at(after_kw, SyntaxKind::BINDING);
@@ -1335,10 +1448,13 @@ impl<'src> Parser<'src> {
             // `parse_let_equals_rhs`'s "expected `=`" recovery) rather than
             // parsing as a divergent `GET_SET_MEMBER`.
             self.parse_binding_return_info();
-            self.parse_let_equals_rhs(false);
+            let opened_block = self.parse_let_equals_rhs(false) || self.assume_member_blocks;
             self.builder.finish_node(); // BINDING
             self.builder.finish_node(); // MEMBER_DEFN
-            false
+            if !opened_block {
+                self.leave_block_end();
+            }
+            opened_block
         }
     }
 
@@ -1403,9 +1519,7 @@ impl<'src> Parser<'src> {
             }
             break;
         }
-        // The clause's `OEND` (zero-width close), consumed inside the node like
-        // the auto-property's get/set clause.
-        self.eat_zero_width_virtual(Virtual::End);
+        self.close_accessor_clause();
     }
 
     /// `true` iff a get/set accessor begins at the cursor — a `get`/`set`
@@ -2223,13 +2337,17 @@ impl<'src> Parser<'src> {
     /// drains the with-block's close virtuals, leaving the outer body's separator
     /// for the caller's terminator. No `with` is the bare `members: None` form.
     /// Caller has verified the cursor is at the `OINTERFACE_MEMBER` virtual.
-    /// `sig` selects the *signature* form (`SynMemberSig.Interface`, phase 10.14
-    /// slice 3b): just `interface <appTypeWithoutNull>`, with **no** member list.
+    /// `holder` says what the interface is in. [`WithHolder::SignatureType`] selects
+    /// the *signature* form (`SynMemberSig.Interface`, phase 10.14 slice 3b): just `interface <appTypeWithoutNull>`, with **no** member list.
     /// FCS's sig interface grammar has no `with`-block, so a trailing `with` is
     /// left unconsumed (the caller's trailing-body handling skips it) rather than
     /// parsed as impl-style `with member … = …` definitions. The impl form
-    /// (`sig = false`, `SynMemberDefn.Interface`) keeps the optional `with`.
-    pub(super) fn parse_interface_member(&mut self, sig: bool) {
+    /// (`SynMemberDefn.Interface`) keeps the optional `with`.
+    ///
+    /// Returns whether it has a `with` and no members of its own, and a separator comes
+    /// next, as where the members are level with the `interface`. FCS warns of those
+    /// (FS0058), and from F# 8 on rejects them.
+    pub(super) fn parse_interface_member(&mut self, holder: WithHolder) -> bool {
         self.builder.start_node(SyntaxKind::INTERFACE_IMPL);
         // The relabelled `interface` keyword (the `OWITH`/`OffsideLet` pattern):
         // the virtual carries the keyword's span, and the raw `Token::Interface`
@@ -2274,28 +2392,36 @@ impl<'src> Parser<'src> {
             });
         }
 
+        let mut no_members = false;
         // Optional `with member …` block (impl form only). The raw `with` (the
         // `WithAsAugment` context) opens the same offside member block as a type
         // augmentation, so emit a `WITH_TOK` and delegate to the shared loop; its
         // members become direct children of this open `INTERFACE_IMPL` node (the
         // interface's own member list). No `with` → the bare `interface I`
-        // (`members = None`). In a *signature* (`sig`) there is no member list, so
+        // (`members = None`). In a *signature* there is no member list, so
         // a trailing `with` is left for the caller's trailing-body handling.
-        if !sig && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
+        if holder != WithHolder::SignatureType
+            && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _)))
+        {
             self.bump_into(SyntaxKind::WITH_TOK);
             // The members, and any explicit `end` closer (`interface I with
             // <members> end`, FCS's `opt_interfaceImplDefn`), are handled by the
             // shared augment loop — the `end` lands as an inert `END_TOK` child of
-            // this open `INTERFACE_IMPL`, matching the offside-closed form. Pass
-            // `empty_block_takes_end = false`: FCS's interface-implementation
-            // `with`-block requires at least one member, so an *empty*
-            // `interface I with end` is a parse error — its `end` is left for the
-            // caller's stray-token recovery rather than consumed into a
-            // valid-looking empty implementation. (Type/exception augmentations
-            // pass `true`, since an empty augmentation *is* FCS-valid.)
-            self.parse_with_augmentation_members(false, false);
+            // this open `INTERFACE_IMPL`, matching the offside-closed form.
+            // FCS's interface-implementation `with`-block requires at least one
+            // member, so an *empty* `interface I with end` is a parse error — its
+            // `end` is left for the caller's stray-token recovery rather than
+            // consumed into a valid-looking empty implementation.
+            let before = self.filtered.pos();
+            self.parse_with_augmentation_members(holder);
+            no_members = self.filtered.pos() == before
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
+                );
         }
         self.builder.finish_node(); // INTERFACE_IMPL
+        no_members
     }
 
     /// Attempt to parse one top-level declaration. Returns `false` if the

@@ -804,6 +804,9 @@ fn parse_tree(
         .chain(directive_errors)
         .map(ParseError::recovery)
         .collect();
+    if parser.member_without_block {
+        errors.extend(parser.member_errors.into_iter().map(ParseError::recovery));
+    }
     errors.extend(tab_errors);
     errors.extend(operator_char_errors);
     errors.extend(colon_directive_errors);
@@ -1402,6 +1405,27 @@ struct Parser<'src> {
     /// another's RHS finishes first, so after a `let` group this is its last
     /// binding's.
     last_binding_owns_close: bool,
+    /// Whether some member's RHS had no block of its own, as it follows another member on
+    /// its line ([`Self::parse_member_defn_at`]).
+    member_without_block: bool,
+    /// How many of those came right before the end of what holds them, less those that a
+    /// list has made up for ([`Self::parse_member_block_items`]).
+    block_ends_left: usize,
+    /// Whether to take every member's RHS for one with a block of its own, so that the
+    /// next `OBLOCKEND` is the member's. That's wrong, but it keeps an error or a wrong tree
+    /// where we can't report what FCS does: for members in no block, which an interface in
+    /// an object expression can have, and for what follows
+    ///
+    /// - an `interface I with` whose members are no further right than it, and
+    /// - a class's `let` further right than the line before it, which LexFilter doesn't
+    ///   make an `OLET`,
+    ///
+    /// both an error from F# 8 on, and a warning before.
+    assume_member_blocks: bool,
+    /// What FCS's grammar rejects in and after a member list, and we report only in a
+    /// file with a [`Self::member_without_block`]. Elsewhere we accept it
+    /// (WoofWare/borzoi#2495, WoofWare/borzoi#2538).
+    member_errors: Vec<ParseError>,
     /// Whether the RHS [`Self::parse_let_equals_rhs`] parsed last opened a
     /// block and its gatherer stopped exactly at that block's `BlockEnd`,
     /// with nothing left for the recovery drain.

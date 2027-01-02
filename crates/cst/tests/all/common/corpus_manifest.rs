@@ -116,6 +116,35 @@ pub fn check_sources_no_worse_than_base(
     check_against_base(name, &header, divergent, accepted);
 }
 
+/// The base file of `name` has these `divergent` keys, and no others, for the sources
+/// called `names`.
+#[track_caller]
+pub fn check_same_as_base(
+    name: &str,
+    names: &std::collections::HashSet<&str>,
+    divergent: &[String],
+) {
+    if std::env::var_os(GRID_BASE_OUT_ENV).is_some() {
+        return;
+    }
+    let of_source = |key: &&str| key.split(" | ").next().is_some_and(|n| names.contains(n));
+    let text = read_base(name);
+    let base = Manifest::parse(&text).expect("a base file is a manifest");
+    let base: std::collections::BTreeSet<&str> = base
+        .entries()
+        .iter()
+        .map(String::as_str)
+        .filter(of_source)
+        .collect();
+    let actual = divergent.iter().map(String::as_str).collect();
+    let moved: Vec<_> = base.symmetric_difference(&actual).collect();
+    assert!(
+        moved.is_empty(),
+        "{} keys of `{name}` are in the base file or in this run, and not in both:\n{moved:#?}",
+        moved.len(),
+    );
+}
+
 /// The base file of `name` must be of these `sources`. If a generator or its seed
 /// changes, a name can stand for another source, and what the old one diverged on
 /// would excuse the new one.
