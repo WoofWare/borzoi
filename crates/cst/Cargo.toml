@@ -146,6 +146,8 @@ borzoi-astgen.workspace = true
 # The metric-path walk the stats dashboard plots by, so a generator's
 # pinned metric namespace is read exactly as it is published.
 borzoi-stats.workspace = true
+# The compiled names of operators, which are all that FCS's tree has of some.
+borzoi-assembly.workspace = true
 proptest.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }

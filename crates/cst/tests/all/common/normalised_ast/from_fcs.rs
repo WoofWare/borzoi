@@ -1461,14 +1461,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 .or(set.as_ref())
                 .map(|(n, _)| n.clone())
                 .unwrap_or_default();
-            let keyword = |name: &str| {
-                let range = fcs_opt(f[3].get(name).expect("a keyword of a GetSetMember"))?;
-                let part = |part: &str| range["Start"][part].as_u64().expect("a position");
-                Some((part("Line"), part("Col")))
-            };
-            let is_setter_first = keyword("GetKeyword")
-                .zip(keyword("SetKeyword"))
-                .is_some_and(|(get, set)| set < get);
+            let is_setter_first = is_setter_first(v);
             // `SynBinding.valData` (field 6) is `SynValData(Some flags, …)`.
             let is_static = [&f[0], &f[1]]
                 .into_iter()
@@ -1979,6 +1972,12 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         .expect("SynBinding.isMutable (field 3) must be a JSON bool");
     let pat = fcs_pat(&f[7]).without_access();
     let return_type = fcs_return_type(&f[8]);
+    let extern_return_attributes = match fcs_opt(&f[8]) {
+        Some(info) if leading_keyword == NormalisedLeadingKeyword::Extern => {
+            fcs_attribute_lists(&fields(info)[2])
+        }
+        _ => Vec::new(),
+    };
     let expr = fcs_expr(&f[9]);
     // Field 4 is `attributes: SynAttributes` (a `SynAttributeList list`).
     let attributes = fcs_attribute_lists(&f[4]);
@@ -2014,6 +2013,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         self_id,
         pat,
         return_type,
+        extern_return_attributes,
         expr,
     }
 }
@@ -2925,16 +2925,22 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             // when expr2 is itself a Sequential the structure is
             // right-leaning. Flatten to match the n-ary green-tree
             // shape produced by `parse_if_then_else`.
-            let f = fields(v);
-            let mut acc = vec![fcs_expr(&f[2])];
-            let mut tail = &f[3];
+            let mut statements = Vec::new();
+            let mut after_then = Vec::new();
+            let mut tail = v;
             while case_name(tail) == "Sequential" {
-                let tf = fields(tail);
-                acc.push(fcs_expr(&tf[2]));
-                tail = &tf[3];
+                let f = fields(tail);
+                statements.push(fcs_expr(&f[2]));
+                if !fcs_bool(&f[1]) {
+                    after_then.push(statements.len());
+                }
+                tail = &f[3];
             }
-            acc.push(fcs_expr(tail));
-            NormalisedExpr::Sequential(acc)
+            statements.push(fcs_expr(tail));
+            NormalisedExpr::Sequential {
+                statements,
+                after_then,
+            }
         }
         "InterpolatedString" => {
             // `SynExpr.InterpolatedString of contents *
@@ -4255,11 +4261,40 @@ where
         .unwrap_or_else(|e| panic!("SynConst.{case} value {n} doesn't fit target type: {e:?}"))
 }
 
+/// Whether the setter of the `SynMemberDefn.GetSetMember` `member` is written before its
+/// getter. F#'s tree says so only by the places of the two words, and F# checks the two in
+/// that order (`desugarGetSetMembers`).
+pub fn is_setter_first(member: &Value) -> bool {
+    let trivia = &fields(member)[3];
+    let keyword = |name: &str| {
+        let range = fcs_opt(trivia.get(name).expect("a keyword of a GetSetMember"))?;
+        let part = |part: &str| range["Start"][part].as_u64().expect("a position");
+        Some((part("Line"), part("Col")))
+    };
+    keyword("GetKeyword")
+        .zip(keyword("SetKeyword"))
+        .is_some_and(|(get, set)| set < get)
+}
+
+/// Whether the `SynExpr.App` `app` is what F#'s checker may read as an index by its
+/// ranges alone: its argument is a list that starts exactly where its function ends
+/// (`isAdjacentListExpr`).
+pub fn is_adjacent_list_app(app: &Value) -> bool {
+    let f = fields(app);
+    let is_list = matches!(case_name(&f[3]), "ArrayOrList" | "ArrayOrListComputed")
+        && !fcs_bool(&fields(&f[3])[0]);
+    is_list
+        && match (fcs_expr_range(&f[2]), fcs_expr_range(&f[3])) {
+            (Some(function), Some(list)) => function["End"] == list["Start"],
+            _ => false,
+        }
+}
+
 // ---- AdjacentTag helpers ---------------------------------------------------
 
 /// A `SynExpr`'s range: its last field that is a range, but for `Ident`,
 /// whose range is its identifier's `idRange`.
-fn fcs_expr_range(v: &Value) -> Option<&Value> {
+pub(super) fn fcs_expr_range(v: &Value) -> Option<&Value> {
     let f = fields(v);
     if case_name(v) == "Ident" {
         return f[0].get("idRange");

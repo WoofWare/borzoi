@@ -12,7 +12,7 @@ use super::schema::File;
 use super::{CASES, case_of, compare};
 use crate::common::{collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source};
 
-fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
+pub fn parse_at(src: &str, file_kind: FileKind, lang: LanguageVersion) -> Parse {
     let options = ParseOptions {
         file_kind,
         symbols: &HashSet::new(),
@@ -98,7 +98,7 @@ fn check_files(files: &[PathBuf]) -> (Filled, usize) {
     (all, wires)
 }
 
-fn corpus_files() -> Vec<PathBuf> {
+pub fn corpus_files() -> Vec<PathBuf> {
     collect_fsharp_corpus_files(&corpus_root()).expect("walk the corpus")
 }
 
@@ -195,6 +195,24 @@ const FIXTURES: &[(&str, FileKind, &[&str])] = &[
         FileKind::Sig,
         &["MemberSig.setter_access? true"],
     ),
+    (
+        "let f<'a, .. > (x : 'a) = x\n",
+        FileKind::Impl,
+        &["TyparDecls.can_infer_more true"],
+    ),
+    (
+        "let f (private A b) = b\n",
+        FileKind::Impl,
+        &["LongIdentPat.access? true"],
+    ),
+    (
+        "extern string | null f(string | null x)\n",
+        FileKind::Impl,
+        &[
+            "ExternArg.null_positions[] true",
+            "ExternRet.null_positions[] true",
+        ],
+    ),
 ];
 
 /// What the fixtures fill, at every published version.
@@ -254,8 +272,14 @@ const UNFILLED: &[&str] = &[
 ];
 
 /// Those that none fills in one facade, as the syntax is newer than each version it
-/// is of: `static abstract` is from F# 7, and `'T & #I` from F# 8.
+/// is of: `static abstract` is from F# 7, `'T & #I` from F# 8, and `| null` from F# 9.
 const TOO_NEW: &[(&str, &str)] = &[
+    ("v4_6", "ExternArg.null_positions[] true"),
+    ("v4_6", "ExternRet.null_positions[] true"),
+    ("v5", "ExternArg.null_positions[] true"),
+    ("v5", "ExternRet.null_positions[] true"),
+    ("v8", "ExternArg.null_positions[] true"),
+    ("v8", "ExternRet.null_positions[] true"),
     ("v4_6", "AbstractSlot.is_static true"),
     ("v4_6", "MemberSigLeading::StaticAbstract"),
     ("v4_6", "MemberSigLeading::StaticAbstractMember"),
