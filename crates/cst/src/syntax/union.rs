@@ -10,6 +10,8 @@
 // astgen reads these accessor signatures to build facades/union.lock.
 // Keep public declarations in the generated modules and accessors here
 // as pub fn (&self) with return types supported by tools/astgen/src/shape.rs.
+#[cfg(feature = "accessor-trace")]
+use super::accessor_trace::traced;
 use super::{AstNode, SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::doc_comment;
 
@@ -28,9 +30,16 @@ fn child<N: AstNode>(parent: &SyntaxNode) -> Option<N> {
     parent.children().find_map(N::cast)
 }
 
+/// Marks the iterator that an accessor returns as its own. See
+/// `accessor_trace::traced`.
+#[cfg(not(feature = "accessor-trace"))]
+fn traced<I: Iterator>(iterator: I) -> I {
+    iterator
+}
+
 /// All child nodes that can be read as `N`, in source order.
 fn children<'a, N: AstNode + 'a>(parent: &'a SyntaxNode) -> impl Iterator<Item = N> + 'a {
-    parent.children().filter_map(N::cast)
+    traced(parent.children().filter_map(N::cast))
 }
 
 /// The first direct child token of the requested kind.
@@ -267,12 +276,14 @@ impl ModuleOrNamespace {
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("ModuleOrNamespace::attributes");
         let named_module = self.kind() == ModuleOrNamespaceKind::NamedModule;
-        self.0
-            .children_with_tokens()
-            .take_while(|el| el.kind() != SyntaxKind::LONG_IDENT)
-            .filter_map(|el| el.into_node())
-            .filter_map(AttributeList::cast)
-            .take(if named_module { usize::MAX } else { 0 })
+        traced(
+            self.0
+                .children_with_tokens()
+                .take_while(|el| el.kind() != SyntaxKind::LONG_IDENT)
+                .filter_map(|el| el.into_node())
+                .filter_map(AttributeList::cast)
+                .take(if named_module { usize::MAX } else { 0 }),
+        )
     }
 }
 
@@ -411,7 +422,7 @@ impl TypeDefn {
         let after = child::<TyparConstraints>(&self.0)
             .map(|c| c.constraints().collect::<Vec<_>>())
             .unwrap_or_default();
-        inside.into_iter().chain(after)
+        traced(inside.into_iter().chain(after))
     }
 }
 
@@ -472,7 +483,7 @@ impl TyparConstraint {
         // A `:>` subtype constraint's direct `Type` child is the target, read via
         // `ty`; it is not an SRTP support alternative.
         let is_subtype = token(&self.0, SyntaxKind::COLON_GREATER_TOK).is_some();
-        children(&self.0).filter(move |_| !is_subtype)
+        traced(children(&self.0).filter(move |_| !is_subtype))
     }
 
     /// The required supertype `T` in `'a :> T`. Returns `None` for other
@@ -1125,10 +1136,12 @@ impl ValSig {
     /// `val f<'T when 'T : comparison> : …`.
     pub fn constraints(&self) -> impl Iterator<Item = TyparConstraint> + '_ {
         accessor!("ValSig::constraints");
-        self.typar_decls()
-            .and_then(|d| d.constraint_clause())
-            .into_iter()
-            .flat_map(|c| c.constraints().collect::<Vec<_>>())
+        traced(
+            self.typar_decls()
+                .and_then(|d| d.constraint_clause())
+                .into_iter()
+                .flat_map(|c| c.constraints().collect::<Vec<_>>()),
+        )
     }
 
     /// The value after `=` in a literal signature, if present.
@@ -1596,11 +1609,13 @@ impl NestedModuleDecl {
     /// Attribute lists on the nested module's header.
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         accessor!("NestedModuleDecl::attributes");
-        self.0
-            .children_with_tokens()
-            .take_while(|el| el.kind() != SyntaxKind::LONG_IDENT)
-            .filter_map(|el| el.into_node())
-            .filter_map(AttributeList::cast)
+        traced(
+            self.0
+                .children_with_tokens()
+                .take_while(|el| el.kind() != SyntaxKind::LONG_IDENT)
+                .filter_map(|el| el.into_node())
+                .filter_map(AttributeList::cast),
+        )
     }
 
     /// The nested module's name, including any qualification.
@@ -1830,7 +1845,7 @@ impl ExternRet {
     /// source order. [`Self::null_positions`] has any `| null` among them.
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternRet::c_type_suffixes");
-        extern_c_type_suffixes(&self.0)
+        traced(extern_c_type_suffixes(&self.0))
     }
 
     /// Where the return type has a `| null`: for each, how many of
@@ -1869,7 +1884,7 @@ impl ExternArg {
     /// source order. A `| null` among them (`byte[] | null`) is left out.
     pub fn c_type_suffixes(&self) -> impl Iterator<Item = ExternCTypeSuffix> + '_ {
         accessor!("ExternArg::c_type_suffixes");
-        extern_c_type_suffixes(&self.0)
+        traced(extern_c_type_suffixes(&self.0))
     }
 
     /// Where the argument's type has a `| null`. See [`ExternRet::null_positions`].
@@ -2102,10 +2117,12 @@ impl ActivePatName {
     /// example, `(|Foo|_|)` yields `Foo` and `_`.
     pub fn case_tokens(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
         accessor!("ActivePatName::case_tokens");
-        self.0
-            .children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .filter(|t| matches!(t.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::UNDERSCORE_TOK))
+        traced(
+            self.0
+                .children_with_tokens()
+                .filter_map(|el| el.into_token())
+                .filter(|t| matches!(t.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::UNDERSCORE_TOK)),
+        )
     }
 
     /// The range from the first bar through the last. In `(|Foo|Bar|)` it
@@ -2997,10 +3014,12 @@ impl LongIdent {
     /// For example, in `Foo.(|Bar|_|)` this iterator only yields `Foo`.
     pub fn idents(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
         accessor!("LongIdent::idents");
-        self.0
-            .children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .filter(|t| matches!(t.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::NEW_TOK))
+        traced(
+            self.0
+                .children_with_tokens()
+                .filter_map(|el| el.into_token())
+                .filter(|t| matches!(t.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::NEW_TOK)),
+        )
     }
 
     /// Active pattern names in this path, including the parentheses around each
@@ -3336,20 +3355,20 @@ impl ObjExpr {
     /// Members in the main `with member …` block.
     pub fn members(&self) -> impl Iterator<Item = MemberDefn> + '_ {
         accessor!("ObjExpr::members");
-        children::<MemberDefn>(&self.0).filter(|m| !matches!(m, MemberDefn::Interface(_)))
+        traced(children::<MemberDefn>(&self.0).filter(|m| !matches!(m, MemberDefn::Interface(_))))
     }
 
     /// Additional interfaces implemented by this object, in order.
     pub fn extra_impls(&self) -> impl Iterator<Item = MemberDefn> + '_ {
         accessor!("ObjExpr::extra_impls");
-        children::<MemberDefn>(&self.0).filter(|m| matches!(m, MemberDefn::Interface(_)))
+        traced(children::<MemberDefn>(&self.0).filter(|m| matches!(m, MemberDefn::Interface(_))))
     }
 
     /// Value bindings in a `with` block, including those joined by `and`. For a
     /// `with member …` block use [`Self::members`].
     pub fn bindings(&self) -> impl Iterator<Item = Binding> + '_ {
         accessor!("ObjExpr::bindings");
-        children::<Binding>(&self.0)
+        traced(children::<Binding>(&self.0))
     }
 }
 
@@ -3554,7 +3573,7 @@ impl InlineIlExpr {
         accessor!("InlineIlExpr::return_types");
         let parts = self.0.children_with_tokens();
         let after = parts.skip_while(|part| part.kind() != SyntaxKind::COLON_TOK);
-        after.filter_map(|part| Type::cast(part.into_node()?))
+        traced(after.filter_map(|part| Type::cast(part.into_node()?)))
     }
 }
 impl TraitCallExpr {
@@ -4117,7 +4136,7 @@ impl IntersectionType {
             children::<Type>(&self.0).next(),
             Some(Type::Var(_))
         ));
-        children::<Type>(&self.0).skip(skip)
+        traced(children::<Type>(&self.0).skip(skip))
     }
 }
 

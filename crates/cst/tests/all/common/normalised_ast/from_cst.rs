@@ -1,9 +1,15 @@
 //! Our-side projector: walk the typed AST under a [`Parse`] into the
 //! normalised model.
 
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::thread::LocalKey;
+
 use borzoi_assembly::op_name::compile_op_name;
 use borzoi_cst::directives::{Directive, recognise_directive};
 use borzoi_cst::parser::Parse;
+use borzoi_cst::syntax::accessor_trace::raw_reads;
 use borzoi_cst::syntax::{
     ActivePatName, AddressOfExpr, AppExpr, AppType, AsPat, AssignExpr, AstNode, Attribute,
     AttributeList, AutoPropertyKind, Binding, ConsExpr, ConstExpr, ConstPat, DotGetExpr,
@@ -45,22 +51,93 @@ fn access(token: Option<SyntaxToken>) -> Option<NormalisedAccess> {
     token.map(|t| cst_access_from_token(&t))
 }
 
+/// Project `parse`.
+///
+/// If it has no error, everything is read through the typed accessors, but for what is in
+/// [`on_no_wire`]. An accessor's answer is on the syntax wire, so wherever this tree is
+/// compared with F#'s, that also shows that a source generator is given as much.
 pub fn normalise_parse(parse: &Parse) -> NormalisedRoot {
     let extended = parse
         .lang
         .supports(borzoi_cst::language_version::LanguageFeature::ExtendedStringInterpolation);
-    let before = EXTENDED_INTERPOLATION.replace(extended);
-    let root = normalise_root(&parse.root);
-    EXTENDED_INTERPOLATION.set(before);
+    let (root, raw) = {
+        let _extended = Setting::new(&EXTENDED_INTERPOLATION, extended);
+        let _recovered = Setting::new(&RECOVERED, !parse.errors.is_empty());
+        raw_reads(|| normalise_root(&parse.root))
+    };
+    assert!(
+        !parse.errors.is_empty() || raw.is_empty(),
+        "the projection read {raw:?} past the accessors, in {:?}. A source generator has only the \
+         accessors, so add one that says this (crates/syntax-wire/AGENTS.md)",
+        parse.root.text().to_string()
+    );
     root
 }
 
+/// The kind of the literal `lit`, from its text, as its kind is on no wire: what our parser
+/// makes of the text on its own. (A literal that is part of an error is read off the tree.)
+fn literal_kind(lit: &SyntaxToken) -> SyntaxKind {
+    static KINDS: LazyLock<Mutex<HashMap<String, SyntaxKind>>> = LazyLock::new(Default::default);
+    if RECOVERED.get() {
+        return lit.kind();
+    }
+    match lit.text() {
+        "(" => return SyntaxKind::LPAREN_TOK,
+        "begin" => return SyntaxKind::BEGIN_TOK,
+        _ => {}
+    }
+    let kinds = || KINDS.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = kinds().get(lit.text()).copied();
+    known.unwrap_or_else(|| {
+        let (kind, _) = raw_reads(|| {
+            let parse = borzoi_cst::parser::parse(&format!("let x = {}\n", lit.text()));
+            let mut constants = parse.root.descendants().filter_map(ConstExpr::cast);
+            let literal = constants.next().and_then(|constant| constant.literal());
+            let literal = literal.filter(|alone| alone.text() == lit.text());
+            literal.map(|alone| alone.kind())
+        });
+        let kind = kind.unwrap_or_else(|| panic!("{:?} is no literal", lit.text()));
+        kinds().insert(lit.text().to_owned(), kind);
+        kind
+    })
+}
+
+/// A thread's setting, which is as it was before when this is dropped. A projection can
+/// panic, and a harness that catches that goes on to another file.
+struct Setting {
+    of: &'static LocalKey<Cell<bool>>,
+    before: bool,
+}
+
+impl Setting {
+    fn new(of: &'static LocalKey<Cell<bool>>, now: bool) -> Setting {
+        let before = of.replace(now);
+        Setting { of, before }
+    }
+}
+
+impl Drop for Setting {
+    fn drop(&mut self) {
+        self.of.set(self.before);
+    }
+}
+
+/// Read what no accessor says, as no syntax wire has it: the directives about warnings, the
+/// line that `__LINE__` stands for, and whether F#'s lexer skips a `#light` that our tree
+/// has (#2570).
+fn on_no_wire<T>(read: impl FnOnce() -> T) -> T {
+    raw_reads(read).0
+}
+
 thread_local! {
+    /// Whether the parse being normalised may have been recovered from an error. Then
+    /// what is wrong with it is read off the tree itself, as no accessor says so.
+    static RECOVERED: Cell<bool> = const { Cell::new(true) };
     /// Whether the parse being normalised has `ExtendedStringInterpolation`
     /// (F# 8.0), which decides how a `$$"""` chain's text decodes
     /// ([`detect_interp_style`]). Set by [`normalise_parse`]; a projection of a
     /// bare node reads the latest language's answer.
-    static EXTENDED_INTERPOLATION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static EXTENDED_INTERPOLATION: Cell<bool> = const { Cell::new(true) };
 }
 
 fn normalise_root(root: &borzoi_cst::syntax::SyntaxNode) -> NormalisedRoot {
@@ -118,7 +195,7 @@ pub fn sig_decl_unit(d: &SigDecl) -> NormalisedSigDecl {
 
 fn normalise_impl_file(file: &ImplFile) -> NormalisedImplFile {
     NormalisedImplFile {
-        warn_directives: normalise_warn_directives(file.syntax()),
+        warn_directives: on_no_wire(|| normalise_warn_directives(file.syntax())),
         hash_directives: normalise_hash_directives(file.hash_directives()),
         modules: file.modules().map(|m| normalise_module(&m)).collect(),
     }
@@ -128,7 +205,7 @@ fn normalise_impl_file(file: &ImplFile) -> NormalisedImplFile {
 /// emits the same `MODULE_OR_NAMESPACE` node); bodies are empty until 10.12+.
 fn normalise_sig_file(file: &SigFile) -> NormalisedSigFile {
     NormalisedSigFile {
-        warn_directives: normalise_warn_directives(file.syntax()),
+        warn_directives: on_no_wire(|| normalise_warn_directives(file.syntax())),
         hash_directives: normalise_hash_directives(file.hash_directives()),
         modules: file.modules().map(|m| normalise_sig_module(&m)).collect(),
     }
@@ -514,17 +591,20 @@ fn is_light_sig_hash_directive(d: &SigDecl) -> bool {
 /// follow in its line, or one with `"on"` or `"off"`. Any other, such as `#light // c` or
 /// `# light`, is an ordinary directive.
 fn fcs_skips_light(h: &HashDirectiveDecl) -> bool {
-    let tokens = h.syntax().children_with_tokens();
-    let hash = tokens
-        .filter_map(|e| e.into_token())
-        .find(|t| t.kind() == SyntaxKind::HASH_TOK);
-    let mut line = String::new();
-    for token in std::iter::successors(hash, |t| t.next_token()) {
-        line.push_str(token.text());
-        if line.contains('\n') {
-            break;
+    let line = on_no_wire(|| {
+        let tokens = h.syntax().children_with_tokens();
+        let hash = tokens
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == SyntaxKind::HASH_TOK);
+        let mut line = String::new();
+        for token in std::iter::successors(hash, |t| t.next_token()) {
+            line.push_str(token.text());
+            if line.contains('\n') {
+                break;
+            }
         }
-    }
+        line
+    });
     let Some(after) = line.strip_prefix("#light") else {
         return false;
     };
@@ -568,9 +648,9 @@ fn normalise_hash_directive_payload(
                 value: source_identifier_value(&arg),
             })
         }
-        _ if arg.kind() == SyntaxKind::IDENT_TOK => Some(NormalisedHashDirectiveArg::Ident(
-            strip_backticks(arg.text()).to_string(),
-        )),
+        text if text.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '`')) => Some(
+            NormalisedHashDirectiveArg::Ident(strip_backticks(text).to_string()),
+        ),
         _ => match normalise_const_lit(&arg) {
             NormalisedConst::String { value, kind } => {
                 Some(NormalisedHashDirectiveArg::String { value, kind })
@@ -1909,6 +1989,7 @@ fn normalise_binding(
 fn return_type(binding: &SyntaxNode, ty: Option<Type>) -> Option<NormalisedType> {
     match ty {
         Some(ty) => Some(normalise_type(&ty)),
+        None if !RECOVERED.get() => None,
         None => binding
             .children()
             .any(|child| child.kind() == SyntaxKind::BINDING_RETURN_INFO)
@@ -2265,7 +2346,7 @@ fn is_misplaced_spread(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
 /// ([`is_misplaced_spread`]): an expression slot FCS fills with an
 /// `ArbitraryAfterError` that no accessor reads.
 fn holds_misplaced_spread(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
-    node.children().any(|c| is_misplaced_spread(&c))
+    RECOVERED.get() && node.children().any(|c| is_misplaced_spread(&c))
 }
 
 /// `node`'s `Expr` children in source order (a tuple's elements, a sequence's
@@ -4000,6 +4081,12 @@ fn normalise_tuple(t: &TupleExpr, counter: &mut u32) -> NormalisedExpr {
 /// bare `ArbitraryAfterError`, and `BEGIN typedSequentialExpr recover` is a
 /// bare `FromParseError body`.
 fn normalise_paren(p: &ParenExpr, counter: &mut u32) -> NormalisedExpr {
+    if !RECOVERED.get() {
+        let inner = p
+            .inner()
+            .expect("PAREN_EXPR must contain an inner expression child");
+        return NormalisedExpr::Paren(Box::new(normalise_expr(&inner, counter)));
+    }
     let tokens: Vec<SyntaxKind> = p
         .syntax()
         .children_with_tokens()
@@ -4147,6 +4234,9 @@ fn normalise_static_opt_condition(c: &StaticOptCondition) -> NormalisedStaticOpt
 /// FCS builds as a plain `Ident` when it has one segment.
 fn normalise_long_ident_expr(l: &LongIdentExpr) -> NormalisedExpr {
     let segments = normalise_long_ident(l);
+    if !RECOVERED.get() {
+        return NormalisedExpr::LongIdent(segments);
+    }
     let ends_in_dot = l
         .long_ident()
         .and_then(|li| {
@@ -4353,7 +4443,7 @@ pub fn normalise_const_lit(lit: &SyntaxToken) -> NormalisedConst {
     // `i32::MIN` and `-128y` → `i8::MIN` round-trip, matching FCS's
     // token-layer fold. The sign never reaches the *unsigned* kinds — the
     // fold pass excludes unsigned suffixes — so those arms stay magnitude-only.
-    match lit.kind() {
+    match literal_kind(lit) {
         // FCS reads the malformed literal (FS1156) as the `INT32` 0.
         SyntaxKind::INT32_LIT if borzoi_cst::lexer::is_malformed_numeric(text) => {
             NormalisedConst::Int32(0)
@@ -4501,7 +4591,9 @@ fn source_identifier_value(lit: &SyntaxToken) -> NormalisedSourceIdentifierValue
     match lit.text() {
         "__SOURCE_DIRECTORY__" => NormalisedSourceIdentifierValue::SourceDirectory,
         "__SOURCE_FILE__" => NormalisedSourceIdentifierValue::SourceFile,
-        "__LINE__" => NormalisedSourceIdentifierValue::Line(source_line_number(lit).to_string()),
+        "__LINE__" => NormalisedSourceIdentifierValue::Line(
+            on_no_wire(|| source_line_number(lit)).to_string(),
+        ),
         other => panic!("unsupported source identifier literal {other:?}"),
     }
 }

@@ -818,11 +818,15 @@ impl SyntaxNode {
     /// Half-open range of UTF-8 bytes from the start of the file.
     #[inline]
     pub fn text_range(&self) -> TextRange {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         self.tree.range(self.id)
     }
 
     /// Zero-based position among the parent's children, counting nodes and tokens.
     pub fn index(&self) -> usize {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         self.tree.e(self.id).index as usize
     }
 
@@ -902,6 +906,8 @@ impl SyntaxNode {
 
     #[inline]
     pub fn parent(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         opt_node(&self.tree, self.tree.e(self.id).parent)
     }
 
@@ -1289,17 +1295,23 @@ impl SyntaxNode {
 impl SyntaxToken {
     #[inline]
     pub fn kind(&self) -> SyntaxKind {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::token_kind_read();
         self.tree.e(self.id).kind
     }
 
     /// Half-open range of UTF-8 bytes from the start of the file.
     #[inline]
     pub fn text_range(&self) -> TextRange {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         self.tree.range(self.id)
     }
 
     /// Zero-based position among the parent's children, counting nodes and tokens.
     pub fn index(&self) -> usize {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         self.tree.e(self.id).index as usize
     }
 
@@ -1312,6 +1324,8 @@ impl SyntaxToken {
 
     #[inline]
     pub fn parent(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::place_read();
         opt_node(&self.tree, self.tree.e(self.id).parent)
     }
 
@@ -1559,7 +1573,7 @@ impl Iterator for SyntaxNodeChildren {
     #[inline]
     fn next(&mut self) -> Option<SyntaxNode> {
         #[cfg(feature = "accessor-trace")]
-        if super::accessor_trace::auditing() {
+        if super::accessor_trace::watching() {
             super::accessor_trace::children_read(&SyntaxNode {
                 tree: self.tree.clone(),
                 id: self.parent,
@@ -1591,7 +1605,7 @@ impl Iterator for SyntaxElementChildren {
     #[inline]
     fn next(&mut self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
-        if super::accessor_trace::auditing() {
+        if super::accessor_trace::watching() {
             super::accessor_trace::children_read(&SyntaxNode {
                 tree: self.tree.clone(),
                 id: self.parent,
