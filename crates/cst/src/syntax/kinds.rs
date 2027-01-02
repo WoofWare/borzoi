@@ -89,8 +89,8 @@ pub enum SyntaxKind {
     /// expression belong to the surrounding fragments.
     INTERP_STRING_FRAGMENT,
 
-    /// A whole interpolated string. Its children include both the text
-    /// fragments and any embedded expressions.
+    /// A whole interpolated string such as `$"x={x}"`, with its text and the
+    /// expressions in it.
     INTERP_STRING_EXPR,
 
     /// A number with a custom suffix, such as `123I` or `42N`.
@@ -419,14 +419,19 @@ pub enum SyntaxKind {
     /// One `type` declaration and any further definitions joined by `and`.
     TYPE_DEFNS,
 
-    /// A single type definition in a group.
+    /// One type definition, such as `type T = int`. A type extension such as
+    /// `type T with member …` is one too, with the name of the type that it extends.
+    /// In an implementation file the `repr` of an extension is an `ObjectModelRepr`
+    /// whose `is_augmentation` is `true`, and in a signature file it has no `repr`.
     TYPE_DEFN,
 
     /// The tuple being extended in `type (int * int) with …`.
     TUPLE_TYPE_EXTENSION_HEAD,
 
     /// The right-hand side of a type abbreviation, such as `int` in
-    /// `type Count = int`.
+    /// `type Count = int`. It can also be a union with only one case, in
+    /// `type T = A`. F# reads that as a union if no type called `A` is in scope, or
+    /// if `A` is the type's own name. `type T = | A` is always a `UnionRepr`.
     TYPE_ABBREV,
 
     /// A list of type parameters, including any constraints inside the angle
@@ -480,7 +485,8 @@ pub enum SyntaxKind {
     /// `type byref<'T> = (# "!0&" #)`.
     INLINE_IL_REPR,
 
-    /// A member definition with its binding.
+    /// A method, a constructor, or a property without `get` or `set`, as in
+    /// `member x.M y = …`, `new () = …` or `member x.P = …`.
     MEMBER_DEFN,
 
     /// The constructor declared in a type header, as in `type Point(x, y) = …`.
@@ -495,24 +501,28 @@ pub enum SyntaxKind {
     /// A literal used as an expression.
     CONST_EXPR,
 
-    /// The expression `null`. It has its own kind, separate from other
-    /// constants.
+    /// The expression `null`, which isn't a `ConstExpr`.
     NULL_EXPR,
 
-    /// A single name used as an expression.
+    /// A name without dots, used as an expression. An operator is a `LongIdentExpr`
+    /// instead.
     IDENT_EXPR,
 
-    /// A qualified name used as an expression, such as `Foo.Bar.Baz`.
+    /// A name with dots, such as `List.map`, or `person.Name` where `person` is a
+    /// value: the syntax is the same. An operator is one too, without its
+    /// parentheses, both in `(+)` and in `a + b`.
     LONG_IDENT_EXPR,
 
-    /// An expression in parentheses. The unit literal `()` is a constant.
+    /// An expression in parentheses, or between `begin` and `end`. The unit value
+    /// `()` is a `ConstExpr` instead.
     PAREN_EXPR,
 
     /// Two or more expressions separated by commas.
     TUPLE_EXPR,
 
-    /// One function application. For example, `f x y` contains two
-    /// applications, with `f x` as the function of the outer one.
+    /// One function application. For example, `f x y` contains two applications, with
+    /// `f x` as the function of the outer one. So does `a + b`, whose function is the
+    /// operator.
     APP_EXPR,
 
     /// The left operand and operator in `a + b`, in that order in the
@@ -527,10 +537,12 @@ pub enum SyntaxKind {
     /// the argument a list instead.
     HIGH_PRECEDENCE_BRACK_APP_TOK,
 
-    /// Member access on an expression, as in `(f x).Name`.
+    /// Member access on something other than a name, as in `(f x).Name` or
+    /// `f(x).Name`. `person.Name` is a `LongIdentExpr` instead.
     DOT_GET_EXPR,
 
-    /// An incomplete member access ending with a dot.
+    /// An incomplete member access ending with a dot. Only a file with an error has
+    /// one.
     DOT_MISSING_EXPR,
 
     /// Dynamic lookup, as in `a?b`. Spaces around the question mark are
@@ -546,7 +558,9 @@ pub enum SyntaxKind {
     /// An expression with explicit type arguments, such as `f<int>`.
     TYPE_APP_EXPR,
 
-    /// A range or slice with optional bounds, as in `1..10` or `arr.[2..]`.
+    /// A range or slice with optional bounds, as in `1..10` or `arr.[2..]`. One with
+    /// a step, such as `1 .. 2 .. 10`, is two: the `lower` of the outer one is the
+    /// range `1 .. 2`. The `*` in `m.[*, 1]` is one with no bounds.
     INDEX_RANGE_EXPR,
 
     /// An index counted from the end, such as `^1` in `arr.[^1]`.
@@ -555,7 +569,8 @@ pub enum SyntaxKind {
     /// The address of a value, written `&x` or `&&x`.
     ADDRESS_OF_EXPR,
 
-    /// Object construction, as in `new T(args)`.
+    /// Object construction with `new`, as in `new T(args)`. `T(args)` is an
+    /// `AppExpr`.
     NEW_EXPR,
 
     /// An object expression, as in `{ new I with member … }`.
@@ -592,8 +607,8 @@ pub enum SyntaxKind {
     /// includes `join`.
     JOIN_IN_EXPR,
 
-    /// An assignment such as `x <- y` or `a.[i] <- y`. Inspect the target to
-    /// tell the forms apart.
+    /// An assignment such as `x <- y` or `a.[i] <- y`. The target tells the forms
+    /// apart.
     ASSIGN_EXPR,
 
     /// The `&` in a pattern conjunction, address or intersection type.
@@ -605,17 +620,21 @@ pub enum SyntaxKind {
     /// A group of bindings at module level.
     LET_DECL,
 
-    /// One binding, including its pattern, optional return annotation and body.
+    /// One binding of a `let` or a `use`, or that of a member, with its pattern,
+    /// optional return annotation and body.
     BINDING,
 
-    /// The return type annotation on a binding.
+    /// The return type annotation on a binding. No other node refers to one of these:
+    /// the `return_type` of a `Binding` or a `GetSetAccessor` is the type itself.
     BINDING_RETURN_INFO,
 
-    /// A name bound by a pattern, such as `x` in `let x = 1`.
+    /// A name on its own, such as `x` in `let x = 1`. A name that starts with a
+    /// capital letter, such as `None`, is a `LongIdentPat` instead.
     NAMED_PAT,
 
-    /// A pattern headed by a name, as in `Some x` or a function binding
-    /// `let f x = …`.
+    /// A pattern that starts with a name and is more than a new variable: `Some x`,
+    /// `None`, `A.B`, or the `f x` in `let f x = …` and the `this.M x` in
+    /// `member this.M x = …`.
     LONG_IDENT_PAT,
 
     /// A complete active pattern name, including its parentheses, as in
@@ -728,7 +747,8 @@ pub enum SyntaxKind {
     /// `(^a : (static member M : ^a -> int) x)`.
     TRAIT_CALL_EXPR,
 
-    /// A read of a list cell field in FSharp.Core, such as `xs.( :: ).0`.
+    /// A read of a list cell field, such as `xs.( :: ).0`. F# only takes this in its
+    /// own library.
     LIBRARY_ONLY_FIELD_GET_EXPR,
 
     /// A default expression with specialised alternatives in FSharp.Core.
@@ -740,12 +760,13 @@ pub enum SyntaxKind {
     /// A test such as `'T : int` or `'T struct` in a specialisation clause.
     STATIC_OPT_CONDITION,
 
-    /// The braces and body of a computation expression, excluding the builder
-    /// name.
+    /// The braces and body of a computation expression, without the builder. So
+    /// `async { … }` is an `AppExpr` of `async` to one of these. Empty braces are a
+    /// `RecordExpr` instead, even in `seq { }`.
     COMPUTATION_EXPR,
 
-    /// A record expression, including copies such as
-    /// `{ old with Name = name }`.
+    /// A record expression, including copies such as `{ old with Name = name }`.
+    /// Empty braces are one too, even in `seq { }`.
     RECORD_EXPR,
 
     /// An anonymous record expression, as in `{| Name = name |}`.
@@ -757,11 +778,12 @@ pub enum SyntaxKind {
     /// A field in a record expression.
     RECORD_FIELD,
 
-    /// An expression supplying fields to a record spread.
+    /// A spread in a record expression, such as `...old`, which supplies fields.
     RECORD_SPREAD,
 
-    /// A `yield` or `return` and its argument, or an implicit yield such
-    /// as `-> i` in `[for i in xs -> i]`.
+    /// A `yield`, `yield!`, `return` or `return!` and its argument, or the `-> i` in
+    /// `[for i in xs -> i]`. An element without any of these, as in `[if c then 1]`,
+    /// is only the expression.
     YIELD_OR_RETURN_EXPR,
 
     /// A `yield!` or `return!` and its argument.
@@ -776,8 +798,9 @@ pub enum SyntaxKind {
     /// Local bindings and their body, including `let!` and `use!` forms.
     LET_OR_USE_EXPR,
 
-    /// The components of a dotted path in source order, including a
-    /// [`Self::DOT_TOK`] between successive names.
+    /// A name that can have dots, such as `x` or `A.B.c`.
+    ///
+    /// In the source tree there is a [`Self::DOT_TOK`] between two names.
     LONG_IDENT,
 
     /// An expression with a type annotation, as in `(x: int)`.
@@ -801,7 +824,8 @@ pub enum SyntaxKind {
     /// A tuple type such as `int * string`, including the struct form.
     TUPLE_TYPE,
 
-    /// A type application in prefix (`list<int>`) or postfix (`int list`) form.
+    /// A type application in prefix (`list<int>`) or postfix (`int list`) form. In a
+    /// unit such as `float<kg m>`, the `kg m` is also one, with the `type_name` `m`.
     APP_TYPE,
 
     /// A qualified type whose first component is itself a type,
@@ -809,7 +833,7 @@ pub enum SyntaxKind {
     /// application wraps the preceding one.
     LONG_IDENT_APP_TYPE,
 
-    /// An array type. Count commas between the brackets to determine the rank.
+    /// An array type such as `int[]` or `int[,]`.
     ARRAY_TYPE,
 
     /// A flexible type such as `#IDisposable` or `_ :> IDisposable`.
@@ -902,10 +926,12 @@ pub enum SyntaxKind {
     /// An interface implementation such as `interface I with …`.
     INTERFACE_IMPL,
 
-    /// An abstract member and its signature.
+    /// An abstract member in an implementation file. In a signature file it is a
+    /// `MemberSig`.
     ABSTRACT_SLOT,
 
-    /// A member declaration in a signature file.
+    /// A member declaration in a signature file, or in a constraint such as
+    /// `^T : (member M : int)`.
     MEMBER_SIG,
 
     /// A property with generated accessors, as in
@@ -918,7 +944,7 @@ pub enum SyntaxKind {
     /// The word `set` in a property declaration.
     SET_TOK,
 
-    /// A property with explicit accessor bodies.
+    /// A property with explicit accessor bodies, as in `member x.P with get () = …`.
     GET_SET_MEMBER,
 
     /// One getter or setter of a property.
@@ -938,7 +964,8 @@ pub enum SyntaxKind {
     /// An exception declaration such as `exception E of int`.
     EXCEPTION_DEFN,
 
-    /// Attributes that stand alone as a declaration.
+    /// Attributes that stand alone as a declaration, such as `[<assembly: A>]` before
+    /// `do ()`.
     ATTRIBUTES_DECL,
 
     // ---- Units of measure and static arguments ----
@@ -966,7 +993,8 @@ pub enum SyntaxKind {
     /// An exponent in parentheses.
     RATIONAL_CONST_PAREN,
 
-    /// A literal supplied to a type provider, as in `T<42>`.
+    /// A literal supplied to a type provider, as in `T<42>`, or the `1` in a unit
+    /// such as `float<1/s>`.
     STATIC_CONST_TYPE,
 
     /// An expression supplied to a type provider using `const`.
@@ -979,8 +1007,8 @@ pub enum SyntaxKind {
     STATIC_CONST_NULL_TYPE,
 
     // ---- Signature types ----
-    /// A named or optional parameter in a function type, as in
-    /// `val f : x: int -> int`.
+    /// A parameter in a function type that has a name, a `?` or attributes, as in
+    /// `val f : x: int -> int`. A return type with attributes is one too.
     SIGNATURE_PARAMETER_TYPE,
 
     /// Reserved for signatures with trailing constraints. Look for
@@ -994,10 +1022,13 @@ pub enum SyntaxKind {
     /// A number with a unit of measure used as a pattern.
     MEASURE_LIT_PAT,
 
-    /// Units written side by side, as in `<kg m s>`.
+    /// One or more units written side by side, as in `1.0<kg m s>`. The `m` of
+    /// `1.0<m>` is in one of these too.
     MEASURE_SEQ,
 
-    /// A named unit such as `m` or `SI.metre`.
+    /// A named unit such as `m` or `SI.metre` after a number. The units of a type are
+    /// types instead: the `m` of `float<m>` is a `LongIdentType`, the `m/s` of
+    /// `float<m/s>` a `TupleType`, and the `kg m` of `float<kg m>` an `AppType`.
     MEASURE_NAMED,
 
     /// Two units multiplied with `*`.
@@ -1037,8 +1068,9 @@ pub enum SyntaxKind {
     /// One argument in an `extern` declaration.
     EXTERN_ARG,
 
-    /// A directive such as `#load "a.fs"` or `#I "/tmp"` that forms a
-    /// declaration.
+    /// A directive such as `#load "a.fs"` or `#I "/tmp"` that forms a declaration.
+    /// The tree doesn't have `#nowarn`, `#warnon` or `#if`, and it has `#light` and `#line` only
+    /// in a few unusual forms.
     HASH_DIRECTIVE_DECL,
 
     /// A constraint written as a type alone, as in `when IFoo<'T>`.
