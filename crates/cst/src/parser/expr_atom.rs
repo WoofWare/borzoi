@@ -701,9 +701,34 @@ impl<'src> Parser<'src> {
         // ERROR (raw stays put so a swallowed enclosing `}` still reaches
         // `bump_swallowed_closer`), while an explicit `done` terminator
         // (`do! f done`) is claimed as `DONE_TOK`.
-        self.consume_block_decl_end();
+        self.finish_do_block();
 
         self.builder.finish_node();
+    }
+
+    /// Consume the `Virtual::DeclEnd` that ends a `do` or `do!` block, or record that it's
+    /// missing. That's only reported if nothing else is wrong with the file, and once: see
+    /// `ParseErrors::push_missing_end`.
+    ///
+    /// FCS's grammar always wants the end there (`hardwhiteDefnBindingsTerminator`). LexFilter
+    /// leaves it out before a token that is left of the block but right of the `do`, as the
+    /// `:` in `do f()⏎  : unit`. If it took that token out of its stream, the end may come
+    /// after it, as in `do f()⏎  type⏎U = int`, and that's too late.
+    fn finish_do_block(&mut self) {
+        let next = self
+            .next_non_trivia_raw_at_pos_with_span()
+            .map_or(self.source.len()..self.source.len(), |(_, span)| span);
+        let is_over = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), span)) if span.start <= next.start
+        );
+        if !is_over {
+            self.errors.push_missing_end(ParseError {
+                message: "expected the end of the `do` block before this".to_string(),
+                span: next,
+            });
+        }
+        self.consume_block_decl_end();
     }
 
     /// `pars.fsy:4211 hardwhiteDoBinding %prec expr_let` — a `do e` statement
@@ -719,7 +744,7 @@ impl<'src> Parser<'src> {
     /// and wraps the body in a SeqBlock, so emit the keyword text from the
     /// virtual, consume the `BlockBegin`/`BlockEnd` scaffolding as zero-width
     /// `ERROR` via [`Self::parse_if_body`], then the trailing `Virtual::DeclEnd`
-    /// via [`Self::consume_block_decl_end`]. Caller must have verified `peek()`
+    /// via [`Self::finish_do_block`]. Caller must have verified `peek()`
     /// is `Virtual::Do`.
     pub(super) fn parse_do_expr(&mut self) {
         self.builder.start_node(SyntaxKind::DO_EXPR);
@@ -757,7 +782,7 @@ impl<'src> Parser<'src> {
         // `do!` / `while … do …`: a synthetic offside close is consumed as a
         // zero-width ERROR, an explicit `done` terminator (`do f done`) claimed
         // as `DONE_TOK`.
-        self.consume_block_decl_end();
+        self.finish_do_block();
 
         self.builder.finish_node();
     }
