@@ -27,6 +27,7 @@
 mod bounds;
 mod collisions;
 mod drawn;
+mod idents;
 mod locks;
 pub mod schema;
 mod written;
