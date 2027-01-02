@@ -1,6 +1,6 @@
-# `hint-path`, for round 3: two exact shapes, and nothing else
+# `hint-path`, for round 4: one exact shape, and one published package
 
-**Commit:** `74372f438` on `claude/reference-items-make-references-incomplete`, one commit on `main` (`71dcd6d9b`). It restarts `claude/reference-items-with-hint-paths` after four rounds, and has had two.
+**Commit:** `a02160133` on `claude/reference-items-make-references-incomplete`, one commit on `main` (`a86d0df5e`). It restarts `claude/reference-items-with-hint-paths` after four rounds, and has had three.
 
 ## Round 2's findings
 
@@ -10,7 +10,7 @@
 | 2. `..` through a link: MSBuild and we open different files | The path is normalised once, as text, which is what MSBuild does. Only that value exists afterwards |
 | 3. Anything in a package called `NETStandard.Library` counts as replaced | Only what the published 2.0.3 writes counts: see below |
 
-**An item of `NETStandard.Library` has another shape than you wrote.** The real package puts each DLL's path into `Include` and writes no `HintPath`. Its metadata are `Private`, `Visible`, `NuGetPackageId`, `NuGetPackageVersion` and `Facade`. So that's the shape. I also ask for the version 2.0.3: otherwise a local package of that name with newer DLLs would be the next hole, as a build might keep those and drop the framework's.
+**An item of `NETStandard.Library` has another shape than you wrote.** The real package puts each DLL's path into `Include` and writes no `HintPath`. Its metadata are `Private`, `Visible`, `NuGetPackageId`, `NuGetPackageVersion` and `Facade`. (In round 3 this became the package's hash, and the shape is gone.)
 
 **The hostile library found one more.** With `…/Extra.dll/`, MSBuild finds nothing, and Rust's path type drops the last slash, so we listed the DLL. Now the text itself must end in `/`, the name and `.dll`.
 
@@ -105,13 +105,26 @@ What it found and I left: with a `Private` that isn't a boolean, the build fails
 | `NETStandard.Library` 2.0.0 and 2.0.1 write their items in a way that we can't evaluate, so such a project is incomplete | Left: it found two such packages among 290 |
 | A `<Reference>` under a condition that we can't evaluate, such as `IsTargetFrameworkCompatible`, makes the project incomplete though it isn't there | Left: that's what the claim says |
 
-## Checks
+## Codex's third round: four findings, all right, all done
 
-On `74372f438`: `cargo fmt`, clippy on the whole workspace, all tests of `borzoi-msbuild` (1,693 and 467) and the tests of this rule, the sweeps `msbuild` and `lsp`, and the whole project gate. All pass. Four gate steps failed at first because my disk was full, and passed when I ran them again.
+| Finding | Now |
+|---|---|
+| A build unescapes a `HintPath` a second time (`%2520`) | We doubt an item with a `%` left in its path. MSBuild shows it in the hostile test, where the two readings lead to different DLLs |
+| A package's own `Example.exe` comes before an item's `Example.dll` | Names are compared without their extension, ignoring case, with all that's on the list. A real build shows it |
+| Somebody's own package can be called `NETStandard.Library` 2.0.3 | The exception is for the published package's `sha512` in the assets file, one constant. What we judged by the layout is gone |
+| The long hostile run fails where the file system ignores case | It asks `spelling::ignores_case` there. I have no Mac to run it on |
 
-On `c10b5a645`, which differs in one redundant line of product code and one unit test: the featureless clippy, both strict rustdoc runs, and all tests of `borzoi` (1,288 and 847), `borzoi-corpus-diff` and `borzoi-oracle-harness`. All pass.
+**The count again:** each of the 78 projects that I have here gives as many answers as before: the 51 real ones, nine with other versions of the test packages, and 18 copies of test projects. The same ones are complete.
 
-`main` has moved on by five commits since. I haven't rebased.
+**One cost of the hash:** Nix unpacks a package without its hash, so a .NET Standard 2.0 project that's restored from a Nix store is incomplete now. That goes for borzoi's own devshell, where the two tests write the hash into the assets file as a restore from nuget.org has it. Every other test passes without that.
+
+I undid the first three, and the check of an item's other metadata, and each breaks a test. The fourth can't show itself on Linux.
+
+## Checks, on `a02160133`
+
+All pass: `cargo fmt`, clippy on the whole workspace and without features for `borzoi-msbuild`, both strict rustdoc runs, all tests of `borzoi` (1,296 and 857) and of `borzoi-msbuild` (1,693 and 467), the sweeps `msbuild` and `lsp`, and the whole project gate.
+
+`borzoi-corpus-diff`'s and `borzoi-oracle-harness`'s own tests passed on an earlier version. `main` has moved on by a few commits since; I haven't rebased.
 
 **Not checked:** macOS and Windows.
 
