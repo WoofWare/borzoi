@@ -1,15 +1,35 @@
 # #2504: a library that builds somewhere else than we look
 
-- **Branch:** `claude/outputs-in-another-folder`, one commit, `473193e2c`, on `origin/main` `af351f7b6`.
-- **Status:** pushed, ready for Codex's fourth round. The third round's finding is fixed in `code_span` itself.
+- **Branch:** `claude/outputs-in-another-folder`, one commit, `1ea2d08a6`, on `origin/main` `500201656`.
+- **Status:** pushed, ready for Codex's fifth round. Both findings of the fourth are fixed, and the change to every hover is out again.
 
-## Codex's third round
+## Codex's third and fourth rounds
 
-**A line break in a path.** `code_span` now writes every control character as its escape, and also U+2028 and U+2029, which Unicode has as line breaks. So a span is always one line, whoever calls it.
+- **Back to main:** `literal_hover_body`, `quotes_are_fenced` and what `code_span` writes between its fences. There's no code block. A tab in a literal is shown as a tab.
+- **The note about the DLL** is in a file of its own, `handlers/left_out_note.rs`. `path_text` writes every control character as an escape, and U+2028 and U+2029, and only then does a path go to `code_span`.
+- **The sweep** is over the whole note, with a census of names (`left_out_note_paths`) without `NonUtf8`. It reads the note with `pulldown-cmark`, a real Markdown parser that the tests already use: one emphasised line, with exactly the two escaped paths and the property as code. It's a file of its own because `definition_availability.rs` has a pending row for another generator, which a census there would have marked as done.
+- **The fence of three from round 2 is still needed.** With main's `code_span`, a path with one backtick gets a fence of two, and the hover's assertion trips on that. A reader sees no difference.
 
-**Does any hover pass several lines on purpose? Yes, one:** the hover over a literal or a tuple (`literal_hover_body`) shows its source text, which can be a string of several lines. It now gets a fenced block, with the type below it. `quotes_are_fenced` skips the lines of such a block, and checks what follows it. Before this, such a string with an F# quoted name in it set off the same assertion. Text on one line looks as it did.
+## An issue to file: hover over a string of several lines
 
-**The property** holds for every text of `hostile`'s source and file name alphabets, and for random ones over backtick, line break, carriage return, space and `a`: one line, passes `quotes_are_fenced`, and what CommonMark shows is the escaped text. It also made me fix two small things: Markdown strips a space at both ends, so those are padded now, and no text at all is shown as a space. The sweep has its row in `boundaries.tsv` and its manifest.
+> **Hover over a string of several lines panics in a debug build, or shows broken Markdown**
+>
+> The hover over a literal shows its source text through `code_span` (`literal_hover_body` in `handlers/hover.rs`), also if that has several lines.
+>
+> - **Two backticks in a row on a line of its own** set off the assertion in `make_hover`, so a debug server panics:
+>
+>   ```fsharp
+>   let s = """one
+>   ``two``
+>   """
+>   ```
+>
+>   `quotes_are_fenced` looks at each line, and the fence is only on the first and the last.
+> - **A blank line in the string** ends the paragraph, and the code span with it. So in a release build too, the rest is read as Markdown: after a blank line, `# two` becomes a heading.
+>
+> A fenced code block for text of several lines would fix both, if `quotes_are_fenced` skips the lines of such a block. Control characters must not be escaped there: `@"a<tab>b"` isn't `@"a\tb"`.
+
+I ran both: the first panics, and the second returns the text with the blank line inside one pair of backticks. What a client makes of that is CommonMark's rule; I didn't look at it in an editor.
 
 ## Codex's second round
 
@@ -44,8 +64,6 @@ Now we don't read that DLL if the library says that it builds elsewhere. Hover a
 
 We don't work out where the new build is, so such a library's names aren't explained at all. The issue says that this is enough for now.
 
-Hover over a string or a tuple of several lines now shows it in a code block. Names and paths in a hover are always on one line, with control characters written as escapes.
-
 **What stays as it is on main.** We can still read an old DLL if the library is moved in another way:
 
 - by another setting, such as `OutDir`, `BaseOutputPath`, `ArtifactsPath`, `UseArtifactsOutput` or `AppendTargetFrameworkToOutputPath`;
@@ -77,7 +95,7 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 - **`outputs_elsewhere`:** 13 settings, each with two real builds of Lib (SDK 10.0.401). The first is ordinary. The second has the setting, and turns `Lib.value` into a string. In 7, the build goes elsewhere. Then hover and find-references must name Lib, the sign and the old DLL, and not say that there's no build. With the DLL deleted, they must say just that. In 6, the second build replaces the first, and we must answer from it.
 - **A unit test** of the rule itself, with a file that we can't read, and writes under conditions and in a target.
 - **Unit tests of the message:** for each sign, with a DLL and without one, how the reference is graded; the whole text, with backticks in the path; and the line in the log.
-- **Undo checks:** three on the rule, four on the message in the first round, four in the second and nine in this one, each caught.
+- **Undo checks:** three on the rule, four on the message in the first round, four in the second, and four on the note as it is now, each caught.
 
 ## Known, and not fixed here
 
@@ -87,7 +105,7 @@ I searched the text of 46 F# projects with references, 42 of them in the F# comp
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,297 unit tests of `borzoi` and all 856 of its integration tests. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, featureless clippy and strict docs of `borzoi`, the hostile library's tests, which check `boundaries.tsv`, all 1,296 unit tests of `borzoi` and all 855 of its integration tests. All passed.
 
 **Left to CI:** the sweeps and `project-corpus-gate.sh`, which needs the corpus. Other SDKs than 10.0.401 had no real builds.
 
