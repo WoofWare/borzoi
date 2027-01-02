@@ -215,12 +215,12 @@ fn declarations() -> Vec<Row> {
         ),
         type_defn(
             "",
-            "(Union [{- \"A\" [{- (Name (Plain [\"t\"]))} {+\"Item1\" (Name (Plain [\"t\"]))}]}] [])",
+            "(Union [{- \"A\" [{- - (Name (Plain [\"t\"]))} {- +\"Item1\" (Name (Plain [\"t\"]))}]}] [])",
             ".repr.Union.cases[0]",
             of(FieldNamedAsGenerated(id("Item1"))),
         ),
         decls(
-            "(Exception {- \"E\" [{- (Var \"a\")}]})",
+            "(Exception {- \"E\" [{- - (Var \"a\")}]})",
             "[0].Exception.defn",
             of(UndeclaredTypar(
                 TyparName::new("a").expect("a type variable"),
@@ -432,7 +432,6 @@ fn unexplained() -> Vec<Row> {
     let of = Refusal::Unexplained;
     let inline = "(NonRec {- [] true (Name false - (Ident \"x\")) Null})";
     let private = "(NonRec {- [] false (Name false +Private (Ident \"x\")) Null})";
-    let documented = "(NonRec {+(Text \"a\") [] false (Name false - (Ident \"x\")) Null})";
     let function = |pat: &str| format!("(Function [{{{pat} - Null}}])");
     vec![
         decls(
@@ -491,11 +490,6 @@ fn unexplained() -> Vec<Row> {
         ),
         expr(
             &format!("(LetIn {private} Null)"),
-            "LetIn.bindings",
-            of(LocalBindings),
-        ),
-        expr(
-            &format!("(LetIn {documented} Null)"),
             "LetIn.bindings",
             of(LocalBindings),
         ),

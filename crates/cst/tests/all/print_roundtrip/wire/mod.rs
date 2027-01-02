@@ -24,7 +24,7 @@
 mod bounds;
 mod meaning;
 mod refusals;
-mod schema;
+pub mod schema;
 
 use std::collections::BTreeSet;
 

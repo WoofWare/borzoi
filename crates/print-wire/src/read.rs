@@ -899,6 +899,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn union_field(&mut self) -> Read<UnionField> {
         Ok(UnionField {
+            doc: self.doc().at("doc")?,
             name: self.option(Self::ident).at("name")?,
             ty: self.ty().at("ty")?,
         })
@@ -1410,6 +1411,7 @@ impl<V: Version> Reader<'_, V> {
             1 => self.arm(|r| Ok(CompItem::Let(r.local_bindings().at("Let.bindings")?))),
             2 => self.arm(|r| {
                 Ok(CompItem::Use(UseBinding {
+                    doc: r.doc().at("Use.doc")?,
                     // All versions support `use _ = e`, so use_name never
                     // needs the fallback error here.
                     name: r.use_name(Refusal::OnlyInBuilder).at("Use.name")?,
