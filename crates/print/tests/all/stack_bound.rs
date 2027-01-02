@@ -24,8 +24,8 @@ use borzoi_print::names::{EntityRef, Ident, LongIdent, ValueRef, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs,
-    DeclRefusal, Expr, ExprArg, ImplFile, InBuilder, LetBindings, ModuleBindings, ModuleDecl,
-    ModuleDecls, ParamGroup, PatRefusal, Type,
+    DeclRefusal, Expr, ExprArg, FileContents, ImplFile, InBuilder, LetBindings, ModuleBindings,
+    ModuleDecl, ModuleDecls, ParamGroup, PatRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -435,9 +435,9 @@ fn probe_child() {
                 Binding::new(Vec::new(), false, head, y()).expect("a binding with no attribute");
             let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
                 .expect("one pattern binding");
-            let file: ImplFile<DefaultVersion> = ImplFile::AnonModule(
+            let file: ImplFile<DefaultVersion> = ImplFile::from(FileContents::AnonModule(
                 ModuleDecls::new(vec![ModuleDecl::Let(bindings)]).expect("one declaration"),
-            );
+            ));
             let (text, _file) =
                 stack_probe::on_stack(PROBE_STACK_BYTES, move || (print_impl_file(&file), file));
             assert!(text.matches('(').count() > depth, "a parenthesis per level");

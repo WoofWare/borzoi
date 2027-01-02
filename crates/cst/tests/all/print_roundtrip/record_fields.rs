@@ -15,7 +15,8 @@ use super::duplicates::{ident, int};
 use borzoi_print::names::ValueRef;
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Args, Const, ConstructorArgs, Expr, ImplFile, ListBody, ModuleDecl, NamedArgs, TypeRepr,
+    Args, Const, ConstructorArgs, Expr, FileContents, ImplFile, ListBody, ModuleDecl, NamedArgs,
+    TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -148,7 +149,7 @@ fn cells<V: Version>() -> Vec<Cell<V>> {
 
 /// Each field's attribute arguments in declaration order.
 fn attributes_of<V: Version>(tree: &ImplFile<V>) -> Vec<Vec<ConstructorArgs<V>>> {
-    let ImplFile::AnonModule(decls) = tree else {
+    let FileContents::AnonModule(decls) = &tree.contents else {
         panic!("a header: {tree:?}")
     };
     let [ModuleDecl::Types(defs)] = decls.decls() else {

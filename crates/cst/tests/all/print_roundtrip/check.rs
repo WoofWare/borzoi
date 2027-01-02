@@ -318,6 +318,30 @@ pub fn check_standalone_errors_beside(
     refs: &[&Path],
     lang: LanguageVersion,
 ) -> Vec<(u64, i64, String)> {
+    let diagnostics = check_standalone(source, refs, lang).into_iter();
+    let errors = diagnostics.filter(|d| d.severity == "Error");
+    errors.map(|d| (d.start_line, d.code, d.message)).collect()
+}
+
+/// What FCS's checker reports of a file.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Diagnostic {
+    /// From 1.
+    pub start_line: u64,
+    pub code: i64,
+    pub message: String,
+    pub severity: String,
+}
+
+/// Everything that FCS's checker reports at `lang` in `source`, as [`check_standalone_errors`]
+/// checks it, with references to the assemblies `refs`.
+pub fn check_standalone(source: &str, refs: &[&Path], lang: LanguageVersion) -> Vec<Diagnostic> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Record {
+        diagnostics: Vec<Diagnostic>,
+    }
     let mut tmp = tempfile::Builder::new()
         .prefix("Checked")
         .suffix(".fs")
@@ -325,22 +349,9 @@ pub fn check_standalone_errors_beside(
         .expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
     let json = fcs_check_diagnostics_beside(tmp.path(), refs, &lang.to_string());
-    let record: serde_json::Value = serde_json::from_str(&json).expect("check JSON");
-    record["Diagnostics"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no check diagnostics: {json}"))
-        .iter()
-        .filter(|d| d["Severity"] == "Error")
-        .map(|d| {
-            let line = d["StartLine"].as_u64().expect("a line");
-            let code = d["Code"].as_i64().expect("a code");
-            (
-                line,
-                code,
-                d["Message"].as_str().expect("a message").to_owned(),
-            )
-        })
-        .collect()
+    let record: Record =
+        serde_json::from_str(&json).unwrap_or_else(|why| panic!("{why} in {json}"));
+    record.diagnostics
 }
 
 /// An error FCS looks for only in a file with no other, as an optional

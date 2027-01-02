@@ -59,7 +59,11 @@ Language =
   | 8 V11_0
   | 9 Preview
 
-ImplFile =
+ImplFile = nowarn:[WarningNumber] contents:FileContents
+
+WarningNumber = number:u32
+
+FileContents =
   | 0 AnonModule decls:[ModuleDecl]
   | 1 NamedModule doc:DocComment? attributes:[Attribute] access:Access? name:EntityPath body:ModuleBody
   | 2 Namespaces sections:[Namespace 1]
@@ -373,7 +377,8 @@ These are the bytes of a file with one declaration:
 
 ```hex file
 07                          -- language: V10_0
-01                          -- NamedModule
+00                          -- nowarn: none
+01                          -- contents: NamedModule
 00                          --   doc: none
 00                          --   attributes: none
 00                          --   access: none
@@ -419,7 +424,8 @@ Each other refusal is documented at the constructor that makes it, in
 
 | value | constructor |
 | --- | --- |
-| `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang`, `SetterParams` | of the same name |
+| the `nowarn` of a file | `NoWarn` |
+| `WarningNumber`, `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang`, `SetterParams` | of the same name |
 | the `sections` of a file | `Sections` |
 | the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
 | the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
@@ -441,6 +447,9 @@ Where two forms look alike, or a name does not say enough:
 
 - A `File`'s `language` is the oldest version of F# that the file has to compile with. Nothing
   compares it with the version in a request, or with the project's.
+- The `nowarn` of an `ImplFile` is the numbers of the warnings that are turned off in the whole file, with
+  a `#nowarn` for each. Use it if the file repeats code that causes a warning, such as a type that
+  is marked as obsolete.
 - A name is written without double backticks. The printer adds them where F# needs them. In a
   [syntax tree](syntax-wire.md) a name has the backticks that the file gave it.
 - An `EntityRef` or a `ValueRef` is `A.B` if it is `Plain`, and `global.A.B` if it is `Global`. F# looks a

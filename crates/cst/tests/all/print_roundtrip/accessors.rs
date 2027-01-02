@@ -15,7 +15,7 @@ use std::process::Command;
 
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{Accessors, ImplFile, MemberBody, ModuleDecl, TypeMember};
+use borzoi_print::tree::{Accessors, FileContents, MemberBody, ModuleDecl, TypeMember};
 use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
@@ -187,7 +187,7 @@ fn a_setter_before_its_getter_is_declined() {
 fn an_accessors_patterns_are_read_as_they_are_grouped() {
     for (accessors, shape) in SHAPES {
         let text = format!("{RECORD}    member this.P with {accessors}\n");
-        let ImplFile::AnonModule(decls) = tree_of::<DefaultVersion>(&text) else {
+        let FileContents::AnonModule(decls) = tree_of::<DefaultVersion>(&text).contents else {
             panic!("a header: {text}")
         };
         let [ModuleDecl::Types(types)] = decls.decls() else {

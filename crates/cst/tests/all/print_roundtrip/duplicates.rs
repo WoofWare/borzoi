@@ -27,9 +27,9 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs, DeclRefusal,
-    ExceptionDefn, Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NamedArgs, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn,
-    TypeRepr, UnionCase,
+    ExceptionDefn, Expr, FileContents, ImplFile, LetBindings, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedArgs, Namespace, NamespaceName, NestedModule, Pat, RecDecls,
+    Type, TypeDefn, TypeRepr, UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -499,7 +499,11 @@ fn clashes(errors: &[(u64, i64, String)]) -> bool {
 fn text<V: Version>(decls: &[ModuleDecl<V>]) -> String {
     decls
         .iter()
-        .map(|d| print_impl_file(&ImplFile::<V>::AnonModule(super::one_list(vec![d.clone()]))))
+        .map(|d| {
+            print_impl_file(&ImplFile::<V>::from(FileContents::AnonModule(
+                super::one_list(vec![d.clone()]),
+            )))
+        })
         .collect()
 }
 
@@ -956,7 +960,7 @@ fn list_disagreements<V: Version>(cases: usize, seed: u64) -> Vec<String> {
         let accepted = errors.is_empty();
         // A list the tree builds prints, and reads back, as itself.
         if let Ok(list) = ModuleDecls::new(decls.clone())
-            && let Err(why) = round_trips(&ImplFile::AnonModule(list))
+            && let Err(why) = round_trips(&ImplFile::from(FileContents::AnonModule(list)))
         {
             return Some(format!("list {i} of seed {seed} does not round-trip: {why}"));
         }
@@ -1249,7 +1253,7 @@ fn a_later_type_suffixes_an_earlier_module() {
     );
     match ModuleDecls::new(list) {
         Ok(list) => {
-            if let Err(why) = round_trips(&ImplFile::AnonModule(list)) {
+            if let Err(why) = round_trips(&ImplFile::from(FileContents::AnonModule(list))) {
                 panic!("{source} does not round-trip: {why}");
             }
         }

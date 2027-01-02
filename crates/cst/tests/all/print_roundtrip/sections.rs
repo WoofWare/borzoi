@@ -67,8 +67,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use borzoi_print::names::{EntityPath, EntityRef, LongIdent, ValueRef};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Args, Attribute, Const, ConstructorArgs, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
-    ModuleDecls, NamedArg, Namespace, NamespaceName, RecDecls, Sections, TypeDefn, TypeRepr,
+    Args, Attribute, Const, ConstructorArgs, DeclRefusal, Expr, FileContents, ImplFile, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedArg, Namespace, NamespaceName, RecDecls, Sections, TypeDefn,
+    TypeRepr,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -563,7 +564,8 @@ fn cells() -> Vec<Cell> {
 /// The text FCS grades for `sections`: each printed as a file of its own, so
 /// that a file the tree does not build has one too.
 fn text<V: Version>(sections: &[Namespace<V>]) -> String {
-    let alone = |s: &Namespace<V>| ImplFile::Namespaces(Sections::one(s.clone()));
+    let alone =
+        |s: &Namespace<V>| ImplFile::from(FileContents::Namespaces(Sections::one(s.clone())));
     sections
         .iter()
         .map(|s| print_impl_file(&alone(s)))
@@ -584,7 +586,10 @@ enum Verdict {
 /// one.
 fn tree_file<V: Version>(sections: Vec<Namespace<V>>) -> (Verdict, Option<ImplFile<V>>) {
     match Sections::new(Vec1::from_vec(sections).expect("a section")) {
-        Ok(sections) => (Verdict::Builds, Some(ImplFile::Namespaces(sections))),
+        Ok(sections) => (
+            Verdict::Builds,
+            Some(ImplFile::from(FileContents::Namespaces(sections))),
+        ),
         Err(DeclRefusal::SectionsClash(_)) => (Verdict::Refuses, None),
         Err(DeclRefusal::SectionsMayClash(_)) => (Verdict::MayRefuse, None),
         Err(why) => panic!("the tree refuses sections for no clash of theirs: {why:?}"),

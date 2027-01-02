@@ -8,9 +8,9 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
-    MemberBody, MemberDefn, MemberParams, ModuleBody, NamedArg, NamedArgs, NamedType, ParamGroup,
-    ParamLabel, RecordField, SelfId, SlotAccessors, SlotIndex, SlotParam, SlotParams,
+    AbstractSlot, Const, ExceptionDefn, FileContents, ForDirection, InstanceMember, InterfaceImpl,
+    Member, MemberBody, MemberDefn, MemberParams, ModuleBody, NamedArg, NamedArgs, NamedType,
+    ParamGroup, ParamLabel, RecordField, SelfId, SlotAccessors, SlotIndex, SlotParam, SlotParams,
     SlotSignature, Type, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::{Vec1, Vec2};
@@ -305,7 +305,7 @@ fn name_positions(id: &Ident) -> ImplFile {
             })
         })
         .collect();
-    ImplFile::NamedModule(NamedModule {
+    ImplFile::from(FileContents::NamedModule(NamedModule {
         doc: None,
         attributes: Vec::new(),
         access: None,
@@ -319,7 +319,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                 body: ModuleBody::NonRec(super::one_list(decls)),
             },
         )])),
-    })
+    }))
 }
 
 /// A file using `id` as a member's name, and as its self identifier's and its
@@ -439,26 +439,28 @@ fn member_positions(id: &Ident) -> ImplFile {
         })
         .chain(extensions)
         .collect();
-    ImplFile::AnonModule(super::one_list(decls))
+    ImplFile::from(FileContents::AnonModule(super::one_list(decls)))
 }
 
 /// A file using `t` as a type parameter and a type variable.
 fn typar_positions(t: &TyparName) -> ImplFile {
     let id = Ident::new("T").expect("an identifier");
-    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Types(Vec1::new(
-        TypeDefn::new(
+    ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+        ModuleDecl::Types(Vec1::new(
+            TypeDefn::new(
+                Vec::new(),
+                None,
+                EntityName::new(id).expect("an entity's name"),
+                vec![t.clone()],
+                TypeRepr::Abbrev(Type::Fun {
+                    arg: Box::new(Type::Var(t.clone())),
+                    ret: Box::new(Type::Var(t.clone())),
+                }),
+            )
+            .expect("a definition"),
             Vec::new(),
-            None,
-            EntityName::new(id).expect("an entity's name"),
-            vec![t.clone()],
-            TypeRepr::Abbrev(Type::Fun {
-                arg: Box::new(Type::Var(t.clone())),
-                ret: Box::new(Type::Var(t.clone())),
-            }),
-        )
-        .expect("a definition"),
-        Vec::new(),
-    ))]))
+        )),
+    ])))
 }
 
 fn report(failures: Vec<String>) {
@@ -561,9 +563,11 @@ fn every_operator_round_trips(max_len: usize) {
                 rhs: Box::new(a()),
             }));
         }
-        round_trips(&ImplFile::AnonModule(super::one_list(decls)))
-            .err()
-            .map(|e| format!("{:?}: {e}", op.as_str()))
+        round_trips(&ImplFile::from(FileContents::AnonModule(super::one_list(
+            decls,
+        ))))
+        .err()
+        .map(|e| format!("{:?}: {e}", op.as_str()))
     });
     report(failures.into_iter().flatten().collect());
 }

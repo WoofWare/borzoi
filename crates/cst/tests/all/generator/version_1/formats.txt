@@ -1,5 +1,5 @@
 protocol 0x9034466f76ae7767
-print-wire 0xdb83433e06603240
+print-wire 0x8de8c386eb8d8b08
 syntax-wire 4.6 0xf6800457ecb14908
 syntax-wire 4.7 0xf6800457ecb14908
 syntax-wire 5.0 0xd000cf97e30468df
