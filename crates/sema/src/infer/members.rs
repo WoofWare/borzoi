@@ -1095,12 +1095,7 @@ impl<'a> Gen<'a> {
             let body = self.solver.instantiate(self.facts.env.types(), ty);
             return Some(self.fresh_equal(scope, body));
         };
-        if self.binders.is_dropped(def) {
-            scope.mark_incomplete(Incomplete::DroppedFunction);
-            return None;
-        }
-        if self.binders.is_withheld(def) {
-            scope.mark_incomplete(Incomplete::RigidTypeVariable);
+        if self.declines_use(scope, def) {
             return None;
         }
         if let Some(scheme) = self.binders.scheme(def) {

@@ -89,6 +89,7 @@ mod infer_local_let_diff;
 mod infer_match_diff;
 mod infer_measure_erasure_diff;
 mod infer_member_access_diff;
+mod infer_member_body_diff;
 mod infer_operators_diff;
 mod infer_parameter_types_diff;
 mod infer_preceding_type_diff;

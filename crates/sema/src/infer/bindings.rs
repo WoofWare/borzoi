@@ -11,6 +11,9 @@ impl<'a> Gen<'a> {
     /// which is F#'s sequential checking order, so a later binding's use sees the
     /// scheme an earlier function binding published.
     ///
+    /// The bodies of a type's members are walked where the type stands
+    /// ([`Self::type_member_bodies`]).
+    ///
     /// The scan yields only ordinary `LET_DECL`s: an expression-level
     /// `let … in` is a distinct `LET_OR_USE_EXPR`, never cast by [`LetDecl`], so no
     /// binding nests inside another *walked* binding's RHS — the sequential-solve
@@ -27,8 +30,13 @@ impl<'a> Gen<'a> {
     /// declaration from the first recovery on, it is not typed here.
     pub(super) fn walk(&mut self, file: &ImplFile) -> Option<Damaged> {
         let dropped = crate::resolve::dropped_in_namespace(file);
-        for let_decl in file.syntax().descendants_of::<LetDecl>() {
-            if !dropped.contains(&let_decl.syntax().text_range()) {
+        let declares = |kind| LetDecl::can_cast(kind) || TypeDefn::can_cast(kind);
+        for node in file.syntax().descendants_where(declares) {
+            if let Some(defn) = TypeDefn::cast(node.clone()) {
+                self.type_member_bodies(&defn);
+            } else if let Some(let_decl) = LetDecl::cast(node)
+                && !dropped.contains(&let_decl.syntax().text_range())
+            {
                 self.let_binding(&let_decl);
             }
         }
@@ -710,7 +718,7 @@ impl<'a> Gen<'a> {
     /// order, not the resolver's scoping. Each parameter then gets a fresh,
     /// unregistered variable, so no condition can ground one through a use
     /// resolved to the wrong binder, and the binding is incomplete.
-    fn param_vars(
+    pub(super) fn param_vars(
         &mut self,
         scope: &mut Scope,
         head: &LongIdentPat,

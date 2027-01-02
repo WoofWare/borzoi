@@ -6,7 +6,11 @@
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:22:31-22:37 binder	agree
 buildtools/fslex/fslexpars.fs	line-directive
 docs/fcs-samples/FsiExe/fsiserver.fs	compared
+docs/fcs-samples/FsiExe/fsiserver.fs:39:31-39:42 binder	agree
+docs/fcs-samples/FsiExe/fsiserver.fs:39:50-39:56 binder	agree
 src/Compiler/AbstractIL/ILDeltaHandles.fs	compared
+src/Compiler/AbstractIL/ILDeltaHandles.fs:29:26-29:36 binder	agree
+src/Compiler/AbstractIL/ILDeltaHandles.fs:29:43-29:48 binder	agree
 src/Compiler/AbstractIL/ILDeltaHandles.fs:404:28-404:33 binder	agree
 src/Compiler/AbstractIL/ILDeltaHandles.fs:407:31-407:36 binder	agree
 src/Compiler/AbstractIL/ILDeltaHandles.fs:410:30-410:35 binder	agree
@@ -331,10 +335,22 @@ src/Compiler/Checking/infos.fs:664:13-694:99 unconverted-decl	"ComputeILMethodPa
 src/Compiler/Checking/infos.fs:664:44-664:54 binder	unconverted ours="FSharp.Compiler.Infos.ILMethInfo"
 src/Compiler/Checking/infos.fs:806:14-807:16 unconverted-decl	"get_DebuggerDisplayName"
 src/Compiler/Driver/CompilerConfig.fs	compared
+src/Compiler/Driver/CompilerConfig.fs:1100:48-1100:50 binder	agree
 src/Compiler/Driver/CompilerConfig.fs:1141:6-1141:14 unconverted-decl	".ctor"
 src/Compiler/Driver/CompilerConfig.fs:124:32-124:33 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:1448:49-1448:60 binder	unconverted ours="Microsoft.FSharp.Collections.FSharpList<System.String>"
 src/Compiler/Driver/CompilerConfig.fs:144:49-144:53 binder	agree
 src/Compiler/Driver/CompilerConfig.fs:1454:21-1455:30 unconverted-decl	"GetAvailableLoadedSources"
+src/Compiler/Driver/CompilerConfig.fs:1509:38-1509:46 binder	unconverted ours="System.String"
+src/Compiler/Driver/CompilerConfig.fs:273:47-273:63 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:313:35-313:39 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:376:10-376:20 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:377:10-377:19 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:378:10-378:14 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:397:10-397:20 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:408:10-408:20 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:422:46-422:56 binder	agree
+src/Compiler/Driver/CompilerConfig.fs:422:67-422:71 binder	agree
 src/Compiler/Driver/CompilerConfig.fs:869:22-872:35 unconverted-decl	"get_FxResolver"
 src/Compiler/Driver/ILLinkSubstitutions.fs	compared
 src/Compiler/Driver/ILLinkSubstitutions.fs:14:15-14:27 binder	agree
@@ -553,12 +569,26 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Indexer02.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/instMembers-DU.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs:7:28-7:29 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs:7:35-7:36 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs:7:42-7:43 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs:7:49-7:50 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs:7:56-7:57 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:5:40-5:43 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:5:49-5:52 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:5:58-5:63 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:5:71-5:75 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityOptArgsFromCS.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:17:44-17:46 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:17:59-17:61 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:21:5-21:17 unconverted-decl	"p2"
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/NoWarningWhenOverloadingInSubClass01.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/NoWarningWhenOverloadingInSubClass01.fs:16:19-16:20 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:16:35-16:36 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:18:35-18:36 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:21:14-21:30 expr	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:21:9-21:11 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:22:14-22:32 expr	agree
@@ -590,6 +620,17 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceD
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs:34:5-34:7 expr	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNames/OperatorNames.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:16:32-16:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:17:32-17:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:18:32-18:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:19:32-19:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:20:32-20:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:21:32-21:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:22:32-22:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:23:32-23:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:24:32-24:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:25:32-25:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/checkedOperatorsNoOverflow.fs:26:32-26:33 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/UnionOrderOfExecution.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/UseBindings/UseBang03.fs	compared
@@ -609,6 +650,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressi
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryFinally/TryFinally.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/staticcoercion01.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/E_MissingFor.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/E_MissingFor.fs:8:17-8:18 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/E_MissingFor.fs:8:23-8:27 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MutateBuilders.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ObjectExpressions/ObjExprWithOverride01.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_MatchInQuery02.fs	compared
@@ -687,6 +730,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafety
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_ByrefFieldEscapingLocalScope02.fs:6:29-6:31 expr	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_SetFieldToByref05.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:5:26-5:27 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:7:27-7:28 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:7:47-7:48 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs:5:10-5:11 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs:5:12-5:13 binder	agree
@@ -870,6 +916,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:58:10-58:15 expr	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/ExtensionPrecedence.fs:58:5-58:7 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs	compared
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:9:32-9:33 binder	agree
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorShadowing.fs:9:40-9:41 binder	agree
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_FieldMemberClash.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionMemberNamedTags.fs	compared
 tests/FSharp.Compiler.ComponentTests/Conformance/TypesAndTypeConstraints/TypesAndTypeConstraints.fs	compared
@@ -1022,6 +1070,7 @@ tests/FSharp.Compiler.ComponentTests/ErrorMessages/IndexingSyntax.fs	compared
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/Repro1548.fs	compared
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/WarnExpressionTests.fs	compared
 tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs	compared
+tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs:23:38-23:52 binder	agree
 tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs:36:9-36:23 binder	agree
 tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs:37:9-43:30 expr	agree
 tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs:43:9-43:30 expr	agree
@@ -1171,6 +1220,8 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NullA
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NullArgRedundantArgs.fs:6:9-6:10 binder	agree
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NullArgRedundantArgs.fs:7:9-7:10 binder	agree
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_redefineOperator10.fs	compared
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_redefineOperator10.fs:11:25-11:26 binder	agree
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_redefineOperator10.fs:11:29-11:30 binder	agree
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_redefineOperator10.fs:9:15-9:20 expr	agree
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_redefineOperator10.fs:9:5-9:6 binder	agree
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/interactiveExprOrDefinitionsTerminator01b.fs	our-parse-errors
@@ -1402,6 +1453,7 @@ tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs	comp
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs	compared
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/BackgroundCompilerBenchmarks.fs	fcs-failed
 tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ce/CE100xnest10.fs	compared
+tests/benchmarks/FCSBenchmarks/CompilerServiceBenchmarks/ce/CE100xnest10.fs:6:27-6:28 binder	agree
 tests/fsharp/Compiler/CodeGen/EmittedIL/ComputedListExpressions.fs	compared
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs	compared
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:11:15-11:16 expr	agree
@@ -1534,9 +1586,13 @@ tests/fsharp/typecheck/sigs/neg24.fs:168:9-168:12 binder	agree
 tests/fsharp/typecheck/sigs/neg24.fs:303:9-303:12 binder	agree
 tests/fsharp/typecheck/sigs/neg24.fs:328:9-328:12 binder	agree
 tests/fsharp/typecheck/sigs/neg24.fs:334:9-334:12 binder	agree
+tests/fsharp/typecheck/sigs/neg24.fs:67:16-67:19 binder	agree
+tests/fsharp/typecheck/sigs/neg24.fs:67:24-67:27 binder	agree
 tests/fsharp/typecheck/sigs/neg24.fs:94:9-94:12 binder	agree
 tests/fsharp/typecheck/sigs/neg37_a.fs	compared
 tests/fsharp/typecheck/sigs/neg50.fs	compared
+tests/fsharp/typecheck/sigs/neg50.fs:36:27-36:28 binder	agree
+tests/fsharp/typecheck/sigs/neg50.fs:74:32-74:33 binder	agree
 tests/fsharp/typecheck/sigs/neg61.fs	compared
 tests/fsharp/typecheck/sigs/neg61.fs:112:5-113:10 unconverted-decl	"x16"
 tests/fsharp/typecheck/sigs/neg97.fs	compared
@@ -1560,8 +1616,11 @@ tests/fsharp/typecheck/sigs/pos12.fs:29:10-29:11 binder	agree
 tests/fsharp/typecheck/sigs/pos12.fs:30:10-30:11 binder	agree
 tests/fsharp/typecheck/sigs/pos24.fs	our-parse-errors
 tests/fsharp/typecheck/sigs/pos35.fs	compared
+tests/fsharp/typecheck/sigs/pos35.fs:100:45-100:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:100:57-100:64 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:108:9-108:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:109:9-109:11 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:10:46-10:47 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:110:9-110:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:111:9-111:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:112:9-112:11 binder	agree
@@ -1572,7 +1631,10 @@ tests/fsharp/typecheck/sigs/pos35.fs:116:9-116:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:117:9-117:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:118:9-118:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:119:9-119:12 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:11:46-11:47 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:120:9-120:12 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:12:46-12:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:13:46-13:47 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:143:9-143:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:144:9-144:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:145:9-145:11 binder	agree
@@ -1580,12 +1642,40 @@ tests/fsharp/typecheck/sigs/pos35.fs:146:9-146:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:147:9-147:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:148:9-148:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:149:9-149:11 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:14:46-14:47 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:150:9-150:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:151:9-151:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:152:9-152:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:153:9-153:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:154:9-154:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:155:9-155:12 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:15:46-15:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:169:45-169:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:169:57-169:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:170:45-170:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:170:57-170:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:171:45-171:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:171:57-171:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:172:45-172:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:172:57-172:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:173:45-173:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:173:57-173:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:174:45-174:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:174:57-174:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:175:45-175:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:175:57-175:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:176:45-176:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:176:57-176:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:177:45-177:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:177:57-177:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:178:45-178:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:178:57-178:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:179:45-179:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:179:57-179:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:180:45-180:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:180:57-180:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:181:45-181:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:181:57-181:64 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:189:9-189:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:190:9-190:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:191:9-191:11 binder	agree
@@ -1599,6 +1689,32 @@ tests/fsharp/typecheck/sigs/pos35.fs:198:9-198:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:199:9-199:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:200:9-200:12 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:201:9-201:12 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:235:45-235:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:235:57-235:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:236:45-236:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:236:57-236:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:237:45-237:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:237:57-237:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:238:45-238:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:238:57-238:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:239:45-239:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:239:57-239:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:240:45-240:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:240:57-240:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:241:45-241:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:241:57-241:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:242:45-242:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:242:57-242:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:243:45-243:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:243:57-243:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:244:45-244:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:244:57-244:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:245:45-245:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:245:57-245:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:246:45-246:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:246:57-246:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:247:45-247:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:247:57-247:64 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:255:9-255:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:256:9-256:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:257:9-257:11 binder	agree
@@ -1616,10 +1732,44 @@ tests/fsharp/typecheck/sigs/pos35.fs:28:9-28:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:29:9-29:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:30:9-30:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:31:9-31:11 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:50:46-50:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:51:46-51:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:52:46-52:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:53:46-53:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:54:46-54:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:55:46-55:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:56:46-56:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:57:46-57:47 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:69:9-69:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:70:9-70:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:71:9-71:11 binder	agree
 tests/fsharp/typecheck/sigs/pos35.fs:72:9-72:11 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:88:45-88:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:88:57-88:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:89:45-89:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:89:57-89:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:8:46-8:47 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:90:45-90:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:90:57-90:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:91:45-91:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:91:57-91:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:92:45-92:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:92:57-92:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:93:45-93:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:93:57-93:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:94:45-94:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:94:57-94:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:95:45-95:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:95:57-95:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:96:45-96:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:96:57-96:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:97:45-97:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:97:57-97:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:98:45-98:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:98:57-98:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:99:45-99:46 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:99:57-99:64 binder	agree
+tests/fsharp/typecheck/sigs/pos35.fs:9:46-9:47 binder	agree
 tests/service/data/SyntaxTree/Attribute/RangeOfAttributeWithTarget.fs	compared
 tests/service/data/SyntaxTree/Binding/RangeOfAttributeShouldBeIncludedInFullSynMemberDefnMemberProperty.fs	compared
 tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInSynModuleDeclLetBindingTyped.fs	compared
@@ -1716,6 +1866,7 @@ vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvid
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:166:14-178:18 unconverted-decl	"HasNoForwardTyping"
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:247:21-289:30 unconverted-decl	"PreOverType"
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:475:9-476:38 unconverted-decl	"spanIsNotCommentOrString"
+vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:88:23-88:40 binder	agree
 vsintegration/src/FSharp.Editor/CodeFixes/ChangeEqualsInFieldTypeToColon.fs	compared
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs	compared
 vsintegration/src/FSharp.Editor/CodeFixes/RenameParamToMatchSignature.fs	compared
@@ -1741,6 +1892,7 @@ vsintegration/src/FSharp.Editor/QuickInfo/QuickInfoProvider.fs	compared
 vsintegration/src/FSharp.Editor/QuickInfo/QuickInfoProvider.fs:26:9-26:110 unconverted-decl	"getQuickInfoItem"
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs	compared
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:181:28-182:32 unconverted-decl	"FilesChanged"
+vsintegration/src/FSharp.LanguageService/FSharpSource.fs:248:35-248:39 binder	agree
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:348:23-350:19 unconverted-decl	"GetParseTree"
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:429:25-430:21 unconverted-decl	"Completion"
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:523:25-524:24 unconverted-decl	"UncommentLines"
@@ -2172,6 +2324,8 @@ vsintegration/tests/FSharp.Editor.Tests/SignatureHelpProviderTests.fs:89:44-89:5
 vsintegration/tests/FSharp.Editor.Tests/SignatureHelpProviderTests.fs:89:67-89:73 binder	agree
 vsintegration/tests/FSharp.Editor.Tests/SignatureHelpProviderTests.fs:89:84-89:92 binder	agree
 vsintegration/tests/UnitTests/LegacyLanguageService/Tests.LanguageService.ErrorList.fs	compared
+vsintegration/tests/UnitTests/LegacyLanguageService/Tests.LanguageService.ErrorList.fs:64:59-64:71 binder	agree
+vsintegration/tests/UnitTests/LegacyLanguageService/Tests.LanguageService.ErrorList.fs:64:82-64:85 binder	agree
 vsintegration/tests/UnitTests/LegacyProjectSystem/Tests.ProjectSystem.Project.fs	compared
 vsintegration/tests/UnitTests/LegacyProjectSystem/Tests.ProjectSystem.Project.fs:40:21-54:11 unconverted-decl	"NewFolderOnProjectMenu"
 vsintegration/tests/UnitTests/Tests.Watson.fs	compared
