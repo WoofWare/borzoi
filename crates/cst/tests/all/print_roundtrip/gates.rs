@@ -10,7 +10,7 @@
 //! range, and a corresponding ungated form accepted at that same version.
 
 use borzoi_cst::language_version::FcsStage;
-use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
+use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName, ValueRef};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
@@ -34,11 +34,11 @@ fn ident(s: &str) -> Ident {
 }
 
 fn name<V: Version>(s: &str) -> Expr<V> {
-    Expr::Name(LongIdent::single(ident(s)))
+    Expr::Name(ValueRef::single(ident(s)))
 }
 
 fn var<V: Version>(s: &str) -> Pat<V> {
-    Pat::Name(LongIdent::single(ident(s)))
+    Pat::Name(ValueRef::single(ident(s)))
 }
 
 /// `let x () = e`.
@@ -211,10 +211,10 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
         (LanguageFeature::AccessorFunctionShorthand, || {
             // `ss |> Seq.map _.Length`, so `_` has a type when it is read.
             let map = Expr::App {
-                func: Box::new(Expr::Name(LongIdent(Vec1::new(
+                func: Box::new(Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
                     ident("Seq"),
                     vec![ident("map")],
-                )))),
+                ))))),
                 arg: Box::new(Expr::DotLambda {
                     gate: Available,
                     path: LongIdent::single(ident("Length")),

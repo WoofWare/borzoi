@@ -49,7 +49,7 @@ use std::collections::HashSet;
 use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
-use borzoi_print::names::{Ident, LongIdent, PrefixOperator, PrefixOperatorError};
+use borzoi_print::names::{Ident, LongIdent, PrefixOperator, PrefixOperatorError, ValueRef};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Comp, CompItem, Const, Expr, Float64, ImplFile, ListBody, ListComp, ModuleDecl, Stmt, StmtExpr,
@@ -625,7 +625,7 @@ fn a_splice_printed_as_a_prefix_application_checks_as_the_splice_does() {
 }
 
 fn name<V: Version>(text: &str) -> Expr<V> {
-    Expr::Name(LongIdent::single(Ident::new(text).expect("an identifier")))
+    Expr::Name(ValueRef::single(Ident::new(text).expect("an identifier")))
 }
 
 fn prefix<V: Version>(op: &PrefixOperator, arg: Expr<V>) -> Expr<V> {
@@ -695,13 +695,13 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
             "a dotted name",
             prefix(
                 op,
-                Expr::Name(LongIdent(
+                Expr::Name(ValueRef::Plain(LongIdent(
                     borzoi_print::vec::Vec1::from_vec(vec![
                         Ident::new("x").expect("an identifier"),
                         Ident::new("y").expect("an identifier"),
                     ])
                     .expect("two"),
-                )),
+                ))),
             ),
         ),
         (
@@ -719,7 +719,7 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
             prefix(
                 op,
                 Expr::TypeApp {
-                    head: TypeAppHead::Name(LongIdent::single(
+                    head: TypeAppHead::Name(ValueRef::single(
                         Ident::new("g").expect("an identifier"),
                     )),
                     args: borzoi_print::vec::Vec1::new(Type::Anon, Vec::new()),

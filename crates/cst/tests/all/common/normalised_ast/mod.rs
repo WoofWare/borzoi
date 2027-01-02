@@ -47,7 +47,9 @@ pub(super) fn canonicalise_scrutinee(
 // doesn't cover re-exports, hence the `unused_imports` allow here too.
 #[allow(unused_imports)]
 pub use self::{
-    decode::{collapse_interp_brace_digraphs, collapse_triple_interp_brace_digraphs},
+    decode::{
+        GLOBAL_KEYWORD, collapse_interp_brace_digraphs, collapse_triple_interp_brace_digraphs,
+    },
     from_cst::{
         fun_body_scaffold, impl_decl_unit, impl_module_header, normalise_const_lit,
         normalise_parse, sig_decl_unit, sig_module_header,

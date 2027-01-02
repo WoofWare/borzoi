@@ -21,8 +21,8 @@
 //! one, must be the list `new` builds from them.
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, LongIdent, Operator, TyparName, UnionCaseName,
-    ValueName, VarName,
+    EntityName, EntityPath, EntityRef, ExceptionName, Ident, LongIdent, Operator, TyparName,
+    UnionCaseName, ValueName, ValueRef, VarName,
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
@@ -125,12 +125,12 @@ pub(super) fn union<V: Version>(cases: &[&str]) -> TypeRepr<V> {
 }
 
 pub(super) fn int() -> Type {
-    Type::Name(LongIdent::single(ident("int")))
+    Type::Name(EntityRef::single(ident("int")))
 }
 
 pub(super) fn list_of_a<V: Version>() -> TypeRepr<V> {
     TypeRepr::Abbrev(Type::App {
-        head: LongIdent::single(ident("list")),
+        head: EntityRef::single(ident("list")),
         args: Vec1::new(
             Type::Var(TyparName::new("a").expect("a type variable")),
             Vec::new(),
@@ -184,7 +184,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             group(LetBindings::NonRec(Box::new(bind(
                 Vec::new(),
                 BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
-                    Pat::Name(LongIdent::single(ident("x"))),
+                    Pat::Name(ValueRef::single(ident("x"))),
                     Pat::Wildcard,
                     Vec::new(),
                 )))),
@@ -211,7 +211,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             "let (x as y)",
             group(LetBindings::NonRec(Box::new(binding(
                 BindingHead::Pattern(linear_pat(Pat::As {
-                    pat: Box::new(Pat::Name(LongIdent::single(ident("x")))),
+                    pat: Box::new(Pat::Name(ValueRef::single(ident("x")))),
                     alias: AsAlias::Var(VarName::new(ident(&format!("y{i}"))).expect("a variable")),
                 })),
             )))),
@@ -258,7 +258,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             "module X = List",
             ModuleDecl::ModuleAbbrev {
                 name: ident("X"),
-                target: LongIdent::single(ident("List")),
+                target: EntityRef::single(ident("List")),
             },
         ),
         (
@@ -333,7 +333,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             "Literal x",
             group(LetBindings::NonRec(Box::new(bind(
                 vec![Attribute {
-                    name: LongIdent::single(ident("Literal")),
+                    name: EntityRef::single(ident("Literal")),
                     args: ConstructorArgs::List(Args::Empty),
                 }],
                 BindingHead::Name {
@@ -723,7 +723,7 @@ fn attribute_target() -> impl Strategy<Value = &'static str> {
 /// `[<name(param = arg)>]`
 pub(super) fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribute<V> {
     Attribute {
-        name: LongIdent::single(ident(name)),
+        name: EntityRef::single(ident(name)),
         args: ConstructorArgs::List(Args::Named {
             positional: Vec::new(),
             named: NamedArgs::one(ident(param), arg),
@@ -734,7 +734,7 @@ pub(super) fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>)
 pub(super) fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
     let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
     Attribute {
-        name: LongIdent(Vec1::from_vec(segments).expect("a name")),
+        name: EntityRef::Plain(LongIdent(Vec1::from_vec(segments).expect("a name"))),
         args: ConstructorArgs::Value(Expr::Const(Const::String(arg.to_owned()))),
     }
 }
@@ -753,15 +753,15 @@ fn value_attributes<V: Version>() -> impl Strategy<Value = Vec<Attribute<V>>> {
 }
 
 pub(super) fn module_suffix_flags<V: Version>() -> Expr<V> {
-    Expr::Name(LongIdent(Vec1::new(
+    Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
         ident("CompilationRepresentationFlags"),
         vec![ident("ModuleSuffix")],
-    )))
+    ))))
 }
 
 pub(super) fn module_suffix<V: Version>() -> Attribute<V> {
     Attribute {
-        name: LongIdent::single(ident("CompilationRepresentation")),
+        name: EntityRef::single(ident("CompilationRepresentation")),
         args: ConstructorArgs::Value(module_suffix_flags()),
     }
 }
@@ -845,7 +845,7 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
             group(LetBindings::NonRec(Box::new(bind(
                 Vec::new(),
                 BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
-                    Pat::Name(LongIdent::single(ident(n))),
+                    Pat::Name(ValueRef::single(ident(n))),
                     Pat::Wildcard,
                     Vec::new(),
                 )))),
@@ -910,7 +910,7 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
             .prop_map(|(n, suffix)| module(n, suffix.into_iter().collect(), "v")),
         entity_name().prop_map(|n| ModuleDecl::ModuleAbbrev {
             name: ident(n),
-            target: LongIdent::single(ident("List")),
+            target: EntityRef::single(ident("List")),
         }),
     ]
 }
@@ -1112,11 +1112,11 @@ fn a_recursive_group_binds_each_name_once() {
 #[test]
 fn an_unreadable_attribute_refuses_what_it_marks() {
     let flags = Attribute::<DefaultVersion> {
-        name: LongIdent::single(ident("MethodImpl")),
-        args: ConstructorArgs::Value(Expr::Name(LongIdent(Vec1::new(
+        name: EntityRef::single(ident("MethodImpl")),
+        args: ConstructorArgs::Value(Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
             ident("MethodImplOptions"),
             vec![ident("NoInlining")],
-        )))),
+        ))))),
     };
     let marked = group(LetBindings::NonRec(Box::new(bind(
         vec![flags.clone()],
@@ -1177,8 +1177,8 @@ fn a_declaration_claims_no_name_twice() {
     let both = group::<DefaultVersion>(LetBindings::NonRec(Box::new(bind(
         Vec::new(),
         BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
-            Pat::Name(LongIdent::single(ident("x"))),
-            Pat::Name(LongIdent::single(ident("get_x"))),
+            Pat::Name(ValueRef::single(ident("x"))),
+            Pat::Name(ValueRef::single(ident("get_x"))),
             Vec::new(),
         )))),
         Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
@@ -1202,8 +1202,11 @@ fn a_pattern_name_may_match_a_case() {
     let union_y: ModuleDecl<V> = types(vec![("Y", vec![], union(&["X"]))]);
     let pattern: ModuleDecl<V> = group(LetBindings::NonRec(Box::new(bind(
         Vec::new(),
-        BindingHead::Pattern(linear_pat(Pat::Name(LongIdent::single(ident("X"))))),
-        Expr::Name(LongIdent(Vec1::new(ident("Y"), vec![ident("X")]))),
+        BindingHead::Pattern(linear_pat(Pat::Name(ValueRef::single(ident("X"))))),
+        Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
+            ident("Y"),
+            vec![ident("X")],
+        )))),
     ))));
     let value: ModuleDecl<V> = let_name(ValueName::Ident(ident("X")), false);
     for list in [
@@ -1314,14 +1317,14 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
     let obsolete = || LongIdent(Vec1::new(ident("System"), vec![ident("Obsolete")]));
     for attribute in [
         Attribute::<V> {
-            name: obsolete(),
+            name: EntityRef::Plain(obsolete()),
             args: ConstructorArgs::List(Args::Named {
                 positional: Vec::new(),
                 named: NamedArgs::one(ident("DiagnosticId"), x()),
             }),
         },
         Attribute {
-            name: obsolete(),
+            name: EntityRef::Plain(obsolete()),
             args: ConstructorArgs::List(Args::Named {
                 positional: vec![x()],
                 named: NamedArgs::one(
@@ -1331,7 +1334,7 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
             }),
         },
         Attribute {
-            name: obsolete(),
+            name: EntityRef::Plain(obsolete()),
             args: ConstructorArgs::List(Args::Positional(Vec2::new(
                 x(),
                 Expr::Const(Const::Bool(false)),
@@ -1499,7 +1502,7 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
         let in_pattern = group(LetBindings::NonRec(Box::new(bind(
             Vec::new(),
             BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
-                Pat::Name(LongIdent::single(ident(name))),
+                Pat::Name(ValueRef::single(ident(name))),
                 Pat::Wildcard,
                 Vec::new(),
             )))),
@@ -1579,10 +1582,10 @@ fn a_value_refusal_names_the_value_refused() {
 #[test]
 fn a_flags_argument_the_tree_cannot_read_declines_a_type() {
     type V = DefaultVersion;
-    let flags = Expr::Name(LongIdent(Vec1::new(
+    let flags = Expr::Name(ValueRef::Plain(LongIdent(Vec1::new(
         ident("CompilationRepresentationFlags"),
         vec![ident("None")],
-    )));
+    ))));
     let marked = TypeDefn::new(
         vec![named_attribute::<V>(
             "CompilationRepresentation",

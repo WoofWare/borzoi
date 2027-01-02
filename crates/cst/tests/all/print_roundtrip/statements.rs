@@ -21,7 +21,9 @@
 //! graded apart: the checker must accept each in a builder, and in a list or
 //! an array may refuse one for the literal's type and for nothing else.
 
-use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, PrefixOperator, ValueName};
+use borzoi_print::names::{
+    EntityRef, Ident, InfixOperator, LongIdent, Operator, PrefixOperator, ValueName, ValueRef,
+};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs,
@@ -44,11 +46,11 @@ fn ident(s: &str) -> Ident {
 }
 
 fn name<V: Version>(s: &str) -> Expr<V> {
-    Expr::Name(LongIdent::single(ident(s)))
+    Expr::Name(ValueRef::single(ident(s)))
 }
 
 fn var<V: Version>(s: &str) -> Pat<V> {
-    Pat::Name(LongIdent::single(ident(s)))
+    Pat::Name(ValueRef::single(ident(s)))
 }
 
 fn last<V: Version, K: Context>(s: Stmt<V, K>) -> Comp<V, K> {
@@ -713,7 +715,7 @@ fn object<V: Version>(names: &[&str]) -> Expr<V> {
     };
     Expr::Object(Box::new(InterfaceImpl {
         interface: NamedType {
-            name: LongIdent::single(ident("T")),
+            name: EntityRef::single(ident("T")),
             args: Vec::new(),
         },
         members: names.iter().map(member).collect(),
@@ -725,7 +727,7 @@ fn object<V: Version>(names: &[&str]) -> Expr<V> {
 /// two, and every other [`Expr`] variant.
 fn expression_forms<V: Version>() -> Vec<Expr<V>> {
     let n = || Box::new(name::<V>("a"));
-    let ty = || Type::Name(LongIdent::single(ident("T")));
+    let ty = || Type::Name(EntityRef::single(ident("T")));
     let clause = || {
         Vec1::new(
             MatchClause {
@@ -794,7 +796,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
         },
         Expr::New {
             ty: NamedType {
-                name: LongIdent::single(ident("T")),
+                name: EntityRef::single(ident("T")),
                 args: Vec::new(),
             },
             args: Box::new(ConstructorArgs::List(Args::Empty)),
@@ -802,11 +804,11 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
         object(&[]),
         object(&["M", "N"]),
         Expr::TypeApp {
-            head: TypeAppHead::Name(LongIdent::single(ident("a"))),
-            args: Vec1::new(Type::Name(LongIdent::single(ident("int"))), Vec::new()),
+            head: TypeAppHead::Name(ValueRef::single(ident("a"))),
+            args: Vec1::new(Type::Name(EntityRef::single(ident("int"))), Vec::new()),
         },
         Expr::Set {
-            target: LongIdent::single(ident("a")),
+            target: ValueRef::single(ident("a")),
             value: n(),
         },
         Expr::Lambda {

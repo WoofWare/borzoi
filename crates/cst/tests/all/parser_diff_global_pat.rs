@@ -11,8 +11,8 @@
 //! in `pat.rs`; the corpus file `tests/fsharp/core/namespaces/test.fs` (`|
 //! global.Microsoft.FSharp.Core.None -> …`) needs it.
 //!
-//! The normalised-AST projector strips a single surrounding backtick pair from
-//! each `SynLongIdent` segment, so both sides line up on the bare `global` text.
+//! The normaliser writes the keyword `global` as `` `global` ``, as FCS does, so that
+//! it differs from the identifier ` ``global`` `.
 //!
 //! Note the asymmetry with the expression side: a *bare* `global` (no `.`
 //! qualification) is a **valid** expression but an **invalid** pattern (FCS

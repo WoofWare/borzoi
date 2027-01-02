@@ -679,7 +679,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnonb.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningForOneCompiland.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningWithModNS01a.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/AsPrefix.fsx	printing-errors FS0039
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/AsPrefix.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/InNamespaceByItself.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/DontEscapeCommentFromString01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString001.fs	same
@@ -783,7 +783,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/Ref
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/lib.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Libraries/Core/NativeInterop/stackalloc/negativesize01.fs	differ warnings(+FS0009)
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/FileWithSameNameDiffExt.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Global01.fs	printing-errors FS0039
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Global01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing02.fs	same
 tests/benchmarks/FSharp.Benchmarks.Common/Categories.fs	same
@@ -910,8 +910,8 @@ tests/fsharp/typecheck/sigs/neg42.fs	same
 tests/fsharp/typecheck/sigs/neg_issue_3752.fs	same
 tests/fsharp/typecheck/sigs/pos06.fs	same
 tests/fsharp/typecheck/sigs/pos1281.fs	same
-tests/fsharp/typecheck/sigs/pos18.fs	printing-errors FS0039
-tests/fsharp/typecheck/sigs/pos19.fs	printing-errors FS0039
+tests/fsharp/typecheck/sigs/pos18.fs	same
+tests/fsharp/typecheck/sigs/pos19.fs	same
 tests/fsharp/typecheck/sigs/pos21.fs	same
 tests/fsharp/typecheck/sigs/pos25.fs	same
 tests/fsharp/typecheck/sigs/pos26.fs	same

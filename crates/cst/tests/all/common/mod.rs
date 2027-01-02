@@ -527,11 +527,16 @@ pub fn fcs_ast_batch_at(source: &Path, lang_text: &str) -> String {
 /// is checked as a script with the framework references of the runtime the
 /// oracle runs on, so it may use the BCL and FSharp.Core.
 pub fn fcs_check_diagnostics_at(source: &Path, lang_text: &str) -> String {
+    fcs_check_diagnostics_beside(source, &[], lang_text)
+}
+
+/// As [`fcs_check_diagnostics_at`], with references to the assemblies `refs` too.
+pub fn fcs_check_diagnostics_beside(source: &Path, refs: &[&Path], lang_text: &str) -> String {
     let oracle = Oracle::for_lang_text(lang_text);
     let request = serde_json::json!({
         "kind": "check-diagnostics",
         "path": source.display().to_string(),
-        "refs": [],
+        "refs": refs,
         "langversion": lang_text,
     });
     file_batch_pool(oracle).request_line(&request.to_string())

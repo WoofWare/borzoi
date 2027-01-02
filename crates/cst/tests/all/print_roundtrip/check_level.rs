@@ -329,6 +329,40 @@ struct Pair {
 /// verdict does not move when the printer stops writing the second.
 const PAIRS: &[Pair] = &[
     Pair {
+        name: "an interface's full name without `global.`",
+        original: "\
+namespace N
+type I =
+    abstract M : int -> int
+namespace Outer.N
+type I =
+    abstract M : int -> int
+namespace Use
+open Outer
+type Mock =
+    { F : int }
+    interface global.N.I with
+        member this.M x = x
+",
+        printing: Printing::Text(
+            "\
+namespace N
+type I =
+    abstract M : int -> int
+namespace Outer.N
+type I =
+    abstract M : int -> int
+namespace Use
+open Outer
+type Mock =
+    { F : int }
+    interface N.I with
+        member this.M x = x
+",
+        ),
+        verdict: "differ uses definitions",
+    },
+    Pair {
         name: "a unit parameter in parentheses",
         original: "let f () = 1\n",
         printing: Printing::Text("let f (()) = 1\n"),

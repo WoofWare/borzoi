@@ -6,7 +6,9 @@
 //! the reader supplies the corresponding constructor arguments.
 
 use borzoi_print::doc::DocComment;
-use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
+use borzoi_print::names::{
+    EntityPath, EntityRef, Ident, LongIdent, TyparName, ValueName, ValueRef,
+};
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr, ForDirection,
@@ -187,9 +189,9 @@ impl Writer {
                 self.tag(1);
                 self.expr(e)?;
             }
-            ModuleDecl::Open(path) => {
+            ModuleDecl::Open(name) => {
                 self.tag(2);
-                self.long_ident(path);
+                self.entity_ref(name);
             }
             ModuleDecl::NestedModule(NestedModule {
                 doc,
@@ -208,7 +210,7 @@ impl Writer {
             ModuleDecl::ModuleAbbrev { name, target } => {
                 self.tag(4);
                 self.ident(name);
-                self.long_ident(target);
+                self.entity_ref(target);
             }
             ModuleDecl::Types(defs) => {
                 self.tag(5);
@@ -256,7 +258,7 @@ impl Writer {
 
     fn attributes<V: Version>(&mut self, attributes: &[Attribute<V>]) -> Written {
         self.list(attributes, |w, Attribute { name, args }| {
-            w.long_ident(name);
+            w.entity_ref(name);
             w.constructor_args(args)
         })
     }
@@ -466,12 +468,12 @@ impl Writer {
     }
 
     fn named_type(&mut self, NamedType { name, args }: &NamedType) -> Written {
-        self.long_ident(name);
+        self.entity_ref(name);
         self.list(args, Self::ty)
     }
 
     fn type_extension<V: Version>(&mut self, extension: &TypeExtension<V>) -> Written {
-        self.long_ident(extension.name());
+        self.entity_ref(extension.name());
         self.typars(extension.typars());
         self.list(extension.members(), Self::member)
     }
@@ -591,6 +593,33 @@ impl Writer {
         path.segments().iter().for_each(|i| self.ident(i));
     }
 
+    fn entity_ref(&mut self, name: &EntityRef) {
+        match name {
+            EntityRef::Plain(path) => {
+                self.tag(0);
+                self.long_ident(path);
+            }
+            EntityRef::Global(path) => {
+                self.tag(1);
+                self.long_ident(path);
+            }
+        }
+    }
+
+    fn value_ref(&mut self, name: &ValueRef) {
+        match name {
+            ValueRef::Plain(path) => {
+                self.tag(0);
+                self.long_ident(path);
+            }
+            ValueRef::Global(segments) => {
+                self.tag(1);
+                self.uint(segments.as_slice().len() as u64);
+                segments.as_slice().iter().for_each(|i| self.ident(i));
+            }
+        }
+    }
+
     fn typars(&mut self, typars: &[TyparName]) {
         self.uint(typars.len() as u64);
         typars.iter().for_each(|t| self.string(t.as_str()));
@@ -691,9 +720,9 @@ impl Writer {
                 self.constant(c);
             }
             Expr::Null => self.tag(1),
-            Expr::Name(path) => {
+            Expr::Name(name) => {
                 self.tag(2);
-                self.long_ident(path);
+                self.value_ref(name);
             }
             Expr::OpValue(op) => {
                 self.tag(3);
@@ -747,7 +776,7 @@ impl Writer {
             }
             Expr::Set { target, value } => {
                 self.tag(13);
-                self.long_ident(target);
+                self.value_ref(target);
                 self.expr(value)?;
             }
             Expr::Lambda { params, body } => {
@@ -897,9 +926,9 @@ impl Writer {
 
     fn type_app_head<V: Version>(&mut self, head: &TypeAppHead<V>) -> Written {
         match head {
-            TypeAppHead::Name(path) => {
+            TypeAppHead::Name(name) => {
                 self.tag(0);
-                self.long_ident(path);
+                self.value_ref(name);
             }
             TypeAppHead::Member { expr, name } => {
                 self.tag(1);
@@ -1146,13 +1175,13 @@ impl Writer {
         self.enter()?;
         match p {
             Pat::Wildcard => self.tag(0),
-            Pat::Name(path) => {
+            Pat::Name(name) => {
                 self.tag(1);
-                self.long_ident(path);
+                self.value_ref(name);
             }
             Pat::Ctor { name, exprs, last } => {
                 self.tag(2);
-                self.long_ident(name);
+                self.value_ref(name);
                 self.list(exprs, |w, e| w.pat(e.pat()))?;
                 self.pat(last)?;
             }
@@ -1225,13 +1254,13 @@ impl Writer {
     fn ty(&mut self, ty: &Type) -> Written {
         self.enter()?;
         match ty {
-            Type::Name(path) => {
+            Type::Name(name) => {
                 self.tag(0);
-                self.long_ident(path);
+                self.entity_ref(name);
             }
             Type::App { head, args } => {
                 self.tag(1);
-                self.long_ident(head);
+                self.entity_ref(head);
                 self.list(args.as_slice(), Self::ty)?;
             }
             Type::Var(t) => {

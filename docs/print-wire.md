@@ -77,9 +77,9 @@ ModuleBody =
 ModuleDecl* =
   | 0 Let bindings:LetBindings
   | 1 Expr expr:Expr
-  | 2 Open path:LongIdent
+  | 2 Open name:EntityRef
   | 3 NestedModule doc:DocComment? attributes:[Attribute] access:Access? name:EntityName body:ModuleBody
-  | 4 ModuleAbbrev name:Ident target:LongIdent
+  | 4 ModuleAbbrev name:Ident target:EntityRef
   | 5 Types defs:[TypeDefn 1]
   | 6 Exception defn:ExceptionDefn
   | 7 Extension extension:TypeExtension
@@ -93,7 +93,7 @@ DocComment =
   | 0 Text text:DocText
   | 1 Xml xml:DocXml
 
-Attribute = name:LongIdent args:ConstructorArgs
+Attribute = name:EntityRef args:ConstructorArgs
 
 ConstructorArgs =
   | 0 Value expr:Expr
@@ -145,9 +145,9 @@ TypeMember =
 
 InterfaceImpl = interface:NamedType members:[InstanceMember]
 
-NamedType = name:LongIdent args:[Type]
+NamedType = name:EntityRef args:[Type]
 
-TypeExtension = name:LongIdent typars:[TyparName] members:[Member 1]
+TypeExtension = name:EntityRef typars:[TyparName] members:[Member 1]
 
 Member =
   | 0 Static member:MemberDefn
@@ -183,7 +183,7 @@ ParamGroup =
 Expr* =
   | 0 Const value:Const
   | 1 Null
-  | 2 Name path:LongIdent
+  | 2 Name name:ValueRef
   | 3 OpValue op:Operator
   | 4 App func:Expr arg:Expr
   | 5 MethodApp func:Expr args:Args
@@ -194,7 +194,7 @@ Expr* =
   | 10 Array body:ListBody?
   | 11 Record copy:Expr? fields:[FieldValue 1]
   | 12 FieldGet expr:Expr field:Ident
-  | 13 Set target:LongIdent value:Expr
+  | 13 Set target:ValueRef value:Expr
   | 14 Lambda params:[Pat 1] body:Expr
   | 15 Function clauses:[MatchClause 1]
   | 16 Match scrutinee:Expr clauses:[MatchClause 1]
@@ -223,7 +223,7 @@ Expr* =
   | 39 New ty:NamedType args:ConstructorArgs
 
 TypeAppHead =
-  | 0 Name path:LongIdent
+  | 0 Name name:ValueRef
   | 1 Member expr:Expr name:Ident
 
 FieldValue = name:LongIdent value:Expr
@@ -283,8 +283,8 @@ CompClause = pat:Pat guard:Expr? body:Comp
 
 Pat* =
   | 0 Wildcard
-  | 1 Name path:LongIdent
-  | 2 Ctor name:LongIdent exprs:[Pat] last:Pat
+  | 1 Name name:ValueRef
+  | 2 Ctor name:ValueRef exprs:[Pat] last:Pat
   | 3 Const value:Const
   | 4 Null
   | 5 Tuple items:[Pat 2]
@@ -305,8 +305,8 @@ AsAlias =
   | 1 Pat pat:Pat                               -- from F# 6.0
 
 Type* =
-  | 0 Name path:LongIdent
-  | 1 App head:LongIdent args:[Type 1]
+  | 0 Name name:EntityRef
+  | 1 App head:EntityRef args:[Type 1]
   | 2 Var name:TyparName
   | 3 Fun arg:Type ret:Type
   | 4 Tuple items:[Type 2]
@@ -334,6 +334,14 @@ Const =
 ValueName =
   | 0 Ident name:Ident
   | 1 Operator name:Operator
+
+EntityRef =
+  | 0 Plain path:LongIdent
+  | 1 Global path:LongIdent                     -- `global.A.B`
+
+ValueRef =
+  | 0 Plain path:LongIdent
+  | 1 Global segments:[Ident 2]                 -- `global.A.B`
 
 LongIdent = segments:[Ident 1]
 EntityPath = segments:[EntityName 1]
@@ -426,6 +434,14 @@ Where two forms look alike, or a name does not say enough:
   compares it with the version in a request, or with the project's.
 - A name is written without double backticks. The printer adds them where F# needs them. In a
   [syntax tree](syntax-wire.md) a name has the backticks that the file gave it.
+- An `EntityRef` or a `ValueRef` is `A.B` if it is `Plain`, and `global.A.B` if it is `Global`. F# looks a
+  plain name up in everything that is open before it tries the root. So after `open Outer`, where
+  `Outer` has a namespace `System`, `System.Int32` means `Outer.System.Int32`. Use `Global` for a full
+  name that always has to mean the same thing, such as the interface that a mock implements.
+- A `Global` `ValueRef` has at least two names, because F# ignores the `global` in an expression with only
+  one, such as `global.C ()`. To construct a type that is in no namespace, use `New`. F# doesn't find a
+  declaration of the `Global` namespace in the same file from any `global` name, and says so (FS0039).
+- The `Ident` `global` is an ordinary name, which is printed in double backticks. It never means the root.
 - A `DocComment` is the `///` lines before a declaration, without the slashes and the one space
   that follows them. A `\n` separates two lines. F# reads it as XML if the first line that isn't
   empty starts with `<`, and otherwise as plain text; the variant has to agree. The field `doc` of a
