@@ -1777,7 +1777,23 @@ impl<'src> Parser<'src> {
             // closers (the Stage A sibling-decl discipline).
             while self.peek_obj_expr_interface_follows() {
                 self.drain_close_virtuals_before_interface();
-                self.parse_interface_member(false);
+                let took_both_ends = self.parse_interface_member(false);
+                // An `interface` further right than the `new` leaves the `with`
+                // before it open. That one's `ODECLEND` comes here, after this
+                // interface's own end, and FCS has a place for both: the
+                // `opt_declEnd` of `objExprBindings` and the one of
+                // `objExprInterface: interfaceMember appType opt_objExprBindings
+                // opt_declEnd`. After an `end`, the members took it already.
+                // One that starts after the `}` is what an `in` there gives, and
+                // ends a `let` around the braces.
+                if !took_both_ends
+                    && let Some((_, end)) = self.peek()
+                    && self
+                        .next_non_trivia_raw_at_pos_with_span()
+                        .is_some_and(|(_, next)| end.start <= next.start)
+                {
+                    self.eat_zero_width_virtual(Virtual::DeclEnd);
+                }
             }
             // `parse_with_augmentation_members` drains the member block's own
             // close virtuals (its `OBLOCKEND` + the `with`'s `ODECLEND`), leaving

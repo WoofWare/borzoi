@@ -398,7 +398,9 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::WITH_TOK);
                     // The augment's closed-block flag drives a following `and`
                     // continuation (`type T with member … and U = …`).
-                    return self.parse_with_augmentation_members(true, true);
+                    return self
+                        .parse_with_augmentation_members(true, true)
+                        .closed_block;
                 }
                 Some((Ok(FilteredToken::Virtual(Virtual::With)), sp)) => {
                     let span = sp.clone();

@@ -2229,7 +2229,11 @@ impl<'src> Parser<'src> {
     /// left unconsumed (the caller's trailing-body handling skips it) rather than
     /// parsed as impl-style `with member … = …` definitions. The impl form
     /// (`sig = false`, `SynMemberDefn.Interface`) keeps the optional `with`.
-    pub(super) fn parse_interface_member(&mut self, sig: bool) {
+    ///
+    /// Returns whether its members ended with an `end` and an `ODECLEND` after it
+    /// ([`AugmentationEnd::took_both_ends`](super::decls_type::AugmentationEnd)).
+    pub(super) fn parse_interface_member(&mut self, sig: bool) -> bool {
+        let mut took_both_ends = false;
         self.builder.start_node(SyntaxKind::INTERFACE_IMPL);
         // The relabelled `interface` keyword (the `OWITH`/`OffsideLet` pattern):
         // the virtual carries the keyword's span, and the raw `Token::Interface`
@@ -2293,9 +2297,12 @@ impl<'src> Parser<'src> {
             // caller's stray-token recovery rather than consumed into a
             // valid-looking empty implementation. (Type/exception augmentations
             // pass `true`, since an empty augmentation *is* FCS-valid.)
-            self.parse_with_augmentation_members(false, false);
+            took_both_ends = self
+                .parse_with_augmentation_members(false, false)
+                .took_both_ends;
         }
         self.builder.finish_node(); // INTERFACE_IMPL
+        took_both_ends
     }
 
     /// Attempt to parse one top-level declaration. Returns `false` if the

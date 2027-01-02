@@ -7,6 +7,18 @@
 
 use super::*;
 
+/// What ended the members behind a `with`
+/// ([`Parser::parse_with_augmentation_members`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AugmentationEnd {
+    /// Whether the members had an offside block of their own and it closed
+    /// (as for [`Parser::parse_type_defn_repr`]).
+    pub(super) closed_block: bool,
+    /// Whether there was an `end`, and then an `ODECLEND` too. Without an
+    /// `end`, the `ODECLEND` is the members' own.
+    pub(super) took_both_ends: bool,
+}
+
 /// Which type production one `or`-separated SRTP support alternative is, per
 /// FCS's grammar — see [`Parser::parse_type_alt_operand`], whose two callers
 /// disagree because FCS's do.
@@ -1724,7 +1736,9 @@ impl<'src> Parser<'src> {
             // The augment owns the member block's close virtuals; its
             // closed-block result is what precedes a potential `and`
             // continuation, so it replaces the repr's.
-            let aug_closed = self.parse_with_augmentation_members(false, true);
+            let aug_closed = self
+                .parse_with_augmentation_members(false, true)
+                .closed_block;
             return TypeDefnReprOutcome {
                 closed_block: aug_closed,
                 is_object_model,
@@ -1788,6 +1802,7 @@ impl<'src> Parser<'src> {
         self.bump_into(SyntaxKind::WITH_TOK);
         self.builder.finish_node(); // OBJECT_MODEL_REPR (empty: Augmentation marker)
         self.parse_with_augmentation_members(false, true)
+            .closed_block
     }
 
     /// Parse the body of a `with`-augmentation *after* the `with` keyword has
@@ -1833,13 +1848,12 @@ impl<'src> Parser<'src> {
     /// an empty block only claims an `end` that is *not offside* (see the close
     /// logic). A *non-empty* block always claims its `end` regardless of the flag.
     ///
-    /// Returns `closed_block` (mirroring [`Self::parse_type_defn_repr`]): `true`
-    /// iff the augment opened **and** closed its offside member block.
+    /// Returns which of its ends were there ([`AugmentationEnd`]).
     pub(super) fn parse_with_augmentation_members(
         &mut self,
         sig: bool,
         empty_block_takes_end: bool,
-    ) -> bool {
+    ) -> AugmentationEnd {
         // Opening `OBLOCKBEGIN` — consume as a zero-width ERROR (mirror
         // `parse_type_defn_repr`). Keep its span: for an *empty* block it is the
         // offside discriminant for a trailing explicit `end` (see the close below).
@@ -1942,6 +1956,7 @@ impl<'src> Parser<'src> {
         // earlier span). So an empty block claims its `end` iff the opening
         // `OBLOCKBEGIN` coincides with this `OEND`; an offside `end` is left to the
         // caller's stray-token recovery, matching FCS's rejection.
+        let mut took_end = false;
         if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) = self.peek().cloned()
             && matches!(
                 self.next_non_trivia_raw_at_pos_with_span(),
@@ -1954,15 +1969,13 @@ impl<'src> Parser<'src> {
             self.emit_text(SyntaxKind::END_TOK, end_span);
             self.raw_pos += 1;
             self.filtered.advance();
+            took_end = true;
         }
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
+        let took_decl_end = self.eat_zero_width_virtual(Virtual::DeclEnd);
+        AugmentationEnd {
+            closed_block,
+            took_both_ends: took_end && took_decl_end,
         }
-        closed_block
     }
 
     /// Parse the value-binding block of an object expression —
