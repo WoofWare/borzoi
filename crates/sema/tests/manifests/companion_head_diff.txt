@@ -155,7 +155,7 @@ CB0NCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NCYX type`0	
 CB0NCYX/leaf	silent	ours -	fcs -
 CB0NCZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0NCZX.CB0NCZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NCZX.CB0NCZX module`0
 CB0NCZX/leaf	silent	ours -	fcs -
-CB0NFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0NFED type`0	fcs -
+CB0NFED/head	silent	ours -	fcs -
 CB0NFED/leaf	silent	ours -	fcs -
 CB0NFEX/head	silent	ours -	fcs -
 CB0NFEX/leaf	silent	ours -	fcs -
@@ -169,7 +169,7 @@ CB0NGTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NGTD type`0	
 CB0NGTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NGTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NGTX type`0
 CB0NNTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NNTD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NNTD type`0
 CB0NNTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NNTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NNTX type`0
-CB0NRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0NRED type`0	fcs -
+CB0NRED/head	silent	ours -	fcs -
 CB0NRED/leaf	silent	ours -	fcs -
 CB0NREX/head	silent	ours -	fcs -
 CB0NREX/leaf	silent	ours -	fcs -
@@ -179,7 +179,7 @@ CB0NRQD/head	silent	ours -	fcs -
 CB0NRQD/leaf	silent	ours -	fcs -
 CB0NRQX/head	silent	ours -	fcs -
 CB0NRQX/leaf	silent	ours -	fcs -
-CB0NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0NSED type`0	fcs -
+CB0NSED/head	silent	ours -	fcs -
 CB0NSED/leaf	silent	ours -	fcs -
 CB0NSEX/head	silent	ours -	fcs -
 CB0NSEX/leaf	silent	ours -	fcs -
@@ -205,7 +205,7 @@ CB0NSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NSYX type`0	
 CB0NSYX/leaf	silent	ours -	fcs -
 CB0NSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX module`0
 CB0NSZX/leaf	silent	ours -	fcs -
-CB0NUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0NUED type`0	fcs -
+CB0NUED/head	silent	ours -	fcs -
 CB0NUED/leaf	silent	ours -	fcs -
 CB0NUEX/head	silent	ours -	fcs -
 CB0NUEX/leaf	silent	ours -	fcs -
@@ -431,7 +431,7 @@ CB0iNCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCYX type`
 CB0iNCYX/leaf	silent	ours -	fcs -
 CB0iNCZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX module`0
 CB0iNCZX/leaf	silent	ours -	fcs -
-CB0iNFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0iNFED type`0	fcs -
+CB0iNFED/head	silent	ours -	fcs -
 CB0iNFED/leaf	silent	ours -	fcs -
 CB0iNFEX/head	silent	ours -	fcs -
 CB0iNFEX/leaf	silent	ours -	fcs -
@@ -441,7 +441,7 @@ CB0iNFQD/head	silent	ours -	fcs -
 CB0iNFQD/leaf	silent	ours -	fcs -
 CB0iNFQX/head	silent	ours -	fcs -
 CB0iNFQX/leaf	silent	ours -	fcs -
-CB0iNRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0iNRED type`0	fcs -
+CB0iNRED/head	silent	ours -	fcs -
 CB0iNRED/leaf	silent	ours -	fcs -
 CB0iNREX/head	silent	ours -	fcs -
 CB0iNREX/leaf	silent	ours -	fcs -
@@ -451,7 +451,7 @@ CB0iNRQD/head	silent	ours -	fcs -
 CB0iNRQD/leaf	silent	ours -	fcs -
 CB0iNRQX/head	silent	ours -	fcs -
 CB0iNRQX/leaf	silent	ours -	fcs -
-CB0iNSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0iNSED type`0	fcs -
+CB0iNSED/head	silent	ours -	fcs -
 CB0iNSED/leaf	silent	ours -	fcs -
 CB0iNSEX/head	silent	ours -	fcs -
 CB0iNSEX/leaf	silent	ours -	fcs -
@@ -477,7 +477,7 @@ CB0iNSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSYX type`
 CB0iNSYX/leaf	silent	ours -	fcs -
 CB0iNSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX module`0
 CB0iNSZX/leaf	silent	ours -	fcs -
-CB0iNUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0iNUED type`0	fcs -
+CB0iNUED/head	silent	ours -	fcs -
 CB0iNUED/leaf	silent	ours -	fcs -
 CB0iNUEX/head	silent	ours -	fcs -
 CB0iNUEX/leaf	silent	ours -	fcs -
@@ -701,7 +701,7 @@ CB1NCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCYX module`
 CB1NCYX/leaf	silent	ours -	fcs -
 CB1NCZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1NCZX.CB1NCZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NCZX.CB1NCZX module`0
 CB1NCZX/leaf	silent	ours -	fcs -
-CB1NFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1NFED type`0	fcs -
+CB1NFED/head	silent	ours -	fcs -
 CB1NFED/leaf	silent	ours -	fcs -
 CB1NFEX/head	silent	ours -	fcs -
 CB1NFEX/leaf	silent	ours -	fcs -
@@ -711,7 +711,7 @@ CB1NFQD/head	silent	ours -	fcs -
 CB1NFQD/leaf	silent	ours -	fcs -
 CB1NFQX/head	silent	ours -	fcs -
 CB1NFQX/leaf	silent	ours -	fcs -
-CB1NRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1NRED type`0	fcs -
+CB1NRED/head	silent	ours -	fcs -
 CB1NRED/leaf	silent	ours -	fcs -
 CB1NREX/head	silent	ours -	fcs -
 CB1NREX/leaf	silent	ours -	fcs -
@@ -721,7 +721,7 @@ CB1NRQD/head	silent	ours -	fcs -
 CB1NRQD/leaf	silent	ours -	fcs -
 CB1NRQX/head	silent	ours -	fcs -
 CB1NRQX/leaf	silent	ours -	fcs -
-CB1NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1NSED type`0	fcs -
+CB1NSED/head	silent	ours -	fcs -
 CB1NSED/leaf	silent	ours -	fcs -
 CB1NSEX/head	silent	ours -	fcs -
 CB1NSEX/leaf	silent	ours -	fcs -
@@ -747,7 +747,7 @@ CB1NSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NSYX module`
 CB1NSYX/leaf	silent	ours -	fcs -
 CB1NSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1NSZX.CB1NSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NSZX.CB1NSZX module`0
 CB1NSZX/leaf	silent	ours -	fcs -
-CB1NUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1NUED type`0	fcs -
+CB1NUED/head	silent	ours -	fcs -
 CB1NUED/leaf	silent	ours -	fcs -
 CB1NUEX/head	silent	ours -	fcs -
 CB1NUEX/leaf	silent	ours -	fcs -
@@ -969,7 +969,7 @@ CB1eNCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCYX modul
 CB1eNCYX/leaf	silent	ours -	fcs -
 CB1eNCZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNCZX.CB1eNCZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNCZX.CB1eNCZX module`0
 CB1eNCZX/leaf	silent	ours -	fcs -
-CB1eNFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1eNFED type`0	fcs -
+CB1eNFED/head	silent	ours -	fcs -
 CB1eNFED/leaf	silent	ours -	fcs -
 CB1eNFEX/head	silent	ours -	fcs -
 CB1eNFEX/leaf	silent	ours -	fcs -
@@ -979,7 +979,7 @@ CB1eNFQD/head	silent	ours -	fcs -
 CB1eNFQD/leaf	silent	ours -	fcs -
 CB1eNFQX/head	silent	ours -	fcs -
 CB1eNFQX/leaf	silent	ours -	fcs -
-CB1eNRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1eNRED type`0	fcs -
+CB1eNRED/head	silent	ours -	fcs -
 CB1eNRED/leaf	silent	ours -	fcs -
 CB1eNREX/head	silent	ours -	fcs -
 CB1eNREX/leaf	silent	ours -	fcs -
@@ -989,7 +989,7 @@ CB1eNRQD/head	silent	ours -	fcs -
 CB1eNRQD/leaf	silent	ours -	fcs -
 CB1eNRQX/head	silent	ours -	fcs -
 CB1eNRQX/leaf	silent	ours -	fcs -
-CB1eNSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1eNSED type`0	fcs -
+CB1eNSED/head	silent	ours -	fcs -
 CB1eNSED/leaf	silent	ours -	fcs -
 CB1eNSEX/head	silent	ours -	fcs -
 CB1eNSEX/leaf	silent	ours -	fcs -
@@ -1015,7 +1015,7 @@ CB1eNSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSYX modul
 CB1eNSYX/leaf	silent	ours -	fcs -
 CB1eNSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNSZX.CB1eNSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNSZX.CB1eNSZX module`0
 CB1eNSZX/leaf	silent	ours -	fcs -
-CB1eNUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1eNUED type`0	fcs -
+CB1eNUED/head	silent	ours -	fcs -
 CB1eNUED/leaf	silent	ours -	fcs -
 CB1eNUEX/head	silent	ours -	fcs -
 CB1eNUEX/leaf	silent	ours -	fcs -
@@ -1135,7 +1135,7 @@ CT0NCYX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NCYX typ
 CT0NCYX/leaf	silent	ours -	fcs -
 CT0NCZX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCT0NCZX.CT0NCZX type`0	fcs -
 CT0NCZX/leaf	silent	ours -	fcs -
-CT0NFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT0NFED type`0	fcs -
+CT0NFED/head	silent	ours -	fcs -
 CT0NFED/leaf	silent	ours -	fcs -
 CT0NFEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NFEX type`0	fcs -
 CT0NFEX/leaf	silent	ours -	fcs -
@@ -1149,7 +1149,7 @@ CT0NGTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NGTD type`0	
 CT0NGTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NGTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NGTX type`0
 CT0NNTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NNTD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NNTD type`0
 CT0NNTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NNTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NNTX type`0
-CT0NRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT0NRED type`0	fcs -
+CT0NRED/head	silent	ours -	fcs -
 CT0NRED/leaf	silent	ours -	fcs -
 CT0NREX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NREX type`0	fcs -
 CT0NREX/leaf	silent	ours -	fcs -
@@ -1159,7 +1159,7 @@ CT0NRQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NRQD typ
 CT0NRQD/leaf	silent	ours -	fcs -
 CT0NRQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NRQX type`0	fcs -
 CT0NRQX/leaf	silent	ours -	fcs -
-CT0NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT0NSED type`0	fcs -
+CT0NSED/head	silent	ours -	fcs -
 CT0NSED/leaf	silent	ours -	fcs -
 CT0NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSEX type`0	fcs -
 CT0NSEX/leaf	silent	ours -	fcs -
@@ -1185,7 +1185,7 @@ CT0NSYX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSYX typ
 CT0NSYX/leaf	silent	ours -	fcs -
 CT0NSZX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCT0NSZX.CT0NSZX type`0	fcs -
 CT0NSZX/leaf	silent	ours -	fcs -
-CT0NUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT0NUED type`0	fcs -
+CT0NUED/head	silent	ours -	fcs -
 CT0NUED/leaf	silent	ours -	fcs -
 CT0NUEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NUEX type`0	fcs -
 CT0NUEX/leaf	silent	ours -	fcs -
@@ -1279,7 +1279,7 @@ CT1NCYX/head	silent	ours -	fcs -
 CT1NCYX/leaf	silent	ours -	fcs -
 CT1NCZX/head	silent	ours -	fcs -
 CT1NCZX/leaf	silent	ours -	fcs -
-CT1NFED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT1NFED type`0	fcs -
+CT1NFED/head	silent	ours -	fcs -
 CT1NFED/leaf	silent	ours -	fcs -
 CT1NFEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NFEX type`1	fcs -
 CT1NFEX/leaf	silent	ours -	fcs -
@@ -1289,7 +1289,7 @@ CT1NFQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NFQD typ
 CT1NFQD/leaf	silent	ours -	fcs -
 CT1NFQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NFQX type`1	fcs -
 CT1NFQX/leaf	silent	ours -	fcs -
-CT1NRED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT1NRED type`0	fcs -
+CT1NRED/head	silent	ours -	fcs -
 CT1NRED/leaf	silent	ours -	fcs -
 CT1NREX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NREX type`1	fcs -
 CT1NREX/leaf	silent	ours -	fcs -
@@ -1299,7 +1299,7 @@ CT1NRQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NRQD typ
 CT1NRQD/leaf	silent	ours -	fcs -
 CT1NRQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NRQX type`1	fcs -
 CT1NRQX/leaf	silent	ours -	fcs -
-CT1NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT1NSED type`0	fcs -
+CT1NSED/head	silent	ours -	fcs -
 CT1NSED/leaf	silent	ours -	fcs -
 CT1NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NSEX type`1	fcs -
 CT1NSEX/leaf	silent	ours -	fcs -
@@ -1325,7 +1325,7 @@ CT1NSYX/head	silent	ours -	fcs -
 CT1NSYX/leaf	silent	ours -	fcs -
 CT1NSZX/head	silent	ours -	fcs -
 CT1NSZX/leaf	silent	ours -	fcs -
-CT1NUED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT1NUED type`0	fcs -
+CT1NUED/head	silent	ours -	fcs -
 CT1NUED/leaf	silent	ours -	fcs -
 CT1NUEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NUEX type`1	fcs -
 CT1NUEX/leaf	silent	ours -	fcs -

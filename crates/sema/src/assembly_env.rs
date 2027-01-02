@@ -969,6 +969,8 @@ pub struct AssemblyEnv {
     custom_operation_alias: std::sync::OnceLock<CoreAttributeAliases>,
     /// Memo for [`Self::slot_attribute_aliases`].
     slot_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
+    /// Memo for [`Self::types_called`]: a scan of every entity.
+    types_by_canonical_name: std::sync::OnceLock<HashMap<String, Vec<EntityHandle>>>,
     /// Whether the set of loaded-DLL identities is **incomplete** — some DLL the
     /// env cannot name is present. A referenced CCU is pickled only by simple
     /// name, so an unnameable DLL could *be* that name: its presence makes
@@ -1666,7 +1668,7 @@ impl AssemblyEnv {
                 // them or even name the identity, and their extensions (if any) are
                 // invisible, so the extension surface is unknowable (review, GPT-5.6).
                 env.extension_surface_unknowable = true;
-                env.existence.mark_unknowable();
+                env.existence.mark_auto_opens_unknowable();
             }
             tagged.extend(roots.into_iter().map(move |r| {
                 (
@@ -2110,7 +2112,7 @@ impl AssemblyEnv {
                         // unknowable and the OV-6 gate must defer wholesale (review,
                         // GPT-5.6).
                         self.extension_surface_unknowable = true;
-                        self.existence.mark_unknowable();
+                        self.existence.mark_auto_opens_unknowable();
                     }
                     continue;
                 }
@@ -5234,6 +5236,131 @@ impl AssemblyEnv {
                 .chain(below.into_iter().skip(1))
                 .any(|id| dropped.contains_id(names, id))
         }
+    }
+
+    /// Whether F# may find the static member `next` in another type called `name`
+    /// than `taken`, as an extension of that type or of one above it.
+    ///
+    /// F# tries all types of a name, in an order of its own, and takes the first
+    /// that has the next name of a path. So where this is false, no extension of
+    /// `next` can make it take another type than `taken`. Every type of the name
+    /// counts, whatever its accessibility, its number of type parameters and its
+    /// place, in scope or not.
+    pub(crate) fn an_extension_may_be_of_another_type(
+        &self,
+        taken: EntityHandle,
+        name: &str,
+        next: &str,
+    ) -> bool {
+        let extended = self.existence.types_with_static_extension(next);
+        let synthetic = self.existence.extensions_from_entities()
+            && self
+                .top_level_types
+                .iter()
+                .any(|&h| self.entity_tree_has_extension_named(h, next, true));
+        let name = existence::canonical(name);
+        let others = || self.types_called(&name).filter(|&h| h != taken);
+        let Some(extended) = extended.filter(|_| !synthetic) else {
+            return others().next().is_some();
+        };
+        extended.into_iter().any(|path| {
+            let Some(path) = path else {
+                return others().next().is_some();
+            };
+            let types = self.types_at(path);
+            if types.is_empty() {
+                // It may be a type above any other, or be one of the name itself.
+                return path.last() == Some(&name) || others().next().is_some();
+            }
+            others().any(|other| self.may_be_or_inherit_from(other, &types))
+        })
+    }
+
+    /// Every type whose canonical F# or .NET name is `name`, wherever it is.
+    fn types_called(&self, name: &str) -> impl Iterator<Item = EntityHandle> + '_ {
+        let by_name = self.types_by_canonical_name.get_or_init(|| {
+            let mut by_name: HashMap<String, Vec<EntityHandle>> = HashMap::default();
+            for handle in (0..self.nodes.len()).map(EntityHandle::new) {
+                if self.is_authoritative_module(handle) {
+                    continue;
+                }
+                let entity = self.entity(handle);
+                let compiled = existence::canonical(&entity.name);
+                let source = entity.source_name.as_deref().map(existence::canonical);
+                if let Some(source) = source.filter(|source| *source != compiled) {
+                    by_name.entry(source).or_default().push(handle);
+                }
+                by_name.entry(compiled).or_default().push(handle);
+            }
+            by_name
+        });
+        by_name.get(name).into_iter().flatten().copied()
+    }
+
+    /// Every type at the canonical path `path`, which has its namespaces too.
+    fn types_at(&self, path: &[String]) -> Vec<EntityHandle> {
+        let Some(name) = path.last() else {
+            return Vec::new();
+        };
+        let at_path = |&handle: &EntityHandle| {
+            let chain = self.enclosing_chain_from_root(handle).unwrap_or_default();
+            let namespace = chain.first().map(|&root| &self.entity(root).namespace);
+            let mut own: Vec<String> = namespace.cloned().unwrap_or_default();
+            own.extend(chain.iter().map(|&h| self.display_name(h)));
+            // The last name is the one that it was found by.
+            own.len() == path.len()
+                && existence::canonical_path(&own[..own.len() - 1]) == path[..path.len() - 1]
+        };
+        self.types_called(name).filter(at_path).collect()
+    }
+
+    /// Whether `handle` may be one of `types`, or have one of them above it. It may
+    /// have any type above it that we can't find by its name.
+    fn may_be_or_inherit_from(&self, handle: EntityHandle, types: &[EntityHandle]) -> bool {
+        let everything = |&h: &EntityHandle| {
+            let entity = self.entity(h);
+            entity.name == "Object" && entity.namespace == ["System"]
+        };
+        if types.iter().any(everything) {
+            return true;
+        }
+        let mut seen: HashSet<EntityHandle> = HashSet::default();
+        let mut todo = vec![handle];
+        while let Some(h) = todo.pop() {
+            if types.contains(&h) {
+                return true;
+            }
+            if !seen.insert(h) {
+                continue;
+            }
+            if self.is_abbreviation(h) {
+                match self.resolve_abbreviation_tycon(h) {
+                    Some(target) => todo.push(target),
+                    None => return true,
+                }
+                continue;
+            }
+            let entity = self.entity(h);
+            for above in entity.base_type.iter().chain(&entity.interfaces) {
+                if is_system_object(above) {
+                    continue;
+                }
+                let TypeRef::Named {
+                    namespace, name, ..
+                } = above
+                else {
+                    return true;
+                };
+                let mut path = namespace.clone();
+                path.extend(name.split('/').map(str::to_owned));
+                let found = self.types_at(&existence::canonical_path(&path));
+                if found.is_empty() {
+                    return true;
+                }
+                todo.extend(found);
+            }
+        }
+        false
     }
 
     /// **EX-1 — the name-keyed extension gate.** Whether any referenced-assembly
@@ -10977,6 +11104,123 @@ pub(crate) mod from_views_tests {
             !contested_env.extension_named_in_scope(&[], "Foo", false),
             "a genuinely contested target with no drop declares no extension named Foo, so commit"
         );
+    }
+
+    /// An extension of `Leaf` may be of another type `H` than the one taken only if
+    /// it is of that type or of one above it, or if we can't tell.
+    #[test]
+    fn an_extension_is_of_another_type_or_of_one_above_it() {
+        let class = |path: &[&str], above: &[&[&str]]| {
+            let (name, namespace) = path.split_last().unwrap();
+            let mut entity = module_entity("Lib", namespace, name);
+            entity.kind = EntityKind::Class;
+            let named = |path: &&[&str]| {
+                let (name, namespace) = path.split_last().unwrap();
+                TypeRef::Named {
+                    assembly: None,
+                    namespace: namespace.iter().map(|s| (*s).to_string()).collect(),
+                    name: (*name).to_string(),
+                    type_args: vec![],
+                    segment_arities: vec![],
+                }
+            };
+            let mut above = above.iter().map(named);
+            entity.base_type = above.next();
+            entity.interfaces = above.collect();
+            entity
+        };
+        let mut renamed = class(&["Newer", "Compiled"], &[&["Lib", "Base"]]);
+        renamed.source_name = Some("Renamed".to_string());
+        let mut outer = class(&["Newer", "Outer"], &[]);
+        outer.nested_types = vec![class(&["Nested"], &[])];
+        let mut unknown_alias = class(&["Newer", "Alias"], &[]);
+        unknown_alias.kind = EntityKind::Abbreviation;
+        let mut env = AssemblyEnv::from_entities(vec![
+            object_entity("Lib"),
+            class(&["Older", "H"], &[]),
+            class(&["Newer", "H"], &[&["System", "Object"], &["Lib", "Face"]]),
+            class(&["Newest", "H"], &[&["Lib", "Base"]]),
+            class(&["Lib", "Base"], &[&["Lib", "Root"]]),
+            class(&["Lib", "Root"], &[&["System", "Object"]]),
+            class(&["Lib", "Face"], &[]),
+            class(&["Lib", "Other"], &[]),
+            class(&["Older", "Orphan"], &[]),
+            class(&["Newer", "Orphan"], &[&["Gone", "Base"]]),
+            class(&["Older", "Renamed"], &[]),
+            renamed,
+            class(&["Older", "Nested"], &[]),
+            outer,
+            class(&["Older", "Alias"], &[]),
+            unknown_alias,
+            class(&["Older", "Alone"], &[]),
+        ]);
+        let fsharp = Some(false);
+        let cases: &[(&str, Option<&str>, Option<bool>, bool)] = &[
+            ("H", Some("Newer.H"), fsharp, true),
+            ("H", Some("Newest.H"), fsharp, true),
+            ("H", Some("Older.H"), fsharp, false),
+            ("H", Some("Lib.Face"), fsharp, true),
+            ("H", Some("Lib.Base"), fsharp, true),
+            ("H", Some("Lib.Root"), fsharp, true),
+            ("H", Some("Lib.Other"), fsharp, false),
+            ("H", Some("System.Object"), fsharp, true),
+            // We know no such type, or not of which it is.
+            ("H", Some("Gone.Type"), fsharp, true),
+            ("H", None, fsharp, true),
+            // One that is called on a value, and a C# one.
+            ("H", Some("Newer.H"), Some(true), false),
+            ("H", None, None, false),
+            // Nobody knows what the other one inherits from, or stands for.
+            ("Orphan", Some("Lib.Other"), fsharp, true),
+            ("Alias", Some("Lib.Other"), fsharp, true),
+            // By the F# name of the other one, which isn't its .NET name.
+            ("Renamed", Some("Newer.Renamed"), fsharp, true),
+            ("Renamed", Some("Lib.Root"), fsharp, true),
+            ("Nested", Some("Newer.Outer.Nested"), fsharp, true),
+            ("Nested", Some("Lib.Other"), fsharp, false),
+            // No other type has the name, unless the extension is of one.
+            ("Alone", Some("Lib.Other"), fsharp, false),
+            ("Alone", Some("System.Object"), fsharp, false),
+            ("Alone", Some("Gone.Type"), fsharp, false),
+            ("Alone", None, fsharp, false),
+            ("Alone", Some("Gone.Alone"), fsharp, true),
+        ];
+        let path = |path: &str| path.split('.').map(str::to_owned).collect::<Vec<_>>();
+        for &(name, extended, instance, expected) in cases {
+            let taken = env
+                .lookup_type(&["Older".to_string()], name, 0)
+                .expect("the older type");
+            for leaf in ["Leaf", "Another"] {
+                let index = borzoi_assembly::ExistenceIndex {
+                    il: vec![],
+                    pickle: borzoi_assembly::PickleLayer::NotFSharp,
+                    extensions: vec![borzoi_assembly::existence::ExtensionRow {
+                        layer: borzoi_assembly::existence::IndexLayer::Pickle,
+                        namespace: path("Lib"),
+                        enclosing: path("Extensions"),
+                        names: vec![leaf.to_string()],
+                        instance,
+                        extends: extended.map(path),
+                    }],
+                    may_have_unlisted_types: false,
+                };
+                env.existence = super::ExistenceSet::default();
+                env.existence.add(&super::ExistenceInput::Read(index), &[]);
+                assert_eq!(
+                    env.an_extension_may_be_of_another_type(taken, name, "Leaf"),
+                    expected && leaf == "Leaf",
+                    "an extension `{leaf}` ({instance:?}) of {extended:?}, and `{name}.Leaf`"
+                );
+            }
+        }
+        // An index that we couldn't read may have any extension.
+        env.existence = super::ExistenceSet::default();
+        env.existence.add(&super::ExistenceInput::Unread, &[]);
+        for (name, expected) in [("H", true), ("Alone", false)] {
+            let taken = env.lookup_type(&["Older".to_string()], name, 0).unwrap();
+            let got = env.an_extension_may_be_of_another_type(taken, name, "Leaf");
+            assert_eq!(got, expected, "{name}");
+        }
     }
 
     /// **Review (codex P2): an assembly whose extension index is unread must stay

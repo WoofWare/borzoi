@@ -3343,6 +3343,31 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether an extension member may make F# take one of the types in the
+    /// reading `recs` of a path for another type of that name (#2498). F# tries the
+    /// types of a name in turn, and takes the first that has the next name of the
+    /// path, which may be by an extension.
+    ///
+    /// We don't ask which of the types F# tries first, or which are in scope.
+    fn an_extension_may_take_the_path(
+        &self,
+        segments: &[SyntaxToken],
+        source: &Segments,
+        recs: &[(TextRange, Resolution)],
+    ) -> bool {
+        let followed = segments.iter().zip(source.texts.windows(2));
+        followed.into_iter().any(|(segment, names)| {
+            recs.iter().any(|&(range, res)| {
+                range == segment.fcs_range()
+                    && matches!(res, Resolution::Entity(taken)
+                        if !self.assemblies.is_authoritative_module(taken)
+                            && self
+                                .assemblies
+                                .an_extension_may_be_of_another_type(taken, &names[0], &names[1]))
+            })
+        })
+    }
+
     /// Every declaration of a member at `path` (container + name) the walk
     /// knows of: earlier files' ([`ProjectItems::member_decl_files`](super::model::ProjectItems::member_decl_files))
     /// and this file's so far ([`Indexes::member_decl_counts`](crate::resolve::indexes::Indexes::member_decl_counts)), accessible or
@@ -4397,7 +4422,7 @@ impl<'a> Resolver<'a> {
                             });
                             None
                         } else {
-                            Some(root_recs)
+                            Some((root_recs, ContributorKind::Root))
                         }
                     }
                     // A self-module-shadowed root defers here too: an unmodelled
@@ -4430,7 +4455,7 @@ impl<'a> Resolver<'a> {
                     true,
                     |_| ShadowVeto::None,
                 ) {
-                    TieredResolution::Resolved { payload, .. } => Some(payload),
+                    TieredResolution::Resolved { payload, tier } => Some((payload, tier)),
                     TieredResolution::ShadowDeferred(site) => {
                         declined_at = Some(site);
                         None
@@ -4438,6 +4463,16 @@ impl<'a> Resolver<'a> {
                     TieredResolution::NoMatch => None,
                 }
             };
+            let resolved = resolved.and_then(|(recs, tier)| {
+                if self.an_extension_may_take_the_path(segments, &source, &recs) {
+                    declined_at = Some(DeclineSite {
+                        cause: DeclineCause::ContestedRooting,
+                        tier,
+                    });
+                    return None;
+                }
+                Some(recs)
+            });
             if let Some(site) = declined_at {
                 self.record_path_decline(segments, site);
             }

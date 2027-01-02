@@ -80,6 +80,10 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// Some assembly may declare what isn't here. [`Self::unknowable`] is true as
+    /// well then, but that can also be because we don't know which paths an
+    /// assembly opens by itself.
+    unread: bool,
     /// For each F# assembly whose signature data we read (and each synthetic
     /// one), the modules it declares and the names it mentions. Used by
     /// [`Self::a_module_may_take_the_path`].
@@ -207,6 +211,8 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+    /// The type that an F# extension extends, canonical, if the signature says it.
+    extends: Option<Vec<String>>,
 }
 
 /// A synthetic assembly's [`ModuleOwner`], while we add its entities.
@@ -288,7 +294,7 @@ fn name_key(name: &str) -> &str {
 }
 
 /// `name` in the set's canonical spelling.
-fn canonical(name: &str) -> String {
+pub(super) fn canonical(name: &str) -> String {
     let bare = name.split('`').next().unwrap_or(name);
     match bare.strip_suffix("Module") {
         Some(stem) if !stem.is_empty() => stem.to_string(),
@@ -296,7 +302,7 @@ fn canonical(name: &str) -> String {
     }
 }
 
-fn canonical_path(path: &[String]) -> Vec<String> {
+pub(super) fn canonical_path(path: &[String]) -> Vec<String> {
     path.iter().map(|s| canonical(s)).collect()
 }
 
@@ -305,7 +311,7 @@ impl ExistenceSet {
     pub(crate) fn add(&mut self, input: &ExistenceInput, roots: &[Entity]) {
         match input {
             ExistenceInput::Read(index) => self.add_index(index),
-            ExistenceInput::Unread => self.unknowable = true,
+            ExistenceInput::Unread => self.mark_unknowable(),
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
                 let mut owner = SyntheticOwner::default();
@@ -328,6 +334,13 @@ impl ExistenceSet {
 
     /// Record that some assembly's declarations are unknown.
     pub(crate) fn mark_unknowable(&mut self) {
+        self.unknowable = true;
+        self.unread = true;
+    }
+
+    /// Record that we don't know what some assembly opens by itself, though we
+    /// have all that it declares.
+    pub(crate) fn mark_auto_opens_unknowable(&mut self) {
         self.unknowable = true;
     }
 
@@ -442,6 +455,7 @@ impl ExistenceSet {
                         namespace: namespace.clone(),
                         container: container.clone(),
                         instance: row.instance,
+                        extends: row.extends.as_deref().map(canonical_path),
                     });
             }
         }
@@ -462,7 +476,7 @@ impl ExistenceSet {
         }
         match &index.pickle {
             PickleLayer::NotFSharp => {}
-            PickleLayer::Unreadable(_) => self.unknowable = true,
+            PickleLayer::Unreadable(_) => self.mark_unknowable(),
             PickleLayer::Read { rows, strings } => {
                 self.module_owners.push(ModuleOwner {
                     modules: rows
@@ -669,6 +683,19 @@ impl ExistenceSet {
             || self.synthetic
             || !self.abbreviation_lenders.is_empty()
             || !self.sites(name, is_static).is_empty()
+    }
+
+    /// The type that each static F# extension of `name` extends, by its canonical
+    /// path, or `None` for one that we don't know. No answer at all if some index
+    /// couldn't be read. A synthetic assembly's aren't here: its entities have them
+    /// ([`Self::extensions_from_entities`]).
+    pub(crate) fn types_with_static_extension(&self, name: &str) -> Option<Vec<Option<&[String]>>> {
+        if self.unread {
+            return None;
+        }
+        let sites = self.sites(name, true).into_iter();
+        let of_fsharp = sites.filter(|site| site.instance == Some(false));
+        Some(of_fsharp.map(|site| site.extends.as_deref()).collect())
     }
 
     /// Whether the container at `namespace` (a namespace, or a module's path)

@@ -10272,18 +10272,23 @@ type private ExtensionMemberRow =
       CompiledName: string
       PropertyName: string | null
       IsInstance: bool
-      Style: string }
+      Style: string
+      Extends: string[] }
+
+/// The logical path of `entity`, a type as FCS holds it: the names of what is
+/// around it, namespaces included, and its own.
+let private logicalPathOf (entity: obj) : string[] =
+    let around =
+        match internalProperty entity "CompilationPathOpt" with
+        | null -> [||]
+        | path -> internalItems (internalValue path "Value") "MangledPath" |> Array.map string
+    [| yield! around; string (internalValue entity "LogicalName") |]
 
 /// Whether `attribute`, an attribute as FCS holds it, is
 /// `System.Runtime.CompilerServices.ExtensionAttribute`, by its type's logical
 /// path, as [`entityHasAttribute`] identifies one.
 let private isExtensionAttribute (attribute: obj) : bool =
-    let t = internalValue attribute "TyconRef"
-    let around =
-        match internalProperty t "CompilationPathOpt" with
-        | null -> [||]
-        | path -> internalItems (internalValue path "Value") "MangledPath"
-    [| yield! around; internalValue t "LogicalName" |] = [| "System"; "Runtime"; "CompilerServices"; "ExtensionAttribute" |]
+    logicalPathOf (internalValue attribute "TyconRef") = [| "System"; "Runtime"; "CompilerServices"; "ExtensionAttribute" |]
 
 /// Append to `out` a row for each value that `holder` or something nested in it
 /// holds and that might be an extension: one that FCS marks as an F# extension
@@ -10332,7 +10337,11 @@ let rec private collectExtensionRows
                         string (internalValue v "PropertyName")
                     | _ -> null
                   IsInstance = flags |> Option.exists (fun flags -> flags.IsInstance)
-                  Style = if isExtension then "fsharp" else "csharp" }
+                  Style = if isExtension then "fsharp" else "csharp"
+                  Extends =
+                    match info with
+                    | Some info when isExtension -> logicalPathOf (internalValue info "ApparentEnclosingEntity")
+                    | _ -> [||] }
     for nested in internalItems contents "AllEntities" do
         if internalValue nested "IsNamespace" :?> bool then
             collectExtensionRows (nameOf nested :: namespc) enclosing nested out

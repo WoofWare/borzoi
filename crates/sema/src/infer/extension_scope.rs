@@ -336,6 +336,7 @@ mod tests {
                 enclosing: segments(self.enclosing),
                 names,
                 instance: self.instance,
+                extends: None,
             }
         }
 
