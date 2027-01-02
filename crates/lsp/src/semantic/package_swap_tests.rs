@@ -2073,6 +2073,7 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
             workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, observer.began());
         let (.., through, _) = super::build_env_through(
             dlls.iter().map(PathBuf::as_path),
+            &[],
             super::DllCache::Unused,
             &packages,
             &observer,

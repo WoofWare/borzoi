@@ -2,8 +2,10 @@
 //! from disk.
 
 use crate::project_assets::framework::NETSTANDARD_LIBRARY;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::project_assets::RestoredPackage;
 use crate::project_assets::error::ProjectAssetsError;
 use crate::project_assets::raw::RawAssets;
 use crate::project_assets::tfm;
@@ -89,6 +91,29 @@ pub fn enumerate_one_for_tfm(
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let target = lookup_target_for_tfm(assets, tfm)?;
     enumerate_target(assets, project_dir, tfm, target)
+}
+
+/// Each package in the root project's chosen target (`tfm`, or else its only
+/// one), by its id in lower case. A project that it references is there too, with the
+/// path of its file.
+pub fn packages(assets: &RawAssets, tfm: Option<&str>) -> BTreeMap<String, RestoredPackage> {
+    let target = match tfm {
+        Some(tfm) => lookup_target_for_tfm(assets, tfm),
+        None => single_target(assets).map(|(_, target)| target),
+    };
+    target
+        .into_iter()
+        .flat_map(|target| target.keys())
+        .filter_map(|name_version| {
+            let (id, _) = name_version.split_once('/')?;
+            let library = assets.libraries.get(name_version)?;
+            let package = RestoredPackage {
+                path: library.path.clone()?,
+                sha512: library.sha512.clone(),
+            };
+            Some((id.to_ascii_lowercase(), package))
+        })
+        .collect()
 }
 
 /// Shared body of [`enumerate_one`] / [`enumerate_one_for_tfm`]: walk the
@@ -466,6 +491,34 @@ mod tests {
         }
     }
 
+    /// Another framework can be restored with another version, in another folder.
+    #[test]
+    fn a_packages_path_is_the_one_of_the_chosen_framework() {
+        let text = r#"{
+            "version": 3,
+            "targets": {
+                "net10.0": { "Some.Package/2.0.0": { "type": "package" } },
+                "net9.0": { "Some.Package/1.0.0": { "type": "package" } }
+            },
+            "libraries": {
+                "Some.Package/1.0.0": { "type": "package", "path": "some.package/1.0.0", "sha512": "1.0.0" },
+                "Some.Package/2.0.0": { "type": "package", "path": "some.package/2.0.0", "sha512": "2.0.0" }
+            },
+            "packageFolders": {},
+            "project": { "frameworks": {} }
+        }"#;
+        let assets: RawAssets = serde_json::from_str(text).expect("an assets file");
+        for (tfm, version) in [("net10.0", "2.0.0"), ("net9.0", "1.0.0")] {
+            let package = RestoredPackage {
+                path: format!("some.package/{version}"),
+                sha512: Some(version.to_owned()),
+            };
+            let expected = [("some.package".to_owned(), package)];
+            assert_eq!(packages(&assets, Some(tfm)), expected.into());
+        }
+        assert_eq!(packages(&assets, None), BTreeMap::new());
+    }
+
     /// A netstandard target's `NETStandard.Library` entry stands in for the
     /// framework references the TFM does not have, so it becomes one — carrying
     /// the package directory the restore *selected*.
@@ -492,6 +545,7 @@ mod tests {
         assets.libraries.insert(
             "NETStandard.Library/2.0.3".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "package".to_string(),
                 path: Some("netstandard.library/2.0.3".to_string()),
                 msbuild_project: None,
@@ -546,6 +600,7 @@ mod tests {
         assets.libraries.insert(
             "NETStandard.Library/2.0.3".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "package".to_string(),
                 path: Some("netstandard.library/2.0.3".to_string()),
                 msbuild_project: None,
@@ -651,6 +706,7 @@ mod tests {
         assets.libraries.insert(
             "Bare/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "package".to_string(),
                 path: Some("bare/1.0.0".to_string()),
                 msbuild_project: None,
@@ -714,6 +770,7 @@ mod tests {
         assets.libraries.insert(
             "Foo/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "package".to_string(),
                 path: Some("foo/1.0.0".to_string()),
                 msbuild_project: None,
@@ -842,6 +899,7 @@ mod tests {
         assets.libraries.insert(
             "Other/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../Other/Other.fsproj".to_string()),
                 msbuild_project: None,
@@ -882,6 +940,7 @@ mod tests {
         assets.libraries.insert(
             "Other/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../mixedcase/Other.fsproj".to_string()),
                 msbuild_project: Some("../MixedCase/Other.fsproj".to_string()),
@@ -926,6 +985,7 @@ mod tests {
         assets.libraries.insert(
             "Other/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../Other/Other.fsproj".to_string()),
                 msbuild_project: None,
@@ -1024,6 +1084,7 @@ mod tests {
             assets.libraries.insert(
                 "Other/1.0.0".to_string(),
                 RawLibrary {
+                    sha512: None,
                     kind: "project".to_string(),
                     path: Some("../Other/Other.fsproj".to_string()),
                     msbuild_project: None,
@@ -1082,6 +1143,7 @@ mod tests {
         assets.libraries.insert(
             "Other/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../Other/Other.fsproj".to_string()),
                 msbuild_project: None,
@@ -1128,6 +1190,7 @@ mod tests {
         assets.libraries.insert(
             "Lib/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "project".to_string(),
                 path: Some("../Lib/Lib.csproj".to_string()),
                 msbuild_project: Some("../Lib/Lib.csproj".to_string()),
@@ -1202,6 +1265,7 @@ mod tests {
         assets.libraries.insert(
             "Foo/1.0.0".to_string(),
             RawLibrary {
+                sha512: None,
                 kind: "package".to_string(),
                 path: Some("foo/1.0.0".to_string()),
                 msbuild_project: None,
@@ -1288,6 +1352,7 @@ mod tests {
                     libraries.insert(
                         key,
                         RawLibrary {
+                            sha512: None,
                             kind: "package".into(),
                             path: Some(path),
                             msbuild_project: None,
@@ -1315,6 +1380,7 @@ mod tests {
                     libraries.insert(
                         key,
                         RawLibrary {
+                            sha512: None,
                             kind: "project".into(),
                             path: Some(path),
                             msbuild_project: None,

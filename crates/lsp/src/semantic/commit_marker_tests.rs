@@ -221,7 +221,7 @@ fn run(
         let folders = std::slice::from_ref(&fixture.nuget);
         let packages = ws.package_dirs(&project, None, folders, &dlls, observer.began());
         let paths = dlls.iter().map(PathBuf::as_path);
-        build_env_through(paths, used, &packages, &observer);
+        build_env_through(paths, &[], used, &packages, &observer);
         ws.end_generation();
     }
 
@@ -247,8 +247,13 @@ fn run(
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = reads.began().observer();
-        let (.., one, _) =
-            build_env_through(std::iter::once(dll.as_path()), used, &packages, &observer);
+        let (.., one, _) = build_env_through(
+            std::iter::once(dll.as_path()),
+            &[],
+            used,
+            &packages,
+            &observer,
+        );
         through.absorb(one);
         let (read, counts) = observer.finish();
         if *present && counts.opens == 0 {
@@ -445,6 +450,7 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             retryable,
             unrecorded: Vec::new(),
             package_folders: vec![nuget.clone()],
+            added: Vec::new(),
             declined: None,
             builds: JudgedBuilds::default(),
         };
