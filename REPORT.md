@@ -1,15 +1,18 @@
-# #1852: two referenced DLLs with one name (fourth round)
+# #1852: two referenced DLLs with one name (fifth round)
 
-**Commit:** `83c40ea84` on `claude/first-reference-wins-1852`, on `9536cf3ad`. It replaces `af52e2420`. The claim is the same:
+**Commit:** `a8a61a0f0` on `claude/first-reference-wins-1852`, on `2142bee41`. It replaces `83c40ea84`. The claim is the same:
 
 > If two referenced DLLs share a name and the SDK's own rules settle which one the compiler gets, use that one alone. That's the higher assembly version, then the higher file version, then the framework's. Of two copies of one file, either will do. If those rules don't settle it, everything is as on main, and the references don't count as incomplete because of it.
 
-## Codex's four findings, all fixed
+## Codex's three findings, all fixed
 
-1. **Another targeting pack than the build's:** we take the highest one installed. Now a clash with the framework is only settled if we know that the build uses that one. The assets file says so if the restore downloaded the pack. If it didn't, the SDK had the pack in its own folder, so a single one there is the build's. If a file outside the SDK sets a pack's version, nothing is settled.
-2. **Versions as metadata:** `AssemblyVersion`, `FileVersion` and the other names in the list below now count as a change of the rules. In a real build with such a project, the compiler reads the lowest DLL of the two.
-3. **Copies with other documentation:** two copies are one only if the XML files beside them are the same too, or neither has one.
-4. **The count in the long test** goes by verdicts now.
+1. **A target that changes the references first.** I counted the closed check, "nothing is settled if anything outside the SDK runs build code": **it leaves 11 of the 25 projects** that get other DLLs, so I didn't take it. Everyday packages are the reason. `System.Text.Json`, `Microsoft.Extensions.Options` and `Microsoft.Extensions.Logging.Abstractions` bring targets that sort out their analyzers. Instead, the list now has every item and target that the SDK uses from `ResolvePackageAssets` to the conflict task, 30 targets and 98 items. **With it, all 25 are left.**
+2. **An alias that only the assets file has:** we read `aliases` from there, for each DLL. One that has an alias settles nothing.
+3. **A targeting pack restored as a package:** its version is known only if the assets file names it, as a download or as a package, or if it names none and one is installed.
+
+**Not claimed:** a target that changes the references in another way than by these names.
+
+**How the list stays closed:** a test reads the SDK's own target files, follows them from the three targets that make the references and settle the clashes, and fails on any item or target that isn't in our lists. 13 of the 98 items don't count, as every other project or package defines them: `PackageReference`, `FrameworkReference` and `PackageDownload`, whose effect is in the assets file, and those about analyzers, warnings and what is copied to the output.
 
 ## Every input of the SDK's conflict task
 
@@ -18,8 +21,10 @@ From the decompiled `ResolvePackageFileConflicts`, `ConflictItem` and what they 
 | Input | What we do |
 |---|---|
 | The references: package and framework DLLs, in any order | Modelled |
+| `ResolvedCompileFileDefinitions` and the other items on the way from the assets file to the task | Unsettled if set |
 | Other `Reference` items, such as a project's own | Unsettled if there is one. `NETStandard.Library`'s own don't count, as we have them |
-| A reference's `Aliases` (leaves it out) and `HintPath` (its path) | Unsettled if set |
+| A reference's `Aliases` (leaves it out) | Modelled: read from the assets file, and then it settles nothing. Unsettled if set |
+| Its `HintPath` (its path) | Unsettled if set |
 | Its `AssemblyVersion` and `FileVersion` | Modelled: from the pack's list, or else from the DLL. Unsettled if set |
 | Its `NuGetPackageId` and `NuGetPackageVersion` | Modelled, from the package's folder. Unsettled if set |
 | Whether its file exists | Modelled: a DLL that we can't read settles nothing |
@@ -27,10 +32,8 @@ From the decompiled `ResolvePackageFileConflicts`, `ConflictItem` and what they 
 | `PreferredPackages`, which is `$(PackageConflictPreferredPackages)` | Modelled: a targeting pack wins a tie. Unsettled if set |
 | `TargetFrameworkDirectories`, which is `$(TargetFrameworkDirectory)` | Only .NET Framework has lists there, and we hold none of its DLLs. Unsettled if set |
 | `PlatformManifests`, `ReferenceCopyLocalPaths`, `OtherRuntimeItems`, `Analyzers`, and a reference's `Private`, `TargetPath`, `DestinationSubPath` and `DestinationSubDirectory` | Nothing to do: they decide what is copied or analysed, and not which references are left |
-| **Which targeting pack:** `KnownFrameworkReference`, `TargetingPackVersion`, `$(NetCoreTargetingPackRoot)`, `TargetingPack`, `ResolvedTargetingPack` | Modelled as in finding 1. Unsettled if set |
-| **What runs:** the task, its assembly, the target `_HandlePackageFileConflicts` and those it needs, and the list of targets that it's on | Unsettled if set |
-
-A target that changes one of these during the build, without naming it, stays out of scope, as for any item.
+| **Which targeting pack:** `KnownFrameworkReference`, `TargetingPackVersion`, `$(NetCoreTargetingPackRoot)`, `TargetingPack`, `ResolvedTargetingPack` | Modelled as in finding 3. Unsettled if set |
+| **What runs:** the task, its assembly, all 30 targets, and the list that they're on | Unsettled if set |
 
 ## The count again
 
@@ -42,15 +45,15 @@ A target that changes one of these during the build, without naming it, stays ou
 | one package each: net10.0 with ASP.NET Core | 8 of 167 | 1 | 1 | 162 → 163 |
 | net8.0 | 70 of 167 | 10 | 10 | 141 → 148 |
 | net8.0 with ASP.NET Core | 74 of 167 | 13 | 12, and one has no build | 145 → 157 |
-| netstandard2.0 | 30 of 166 | 1 | 1 | 122 → 123 |
-| **all** | 184 of 673 | 25 | 24 | 576 → 597 |
+| netstandard2.0 | 31 of 166 | 1 | 1 | 122 → 123 |
+| **all** | 185 of 673 | 25 | 24 | 576 → 597 |
 
-- **Three fewer than last time, all from finding 3.** They're the three projects on `WoofWare.Myriad.Plugins` 2.3.2. That package comes with a copy of another package's DLL, and only the other has an XML file beside it. The three on 11.0.16 are still among the 25, but keep both DLLs of five such pairs. Findings 1 and 2 cost nothing here.
+- **Three fewer than in the third round, all because of copies with other documentation.** They're the three projects on `WoofWare.Myriad.Plugins` 2.3.2. That package comes with a copy of another package's DLL, and only the other has an XML file beside it. The three on 11.0.16 are still among the 25, but keep both DLLs of five such pairs. Findings 1 and 2 cost nothing here.
 - **Your call:** of two copies where just one has an XML file, we could use that one. Its documentation is right for both, as they're the same DLL. That would bring all of these back. I kept to your rule.
 - **How I compared:** I had MSBuild run each project's build up to `fsc` without running it, and took the `-r:` arguments. 609 projects have such a list. The other 64 don't restore, or refuse F#.
 - **Nothing got worse:** no list that was right on `main` is wrong now, and no project's references changed between complete and incomplete.
 - **12 lists still differ from `fsc`'s**, and did on `main`. 9 get ASP.NET Core from a package, which we can't see (below). The other 3 are System.Reactive 4.2.0, where we lack one DLL.
-- **The restore differs a little:** I had to restore the packages again. Three netstandard2.0 projects had been restored without `NETStandard.Library` last time, and have it now. They have no clash.
+- **The restore differs a little each time:** two other netstandard2.0 projects now have `NETStandard.Library`, which they'd been restored without before. Our list for each is the same as `fsc`'s. All other projects have the same packages as in the last round, and we choose the same DLLs.
 
 ## What settles a clash
 
@@ -74,11 +77,11 @@ A target that changes one of these during the build, without naming it, stays ou
 
 ## How I know
 
-- **`reference_choice_msbuild_diff`:** 56 real builds. Outside the clashes that aren't settled, we hold exactly what the compiler reads and what the build gives it. In those that aren't, we hold exactly the highest versions, as on `main`. It pins which are settled.
+- **`reference_choice_msbuild_diff`:** 57 real builds. Outside the clashes that aren't settled, we hold exactly what the compiler reads and what the build gives it. In those that aren't, we hold exactly the highest versions, as on `main`. It pins which are settled.
 - **A random test** runs the SDK task's algorithm, written out from its decompiled code, over every order of the DLLs and everything that we don't know of the build. Nothing but our choice, or a copy of it, may reach the compiler. 400,000 cases pass.
 - **`alias_resolve_through_diff`:** 122 lines moved, all where two of the DLLs are copies of one file. 200 answers went from none to agreeing with F#, and 4 to something that the test doesn't grade. None got worse.
 - **The other tests that I'd changed for "incomplete" are back to `main`'s.** That includes `same_name_unification_diff`, so its check that no other `fsc` error slips by isn't in this commit. It's in `0680ba610`, if you want it on its own.
-- **Undo checks:** 22 parts of the last round and 8 of this one, one at a time, and a test failed each time.
+- **Undo checks:** 22 parts of the third round, 8 of the fourth and 5 of this one, one at a time, and a test failed each time.
 
 ## What a subagent found, in the last round
 
@@ -95,9 +98,9 @@ A fourth, a project that sets `PackageConflictPreferredPackages` itself, went aw
 | Check | Result |
 |---|---|
 | Format, workspace clippy, featureless clippy for `borzoi-assembly`, strict docs for both crates | Pass, on this commit |
-| The comparisons with real builds, `fsc`, FCS and Roslyn (`reference_choice`, `same_name`, `alias`, `reference_set`, `xml_doc_inheritdoc_diff`), and the unit tests of the code that changed | 81 integration and 506 unit tests pass, on this commit |
+| The comparisons with real builds, `fsc`, FCS and Roslyn (`reference_choice`, `same_name`, `alias`, `reference_set`, `xml_doc_inheritdoc_diff`), and the unit tests of the code that changed | 81 integration and 507 unit tests pass, on this commit but for one comment |
 | The table of hostile inputs | Pass, on this commit |
-| All of `borzoi`'s unit tests | 1304 pass, just before the last rebase |
+| All of `borzoi`'s unit tests | 1304 passed in the last round. This time I ran only those of the code that changed |
 
 **Left to CI:** the rest of `borzoi`'s integration tests, the other crates' suites, the sweeps and the whole-project gate. None of the gate's six projects gets other DLLs, so I don't expect its manifest to move.
 
