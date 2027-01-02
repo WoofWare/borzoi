@@ -2964,6 +2964,26 @@ pub fn ensure_signature_attrs_fixture_built(signature: &str, source: &str) -> &'
         .as_path()
 }
 
+/// Build the library of functions and methods with type parameters
+/// (`tests/fixtures/type_arguments_env`, `TypeArguments.dll`) once per test binary and
+/// return the path of its `.dll`.
+pub fn ensure_type_arguments_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/type_arguments_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build the library of type parameters");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("TypeArguments.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.

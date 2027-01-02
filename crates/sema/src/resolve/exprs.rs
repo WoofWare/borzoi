@@ -1,10 +1,11 @@
 //! Expression and pattern name resolution.
 
 use crate::FcsRange as _;
+use borzoi_assembly::{Member, ValFacts, ValMeasures};
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
     AppExpr, AstNode, Expr, InterpStringPart, LongIdentExpr, MatchClause, Pat, RecordExprItem,
-    SyntaxToken, TypeAppExpr,
+    SyntaxKind, SyntaxToken, TypeAppExpr,
 };
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
@@ -1342,7 +1343,55 @@ impl<'a> Resolver<'a> {
         for ty in e.type_args() {
             self.resolve_type(&ty);
         }
+        if let Some(head) = e.expr() {
+            self.withhold_by_type_arguments(&head, e);
+        }
         spine
+    }
+
+    /// Take back the answer for `head`, which `e` applies, if it is a function of a library's
+    /// module that has type parameters, and `e` gives it another number of them. F# reports
+    /// FS0687 there and finds nothing at the name.
+    ///
+    /// At a method, or at something without type parameters, F# reports another error and
+    /// finds the name all the same. So it does at FSharp.Core's `nameof`, which it treats by
+    /// itself.
+    fn withhold_by_type_arguments(&mut self, head: &Expr, e: &TypeAppExpr) {
+        let Some(range) = name_range(head) else {
+            return;
+        };
+        let Some(&Resolution::Member { parent, idx }) = self.out.resolutions.get(&range) else {
+            return;
+        };
+        let Member::Method(function) = self.assemblies.member_at(parent, idx) else {
+            return;
+        };
+        // The metadata leaves out a type parameter that is a unit of measure. So F# may count
+        // more than there are, unless the signature says that there is no such one.
+        let (written, compiled) = (e.type_args().len(), function.generic_parameters.len());
+        let is_exact = matches!(&function.val_facts, ValFacts::Read(facts)
+            if !matches!(facts.measures, ValMeasures::Measured));
+        let is_nameof = self.assemblies.member_display_name(parent, idx) == "nameof"
+            && self.assemblies.entity(parent).assembly.name == "FSharp.Core";
+        if !self.assemblies.is_module(parent)
+            || is_nameof
+            || compiled == 0
+            || written == compiled
+            || written > compiled && !is_exact
+            || !is_intact(e)
+        {
+            return;
+        }
+        let reason = match head {
+            Expr::Ident(_) => DeferredReason::UnboundName,
+            _ => DeferredReason::QualifiedAccess,
+        };
+        self.out
+            .resolutions
+            .insert(range, Resolution::Deferred(reason));
+        self.index.withheld_functions.insert(range);
+        let site = DeclineSite::pre_walk(DeclineCause::TypeArgumentCount);
+        self.out.decline_sites.insert(range, site);
     }
 
     /// Resolve `f`, exactly as [`Self::resolve_expr`] does, and return its
@@ -1394,17 +1443,7 @@ impl<'a> Resolver<'a> {
         // dotted path records at its whole span (`List.contains`); in
         // `x.M (a = b)` nothing is recorded there — `x` is a value and `M` a
         // member of it — so it stays unproved.
-        let range = match head {
-            Expr::Ident(e) => e.ident().map(|t| t.fcs_range()),
-            Expr::LongIdent(e) => e.long_ident().and_then(|li| {
-                let mut idents = li.idents();
-                let first = idents.next()?;
-                let last = idents.last().unwrap_or_else(|| first.clone());
-                Some(first.fcs_range().cover(last.fcs_range()))
-            }),
-            _ => None,
-        };
-        let Some(range) = range else {
+        let Some(range) = name_range(head) else {
             return Callee::MaybeNamed;
         };
         let of_def = |id: DefId| match self.out.defs[id].kind {
@@ -1418,6 +1457,7 @@ impl<'a> Resolver<'a> {
             Some(Resolution::Member { parent, .. }) if self.assemblies.is_module(*parent) => {
                 Callee::Function
             }
+            _ if self.index.withheld_functions.contains(&range) => Callee::Function,
             Some(Resolution::Local(id)) => of_def(*id),
             // A module-level export: a value or function, or a constructor case.
             Some(Resolution::Item(item)) => {
@@ -1659,6 +1699,33 @@ pub(super) enum SpineHead {
     /// A bare name (an [`Expr::Ident`] or [`Expr::LongIdent`]), whose
     /// resolution decides.
     Name(Expr),
+}
+
+/// Whether `e` is closed and has no syntax error in it. If not, F# may recover other type
+/// arguments than we do: in `f< * int>` our parser stops before the `>`, and F#'s goes on.
+///
+/// This reads `e` again by itself, as a tree doesn't say where the parser had to recover, and
+/// resolution [doesn't ask](crate::SyntaxRecovery::without_inference) for more than the tree.
+fn is_intact(e: &TypeAppExpr) -> bool {
+    let last = e.syntax().last_child_or_token();
+    let text = e.syntax().text().to_string();
+    last.is_some_and(|last| last.kind() == SyntaxKind::GREATER_TOK)
+        && (borzoi_cst::parser::parse(&text).recovery_errors().next()).is_none()
+}
+
+/// Where a name or a dotted path that is an expression by itself is, from its first name
+/// to its last.
+fn name_range(head: &Expr) -> Option<TextRange> {
+    match head {
+        Expr::Ident(e) => e.ident().map(|t| t.fcs_range()),
+        Expr::LongIdent(e) => e.long_ident().and_then(|li| {
+            let mut idents = li.idents();
+            let first = idents.next()?;
+            let last = idents.last().unwrap_or_else(|| first.clone());
+            Some(first.fcs_range().cover(last.fcs_range()))
+        }),
+        _ => None,
+    }
 }
 
 /// The [`SpineHead`] of `e`, an expression a spine stops at: anything but an
