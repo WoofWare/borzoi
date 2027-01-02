@@ -13,8 +13,8 @@ use borzoi_sema::{
 
 use super::symbol_sets::every_set;
 use super::{
-    InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
-    SemanticState,
+    InferredPrefix, PerhapsOldBuild, PrefixInference, ProjectParses, ReferenceShortfall,
+    ResolvedPrefix, SemanticState,
 };
 use crate::inbox::{Superseded, Watch};
 use crate::project_deferral::FoldOutcome;
@@ -105,6 +105,8 @@ pub struct FileResolution {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// The builds that were found and not read into `env`.
+    left_out: Arc<[PerhapsOldBuild]>,
     retryable: bool,
     idx: usize,
 }
@@ -132,6 +134,12 @@ impl FileResolution {
     /// The assembly index to use when looking up resolved names.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
+    }
+
+    /// The builds of referenced projects that were found and not read into
+    /// [`Self::env`], because they may be old.
+    pub fn left_out(&self) -> &Arc<[PerhapsOldBuild]> {
+        &self.left_out
     }
 
     /// Why [`Self::env`]'s identity set is incomplete, or `None` where it is
@@ -354,6 +362,7 @@ impl SemanticState {
             super::FoldEnvGiven {
                 env: Arc::clone(&given.env),
                 shortfall: given.shortfall,
+                left_out: Arc::clone(&given.left_out),
                 retryable: given.retryable,
             },
             &base,
@@ -375,6 +384,7 @@ impl SemanticState {
             resolved: Arc::clone(&resolution.resolved),
             env: Arc::clone(&resolution.env),
             shortfall: resolution.shortfall,
+            left_out: Arc::clone(&resolution.left_out),
             retryable: resolution.retryable,
             parses: located.parses.clone(),
         };
@@ -446,6 +456,7 @@ impl FileResolution {
             resolved: prefix.resolved,
             env: prefix.env,
             shortfall: prefix.shortfall,
+            left_out: prefix.left_out,
             retryable: prefix.retryable,
             idx: located.idx,
         })

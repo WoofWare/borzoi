@@ -27,6 +27,7 @@ pub mod definition_availability;
 pub mod diagnostic;
 pub mod document_symbol;
 pub mod hover;
+mod left_out_note;
 pub mod references;
 pub mod semantic_tokens;
 pub mod workspace_diagnostic;
