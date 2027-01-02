@@ -51,6 +51,7 @@ pub mod existence;
 pub mod fsharp_pickle;
 mod fsharp_pickle_merge;
 mod fsharp_resource;
+pub mod grants;
 mod model;
 #[cfg(feature = "test-support")]
 pub mod modifier_metamorphic;
@@ -72,7 +73,7 @@ pub use display::{
 pub use ecma335_assembly::Ecma335Assembly;
 pub use error::ImportError;
 pub use existence::{
-    ExistenceIndex, ExtensionRow, IlTypeRow, IlVisibility, IndexLayer, PickleLayer,
+    ExistenceIndex, ExtensionRow, IlTypeRow, IlVisibility, IndexLayer, Listed, PickleLayer,
     PickledEntityKind, PickledEntityRow,
 };
 pub use fsharp_pickle::{CcuRef, PickledCcu, PickledHeader, PickledNleRef, unpickle_signature};

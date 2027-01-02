@@ -6,7 +6,7 @@
 //! including ones that could hide another declaration of the same name.
 
 pub use crate::assembly_env::library_names::{
-    CanonicalPath, Found, LibraryNames, Place, Reach, What,
+    CanonicalPath, Found, LibraryNames, Place, Reach, What, active_pattern_cases,
 };
 pub use crate::infer::InferenceRuns;
 use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};

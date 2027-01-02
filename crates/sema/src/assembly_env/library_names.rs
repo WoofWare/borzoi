@@ -74,6 +74,10 @@ pub enum What {
 pub struct CanonicalPath(Vec<String>);
 
 impl CanonicalPath {
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(dead_code, reason = "only the tests ask this")
+    )]
     pub fn of<S: AsRef<str>>(path: &[S]) -> Self {
         let names = path.iter().map(|name| name_key(name.as_ref()).to_string());
         CanonicalPath(names.collect())
@@ -145,6 +149,10 @@ pub struct Found {
     /// The assembly that declares it, by its position in the order that they were
     /// added. `None` for a namespace, which many can declare.
     pub assembly: Option<usize>,
+    /// Whether everyone may use it: it is public, and so is each module and type
+    /// around it in the assembly that declares it. One that isn't may be a
+    /// friend's (`InternalsVisibleTo`), or nobody's.
+    pub public: bool,
 }
 
 /// An assembly, by its position in the order that they were added.
@@ -187,6 +195,8 @@ struct Thing {
     assembly: Assembly,
     /// How often its name ends in `Module` ([`suffixes`]).
     suffixes: usize,
+    /// Whether the assembly declares it public, whatever is around it.
+    public: bool,
 }
 
 /// Everything that the referenced assemblies declare in their namespaces and
@@ -201,6 +211,9 @@ pub struct LibraryNames {
     holders: Vec<Holder>,
     /// Where there are `[<AutoOpen>]` types, and which assembly declares them.
     auto_open_types: HashSet<(HolderId, Assembly)>,
+    /// The modules and types, by their holder, that an assembly declares and
+    /// doesn't make public: nothing in one is public from that assembly.
+    restricted: HashSet<(HolderId, Assembly)>,
     /// How many assemblies there are.
     assemblies: usize,
     /// Some assembly may declare things that we don't know of.
@@ -259,7 +272,21 @@ impl LibraryNames {
                         [] => namespace,
                         around => self.holder_at(&[&row.namespace[..], around].concat()),
                     };
-                    self.add_type(&row.name, holder, assembly);
+                    let public = matches!(
+                        row.visibility,
+                        borzoi_assembly::IlVisibility::Public
+                            | borzoi_assembly::IlVisibility::NestedPublic
+                    );
+                    self.add_type(&row.name, holder, assembly, public);
+                    if !public {
+                        let own = [
+                            &row.namespace[..],
+                            &row.enclosing,
+                            std::slice::from_ref(&row.name),
+                        ];
+                        let own = self.holder_at(&own.concat());
+                        self.restricted.insert((own, assembly));
+                    }
                 }
             }
         }
@@ -280,11 +307,19 @@ impl LibraryNames {
             }
             PickledEntityKind::Module => {
                 let holder = self.holder_at(&within);
-                self.add_thing(name, What::Module, holder, assembly);
+                self.add_thing(name, What::Module, holder, assembly, row.public);
                 let module = self.holder_at(&own_path);
                 self.holders[module.0].is_auto_open |= row.auto_open;
+                if !row.public {
+                    self.restricted.insert((module, assembly));
+                }
                 for value in &row.values {
-                    self.add_thing(value, What::Value, module, assembly);
+                    self.add_thing(&value.name, What::Value, module, assembly, value.public);
+                    // An active pattern's cases, which a pattern or an expression
+                    // names, are as public as its function.
+                    for case in active_pattern_cases(&value.name) {
+                        self.add_thing(case, What::Value, module, assembly, value.public);
+                    }
                 }
             }
             PickledEntityKind::Abbreviation
@@ -292,9 +327,16 @@ impl LibraryNames {
             | PickledEntityKind::Measure
             | PickledEntityKind::Type => {
                 let holder = self.holder_at(&within);
-                self.add_type(name, holder, assembly);
+                self.add_type(name, holder, assembly, row.public);
+                if !row.public {
+                    let own = self.holder_at(&own_path);
+                    self.restricted.insert((own, assembly));
+                }
                 for case in &row.union_cases {
-                    self.add_thing(case, What::UnionCase, holder, assembly);
+                    // A case is in the union's holder, so the union's own access
+                    // goes with it.
+                    let public = case.public && row.public;
+                    self.add_thing(&case.name, What::UnionCase, holder, assembly, public);
                 }
                 if row.auto_open {
                     self.auto_open_types.insert((holder, assembly));
@@ -305,18 +347,26 @@ impl LibraryNames {
 
     /// Add the type `name`, whose name spells its number of type parameters, as
     /// in `` List`1 ``.
-    fn add_type(&mut self, name: &str, holder: HolderId, assembly: Assembly) {
+    fn add_type(&mut self, name: &str, holder: HolderId, assembly: Assembly, public: bool) {
         let arity = name.rsplit_once('`').map(|(_, arity)| arity.parse());
         let arity = arity.and_then(Result::ok).unwrap_or(0);
-        self.add_thing(name, What::Type { arity }, holder, assembly);
+        self.add_thing(name, What::Type { arity }, holder, assembly, public);
     }
 
-    fn add_thing(&mut self, name: &str, what: What, holder: HolderId, assembly: Assembly) {
+    fn add_thing(
+        &mut self,
+        name: &str,
+        what: What,
+        holder: HolderId,
+        assembly: Assembly,
+        public: bool,
+    ) {
         let thing = Thing {
             what,
             holder,
             assembly,
             suffixes: suffixes(name),
+            public,
         };
         let key = name_key(name).to_string();
         self.named.entry(key).or_default().push(thing);
@@ -334,7 +384,7 @@ impl LibraryNames {
             }
             holder.latest_declared_by = Some(assembly);
             let around = holder.around.expect("a namespace with a name is in one");
-            self.add_thing(name, What::Namespace, around, assembly);
+            self.add_thing(name, What::Namespace, around, assembly, true);
             inner = around;
         }
         id
@@ -363,6 +413,13 @@ impl LibraryNames {
         id
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "only the tests ask this; name resolution asks `along`"
+        )
+    )]
     /// The path of `holder`.
     pub fn path_of(&self, holder: HolderId) -> CanonicalPath {
         let around = |holder: &&Holder| holder.around.map(|id| &self.holders[id.0]);
@@ -373,6 +430,13 @@ impl LibraryNames {
         CanonicalPath(path)
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "only the tests ask this; name resolution asks `along`"
+        )
+    )]
     /// Everything that F# can find in the referenced assemblies by `name`, by
     /// itself or at the start of a path, in an expression or a type of a file
     /// that opens `reach`. In no particular order.
@@ -391,21 +455,95 @@ impl LibraryNames {
         if self.incomplete || a_type_may_be_open || reach.abbreviations.contains(name) {
             return None;
         }
+        Some(self.listed_in_reach(name, Some(reach)))
+    }
+
+    /// What [`Self::in_reach`] lists, even where it can't be sure that that is
+    /// all; and with no `reach`, everything that F# may call `name`.
+    fn listed_in_reach(&self, name: &str, reach: Option<&Reach<'_>>) -> Vec<Found> {
         let mut found = Vec::new();
         let mut namespaces = HashSet::default();
         for thing in self.called(name) {
             let is_a_namespace = thing.what == What::Namespace;
-            if self.may_be_open(thing.holder, thing.assembly, reach)
-                && (!is_a_namespace || namespaces.insert(thing.holder))
+            let may_be_open = |reach| self.may_be_open(thing.holder, thing.assembly, reach);
+            if reach.is_none_or(may_be_open) && (!is_a_namespace || namespaces.insert(thing.holder))
             {
-                found.push(Found {
-                    what: thing.what,
-                    within: thing.holder,
-                    assembly: (!is_a_namespace).then_some(thing.assembly.0),
-                });
+                found.push(self.found(thing));
             }
         }
-        Some(found)
+        found
+    }
+
+    /// What `thing` is, as [`Found`].
+    fn found(&self, thing: &Thing) -> Found {
+        let is_a_namespace = thing.what == What::Namespace;
+        Found {
+            what: thing.what,
+            within: thing.holder,
+            assembly: (!is_a_namespace).then_some(thing.assembly.0),
+            public: is_a_namespace
+                || (thing.public && self.unrestricted(thing.holder, thing.assembly)),
+        }
+    }
+
+    /// Whether no module or type from `holder` out is one that `assembly`
+    /// declares and doesn't make public.
+    fn unrestricted(&self, holder: HolderId, assembly: Assembly) -> bool {
+        let mut id = Some(holder);
+        while let Some(at) = id {
+            if self.restricted.contains(&(at, assembly)) {
+                return false;
+            }
+            id = self.holders[at.0].around;
+        }
+        true
+    }
+
+    /// What is listed under each name of the dotted `path`, written in a file
+    /// that opens `reach`, name by name: its first name as [`Self::in_reach`]
+    /// lists it, and each later one in whatever namespace, module or type the
+    /// names before it can be. In no particular order within a name.
+    ///
+    /// With no `reach` (a place where more may be open than its `open`s say,
+    /// [`Reach::at`]), the first name is everything that F# may call it.
+    ///
+    /// Unlike [`Self::in_reach`], this answers where there may be more than is
+    /// listed: a type provider's types, or the static members of an
+    /// `[<AutoOpen>]` type.
+    pub fn along<S: AsRef<str>>(&self, path: &[S], reach: Option<&Reach<'_>>) -> Vec<Vec<Found>> {
+        let Some((first, rest)) = path.split_first() else {
+            return Vec::new();
+        };
+        let found = self.listed_in_reach(first.as_ref(), reach);
+        let inside = |found: &Found, name: &str| {
+            matches!(
+                found.what,
+                What::Namespace | What::Module | What::Type { .. }
+            )
+            .then(|| {
+                self.holders[found.within.0]
+                    .within
+                    .get(name_key(name))
+                    .copied()
+            })
+            .flatten()
+        };
+        let mut holders: HashSet<HolderId> = found
+            .iter()
+            .filter_map(|f| inside(f, first.as_ref()))
+            .collect();
+        let mut along = vec![found];
+        for name in rest {
+            let name = name.as_ref();
+            let here: Vec<Found> = self
+                .called(name)
+                .filter(|thing| holders.contains(&thing.holder))
+                .map(|thing| self.found(thing))
+                .collect();
+            holders = here.iter().filter_map(|f| inside(f, name)).collect();
+            along.push(here);
+        }
+        along
     }
 
     /// Everything that F# may call `name`.
@@ -457,6 +595,16 @@ impl LibraryNames {
                 is_it
             })
     }
+}
+
+/// The cases of the active pattern `name` (`|Even|Odd|`, `|Parsed|_|`), and
+/// none for any other value's name.
+pub fn active_pattern_cases(name: &str) -> Vec<&str> {
+    let cases = name.strip_prefix('|').and_then(|n| n.strip_suffix('|'));
+    let cases = cases.into_iter().flat_map(|cases| cases.split('|'));
+    cases
+        .filter(|case| !case.is_empty() && *case != "_")
+        .collect()
 }
 
 /// How often `name` ends in `Module`. [`name_key`] takes all of those off.
@@ -515,6 +663,14 @@ mod tests {
     fn split(path: &str) -> Vec<String> {
         let names = path.split('.').filter(|name| !name.is_empty());
         names.map(str::to_string).collect()
+    }
+
+    /// Public values or cases, by their dotted names.
+    fn listed(names: &str) -> Vec<borzoi_assembly::Listed> {
+        split(names)
+            .into_iter()
+            .map(|name| borzoi_assembly::Listed { name, public: true })
+            .collect()
     }
 
     fn row(within: &str, name: &str, kind: PickledEntityKind) -> PickledEntityRow {
@@ -610,20 +766,20 @@ mod tests {
     #[test]
     fn a_name_is_found_where_a_file_can_have_it_in_scope() {
         let module = PickledEntityRow {
-            values: split("Value"),
+            values: listed("Value"),
             ..row("N", "M", PickledEntityKind::Module)
         };
         let union = PickledEntityRow {
-            union_cases: split("Case"),
+            union_cases: listed("Case"),
             ..row("N", "U`1", PickledEntityKind::Type)
         };
         let another_union = PickledEntityRow {
-            union_cases: split("Case"),
+            union_cases: listed("Case"),
             ..row("N", "V", PickledEntityKind::Type)
         };
         let auto_open = PickledEntityRow {
             auto_open: true,
-            values: split("Lent"),
+            values: listed("Lent"),
             ..row("N", "Auto", PickledEntityKind::Module)
         };
         let il = IlTypeRow {
@@ -636,7 +792,7 @@ mod tests {
             unreadable_attribute: false,
         };
         let suffixed = PickledEntityRow {
-            values: split("Log"),
+            values: listed("Log"),
             ..row("N", "LoggingModuleModule", PickledEntityKind::Module)
         };
         let library = ExistenceIndex {
@@ -702,6 +858,127 @@ mod tests {
             let found = found(&all, name, opens).expect("every declaration is known");
             assert_eq!(found, what, "{name} past {opens:?}");
         }
+    }
+
+    /// Whether everything called `name` along `path` is public, past `open N`.
+    fn publics(library: &LibraryNames, path: &[&str]) -> Vec<(What, bool)> {
+        let opens = [split("N")];
+        let reach = plain(&opens, &[], |_| ()).expect("the text says all");
+        let mut found: Vec<(What, bool)> = library
+            .along(path, Some(&reach))
+            .iter()
+            .flatten()
+            .map(|found| (found.what, found.public))
+            .collect();
+        found.sort_by_key(|(what, public)| (format!("{what:?}"), *public));
+        found
+    }
+
+    #[test]
+    fn a_name_is_public_only_if_all_around_it_is() {
+        let private = |name: &str| borzoi_assembly::Listed {
+            name: name.to_string(),
+            public: false,
+        };
+        let module = PickledEntityRow {
+            values: vec![
+                private("Hidden"),
+                listed("Shown").remove(0),
+                private("|Even|Odd|"),
+            ],
+            ..row("N", "M", PickledEntityKind::Module)
+        };
+        let internal_module = PickledEntityRow {
+            public: false,
+            values: listed("Shown"),
+            ..row("N", "I", PickledEntityKind::Module)
+        };
+        let internal_union = PickledEntityRow {
+            public: false,
+            union_cases: listed("Case"),
+            ..row("N", "U", PickledEntityKind::Type)
+        };
+        let private_cases = PickledEntityRow {
+            union_cases: vec![private("Kept")],
+            ..row("N", "V", PickledEntityKind::Type)
+        };
+        let nested = PickledEntityRow {
+            enclosing: vec!["I".to_string()],
+            ..row("N", "T", PickledEntityKind::Type)
+        };
+        let il = |name: &str, visibility| IlTypeRow {
+            namespace: split("C"),
+            enclosing: Vec::new(),
+            name: name.to_string(),
+            visibility,
+            auto_open: false,
+            extension: false,
+            unreadable_attribute: false,
+        };
+        let mut library = LibraryNames::default();
+        let rows = vec![
+            module,
+            internal_module,
+            internal_union,
+            private_cases,
+            nested,
+        ];
+        library.add("F", &ExistenceInput::Read(fsharp(rows)), &[]);
+        let csharp = ExistenceIndex {
+            il: vec![
+                il("Open", IlVisibility::Public),
+                il("Shut", IlVisibility::NotPublic),
+            ],
+            pickle: PickleLayer::NotFSharp,
+            extensions: Vec::new(),
+            may_have_unlisted_types: false,
+        };
+        library.add("C", &ExistenceInput::Read(csharp), &[]);
+
+        let module = (What::Module, true);
+        assert_eq!(
+            publics(&library, &["M", "Hidden"]),
+            [module, (What::Value, false)]
+        );
+        assert_eq!(
+            publics(&library, &["M", "Shown"]),
+            [module, (What::Value, true)]
+        );
+        // An active pattern's cases are as public as its function.
+        assert_eq!(
+            publics(&library, &["M", "Even"]),
+            [module, (What::Value, false)]
+        );
+        // A public value of an internal module isn't public.
+        assert_eq!(
+            publics(&library, &["I", "Shown"]),
+            [(What::Module, false), (What::Value, false)]
+        );
+        // Nor is a case of an internal union, or a type in an internal module.
+        assert_eq!(publics(&library, &["Case"]), [(What::UnionCase, false)]);
+        assert_eq!(publics(&library, &["Kept"]), [(What::UnionCase, false)]);
+        assert_eq!(
+            publics(&library, &["I", "T"]),
+            [(What::Module, false), (What::Type { arity: 0 }, false)]
+        );
+        assert_eq!(
+            publics(&library, &["C", "Shut"]),
+            [(What::Namespace, true), (What::Type { arity: 0 }, false)]
+        );
+        assert_eq!(
+            publics(&library, &["C", "Open"]),
+            [(What::Namespace, true), (What::Type { arity: 0 }, true)]
+        );
+        // Where the text can't say all that is open, a name is anything that
+        // any assembly calls so, opened or not.
+        let hidden = |reach| -> Vec<bool> {
+            let found = library.along(&["Hidden"], reach);
+            found.iter().flatten().map(|found| found.public).collect()
+        };
+        let opens = [split("Elsewhere")];
+        let reach = plain(&opens, &[], |_| ()).expect("the text says all");
+        assert_eq!(hidden(Some(&reach)), Vec::<bool>::new());
+        assert_eq!(hidden(None), [false]);
     }
 
     /// For a project that is compiled with `--checked+`, F# opens the path of its checked

@@ -401,7 +401,43 @@ fn project_resolution_matches_fcs() {
     // 3. Our whole-project resolution — the signature-aware fold, exactly as
     //    the LSP runs it (a `.fsi`-bearing project folds since Stage 1 of
     //    `docs/fsi-signature-restriction-plan.md`).
-    let proj = resolve_project_files(parses.files(), &env);
+    let with_grants = resolve_project_files(parses.files(), &env);
+    // The same env as if no library's `InternalsVisibleTo` named the project
+    // (#2502): a name no grant can spell, since a grant's name has no space.
+    // Each answer with the grants must be this one's, or none.
+    let mut hidden = (*env).clone();
+    hidden.set_project_assembly_name(Some("no grant names this".to_string()));
+    let without_grants = resolve_project_files(parses.files(), &hidden);
+    let mut withheld = 0usize;
+    for (i, path) in parses.paths().iter().enumerate() {
+        let (on, off) = (with_grants.file(i), without_grants.file(i));
+        let maps = [
+            (on.resolutions(), off.resolutions()),
+            (on.attribute_resolutions(), off.attribute_resolutions()),
+        ];
+        for (on, off) in maps {
+            let answered =
+                |r: Option<&Resolution>| r.is_some_and(|r| !matches!(r, Resolution::Deferred(_)));
+            for (range, res) in on {
+                let was = off.get(range);
+                assert!(
+                    !answered(Some(res)) || was == Some(res),
+                    "{path:?} {range:?}: {res:?} with the grants, {was:?} without"
+                );
+            }
+            withheld += off
+                .iter()
+                .filter(|&(range, res)| answered(Some(res)) && !answered(on.get(range)))
+                .count();
+        }
+    }
+    eprintln!("resolve-real-project {project:?}: {withheld} answers withheld for a friend library");
+    // `BORZOI_HIDE_GRANTS=1` grades the env without them, to measure what
+    // the rule takes away.
+    let (proj, env) = match std::env::var_os("BORZOI_HIDE_GRANTS") {
+        Some(_) => (without_grants, std::sync::Arc::new(hidden)),
+        None => (with_grants, env),
+    };
 
     // FCS oracle over the same Compile order, reading **exactly** the set above
     // and nothing else. Letting it also resolve the running SDK's framework

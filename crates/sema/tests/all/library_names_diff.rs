@@ -32,7 +32,9 @@ use borzoi_assembly::{
     Ecma335Assembly, EcmaView, ExistenceIndex, PickleLayer, PickledEntityKind, PickledEntityRow,
 };
 use borzoi_sema::ExistenceInput;
-use borzoi_sema::test_support::{CanonicalPath, LibraryNames, Place, Reach, What};
+use borzoi_sema::test_support::{
+    CanonicalPath, LibraryNames, Place, Reach, What, active_pattern_cases,
+};
 use proptest::prelude::*;
 use proptest::sample::select;
 use proptest::strategy::ValueTree;
@@ -253,13 +255,18 @@ fn declared(index: &ExistenceIndex) -> HashMap<Thing, usize> {
                     PickledEntityKind::Module => {
                         things.push(Thing::new(What::Module, &within, name));
                         let module = [&within[..], std::slice::from_ref(name)].concat();
-                        let values = row.values.iter();
-                        things.extend(values.map(|v| Thing::new(What::Value, &module, v)));
+                        for value in &row.values {
+                            things.push(Thing::new(What::Value, &module, &value.name));
+                            // An active pattern's cases are values too.
+                            let cases = active_pattern_cases(&value.name);
+                            things
+                                .extend(cases.iter().map(|c| Thing::new(What::Value, &module, c)));
+                        }
                     }
                     _ => {
                         things.push(Thing::a_type(&within, name));
                         let cases = row.union_cases.iter();
-                        things.extend(cases.map(|c| Thing::new(What::UnionCase, &within, c)));
+                        things.extend(cases.map(|c| Thing::new(What::UnionCase, &within, &c.name)));
                     }
                 }
             }

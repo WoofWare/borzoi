@@ -61,9 +61,14 @@ pub struct FcsEntity {
     pub extension: bool,
     /// The names of its union cases.
     pub union_cases: Vec<String>,
+    /// Whether each of [`Self::union_cases`] is public: its own access and
+    /// its representation's.
+    pub public_union_cases: Vec<bool>,
     /// The logical names of the values and functions that it declares itself, if
     /// it is a module.
     pub values: Vec<String>,
+    /// Whether each of [`Self::values`] is public.
+    pub public_values: Vec<bool>,
 }
 
 /// FCS classifies an entity as a module, abbreviation, exception or
