@@ -185,21 +185,27 @@ pub(crate) fn pickle_extension_failures(
     values: &[FcsExtensionMember],
 ) -> Vec<String> {
     // Each segment is quoted, so ``a.b`` is not `a` then `b`.
-    let line = |place: (&[String], &[String]), names: &[String], instance: Option<bool>| {
+    let line = |place: (&[String], &[String]),
+                names: &[String],
+                instance: Option<bool>,
+                extends: &[String]| {
         format!(
-            "{:?} | {:?} | {names:?} | instance={instance:?}",
+            "{:?} | {:?} | {names:?} | instance={instance:?} | extends={extends:?}",
             place.0, place.1
         )
     };
     let ours = rows.iter().filter(|r| r.layer == IndexLayer::Pickle);
-    let ours = ours.map(|r| line((&r.namespace, &r.enclosing), &r.names, r.instance));
+    let ours = ours.map(|r| {
+        let extends = r.extends.as_deref().unwrap_or_default();
+        line((&r.namespace, &r.enclosing), &r.names, r.instance, extends)
+    });
     let theirs = values.iter().map(|v| {
         let mut names = vec![v.logical_name.clone(), v.compiled_name.clone()];
         names.extend(v.property_name.clone());
         names.sort();
         names.dedup();
         let instance = (v.style == ExtensionStyle::Fsharp).then_some(v.is_instance);
-        line((&v.namespace, &v.enclosing), &names, instance)
+        line((&v.namespace, &v.enclosing), &names, instance, &v.extends)
     });
     excess(&ours.collect::<Vec<_>>(), &theirs.collect::<Vec<_>>(), 20)
 }
@@ -844,6 +850,7 @@ fn an_extension_row_answers_for_one_value() {
         enclosing: strings(enclosing),
         names: strings(&["P", "String.get_P", "get_P"]),
         instance: Some(true),
+        extends: Some(strings(&["System", "String"])),
     };
     let value = |enclosing: &[&str]| FcsExtensionMember {
         namespace: strings(&["N", "a.b"]),
@@ -853,13 +860,14 @@ fn an_extension_row_answers_for_one_value() {
         property_name: Some("P".to_owned()),
         is_instance: true,
         style: ExtensionStyle::Fsharp,
+        extends: strings(&["System", "String"]),
     };
     let places: [&[&str]; 3] = [&["M"], &["M", "Inner"], &["M", "Inner"]];
     let rows = places.map(row).to_vec();
     let values = places.map(value);
     let failures = pickle_extension_failures(&rows, &values);
     assert_eq!(failures, Vec::<String>::new());
-    let changes: [fn(&mut Vec<ExtensionRow>, usize); 8] = [
+    let changes: [fn(&mut Vec<ExtensionRow>, usize); 10] = [
         |rows, i| drop(rows.remove(i)),
         |rows, i| rows.push(rows[i].clone()),
         |rows, i| drop(rows[i].enclosing.pop()),
@@ -869,6 +877,8 @@ fn an_extension_row_answers_for_one_value() {
         |rows, i| rows[i].instance = None,
         |rows, i| drop(rows[i].names.pop()),
         |rows, i| rows[i].names.push("other".to_owned()),
+        |rows, i| rows[i].extends = None,
+        |rows, i| rows[i].extends = Some(vec!["String".to_owned()]),
     ];
     for (which, change) in changes.iter().enumerate() {
         for i in 0..rows.len() {

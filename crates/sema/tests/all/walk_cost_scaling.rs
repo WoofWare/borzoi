@@ -42,9 +42,12 @@
 //! there they hold nothing. Every pre-push gate runs on macOS; CI's Linux
 //! runners do not run them (#1220).
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use borzoi_assembly::{Ecma335Assembly, EcmaView, Member};
+use crate::common::tier_corpus::entity;
+use borzoi_assembly::existence::{ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, EntityKind, Member};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_oracle_harness::alloc_limit;
@@ -55,8 +58,9 @@ use borzoi_oracle_harness::repetition_shapes::{
 };
 use borzoi_oracle_harness::stack_probe;
 use borzoi_sema::{
-    AssemblyEnv, ProjectFile, Resolution, SourceFile, SyntaxRecovery, WALK_STACK_BYTES,
-    infer_project, qualified_names, resolve_project_files,
+    AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, ExistenceInput, ProjectFile,
+    Resolution, SourceFile, SyntaxRecovery, WALK_STACK_BYTES, infer_project, qualified_names,
+    resolve_project_files,
 };
 
 /// How many times longer the long form is than the short. A walk's fixed cost
@@ -181,10 +185,39 @@ const FLAT_FORMS: &[Shape] = &[
          module U{i} =\n  let u = N{i}ModuleModuleModule.x\n",
         "",
     ),
+    // See [`LIBRARY_TYPES`]. One path through N types, each in the one before.
+    flat(
+        LIBRARY_TYPES[0],
+        "module Top\nlet u =\n  A.H",
+        ".N{i}",
+        "\n",
+    ),
+    // N types, and as many extensions of one name.
+    flat(
+        LIBRARY_TYPES[1],
+        "module Top\nopen A\n",
+        "let u = H{i}.Leaf\n",
+        "",
+    ),
+    // N extensions, of different names.
+    flat(
+        LIBRARY_TYPES[2],
+        "module Top\nopen A\n",
+        "let u = H.Leaf{i}\n",
+        "",
+    ),
 ];
 
 /// The shape whose names a library has too.
 const LONG_NAMES: &str = "long_names_of_a_library";
+
+/// The shapes whose paths go through types of [`library_of_types`], of which there
+/// are two per name. So each asks whether an extension may decide between them.
+const LIBRARY_TYPES: [&str; 3] = [
+    "path_of_nested_library_types",
+    "types_of_a_library",
+    "extensions_of_a_library",
+];
 
 /// How many names each module of [`library`] has. A real library has many more
 /// than a file uses, and with few, a walk that reads them all for each use
@@ -193,6 +226,11 @@ const LIBRARY_NAMES: usize = 32;
 
 /// The referenced assemblies for `src`, a source of `shape`, in the child.
 fn library(shape: &Shape, src: &str) -> AssemblyEnv {
+    if LIBRARY_TYPES.contains(&shape.name) {
+        // An environment is built by recursion on nested types, which isn't what
+        // these shapes measure.
+        return on_stack_of(8 * WALK_STACK_BYTES, || library_of_types(src, false));
+    }
     if shape.name != LONG_NAMES {
         return AssemblyEnv::default();
     }
@@ -243,6 +281,82 @@ fn library_of_long_names(src: &str, core: &std::path::Path, also: Option<&str>) 
         entity
     });
     AssemblyEnv::from_entities(entities.collect())
+}
+
+/// A library for `src`, a source of one of [`LIBRARY_TYPES`]. For each type in a path
+/// of `src` it has the type, in the namespace `A` or nested as in the path, and a
+/// second one of its name in the namespace `B`. For each name that comes next in a
+/// path, and each type, it has a static extension of that name: of the second type
+/// of the name if `rivals`, and otherwise of one whose name is in no path.
+fn library_of_types(src: &str, rivals: bool) -> AssemblyEnv {
+    let paths: Vec<Vec<&str>> = src
+        .lines()
+        .filter_map(|line| line.rsplit(' ').next())
+        .map(|path| path.strip_prefix("A.").unwrap_or(path).split('.').collect())
+        .filter(|path: &Vec<&str>| path.len() > 1)
+        .collect();
+    let class = |namespace: Option<&str>, name: &str, nested: Vec<Entity>| {
+        let namespace = namespace.iter().map(|n| (*n).to_string()).collect();
+        let mut class = entity("Lib", namespace, name, EntityKind::Class, 0);
+        class.nested_types = nested;
+        class
+    };
+    let mut types = BTreeSet::new();
+    let mut nexts = BTreeSet::new();
+    let mut roots = Vec::new();
+    for path in &paths {
+        nexts.extend(path[1..].iter().copied());
+        let (root, rest) = path.split_first().unwrap();
+        // Nothing has the last name but the extensions.
+        let between = &rest[..rest.len() - 1];
+        let nested = between.iter().rev().fold(None, |inner, name| {
+            Some(class(None, name, inner.into_iter().collect()))
+        });
+        if types.insert(*root) {
+            roots.push(class(Some("A"), root, nested.into_iter().collect()));
+        }
+        types.extend(between.iter().copied());
+    }
+    for name in &types {
+        roots.push(class(Some("B"), name, Vec::new()));
+        roots.push(class(Some("B"), &format!("Not{name}"), Vec::new()));
+    }
+    let extensions = nexts.iter().flat_map(|next| {
+        // As many as there are types if they have one name, and one of each name
+        // if there is one type or if there are many names.
+        let of = if nexts.len() == 1 { types.len() } else { 1 };
+        types.iter().take(of).map(|name| ExtensionRow {
+            layer: IndexLayer::Pickle,
+            namespace: vec!["B".to_string()],
+            enclosing: vec!["Extensions".to_string()],
+            names: vec![(*next).to_string()],
+            instance: Some(false),
+            extends: Some(vec![
+                "B".to_string(),
+                format!("{}{name}", if rivals { "" } else { "Not" }),
+            ]),
+        })
+    });
+    let index = ExistenceIndex {
+        il: Vec::new(),
+        pickle: PickleLayer::NotFSharp,
+        extensions: extensions.collect(),
+        may_have_unlisted_types: false,
+    };
+    AssemblyEnv::from_assemblies_with_projection_knowability(vec![AssemblyProjectionInput {
+        existence: ExistenceInput::Read(index),
+        path: PathBuf::from("Lib.dll"),
+        manifest_identity: Some(roots[0].assembly.clone()),
+        roots,
+        abbreviation_visibility: AbbreviationVisibility::Modelled,
+        extension_index_unknowable: false,
+        signature_non_authoritative: false,
+        auto_opens: Vec::new(),
+        type_forwarders: Vec::new(),
+        doc_id_dialect: None,
+        has_assembly_references: None,
+        qualified_names: None,
+    }])
 }
 
 /// A construct that nests between an opening and a closing half, such as a pair
@@ -692,9 +806,14 @@ fn selected(name: &str) -> bool {
 /// Run `f` on a thread with [`WALK_STACK_BYTES`] of stack: a nesting shape
 /// reaches the parser's tallest tree at these lengths.
 fn on_case_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    on_stack_of(WALK_STACK_BYTES, f)
+}
+
+/// Run `f` on a thread with `bytes` of stack.
+fn on_stack_of<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .stack_size(WALK_STACK_BYTES)
+            .stack_size(bytes)
             .spawn_scoped(scope, f)
             .expect("spawn a case thread")
             .join()
@@ -789,6 +908,29 @@ fn the_shapes_about_a_librarys_modules_ask_about_them() {
     let same = library_of_long_names(&long, &core, Some("x"));
     assert_eq!(answers(&long, &other, "Module.x"), SHORT);
     assert_eq!(answers(&long, &same, "Module.x"), 0);
+    // Each type is named there as long as the extensions are of others, and no
+    // longer if they may be of the type in `B`.
+    for name in LIBRARY_TYPES {
+        let src = shape(name);
+        let types = |rivals: bool| -> usize {
+            let env = library_of_types(&src, rivals);
+            let parsed = parse(&src);
+            let file = SourceFile::Impl(ImplFile::cast(parsed.root.clone()).expect("a file"));
+            let name = qualified_names(std::slice::from_ref(&file), &[PathBuf::from("/p/P.fs")])
+                .pop()
+                .expect("one name per file");
+            let file = ProjectFile::new(file, name, SyntaxRecovery::of(&parsed));
+            let resolved = resolve_project_files(&[file], &env);
+            let records = resolved.file(0).resolutions();
+            records
+                .iter()
+                .filter(|(_, res)| matches!(res, Resolution::Entity(_)))
+                .count()
+        };
+        let alone = types(false);
+        assert!(alone >= SHORT, "{name}: {alone}");
+        assert_eq!(types(true), 0, "{name}");
+    }
     let many = shape("abbreviations_of_one_name");
     assert_eq!(answers(&many, &AssemblyEnv::default(), "P.x"), SHORT);
 }

@@ -84,6 +84,10 @@ pub struct ExtensionRow {
     /// static one. C#-style extensions and all rows from the .NET table
     /// have `None`. A static .NET method can be called as an instance method.
     pub instance: Option<bool>,
+    /// The type that an F# extension extends: the names of its namespaces and
+    /// enclosers and its own, all logical, so that `List<'T>`'s ends in
+    /// ``List`1``. `None` if the signature doesn't say, and for any other row.
+    pub extends: Option<Vec<String>>,
 }
 
 /// What the index could read from the assembly's F# signature, also
@@ -256,6 +260,7 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
                 enclosing: enclosing.clone(),
                 names: vec![name],
                 instance: None,
+                extends: None,
             });
         }
     }
@@ -578,6 +583,11 @@ pub fn pickled_rows(
                 } else {
                     None
                 },
+                extends: v
+                    .member_info
+                    .as_ref()
+                    .filter(|_| optional)
+                    .and_then(|m| path_of(&m.apparent_parent)),
             });
         }
     }

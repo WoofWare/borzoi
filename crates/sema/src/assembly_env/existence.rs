@@ -80,6 +80,17 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// Some assembly may declare what isn't here. [`Self::unknowable`] is true as
+    /// well then, but that can also be because we don't know which paths an
+    /// assembly opens by itself.
+    unread: bool,
+    /// The F# names of the types that an assembly's index lists and its projection
+    /// lacks, such as an abbreviation that isn't public. Without their number of
+    /// type parameters.
+    unprojected_types: HashSet<String>,
+    /// Some assembly may have types that not even its index lists
+    /// ([`ExistenceIndex::may_have_unlisted_types`]).
+    unlisted_types: bool,
     /// For each F# assembly whose signature data we read (and each synthetic
     /// one), the modules it declares and the names it mentions. Used by
     /// [`Self::a_module_may_take_the_path`].
@@ -207,6 +218,8 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+    /// The type that an F# extension extends, canonical, if the signature says it.
+    extends: Option<Vec<String>>,
 }
 
 /// A synthetic assembly's [`ModuleOwner`], while we add its entities.
@@ -287,8 +300,25 @@ pub(super) fn name_key(name: &str) -> &str {
     key
 }
 
+/// An F# or metadata name without the number of type parameters at its end, and
+/// that number.
+fn name_and_arity(name: &str) -> (&str, usize) {
+    let split = name.rsplit_once('`');
+    match split.and_then(|(name, arity)| Some((name, arity.parse().ok()?))) {
+        Some(parts) => parts,
+        None => (name, 0),
+    }
+}
+
+/// `name` without the one `Module` that F# adds to the name of some modules. The
+/// signature has such a module by its longer name, and the projection by either.
+fn without_module_suffix(name: &str) -> &str {
+    let stem = name.strip_suffix("Module");
+    stem.filter(|stem| !stem.is_empty()).unwrap_or(name)
+}
+
 /// `name` in the set's canonical spelling.
-fn canonical(name: &str) -> String {
+pub(super) fn canonical(name: &str) -> String {
     let bare = name.split('`').next().unwrap_or(name);
     match bare.strip_suffix("Module") {
         Some(stem) if !stem.is_empty() => stem.to_string(),
@@ -296,16 +326,19 @@ fn canonical(name: &str) -> String {
     }
 }
 
-fn canonical_path(path: &[String]) -> Vec<String> {
+pub(super) fn canonical_path(path: &[String]) -> Vec<String> {
     path.iter().map(|s| canonical(s)).collect()
 }
 
 impl ExistenceSet {
-    /// Add one assembly's contribution.
+    /// Add one assembly's contribution. `roots` is its projection.
     pub(crate) fn add(&mut self, input: &ExistenceInput, roots: &[Entity]) {
         match input {
-            ExistenceInput::Read(index) => self.add_index(index),
-            ExistenceInput::Unread => self.unknowable = true,
+            ExistenceInput::Read(index) => {
+                self.add_index(index);
+                self.add_unprojected_types(index, roots);
+            }
+            ExistenceInput::Unread => self.mark_unknowable(),
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
                 let mut owner = SyntheticOwner::default();
@@ -326,8 +359,89 @@ impl ExistenceSet {
         }
     }
 
+    /// Record what `index` lists and `roots`, the same assembly's projection, lacks.
+    fn add_unprojected_types(&mut self, index: &ExistenceIndex, roots: &[Entity]) {
+        self.unlisted_types |= index.may_have_unlisted_types;
+        // What a type is in, its name, and how many type parameters it has. Two
+        // can have the same: a module in F# may have another name in .NET.
+        type Declared<'a> = (Vec<&'a str>, &'a str, usize);
+        fn listed<'a>(
+            namespace: &'a [String],
+            enclosing: &'a [String],
+            name: &'a str,
+        ) -> Declared<'a> {
+            let (name, own) = name_and_arity(name);
+            let around = enclosing.iter().map(|name| name_and_arity(name));
+            let arity = own + around.clone().map(|(_, arity)| arity).sum::<usize>();
+            let enclosing = around.map(|(name, _)| without_module_suffix(name));
+            let namespace = namespace.iter().map(String::as_str);
+            (namespace.chain(enclosing).collect(), name, arity)
+        }
+        fn take<'a>(
+            within: &mut Vec<&'a str>,
+            entity: &'a Entity,
+            fsharp: bool,
+            missing: &mut HashMap<Declared<'a>, usize>,
+        ) {
+            let source = entity.source_name.as_deref().filter(|_| fsharp);
+            let name = source.unwrap_or(&entity.name);
+            let declared = (within.clone(), name, entity.generic_parameters.len());
+            if let Some(count) = missing.get_mut(&declared) {
+                *count = count.saturating_sub(1);
+            }
+            within.push(without_module_suffix(name));
+            for nested in &entity.nested_types {
+                take(within, nested, fsharp, missing);
+            }
+            within.pop();
+        }
+        // F# goes by the signature alone if there is one.
+        let fsharp = matches!(index.pickle, PickleLayer::Read { .. });
+        let mut missing: HashMap<Declared<'_>, usize> = HashMap::default();
+        match &index.pickle {
+            PickleLayer::Read { rows, .. } => {
+                for row in rows {
+                    if !matches!(
+                        row.kind,
+                        PickledEntityKind::Module | PickledEntityKind::Namespace
+                    ) {
+                        let declared = listed(&row.namespace, &row.enclosing, &row.logical_name);
+                        *missing.entry(declared).or_default() += 1;
+                    }
+                }
+            }
+            PickleLayer::NotFSharp | PickleLayer::Unreadable(_) => {
+                for row in &index.il {
+                    let declared = listed(&row.namespace, &row.enclosing, &row.name);
+                    *missing.entry(declared).or_default() += 1;
+                }
+            }
+        }
+        for root in roots {
+            let mut within = root.namespace.iter().map(String::as_str).collect();
+            take(&mut within, root, fsharp, &mut missing);
+        }
+        let missing = missing.into_iter().filter(|(_, count)| *count > 0);
+        self.unprojected_types
+            .extend(missing.map(|((_, name, _), _)| name.to_string()));
+    }
+
+    /// Whether F# may have a type called `name`, as source writes it, that isn't in
+    /// the projection. Past an assembly whose index we couldn't read, we go by its
+    /// projection (#2460).
+    pub(crate) fn a_type_may_be_unprojected(&self, name: &str) -> bool {
+        self.unlisted_types || self.unprojected_types.contains(name_and_arity(name).0)
+    }
+
     /// Record that some assembly's declarations are unknown.
     pub(crate) fn mark_unknowable(&mut self) {
+        self.unknowable = true;
+        self.unread = true;
+    }
+
+    /// Record that we don't know what some assembly opens by itself, though we
+    /// have all that it declares.
+    pub(crate) fn mark_auto_opens_unknowable(&mut self) {
         self.unknowable = true;
     }
 
@@ -442,6 +556,7 @@ impl ExistenceSet {
                         namespace: namespace.clone(),
                         container: container.clone(),
                         instance: row.instance,
+                        extends: row.extends.as_deref().map(canonical_path),
                     });
             }
         }
@@ -462,7 +577,7 @@ impl ExistenceSet {
         }
         match &index.pickle {
             PickleLayer::NotFSharp => {}
-            PickleLayer::Unreadable(_) => self.unknowable = true,
+            PickleLayer::Unreadable(_) => self.mark_unknowable(),
             PickleLayer::Read { rows, strings } => {
                 self.module_owners.push(ModuleOwner {
                     modules: rows
@@ -671,6 +786,19 @@ impl ExistenceSet {
             || !self.sites(name, is_static).is_empty()
     }
 
+    /// The type that each static F# extension of `name` extends, by its canonical
+    /// path, or `None` for one that we don't know. No answer at all if some index
+    /// couldn't be read. A synthetic assembly's aren't here: its entities have them
+    /// ([`Self::extensions_from_entities`]).
+    pub(crate) fn types_with_static_extension(&self, name: &str) -> Option<Vec<Option<&[String]>>> {
+        if self.unread {
+            return None;
+        }
+        let sites = self.sites(name, true).into_iter();
+        let of_fsharp = sites.filter(|site| site.instance == Some(false));
+        Some(of_fsharp.map(|site| site.extends.as_deref()).collect())
+    }
+
     /// Whether the container at `namespace` (a namespace, or a module's path)
     /// holds, anywhere in its entity tree, an abbreviation marked
     /// `[<Extension>]` or `[<AutoOpen>]` at any accessibility, which brings
@@ -686,6 +814,7 @@ impl ExistenceSet {
 #[cfg(test)]
 mod tests {
     use super::{ExistenceInput, ExistenceSet, Names, Pieces};
+    use crate::assembly_env::from_views_tests::{module_entity, type_parameter};
     use borzoi_assembly::{
         ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
     };
@@ -751,6 +880,96 @@ mod tests {
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);
         set
+    }
+
+    /// An F# signature with an internal abbreviation `H`, and two types called `T`,
+    /// of which the projection has one. F# goes by nothing but the signature there,
+    /// so a .NET type that it lacks is no type of F#'s.
+    #[test]
+    fn a_type_that_the_projection_lacks_is_known_by_its_name() {
+        let roots = |names: &[(&str, &str, usize)]| -> Vec<borzoi_assembly::Entity> {
+            let root = |&(namespace, name, arity): &(&str, &str, usize)| {
+                let mut entity = module_entity("Lib", &[namespace], name);
+                entity.kind = borzoi_assembly::EntityKind::Class;
+                entity.generic_parameters = vec![type_parameter(0); arity];
+                entity
+            };
+            names.iter().map(root).collect()
+        };
+        let index = |pickle| ExistenceIndex {
+            il: vec![
+                il("A", &[], "Ours", false),
+                il("A", &[], "List`1", false),
+                il("A", &["List`1"], "Enumerator", false),
+            ],
+            pickle,
+            extensions: Vec::new(),
+            may_have_unlisted_types: false,
+        };
+        let rows = vec![
+            pickled("A", "H", PickledEntityKind::Abbreviation),
+            pickled("A", "T", PickledEntityKind::Type),
+            pickled("A", "T`2", PickledEntityKind::Type),
+            pickled("A", "MModule", PickledEntityKind::Module),
+            pickled("A", "Renamed", PickledEntityKind::Type),
+        ];
+        let read = PickleLayer::Read {
+            rows,
+            strings: Default::default(),
+        };
+        let lacks = |index: &ExistenceIndex, roots: &[borzoi_assembly::Entity]| -> Vec<&str> {
+            let mut set = ExistenceSet::default();
+            // .NET has another name for one, and the nested type has the type
+            // parameter of the one around it.
+            let mut roots = roots.to_vec();
+            let mut renamed = module_entity("Lib", &["A"], "Compiled");
+            renamed.kind = borzoi_assembly::EntityKind::Class;
+            renamed.source_name = Some("Renamed".to_string());
+            roots.push(renamed);
+            for root in roots.iter_mut().filter(|root| root.name == "List") {
+                let mut nested = module_entity("Lib", &[], "Enumerator");
+                nested.kind = borzoi_assembly::EntityKind::Class;
+                nested.generic_parameters = root.generic_parameters.clone();
+                root.nested_types = vec![nested];
+            }
+            set.add(&ExistenceInput::Read(index.clone()), &roots);
+            let names = [
+                "H",
+                "T",
+                "M",
+                "MModule",
+                "Renamed",
+                "Ours",
+                "List",
+                "List`1",
+                "Enumerator",
+            ];
+            names
+                .into_iter()
+                .filter(|name| set.a_type_may_be_unprojected(name))
+                .collect()
+        };
+        let fsharp = index(read);
+        assert_eq!(lacks(&fsharp, &roots(&[("A", "T", 0)])), ["H", "T"]);
+        assert_eq!(
+            lacks(&fsharp, &roots(&[("A", "T", 0), ("A", "T", 2)])),
+            ["H"]
+        );
+        assert_eq!(
+            lacks(&fsharp, &roots(&[("A", "T", 0), ("B", "T", 2)])),
+            ["H", "T"]
+        );
+        let plain = index(PickleLayer::NotFSharp);
+        assert_eq!(lacks(&plain, &roots(&[("A", "List", 1)])), ["Ours"]);
+        assert_eq!(
+            lacks(&plain, &roots(&[("A", "List", 0), ("A", "Ours", 0)])),
+            ["List", "List`1", "Enumerator"]
+        );
+        let provider = ExistenceIndex {
+            may_have_unlisted_types: true,
+            ..plain
+        };
+        assert_eq!(lacks(&provider, &roots(&[("A", "List", 1)])).len(), 9);
     }
 
     #[test]

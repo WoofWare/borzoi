@@ -24,6 +24,9 @@ pub struct FcsExtensionMember {
     pub property_name: Option<String>,
     pub is_instance: bool,
     pub style: ExtensionStyle,
+    /// The logical path of the type that an F# extension extends, namespaces
+    /// included. Empty for a C#-style one.
+    pub extends: Vec<String>,
 }
 
 /// Why FCS may take a value for an extension.

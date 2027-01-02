@@ -3697,6 +3697,28 @@ pub fn ensure_type_and_module_fixtures_built(
     (library, other)
 }
 
+/// Build the library of `two_library_types_grid`
+/// (`tests/fixtures/two_types_env`) from `source` once per test binary and
+/// return its `.dll` path.
+pub fn ensure_two_types_fixture_built(source: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two_types_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), source)
+                .expect("write two-types Generated.fs");
+            builds.dotnet_build(&project, "dotnet build two-types fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaTwoTypesFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the library of `project_and_library_module_grid`
 /// (`tests/fixtures/library_module_env`) from `source` once per test binary and
 /// return its `.dll` path.
