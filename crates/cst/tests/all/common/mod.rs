@@ -51,6 +51,7 @@ pub use oracle::Oracle;
 /// with sema's and the LSP's sweeps, because a hook swap races once a crate's
 /// cases share one test binary. See that module for the whole story.
 pub use borzoi_oracle_harness::panic_silence::catch_unwind_silent;
+use borzoi_oracle_harness::panic_silence::take_silenced_panic;
 
 /// `f` applied to each of `0..len`, on one worker per core, returned in index
 /// order: the corpus sweeps' files are independent, and a serial walk leaves
@@ -1664,6 +1665,36 @@ pub fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool
         );
     }
     !fcs_rejects
+}
+
+/// Whether FCS accepts `source`, a signature file if `signature`, or how we
+/// differ from it: in the verdict, or in the tree of a source that both accept.
+pub fn how_we_differ_from_fcs(source: &str, signature: bool) -> Result<bool, &'static str> {
+    let suffix = if signature { ".fsi" } else { ".fs" };
+    let mut tmp = NamedTempFile::with_suffix(suffix).expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let parse = if signature {
+        parse_sig(source)
+    } else {
+        parse(source)
+    };
+    catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).map_err(|_| {
+        let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+        if message.contains("parse-verdict divergence for") {
+            if parse.errors.is_empty() {
+                "we accept, FCS rejects"
+            } else {
+                "we reject, FCS accepts"
+            }
+        } else {
+            assert!(
+                message.contains("AST divergence for source"),
+                "{source:?} panicked outside the differential: {message}"
+            );
+            "both accept, the trees differ"
+        }
+    })
 }
 
 /// Run `source` through a *one-shot* `fcs-dump ast` with

@@ -76,6 +76,7 @@ mod parser_diff_coercion;
 mod parser_diff_colon_equals;
 mod parser_diff_compexpr;
 mod parser_diff_cons;
+mod parser_diff_constraint_edits_grid;
 mod parser_diff_control_flow;
 mod parser_diff_decl_sequence_grid;
 mod parser_diff_directive_numbers;
