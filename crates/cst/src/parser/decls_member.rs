@@ -1357,24 +1357,37 @@ impl<'src> Parser<'src> {
     fn parse_get_set_clause(&mut self, property_has_access: bool) {
         // `with` — `Virtual::With` (OWITH) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `parse_auto_property_at` idiom).
+        let errors_before = self.error_mark();
+        let mut opened = None;
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
-            self.emit_text(SyntaxKind::WITH_TOK, with_span);
+            self.emit_text(SyntaxKind::WITH_TOK, with_span.clone());
             self.raw_pos += 1;
             self.filtered.advance();
+            opened = Some(with_span);
         }
-        // Accessors. Each may carry leading attributes / accessibility / `inline`
-        // (FCS's `opt_attributes opt_access opt_inline` before the `get`/`set`),
-        // so the loop guard looks *past* those prefixes for the `get`/`set`
+        // Accessors. Each may carry a leading `inline`, attributes and an access
+        // modifier before the `get`/`set`, so the loop guard looks *past* those prefixes for the `get`/`set`
         // contextual identifier — otherwise a `… and private set …` would exit the
         // clause early and strand the setter.
         let mut before: Vec<Option<AccessorKind>> = Vec::new();
         loop {
             if !self.peek_is_get_set_accessor() {
+                // Nothing after the `with` or the last `and`.
+                if !self.errors_added_since(errors_before) {
+                    let end = self.source.len();
+                    let span = self
+                        .next_non_trivia_raw_at_pos_with_span()
+                        .map_or(end..end, |(_, span)| span);
+                    self.errors.push(ParseError {
+                        message: "expected `get` or `set`".to_string(),
+                        span,
+                    });
+                }
                 break;
             }
             let start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
-            let kind = self.parse_get_set_accessor(property_has_access);
+            let (kind, body_in_block) = self.parse_get_set_accessor(property_has_access);
             if before.len() >= 2 || (kind.is_some() && before.contains(&kind)) {
                 self.errors.push(ParseError {
                     message: "a property has at most one `get` and one `set`".to_string(),
@@ -1391,29 +1404,49 @@ impl<'src> Parser<'src> {
             // regardless of layout; it never reaches the enclosing type body's
             // close, which sits *after* the `OEND`. An atomic body opens no block,
             // so this is a no-op.
-            while matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-            ) {
-                self.bump_into(SyntaxKind::ERROR);
+            let mut ended = 0;
+            while self.eat_zero_width_virtual(Virtual::BlockEnd) {
+                ended += 1;
             }
-            if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
+            if let Some((Ok(FilteredToken::Raw(Token::And)), and)) = self.peek().cloned() {
+                // FCS's `typedSequentialExprBlock` ends before the `and`, so an
+                // `and` on the last line of a body that starts on a line of its
+                // own is an error.
+                if ended != usize::from(body_in_block) && !self.errors_added_since(errors_before) {
+                    self.errors.push(ParseError {
+                        message: "the accessor before this `and` has not ended; put the `and` \
+                                  on a line of its own, left of that accessor's body"
+                            .to_string(),
+                        span: and,
+                    });
+                }
                 self.bump_into(SyntaxKind::AND_TOK);
                 continue;
             }
             break;
         }
         // The clause's `OEND` (zero-width close), consumed inside the node like
-        // the auto-property's get/set clause.
-        self.eat_zero_width_virtual(Virtual::End);
+        // the auto-property's get/set clause. Something that follows the last
+        // accessor on its line comes before the `OEND`, and FCS reports that at
+        // the `with`.
+        if !self.eat_zero_width_virtual(Virtual::End)
+            && let Some(span) = opened
+            && !self.errors_added_since(errors_before)
+        {
+            self.errors.push(ParseError {
+                message: "Unmatched 'with' or badly formatted 'with' block".to_string(),
+                span,
+            });
+        }
     }
 
     /// `true` iff a get/set accessor begins at the cursor — a `get`/`set`
     /// contextual identifier, possibly behind a run of leading prefixes
     /// (attribute lists `[<…>]`, accessibility `private`/`internal`/`public`, and
-    /// `inline`; FCS's `opt_attributes opt_access opt_inline`). Scanned on the raw
-    /// stream so the clause loop can decide whether another accessor follows an
-    /// `and` without committing to consume the prefixes.
+    /// `inline`, in any order: [`Self::parse_get_set_accessor`] reports a wrong
+    /// one). Scanned on the raw stream so the clause loop can decide whether
+    /// another accessor follows an `and` without committing to consume the
+    /// prefixes.
     fn peek_is_get_set_accessor(&self) -> bool {
         // `significant_raw_from_cursor`, keeping each token's start.
         let consumed = self.raw_consumed_end;
@@ -1455,7 +1488,7 @@ impl<'src> Parser<'src> {
         })
     }
 
-    /// Parse one get/set accessor `[<attrs>] [access] [inline] get[(args)] =
+    /// Parse one get/set accessor `[inline] [<attrs>] [access] get[(args)] =
     /// <expr>` / `… set <args> = <expr>` (phase 9.14) into a
     /// [`SyntaxKind::GET_SET_ACCESSOR`] node. Mirrors FCS's per-accessor
     /// `SynBinding`: the optional prefixes (attributes / accessibility / `inline`,
@@ -1464,12 +1497,39 @@ impl<'src> Parser<'src> {
     /// `= <expr>` body. Caller has verified [`Self::peek_is_get_set_accessor`].
     ///
     /// Returns which accessor it is, or `None` if recovery left it with no
-    /// keyword. `property_has_access` is [`Self::parse_get_set_clause`]'s.
-    fn parse_get_set_accessor(&mut self, property_has_access: bool) -> Option<AccessorKind> {
+    /// keyword, and whether its body opened a block, whose `OBLOCKEND` is left
+    /// for the caller. `property_has_access` is [`Self::parse_get_set_clause`]'s.
+    fn parse_get_set_accessor(
+        &mut self,
+        property_has_access: bool,
+    ) -> (Option<AccessorKind>, bool) {
         self.builder.start_node(SyntaxKind::GET_SET_ACCESSOR);
-        // Optional leading prefixes, in any order (FCS's `opt_attributes
-        // opt_access opt_inline`) — all elided by the normaliser.
+        // Optional leading prefixes, all elided by the normaliser. FCS has one
+        // place for each: `opt_inline opt_attributes`, and the access modifier
+        // that starts a binding pattern's name. One that comes again, or after
+        // a later one, is read and reported.
+        let mut last_prefix = 0;
         loop {
+            let prefix = match self.peek() {
+                Some((Ok(FilteredToken::Raw(Token::Inline)), _)) => 1,
+                Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => 2,
+                Some((
+                    Ok(FilteredToken::Raw(Token::Private | Token::Internal | Token::Public)),
+                    _,
+                )) => 3,
+                _ => break,
+            };
+            if prefix <= last_prefix
+                && let Some((_, span)) = self.peek().cloned()
+            {
+                self.errors.push(ParseError {
+                    message: "an accessor may have an `inline`, then attributes, then an \
+                              access modifier, each once"
+                        .to_string(),
+                    span,
+                });
+            }
+            last_prefix = prefix;
             match self.peek() {
                 Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => {
                     self.parse_attribute_lists();
@@ -1524,7 +1584,7 @@ impl<'src> Parser<'src> {
                     span: get_span,
                 });
                 self.builder.finish_node(); // GET_SET_ACCESSOR
-                return None;
+                return (None, false);
             }
         };
         // Accessor argument patterns (`get()` / `get(i)` / `set v`) — the shared
@@ -1578,20 +1638,15 @@ impl<'src> Parser<'src> {
                     span,
                 });
                 self.builder.finish_node(); // GET_SET_ACCESSOR
-                return Some(kind);
+                return (Some(kind), false);
             }
         }
         // Optional offside-block opener (a non-atomic body), consumed as a
         // zero-width ERROR like `parse_let_equals_rhs`.
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _))
-        ) {
-            self.bump_into(SyntaxKind::ERROR);
-        }
+        let body_in_block = self.eat_zero_width_virtual(Virtual::BlockBegin);
         self.parse_seq_block_body("expected an expression after `=` in a get/set accessor");
         self.builder.finish_node(); // GET_SET_ACCESSOR
-        Some(kind)
+        (Some(kind), body_in_block)
     }
 
     /// Parse a member binding's head pattern (phase 9.7) into a
