@@ -310,7 +310,7 @@ src/FSharp.Core/reflect.fs	alone f31ceee9a96f98b6/173 dir 2aec91e6852180dd/2
 src/FSharp.Core/result.fs	alone 8abaedf2b6ab2116/10 dir c311f25b20146986/0
 src/FSharp.Core/resumable.fs	alone c343582184dd8f5b/6 dir a2fb0c132f30a13e/0
 src/FSharp.Core/seq.fs	alone 225cc32d58617d12/8 dir 17c667fe21df39c6/6
-src/FSharp.Core/seqcore.fs	alone 9387343e7964b0c6/2 dir ec5dbabcc36c2df4/0
+src/FSharp.Core/seqcore.fs	alone d96550b582c49d36/4 dir aaf63bc12d8602e8/2
 src/FSharp.Core/set.fs	alone c4a8b0cea9c94c0e/18 dir 0ec4b50e3457140a/5
 src/FSharp.Core/string.fs	alone 92f38ec6e217e152/0 dir ef908fe98e632767/0
 src/FSharp.Core/tasks.fs	alone fa58e5f1833f088d/0 dir e2722cfcc6022eee/0
