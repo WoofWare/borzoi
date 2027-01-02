@@ -42,7 +42,9 @@ mod container;
 mod contributors;
 mod custom_operations;
 mod decl_path;
+mod friend_names;
 use decl_path::{DeclPath, ExportName};
+pub(crate) use friend_names::withhold_members;
 use open_scope::OpenScope;
 use prescan::Prescan;
 use unknowables::Unknowable;
@@ -444,6 +446,7 @@ fn walk_file(
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
+    friend_names::withhold(&mut rf, file.syntax(), assemblies);
     rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
     rf.surface.damage = extension_names::damage(file.syntax(), recovery);
     rf.debug_assert_no_range_splits_a_glued_star(file.syntax());

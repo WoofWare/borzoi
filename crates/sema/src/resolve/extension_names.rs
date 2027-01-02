@@ -405,7 +405,7 @@ fn spelled_names(texts: &[&str]) -> ExtensionNames {
 /// The compiled name of the operator `texts` opens with a parenthesised
 /// spelling of (`(*)`, `( .. .. )`, `( >>= )`): its tokens joined, as F#
 /// reads an operator's name. `None` when `texts` opens with none.
-fn parenthesised_operator(texts: &[&str]) -> Option<String> {
+pub(super) fn parenthesised_operator(texts: &[&str]) -> Option<String> {
     /// The most tokens an operator's spelling is joined from.
     const MAX_TOKENS: usize = 6;
     let mut joined = String::from(texts.first()?.strip_prefix('(')?);

@@ -447,6 +447,7 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             package_folders: vec![nuget.clone()],
             declined: None,
             builds: JudgedBuilds::default(),
+            project_name: None,
         };
         let (reads, counts) = ws.reads_begin().finish();
         let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);

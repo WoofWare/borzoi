@@ -383,11 +383,14 @@ fn a_library_module_and_a_file_type_of_one_name_agree_with_fcs() {
     let fixture = ensure_module_head_corpus_built();
     let fsharp_core = ensure_fsharp_core_dll();
     let cells = module_head_corpus::cells();
-    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let mut env = env_of(&[fsharp_core.as_path(), fixture]);
     let mut failures = Vec::new();
     let mut entries = Vec::new();
     for probe in module_head_corpus::probes(&cells) {
         let name = probe.file.as_str();
+        // FCS names the project after its file, which the fixture's
+        // `InternalsVisibleTo` may name.
+        env.set_project_assembly_name(Some(name.trim_end_matches(".fs").to_string()));
         let source = probe.source.as_str();
         let (_, written) = fixture_tree(
             &format!("opened_module_head_grid_{}", name.trim_end_matches(".fs")),

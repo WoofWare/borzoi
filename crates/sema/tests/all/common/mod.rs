@@ -1133,10 +1133,24 @@ pub fn try_invoke_fcs_dump_project_with_refs(
     paths: &[&Path],
     refs: &[&Path],
 ) -> Result<String, String> {
+    try_invoke_fcs_dump_project_named(paths, refs, None)
+}
+
+/// [`try_invoke_fcs_dump_project_with_refs`], FCS told that the project's
+/// assembly is `name`, which a referenced library's `InternalsVisibleTo`
+/// may name.
+pub fn try_invoke_fcs_dump_project_named(
+    paths: &[&Path],
+    refs: &[&Path],
+    name: Option<&str>,
+) -> Result<String, String> {
     let mut request = serde_json::json!({
         "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     });
+    if let Some(name) = name {
+        request["assemblyName"] = serde_json::json!(name);
+    }
     if let Ok(defines) = std::env::var("BORZOI_FCS_DEFINES") {
         let list: Vec<String> = defines
             .split([';', '\n'])
@@ -3336,6 +3350,27 @@ pub fn ensure_ext_assembly_grid_built(source: impl FnOnce() -> Vec<String>) -> &
                 .join("Release")
                 .join("net10.0")
                 .join("ExtAssemblyGridFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the friend-names fixture (`tests/fixtures/friend_names_env`) once
+/// per test binary from `files` (`(name, text)`, each never checked in), and
+/// return its `.dll`.
+pub fn ensure_friend_names_fixture_built(
+    files: impl FnOnce() -> Vec<(&'static str, String)>,
+) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/friend_names_env");
+            let mut builds = lock_fixture_builds();
+            for (name, text) in files() {
+                std::fs::write(project.join(name), text).expect("write a generated fixture file");
+            }
+            builds.dotnet_build(&project, "dotnet build friend-names fixture");
+            project.join("bin/Release/net10.0/SemaFriendNamesFixture.dll")
         })
         .as_path()
 }
