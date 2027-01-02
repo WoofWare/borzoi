@@ -9,7 +9,7 @@
 //! [`read`] goes the other way: it takes the comments from F#'s syntax tree and puts them on the
 //! tree of the same file. The corpus round trip ([`super::corpus`]) uses it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
@@ -18,7 +18,7 @@ use borzoi_print::names::ValueName;
 use borzoi_print::tree::{
     BindingHead, ExceptionDefn, Expr, ImplFile, InstanceMember, InterfaceImpl, LetBindings, Member,
     MemberDefn, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace, RecDecls, Sections,
-    TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase,
+    TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, LanguageVersion, Preview, V4_6, V8_0, V11_0, Version};
@@ -29,11 +29,12 @@ use serde_json::Value as Json;
 
 use super::check::PRELUDE;
 use super::generated::config;
+use super::local_docs;
 use super::lower::Fate;
 use super::{check_printed_at, generate, lower, typed};
 use crate::common::fcs_record::{on_deep_stack, read_fcs_record};
 use crate::common::fcs_xml_docs;
-use crate::common::normalised_ast::docs::our_docs;
+use crate::common::normalised_ast::docs::{compare_docs, our_docs};
 use crate::common::normalised_ast::normalise_fcs_dump;
 
 /// Lines that F# would read differently outside a comment, or that are easy to change by accident.
@@ -118,14 +119,15 @@ impl<'a> Docs<'a> {
 }
 
 /// Gives the comment for the next declaration, if it gets one. The argument is the names that F#
-/// reports for the declaration. There are none for `let _ = …`, or for a member of an object
-/// expression, so F# can't document those.
+/// reports for the declaration. There are none for `let _ = …`, for a member of an object
+/// expression, or for a `use` in a computation expression or a list, so F# can't document those.
 type Give<'a> = dyn FnMut(Vec<String>) -> Option<DocComment> + 'a;
 
-/// `file` with the doc comments that `docs` gives to its declarations. This includes the members of
-/// an object expression if it is the whole value of a module's `let`, but no others.
+/// `file` with the doc comments that `docs` gives to its declarations, and then those that it gives
+/// to each `let` and `use` in an expression ([`local_docs`]). The declarations include the members
+/// of an object expression if it is the whole value of a module's `let`, but no others.
 fn documented<V: Version>(file: &ImplFile<V>, docs: &mut Give<'_>) -> ImplFile<V> {
-    match file.clone() {
+    let file = match file.clone() {
         ImplFile::AnonModule(d) => ImplFile::AnonModule(decls(d, docs)),
         ImplFile::NamedModule(mut m) => {
             let name = m.name.0.as_slice().last().unwrap().as_str().to_owned();
@@ -141,7 +143,8 @@ fn documented<V: Version>(file: &ImplFile<V>, docs: &mut Give<'_>) -> ImplFile<V
             let sections = Vec1::from_vec(sections.collect()).expect("as many sections");
             ImplFile::Namespaces(Sections::new(sections).expect("the same sections"))
         }
-    }
+    };
+    local_docs::documented(&file, docs)
 }
 
 fn body<V: Version>(body: ModuleBody<V>, docs: &mut Give<'_>) -> ModuleBody<V> {
@@ -177,7 +180,7 @@ fn decls<V: Version>(decls: ModuleDecls<V>, docs: &mut Give<'_>) -> ModuleDecls<
         }
         ModuleDecl::Exception(e) => {
             let doc = docs(vec![e.name().as_str().to_owned()]);
-            let same = ExceptionDefn::new(e.name().clone(), e.fields().to_vec());
+            let same = ExceptionDefn::new(e.name().clone(), fields(e.fields(), docs));
             ModuleDecl::Exception(same.expect("the same exception").with_doc(doc))
         }
         other @ (ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. }) => {
@@ -240,7 +243,7 @@ fn type_defn<V: Version>(t: TypeDefn<V>, docs: &mut Give<'_>) -> TypeDefn<V> {
         TypeRepr::Union { cases, members } => TypeRepr::Union {
             cases: each(cases, |case| {
                 let doc = docs(vec![case.name().as_str().to_owned()]);
-                let same = UnionCase::new(case.name().clone(), case.fields().to_vec());
+                let same = UnionCase::new(case.name().clone(), fields(case.fields(), docs));
                 same.expect("the same case").with_doc(doc)
             }),
             members: type_members(members, docs),
@@ -253,6 +256,14 @@ fn type_defn<V: Version>(t: TypeDefn<V>, docs: &mut Give<'_>) -> TypeDefn<V> {
     let (attributes, typars) = (t.attributes().to_vec(), t.typars().to_vec());
     let same = TypeDefn::new(attributes, t.access(), t.name().clone(), typars, repr);
     same.expect("the same type").with_doc(doc)
+}
+
+fn fields(fields: &[UnionField], docs: &mut Give<'_>) -> Vec<UnionField> {
+    let fields = fields.iter().cloned().map(|mut f| {
+        f.doc = docs(f.name.iter().map(|name| name.as_str().to_owned()).collect());
+        f
+    });
+    fields.collect()
 }
 
 fn type_members<V: Version>(
@@ -309,20 +320,27 @@ fn parses_as<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Result<(), Stri
                     lang,
                 },
             );
-            let texts = our_docs(&ours).into_iter().map(|doc| doc.text);
+            // Which declaration each is on is compared below.
+            let mut texts: Vec<_> = our_docs(&ours).into_iter().map(|doc| doc.text).collect();
             let given = docs.declarations.iter().filter_map(|d| d.comment.clone());
-            if !texts.eq(given) {
+            let mut given: Vec<_> = given.collect();
+            texts.sort();
+            given.sort();
+            if texts != given {
                 return Err(failed(format!("at {lang}, `doc` answers with other texts")));
             }
             check_printed_at(&printed, &documented, lang).map_err(|why| failed(why.to_string()))?;
             // F# reads the same declarations as `file` has, so they are in the same order.
-            let record = read_fcs_record(&super::fcs_record_at(&printed, lang));
+            let json = super::fcs_record_at(&printed, lang);
+            let record = read_fcs_record(&json);
             let parsed = Parsed::read(&record, None);
             let found: Vec<_> = parsed.declarations.iter().map(|d| d.lines()).collect();
             if found != wanted {
                 let why = format!("at {lang}, the comments are {found:?}, not {wanted:?}");
                 return Err(failed(why));
             }
+            // So are ours, each on the declaration that F# has it on.
+            compare_docs(&ours, &json, &printed).map_err(failed)?;
         }
     }
     Ok(())
@@ -338,12 +356,15 @@ struct Position {
 /// F#'s syntax tree for a file, without the declarations that were dropped from it.
 #[derive(Default)]
 struct Parsed<'a> {
-    /// The declarations in the order that [`documented`] reaches them.
+    /// The declarations in the order that [`documented`] reaches them, and then each `let` and
+    /// `use` in an expression.
     declarations: Vec<ParsedDeclaration<'a>>,
     /// Where each type extension names the type that it extends.
     extended: BTreeSet<Position>,
     /// The declarations that were dropped.
     dropped: Vec<&'a Json>,
+    /// Where each `let` that is a declaration of a module has its keyword.
+    of_modules: BTreeSet<Position>,
 }
 
 struct ParsedDeclaration<'a> {
@@ -444,7 +465,42 @@ impl<'a> Parsed<'a> {
             }
             parsed.decls(&module[3], fates.map(|fates| fates[i].as_slice()));
         }
+        let dropped = parsed.dropped.iter().map(|decl| std::ptr::from_ref(*decl));
+        let mut locals = BTreeMap::new();
+        parsed.locals(record, &dropped.collect(), &mut locals);
+        for binding in locals.into_values() {
+            parsed.binding(binding);
+        }
         parsed
+    }
+
+    /// Adds each `let` and `use` in `value` that is in an expression to `found`, by where its keyword
+    /// is. F#'s syntax tree has some parts of a file twice, such as the body of a lambda.
+    /// Skips the declarations at the addresses `dropped`.
+    fn locals(
+        &self,
+        value: &'a Json,
+        dropped: &HashSet<*const Json>,
+        found: &mut BTreeMap<Position, &'a Json>,
+    ) {
+        match value {
+            Json::Object(fields) => {
+                if dropped.contains(&std::ptr::from_ref(value)) {
+                    return;
+                }
+                if fields.get("Case").and_then(Json::as_str) == Some("SynBinding") {
+                    let binding = &value["Fields"];
+                    if let Some(at) = let_or_use(binding)
+                        && !self.of_modules.contains(&at)
+                    {
+                        found.insert(at, binding);
+                    }
+                }
+                fields.values().for_each(|v| self.locals(v, dropped, found));
+            }
+            Json::Array(values) => values.iter().for_each(|v| self.locals(v, dropped, found)),
+            _ => {}
+        }
     }
 
     fn declaration(&mut self, comment: &'a Json, names: ParsedNames) {
@@ -480,6 +536,7 @@ impl<'a> Parsed<'a> {
                 "Let" => {
                     for binding in items(&fields[1]) {
                         let binding = &binding["Fields"];
+                        self.of_modules.extend(let_or_use(binding));
                         self.binding(binding);
                         let mut value = &binding[9];
                         while case(value) == "Paren" {
@@ -503,6 +560,7 @@ impl<'a> Parsed<'a> {
                 "Exception" => {
                     let exception = &fields[0]["Fields"][0]["Fields"];
                     self.declaration(&exception[3], case_name(&exception[1]));
+                    self.fields(&exception[1]);
                 }
                 "Expr" | "Open" | "ModuleAbbrev" => {}
                 other => panic!("the printer writes no {other}"),
@@ -537,9 +595,22 @@ impl<'a> Parsed<'a> {
             }),
             "Union" => items(parts).iter().for_each(|case| {
                 self.declaration(&case["Fields"][3], case_name(case));
+                self.fields(case);
             }),
             "TypeAbbrev" => {}
             other => panic!("the printer writes no {other}"),
+        }
+    }
+
+    /// The fields of a `SynUnionCase`.
+    fn fields(&mut self, case: &'a Json) {
+        for field in items(&case["Fields"][2]["Fields"][0]) {
+            let field = &field["Fields"];
+            let names = match &field[2] {
+                Json::Null => ParsedNames::Pattern(Vec::new()),
+                name => one(&name["Fields"][0]),
+            };
+            self.declaration(&field[5], names);
         }
     }
 
@@ -573,6 +644,14 @@ impl<'a> Parsed<'a> {
 /// The name in a `SynComponentInfo`, the header of a type or a nested module.
 fn header_name(header: &Json) -> &Json {
     last(&header[3]["Fields"][0]["Fields"][0]["Fields"][0])
+}
+
+/// Where the keyword of a `SynBinding` is, if it is a `let`, a `use`, or an `and` after one. It isn't
+/// for a member, or for a `let!`.
+fn let_or_use(binding: &Json) -> Option<Position> {
+    let keyword = &items(binding).last().expect("a binding has trivia")["LeadingKeyword"];
+    let is_let = matches!(case(keyword), "Let" | "LetRec" | "And" | "Use" | "UseRec");
+    is_let.then(|| Position::deserialize(&keyword["Fields"][0]["Start"]).expect("a range"))
 }
 
 /// The name of a `SynUnionCase`.
@@ -616,13 +695,10 @@ fn comments<'a>(
 /// Why the tree has no place for a comment, from the cases that it is inside.
 fn no_place(inside: &[&str]) -> &'static str {
     match inside {
-        [.., "LetOrUse", "SynBinding"] => "on a `let` or `use` in an expression",
         // A property with accessors in a type has a place.
         [.., "ObjExpr", "Member", "SynBinding"] | [.., "GetSetMember", "Some", "SynBinding"] => {
             "on a member of an object expression in an expression (F# ignores it)"
         }
-        // F# uses the same node for an exception.
-        [.., "SynUnionCase", "Fields", "SynField"] => "on a field of a union case or exception",
         [.., "SynTypeDefn", "SynComponentInfo"] => "on a type extension (F# ignores it)",
         other => panic!("a doc comment somewhere unexpected, inside {other:?}"),
     }
@@ -1004,6 +1080,23 @@ let object =
   { new I with
       member _.Go x = x
       member _.Property = 1 }
+
+let locals a =
+  let x = 1
+  let mutable y = x
+  let g b = b + a
+  let rec h1 z = h2 z
+  and h2 z = h1 z
+  let (p, q) = (1, 2)
+  let _ = 3
+  let nested = (let inner = 1 in inner)
+  List.map (fun z -> (let of_lambda = z in of_lambda)) [ x; y; g p; q; nested ]
+let of_list = [ let x = 1 in yield x ]
+let of_match a =
+  match a with
+  | 1 when (let b = a in b = 1) -> (let c = a in c)
+  | _ -> if (let d = a in d = 2) then (let e = 1 in e) else 0
+let of_resource = [ use s = new System.IO.MemoryStream () in yield s.Length ]
 ";
 
 /// Checks [`DECLARATIONS`] with a comment on every declaration, and then with some of them missing.
@@ -1014,7 +1107,7 @@ fn comments_document_every_kind_of_declaration() {
     let file = lower::lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&record));
     let file = file.expect("the tree has every declaration");
     let all = documents_its_symbols(&file, &[2, 1, 3]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(all, 47);
+    assert_eq!(all, 71);
     parses_as(&file, &[2, 1, 3]).unwrap_or_else(|e| panic!("{e}"));
     for (gap, offset) in [(2, 0), (2, 1), (3, 0), (3, 1), (3, 2)] {
         let choices: Vec<u16> = (0..gap).map(|i| u16::from(i == offset)).collect();

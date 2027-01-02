@@ -51,6 +51,7 @@ mod global_names;
 mod head;
 mod index;
 mod interfaces;
+mod local_docs;
 pub mod lower;
 mod members;
 mod names;

@@ -288,7 +288,14 @@ fn bodies<V: Version, K: Context>() -> Vec<Comp<V, K>> {
     }
     for name in use_names() {
         let value = self::name("v");
-        out.push(then(CompItem::Use(UseBinding { name, value }), r()));
+        out.push(then(
+            CompItem::Use(UseBinding {
+                doc: None,
+                name,
+                value,
+            }),
+            r(),
+        ));
     }
     if let Some(gate) = K::Bang::WITNESS {
         let mut ands = vec![Vec::new()];

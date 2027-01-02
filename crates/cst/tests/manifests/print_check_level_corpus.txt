@@ -1059,7 +1059,7 @@ tests/service/data/SyntaxTree/Type/With 04.fs	same
 tests/service/data/SyntaxTree/UnionCase/MultipleSynUnionCasesHaveBarRange.fs	same
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseHasBarRange.fs	same
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseWithoutBar.fs	same
-tests/service/data/SyntaxTree/UnionCase/UnionCaseFieldsCanHaveComments.fs	differ documentation
+tests/service/data/SyntaxTree/UnionCase/UnionCaseFieldsCanHaveComments.fs	same
 tests/service/data/SyntaxTree/WarnScope/IndentedWarnDirective.fs	same
 tests/service/data/SyntaxTree/WarnScope/WarnScope.fs	same
 tests/service/data/SyntaxTree/WarnScope/WarnScopeInSubmodule.fs	same
