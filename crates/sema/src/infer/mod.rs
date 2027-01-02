@@ -487,9 +487,10 @@ use borzoi_assembly::{
 use borzoi_cst::syntax::{
     AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, Expr, FunExpr, IfThenElseExpr,
     ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr, LongIdentPat, MatchExpr, MemberDefn,
-    ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NestedModuleDecl, ParenPat, Pat,
-    RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken, TupleSegment,
-    Type, TypeDefn, TypeDefnRepr, TypedPat, UnionRepr, VarType,
+    MemberLeading, MemberMethod, ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat,
+    NestedModuleDecl, ParenPat, Pat, RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind,
+    SyntaxNode, SyntaxToken, TupleSegment, Type, TypeDefn, TypeDefnRepr, TypedPat, UnionRepr,
+    VarType,
 };
 use borzoi_cst::syntax::{TextRange, TextSize};
 
@@ -530,6 +531,7 @@ mod generalise;
 mod inside;
 mod lambdas;
 mod literals;
+mod member_bodies;
 mod members;
 mod patterns;
 mod project_types;
@@ -784,9 +786,9 @@ impl InferredFile {
         self.receiver_types.iter().map(|(&dot, ty)| (dot, ty))
     }
 
-    /// Why inference stopped short for each binding it examined, in traversal
-    /// order. A complete binding has an empty list. A reason can appear several
-    /// times.
+    /// Why inference stopped short for each binding or member it examined, in
+    /// traversal order. A complete binding has an empty list. A reason can appear
+    /// several times.
     ///
     /// These counts include bindings skipped because of their annotations. They
     /// exclude other bindings skipped entirely, such as `let rec` groups. Use
@@ -849,6 +851,9 @@ pub enum Incomplete {
     NotInFileValue,
     /// An earlier file didn't supply the type of its top-level value.
     PrecedingValue(PrecedingGap),
+    /// The body of a member has something that F# may check in another way, or
+    /// not at all, if it has the wrong type. We don't read such a body.
+    MemberBody,
     /// We couldn't recover the F# type of a referenced member such as
     /// `List.map`.
     AssemblyValue(FunctionTyGap),

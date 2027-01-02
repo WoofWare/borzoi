@@ -241,9 +241,9 @@ impl<'a> FileFacts<'a> {
     /// `&&` rather than the module's), and a qualified use reports the
     /// attribute at the use.
     ///
-    /// Every name the binding's head binds is collected, its parameters
-    /// included: a parameter is used only inside the binding, where declining
-    /// costs nothing a use outside would not.
+    /// The attributes are about what the binding gives to the code after it. So a
+    /// function's parameters are not collected, and neither is a name bound inside
+    /// an expression in such a module.
     fn rejected_use_defs(&self, file: &ImplFile) -> HashSet<TextRange> {
         let rejects = |h: EntityHandle| self.rejects_use(h);
         let in_rejected_module = |node: &SyntaxNode| {
@@ -258,15 +258,23 @@ impl<'a> FileFacts<'a> {
             .syntax()
             .descendants_where(|k| LetDecl::can_cast(k) || LetOrUseExpr::can_cast(k))
         {
-            let decl_attributed =
-                self.attribute_may_be(&node, rejects) || in_rejected_module(&node);
+            let decl_attributed = self.attribute_may_be(&node, rejects)
+                || LetDecl::can_cast(node.kind()) && in_rejected_module(&node);
             let record = |binding: Binding| {
                 if !decl_attributed && !self.attribute_may_be(binding.syntax(), rejects) {
                     return;
                 }
-                if let Some(pat) = binding.pat() {
+                let names = match binding.pat() {
+                    // A function, unless named fields make it a union case.
+                    Some(Pat::LongIdent(head)) if head.name_pat_pairs().is_none() => {
+                        let name = head.head().map(|name| name.syntax().clone());
+                        name.or_else(|| Some(head.active_pat_name()?.syntax().clone()))
+                    }
+                    pat => pat.map(|pat| pat.syntax().clone()),
+                };
+                if let Some(names) = names {
                     out.extend(
-                        pat.syntax()
+                        names
                             .tokens_where(|k| k == SyntaxKind::IDENT_TOK)
                             .map(|t| t.fcs_range()),
                     );

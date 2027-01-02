@@ -7,6 +7,7 @@
 //! - A receiver must have the type that F# names in its record of the member
 //!   after the dot, such as `System.String` in `System.String.Length`. So don't
 //!   use inherited members in a program that this checks.
+//! - A member must be at exactly the member's name, and a receiver at the dot.
 //!
 //! If F# has nothing where we have an answer, our answer is wrong. But F# may
 //! give no typed tree at all for a declaration. Then we can't compare the types
@@ -16,10 +17,10 @@ use std::collections::HashMap;
 
 use borzoi_assembly::doc_id::{DocIdDialect, member_doc_id, type_doc_name};
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxKind, TextRange};
 use borzoi_sema::{
-    AssemblyEnv, EntityHandle, MemberIndex, PrecedingTypes, ProjectItems, Resolution,
-    SyntaxRecovery, infer_file, resolve_file,
+    AssemblyEnv, EntityHandle, FcsRange as _, MemberIndex, PrecedingTypes, ProjectItems,
+    Resolution, SyntaxRecovery, infer_file, resolve_file,
 };
 
 use super::{GradedDumps, fixture_file, full_bcl_env, invoke_fcs_dump, parse_fcs_uses};
@@ -127,6 +128,12 @@ pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
         let right = theirs == Some(&ours) && !dumps.hides_constraint(at, &ours);
         say(Kind::Binder, at, ours, right, format!("{theirs:?}"));
     }
+    // F# says where the whole access is, so that doesn't tell us whether ours is at
+    // exactly the member's name, or the dot, where somebody would look it up.
+    let is_token = |range: &TextRange, kind| {
+        let found = file.syntax().covering_element(*range);
+        found.kind() == kind && found.as_token().is_some_and(|t| t.fcs_range() == *range)
+    };
     for (range, resolution) in inferred.member_resolutions() {
         let Resolution::Member { parent, idx } = *resolution else {
             panic!("a member resolution is a member: {resolution:?}");
@@ -134,7 +141,8 @@ pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
         let at = (usize::from(range.start()), usize::from(range.end()));
         let ours = member_signature(env, parent, idx);
         let theirs = member_ids.get(&at.1);
-        let right = theirs.is_some_and(|t| t.contains(&ours));
+        let right =
+            is_token(range, SyntaxKind::IDENT_TOK) && theirs.is_some_and(|t| t.contains(&ours));
         say(Kind::Member, at, ours, right, format!("{theirs:?}"));
     }
     for (dot, ty) in inferred.receiver_types() {
@@ -145,7 +153,8 @@ pub fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
         let theirs = member_use.get(&(at.1 + length));
         let ours = ty.render(env);
         let member = format!("{ours}.{}", &source[at.1..at.1 + length]);
-        let right = theirs.is_some_and(|t| t.contains(&member));
+        let right =
+            is_token(&dot, SyntaxKind::DOT_TOK) && theirs.is_some_and(|t| t.contains(&member));
         say(Kind::Receiver, at, ours, right, format!("{theirs:?}"));
     }
     answers.sort_by_key(|a| (a.at, a.kind));

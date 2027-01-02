@@ -57,7 +57,7 @@ steps=(
   "sema attr-resolution"             # ~25 s
   "sema silent-region"               # ~1.5 min
   "sema auto-open-member"            # ~10 min
-  "sema infer-corpus-diff"           # ~2 min
+  "sema infer-corpus-diff"           # ~6 min
   "sema infer-corpus-dump"           # ~40 s
   "sema infer-incremental"           # ~9 min
   "sema infer-extension-damage"      # ~4 min
@@ -136,7 +136,8 @@ run_step() { # name
     infer-corpus-diff)
       # Compare what inference publishes with FCS, for the corpus and for every
       # program of the grids. The ordinary suite runs only part of the grids.
-      ignored_filters infer_corpus_diff:: infer_inside_diff:: infer_assumption_diff::
+      ignored_filters infer_corpus_diff:: infer_inside_diff:: infer_assumption_diff:: \
+        infer_member_body_diff::
       ;;
     infer-corpus-dump) ignored --test all infer_corpus_dump:: ;;
     infer-incremental)
