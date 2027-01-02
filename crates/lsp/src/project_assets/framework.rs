@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::project_assets::io_error;
 
 use crate::project_assets::error::ProjectAssetsError;
+use crate::project_assets::raw::RawDownload;
+use crate::reference_choice::{ReferenceOrigin, file_version};
+use borzoi_nuget::NuGetVersion;
 
 /// The package name used for .NET Standard reference assemblies.
 pub const NETSTANDARD_LIBRARY: &str = "NETStandard.Library";
@@ -27,6 +30,71 @@ pub fn resolve_framework(
     package_ref_dir: Option<&str>,
     observer: &Observer,
 ) -> Result<Vec<PathBuf>, ProjectAssetsError> {
+    let found = find_framework(
+        dotnet_root,
+        package_folders,
+        name,
+        tfm,
+        package_ref_dir,
+        observer,
+    )?;
+    Ok(found.dlls)
+}
+
+/// What [`resolve_framework`] finds.
+pub(crate) struct FoundFramework {
+    pub(crate) dlls: Vec<PathBuf>,
+    source: FrameworkSource,
+}
+
+enum FrameworkSource {
+    /// The package that the restore selected.
+    Package,
+    /// A targeting pack, in the highest version that we found.
+    Pack {
+        version: String,
+        /// The one pack under `dotnet_root/packs` that has the target framework.
+        only_one_in_the_sdk: bool,
+    },
+}
+
+impl FoundFramework {
+    /// Whether the build uses this version of the framework `name`. It uses the one
+    /// that the SDK names, or that the project does, and the restore downloads a
+    /// pack that isn't under `dotnet_root/packs`. So either `downloads` has it, or
+    /// it's one of those there.
+    pub(crate) fn is_the_builds(&self, name: &str, downloads: &[RawDownload]) -> bool {
+        let (version, only_one_in_the_sdk) = match &self.source {
+            FrameworkSource::Package => return true,
+            FrameworkSource::Pack {
+                version,
+                only_one_in_the_sdk,
+            } => (version, only_one_in_the_sdk),
+        };
+        let pack = format!("{name}.Ref");
+        let mut downloads = downloads
+            .iter()
+            .filter(|download| download.name.eq_ignore_ascii_case(&pack))
+            .peekable();
+        if downloads.peek().is_none() {
+            return *only_one_in_the_sdk;
+        }
+        downloads.all(|download| {
+            let range = download.version.trim_matches(['[', ']']);
+            range.split(',').all(|bound| bound.trim() == version)
+        })
+    }
+}
+
+/// [`resolve_framework`], saying where it found the DLLs.
+pub(crate) fn find_framework(
+    dotnet_root: &Path,
+    package_folders: &[PathBuf],
+    name: &str,
+    tfm: &str,
+    package_ref_dir: Option<&str>,
+    observer: &Observer,
+) -> Result<FoundFramework, ProjectAssetsError> {
     // A framework whose reference assemblies ship inside an ordinary package
     // rather than a targeting pack: `NETStandard.Library` puts them beside the
     // `build` asset NuGet selected. The caller read that directory out of the
@@ -40,7 +108,10 @@ pub fn resolve_framework(
     // wrong BCL resolves names the compiler rejects; no BCL merely defers.
     if let Some(package_ref_dir) = package_ref_dir {
         return match package_ref_dlls(package_folders, package_ref_dir, observer)? {
-            Some(dlls) => Ok(dlls),
+            Some(dlls) => Ok(FoundFramework {
+                dlls,
+                source: FrameworkSource::Package,
+            }),
             None => Err(ProjectAssetsError::FrameworkPackNotFound {
                 name: name.to_string(),
                 searched: PathBuf::from(package_ref_dir),
@@ -60,12 +131,13 @@ pub fn resolve_framework(
 
     // Scan the SDK pack first; if it has the TFM, it wins outright. Otherwise
     // fall back to the NuGet roots.
-    let (sdk_existed, sdk_best) =
+    let (sdk_existed, sdk_best, sdk_packs) =
         best_version_with_tfm(std::slice::from_ref(&sdk_pack), tfm, observer)?;
     let version_dir = match sdk_best {
         Some((_, dir)) => dir,
         None => {
-            let (nuget_existed, nuget_best) = best_version_with_tfm(&nuget_roots, tfm, observer)?;
+            let (nuget_existed, nuget_best, _) =
+                best_version_with_tfm(&nuget_roots, tfm, observer)?;
             match nuget_best {
                 Some((_, dir)) => dir,
                 // A pack dir existed but held no matching TFM vs. no candidate
@@ -87,7 +159,14 @@ pub fn resolve_framework(
     };
 
     let ref_dir = version_dir.join("ref").join(tfm);
-    dlls_in(&ref_dir, observer)
+    let version = version_dir.file_name().unwrap_or_default();
+    Ok(FoundFramework {
+        dlls: dlls_in(&ref_dir, observer)?,
+        source: FrameworkSource::Pack {
+            version: version.to_string_lossy().into_owned(),
+            only_one_in_the_sdk: sdk_packs == 1,
+        },
+    })
 }
 
 /// The `*.dll` entries of `dir`, sorted.
@@ -126,16 +205,103 @@ fn package_ref_dlls(
     Ok(None)
 }
 
+/// Where the SDK's rule for two DLLs of one name takes `framework_dll`'s versions
+/// from. A targeting pack lists its DLLs in `data/FrameworkList.xml`, each with its
+/// versions, and the SDK goes by those, not by the DLL. The build doesn't reference
+/// a DLL that the list doesn't have.
+pub(crate) fn origin_of(framework_dll: &Path, observer: &Observer) -> ReferenceOrigin {
+    // `<pack>/ref/<tfm>/<name>.dll`.
+    let Some(pack) = framework_dll.ancestors().nth(3) else {
+        return ReferenceOrigin::FrameworkPackage;
+    };
+    let list = pack.join("data").join("FrameworkList.xml");
+    let Ok(list) = msbuild_observed::read_to_string(observer, &list) else {
+        return ReferenceOrigin::FrameworkPackage;
+    };
+    let Ok(list) = roxmltree::Document::parse(&list) else {
+        return ReferenceOrigin::Elsewhere;
+    };
+    let entry = list.descendants().find(|entry| {
+        entry.has_tag_name("File")
+            && entry
+                .attribute("Path")
+                .is_some_and(|path| pack.join(path) == framework_dll)
+    });
+    let version = |name: &str| file_version(entry?.attribute(name)?);
+    match version("AssemblyVersion") {
+        Some([major, minor, build, revision]) => ReferenceOrigin::TargetingPack {
+            version: borzoi_assembly::Version {
+                major,
+                minor,
+                build,
+                revision,
+            },
+            file_version: version("FileVersion"),
+        },
+        None => ReferenceOrigin::Elsewhere,
+    }
+}
+
+/// Could the framework that `framework_dll` belongs to say that it replaces
+/// version `version` of the package `id`? The build then uses the framework's DLL
+/// in place of the package's, even if the package's has the higher version.
+///
+/// A targeting pack lists the packages it replaces, each up to a version, in
+/// `data/PackageOverrides.txt`. The older frameworks, which are packages
+/// themselves, have no such file. The SDK holds their lists, which go no further
+/// than version 4.4.0 of any package
+/// (`Microsoft.NET.DefaultPackageConflictOverrides.targets`).
+pub(crate) fn may_replace(
+    framework_dll: &Path,
+    id: &str,
+    version: &str,
+    observer: &Observer,
+) -> bool {
+    let Ok(version) = NuGetVersion::parse(version) else {
+        return true;
+    };
+    let mut folders = framework_dll.ancestors().skip(1);
+    let folder = |folder: Option<&Path>, name: &str| {
+        folder
+            .and_then(Path::file_name)
+            .is_some_and(|folder| folder.eq_ignore_ascii_case(name))
+    };
+    // `netstandard.library/<version>/build/<tfm>/ref/<name>.dll`, or
+    // `microsoft.netcore.app/<version>/ref/<tfm>/<name>.dll`.
+    let is_package = folder(folders.clone().next(), "ref")
+        || folder(folders.clone().nth(3), "Microsoft.NETCore.App");
+    if is_package {
+        return version <= NuGetVersion::parse("4.4.0").expect("a version");
+    }
+    // `<pack>/ref/<tfm>/<name>.dll`.
+    let overrides = folders
+        .nth(2)
+        .map(|pack| pack.join("data").join("PackageOverrides.txt"));
+    let Some(Ok(overrides)) =
+        overrides.map(|path| msbuild_observed::read_to_string(observer, &path))
+    else {
+        return true;
+    };
+    // The SDK's task splits the file at these.
+    overrides
+        .split([';', ' ', '\r', '\n'])
+        .filter_map(|entry| entry.trim().split_once('|'))
+        .filter(|(replaced, _)| replaced.eq_ignore_ascii_case(id))
+        .any(|(_, up_to)| NuGetVersion::parse(up_to).map_or(true, |up_to| version <= up_to))
+}
+
 /// Scan each candidate `{name}.Ref` root for the highest version directory whose
-/// `ref/{tfm}/` exists. Returns `(any_root_existed, best)` — `any_root_existed`
-/// distinguishes "no candidate dir present at all" from "present but holding no
-/// matching TFM", so the caller can pick the right error.
+/// `ref/{tfm}/` exists. Returns `(any_root_existed, best, matching)` —
+/// `any_root_existed` distinguishes "no candidate dir present at all" from "present
+/// but holding no matching TFM", so the caller can pick the right error, and
+/// `matching` counts the version directories that match.
 fn best_version_with_tfm(
     roots: &[PathBuf],
     tfm: &str,
     observer: &Observer,
-) -> Result<(bool, Option<(VersionKey, PathBuf)>), ProjectAssetsError> {
-    let mut best: Option<(VersionKey, PathBuf)> = None;
+) -> Result<(bool, BestVersion, usize), ProjectAssetsError> {
+    let mut matching = 0;
+    let mut best: BestVersion = None;
     let mut any_root_existed = false;
     for root in roots {
         let entries = match msbuild_observed::read_dir(observer, root) {
@@ -161,13 +327,14 @@ fn best_version_with_tfm(
             if !msbuild_observed::is_dir(observer, &path.join("ref").join(tfm)) {
                 continue;
             }
+            matching += 1;
             match &best {
                 Some((best_v, _)) if best_v >= &version => {}
                 _ => best = Some((version, path)),
             }
         }
     }
-    Ok((any_root_existed, best))
+    Ok((any_root_existed, best, matching))
 }
 
 /// Sort key for a ref-pack version directory.
@@ -180,6 +347,9 @@ fn best_version_with_tfm(
 ///    SemVer §11.4 prerelease comparator — close enough for picking the highest installed
 ///    preview when multiple coexist.
 type VersionKey = (Vec<u32>, bool, String);
+
+/// A version and its directory.
+type BestVersion = Option<(VersionKey, PathBuf)>;
 
 /// Parse a ref-pack directory name into a sort key, accepting SemVer prerelease
 /// suffixes like `10.0.0-preview.7.25380.108`. Returns `None` if the leading
@@ -204,6 +374,64 @@ fn parse_version(s: &str) -> Option<VersionKey> {
 #[cfg(test)]
 mod tests {
     use crate::observed::Unobserved;
+
+    /// We take the highest pack, and the build takes the one that the SDK or the
+    /// project names. Only what the restore downloaded, or a single pack in the SDK's
+    /// folder, says that they're one.
+    #[test]
+    fn a_pack_is_the_builds_only_if_the_restore_or_the_sdk_says_so() {
+        for (sdk, downloaded, restored, certain) in [
+            (&["8.0.34"][..], &[][..], None, true),
+            (&["8.0.31", "8.0.34"], &[], None, false),
+            (&["8.0.34"], &["8.0.0"], Some("[8.0.0, 8.0.0]"), false),
+            (&[], &["8.0.31"], Some("[8.0.31, 8.0.31]"), true),
+            (&[], &["8.0.31"], Some("[8.0.31]"), true),
+            (&[], &["8.0.31", "8.0.34"], Some("[8.0.34, 8.0.34]"), true),
+            (&[], &["8.0.31", "8.0.34"], Some("[8.0.31, 8.0.31]"), false),
+            (&[], &["8.0.31"], Some("[8.0.30, 8.0.31]"), false),
+            (&[], &["8.0.31"], None, false),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let packages = tmp.path().join("packages");
+            let roots = [
+                (tmp.path().join("dotnet/packs/X.Ref"), sdk),
+                (packages.join("x.ref"), downloaded),
+            ];
+            for (root, versions) in &roots {
+                for version in *versions {
+                    let refs = root.join(version).join("ref/net8.0");
+                    fs::create_dir_all(&refs).unwrap();
+                    fs::write(refs.join("X.dll"), b"").unwrap();
+                }
+            }
+            // A pack for another framework doesn't count.
+            fs::create_dir_all(roots[0].0.join("10.0.1/ref/net10.0")).unwrap();
+            let found = super::find_framework(
+                &tmp.path().join("dotnet"),
+                std::slice::from_ref(&packages),
+                "X",
+                "net8.0",
+                None,
+                &Unobserved::Harness.msbuild_observer(),
+            )
+            .unwrap();
+            let downloads: Vec<super::RawDownload> =
+                [("Y.Ref", Some("[1.0.0]")), ("x.Ref", restored)]
+                    .into_iter()
+                    .filter_map(|(name, version)| {
+                        Some(super::RawDownload {
+                            name: name.to_string(),
+                            version: version?.to_string(),
+                        })
+                    })
+                    .collect();
+            assert_eq!(
+                found.is_the_builds("X", &downloads),
+                certain,
+                "{sdk:?} {downloaded:?} {restored:?}"
+            );
+        }
+    }
 
     /// netstandard2.0's reference assemblies ship inside the ordinary
     /// `netstandard.library` package, under `build/{tfm}/ref` — not in a

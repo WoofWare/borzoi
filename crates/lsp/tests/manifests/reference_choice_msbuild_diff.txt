@@ -1,0 +1,59 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all reference_choice_msbuild_diff::the_env_holds_the_dlls_that_a_builds_compiler_reads
+alias	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+case-differs	packages [Lowercase,High] projects [] | F# reads [High,Lowercase,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+copies	packages [Low,Z.Copy] projects [] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+copies-one-with-docs	packages [Low,Docs.One] projects [] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+copies-with-other-docs	packages [Docs.One,Docs.Two] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+copies-with-the-same-docs	packages [Docs.One,Docs.One.Too] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+framework-beside-project	packages [] projects [Tar] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Tar,framework:System.Formats.Tar,framework:System.Memory]
+framework-newer-file	packages [Tar.Twin] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+framework-over-older	packages [Memory.Old] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+framework-replaces	packages [System.Memory] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [System.Memory,framework:System.Formats.Tar]
+framework-tie	packages [Tar.Tie] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+framework-tie-newer-file	packages [Tar.NewerFile] projects [] | F# reads [Tar.NewerFile,framework:System.Memory] | settled, and we have the same
+framework-token	packages [Tar.Unsigned] projects [] | F# reads [Tar.Unsigned,framework:System.Memory] | not settled, and WRONG (#1530): we have [Tar.Unsigned,framework:System.Formats.Tar,framework:System.Memory]
+netstandard-newer-package	packages [Http.Newest] projects [] | F# reads [Http.Newest] | settled, and we have the same
+netstandard-older-package	packages [Http.New] projects [] | F# reads [Http.New] | not settled, and we have the same
+netstandard-over-older	packages [Http.Old] projects [] | F# reads [] | settled, and we have the same
+netstandard-tie	packages [Http.Twin] projects [] | F# reads [Http.Twin] | not settled, and we have the same
+no-clash	packages [Low] projects [Plain] | F# reads [Low,Plain,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+own-override	packages [Low,High] projects [] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+own-pack	packages [Low,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+own-reference	packages [Low,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+own-target	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+own-target-list	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+own-versions	packages [A.Lowest,High] projects [] | F# reads [A.Lowest,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+package-beside-project	packages [Low] projects [R2] | F# reads [R2,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+package-equals-project	packages [Low] projects [S1] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low,S1,framework:System.Formats.Tar,framework:System.Memory]
+package-over-older	packages [Memory.New] projects [] | F# reads [Memory.New,framework:System.Formats.Tar] | settled, and we have the same
+packages-file-version	packages [Low,Low.NewerFile] projects [] | F# reads [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+packages-higher	packages [Low,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+packages-higher-file-version-is-lower	packages [Low.NewerFile,High,A.Lowest] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+packages-one-assembly-name	packages [High,Shared.AsRenamed] projects [] | F# reads [Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,framework:System.Formats.Tar,framework:System.Memory]
+packages-one-file-name	packages [Low,Other.AsShared] projects [] | F# reads [Other.AsShared,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low,Other.AsShared,framework:System.Formats.Tar,framework:System.Memory]
+packages-tie	packages [Low,Low.Twin] projects [] | F# reads [Low.Twin,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low,Low.Twin,framework:System.Formats.Tar,framework:System.Memory]
+packages-tie-under-a-winner	packages [Low,Low.Twin,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+packages-tokens	packages [Low.KeyA,High] projects [] | F# reads [High,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [High,Low.KeyA,framework:System.Formats.Tar,framework:System.Memory]
+projects	packages [] projects [S1,R2] | F# reads [R2,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+projects-indirect	packages [] projects [OverZ9,S1] | F# reads [OverZ9,S1,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [OverZ9,Z9,framework:System.Formats.Tar,framework:System.Memory]
+projects-one-package-id	packages [] projects [OverId1,Id5] | F# reads [Id5,OverId1,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+projects-one-package-id-both-indirect	packages [] projects [OverId1,OverId5] | F# reads [Id5,OverId1,OverId5,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+projects-tie	packages [] projects [S1,t1] | F# reads [framework:System.Formats.Tar,framework:System.Memory,t1] | not settled, and WRONG (#1530): we have [S1,framework:System.Formats.Tar,framework:System.Memory,t1]
+random-00	packages [Low.NewerFile,NoFileVersion,Tar.Twin] projects [] | F# reads [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low.NewerFile,NoFileVersion,framework:System.Formats.Tar,framework:System.Memory]
+random-01	packages [Low.NewerFile,Tar.Twin] projects [Z9,S1,t1] | F# reads [Z9,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+random-02	packages [Low.KeyA,Memory.Old] projects [] | F# reads [Low.KeyA,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+random-03	packages [AKeyB,Low.KeyA,Lowercase] projects [Id1] | F# reads [AKeyB,Lowercase,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [AKeyB,Id1,Low.KeyA,Lowercase,framework:System.Formats.Tar,framework:System.Memory]
+random-04	packages [A.Lowest,AKeyB,High,Tar.Twin] projects [R2,OverZ9] | F# reads [OverZ9,Z9,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [AKeyB,OverZ9,Z9,framework:System.Formats.Tar,framework:System.Memory]
+random-05	packages [A.Lowest,Low,Tar.Old] projects [Tar] | F# reads [Low,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low,Tar,framework:System.Formats.Tar,framework:System.Memory]
+random-06	packages [Low.KeyA,Low.Twin,Memory.New,Tar.Old] projects [S1,Z9,OverId5] | F# reads [Id5,Memory.New,OverId5,framework:System.Formats.Tar] | not settled, and WRONG (#1530): we have [Low.KeyA,Memory.New,OverId5,Z9,framework:System.Formats.Tar]
+random-07	packages [Memory.New,Other.AsShared] projects [Tar,Id1,OverId5] | F# reads [Id1,Memory.New,Other.AsShared,OverId5,framework:System.Formats.Tar] | not settled, and WRONG (#1530): we have [Id5,Memory.New,Other.AsShared,OverId5,Tar,framework:System.Formats.Tar]
+random-08	packages [A.Lowest,Low.Twin,Shared.AsRenamed] projects [Tar,Z9] | F# reads [Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Tar,Z9,framework:System.Formats.Tar,framework:System.Memory]
+random-09	packages [AKeyB,Low.NewerFile,Shared.AsRenamed] projects [Z9,R2,OverId5] | F# reads [OverId5,Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [AKeyB,OverId5,Z9,framework:System.Formats.Tar,framework:System.Memory]
+random-10	packages [Low.Twin] projects [Id5] | F# reads [Id5,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+random-11	packages [Low.KeyA,Memory.Old,Other.AsShared] projects [R2] | F# reads [Other.AsShared,R2,framework:System.Formats.Tar,framework:System.Memory] | not settled, and WRONG (#1530): we have [Low.KeyA,Other.AsShared,R2,framework:System.Formats.Tar,framework:System.Memory]
+sharp-s	packages [Sharp,DoubleS] projects [] | F# reads [DoubleS,Sharp,framework:System.Formats.Tar,framework:System.Memory] | not settled, and we have the same
+stale-restore	packages [] projects [Gains,Z9] | F# reads [Gains,Z9,framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
+three-ways	packages [Tar.Old,Tar.New] projects [] | F# reads [Tar.New,framework:System.Memory] | settled, and we have the same
+unlisted-framework-over-older	packages [Tar.Old] projects [] | F# reads [framework:System.Formats.Tar,framework:System.Memory] | settled, and we have the same
