@@ -12,6 +12,40 @@ use borzoi_print::tree::{Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V11_0;
 use borzoi_syntax_wire::v11;
 
+/// The example in the library's documentation, which has no other test.
+#[path = "../../../../generator/author/example.rs"]
+mod example;
+
+#[test]
+fn the_example_does_what_its_documentation_says() {
+    let options = ParseOptions {
+        file_kind: FileKind::Impl,
+        symbols: &HashSet::new(),
+        lang: LanguageVersion::V11_0,
+    };
+    let source = parse_with_options("namespace A\nnamespace B\n", options);
+    let request = Request::SyntaxTree {
+        input: "source".to_owned(),
+        language: Language::V11_0,
+    };
+    let answered = |answers| {
+        let parameters = Table::new();
+        let input = Input {
+            parameters,
+            answers,
+        };
+        Output::read(&example::step(&input.write())).expect("an output")
+    };
+    let asked = answered(BTreeMap::new());
+    assert_eq!(asked, Output::Need(request.clone(), Vec::new()));
+    let answer = borzoi_syntax_wire::write(&source).unwrap();
+    let Output::Done(file) = answered(BTreeMap::from([(request, answer)])) else {
+        panic!("a file");
+    };
+    let file = borzoi_print_wire::read(&file).expect("a file");
+    assert_eq!(file.print(), "module Generated\nlet sectionCount = (2UL)\n");
+}
+
 /// Straight line. What is asked for and has not been given is the request, what has been
 /// given is returned, and what cannot be read is a refusal that names it.
 #[test]
