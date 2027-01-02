@@ -5524,6 +5524,31 @@ fn diff_ast_member_dotted_active_pattern_get_set() {
     assert_asts_match("type T() =\n  member x.(|Foo|_|) with get() = None\n");
 }
 
+/// A property with accessors whose whole name is an operator or an active
+/// pattern. F# makes that a path, where the name of a static member without
+/// accessors is a `Named` pattern.
+#[test]
+fn diff_get_set_member_named_by_an_operator_alone() {
+    for name in [
+        "(+)",
+        "(*)",
+        "( % )",
+        "(/)",
+        "(>>=.)",
+        "(|Foo|_|)",
+        "private (+)",
+        "op_Addition",
+        "``+``",
+    ] {
+        for accessors in ["get () = 1", "set v = ()", "set v = () and get () = 1"] {
+            assert_asts_match(&format!(
+                "type T() =\n  static member {name} with {accessors}\n"
+            ));
+        }
+        assert_asts_match(&format!("type T() =\n  static member {name} = 1\n"));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Name-position accessibility on a member definition — `member private M`,
 // `static member internal Make`, `member private this.M`. FCS's member grammar

@@ -1643,10 +1643,11 @@ impl<'src> Parser<'src> {
         // reduction as the `let (|Foo|Bar|)` binding head). Reuse the binding
         // head's active-pattern machinery verbatim: it emits the same
         // `SynPat.Named` (nullary, var-like) / `SynPat.LongIdent` (curried args /
-        // typars) as a value binding's, with the `ACTIVE_PAT_NAME` node as the
+        // typars, or the name of a property before its `with`) as a value
+        // binding's, with the `ACTIVE_PAT_NAME` node as the
         // head segment. The dotted self-id form (`member x.(|Foo|_|)`) keeps a
         // plain ident head and is a later slice (like the operator member head).
-        if let Some(applied) = self.emit_active_pat_head() {
+        if let Some(applied) = self.emit_active_pat_head(true) {
             return MemberHead::named(applied);
         }
         // An operator-named member head — `static member (+) (a, b) = …`,
@@ -1654,7 +1655,8 @@ impl<'src> Parser<'src> {
         // `pathOp → atomicPatternLongIdent` reduction as the `let (+)` binding
         // head). Reuse the binding head's operator machinery verbatim: a member
         // operator is the same `SynPat.LongIdent` (op name + curried args) /
-        // `SynPat.Named` (nullary) as a value binding's. The dotted self-id form
+        // `SynPat.Named` (nullary) as a value binding's. One before a `with`
+        // names a property, which is a `SynPat.LongIdent`. The dotted self-id form
         // (`member x.(+)`) keeps a plain ident head and is a later slice — its
         // `(` falls to `parse_long_ident_path_with`'s dot-continuation, which
         // stays an error as before.
@@ -1668,7 +1670,8 @@ impl<'src> Parser<'src> {
                 )
             );
             let has_args = Self::op_head_args_follow(after.as_ref(), raw_after);
-            self.emit_operator_head(is_star, has_typars, has_args);
+            let names_property = matches!(after, Some(FilteredToken::Virtual(Virtual::With)));
+            self.emit_operator_head(is_star, has_typars, has_args, names_property);
             return MemberHead::named(has_typars || has_args);
         }
         // A *dotted self-id* operator / active-pattern member head — `member

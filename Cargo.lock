@@ -226,6 +226,7 @@ dependencies = [
 name = "borzoi-cst"
 version = "0.1.0"
 dependencies = [
+ "borzoi-assembly",
  "borzoi-astgen",
  "borzoi-cst",
  "borzoi-generate",
