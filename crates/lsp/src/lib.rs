@@ -68,6 +68,7 @@ pub mod project_graph;
 pub mod publish;
 pub mod pull;
 pub mod read_checks;
+mod reference_choice;
 pub mod restore;
 pub mod sdk_discovery;
 pub mod sdk_host;

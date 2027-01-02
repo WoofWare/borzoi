@@ -286,6 +286,7 @@ mod tests {
         frameworks.insert(
             tfm_key.to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -593,6 +594,7 @@ mod tests {
         assets.project.frameworks.insert(
             "net10.0".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -634,6 +636,7 @@ mod tests {
         frameworks.insert(
             "netstandard2.0".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -827,6 +830,7 @@ mod tests {
         frameworks.insert(
             "net8.0-windows7.0".to_string(),
             RawProjectFramework {
+                download_dependencies: Vec::new(),
                 framework_references: BTreeMap::new(),
             },
         );
@@ -1145,12 +1149,14 @@ mod tests {
             frameworks.insert(
                 consumer.to_string(),
                 RawProjectFramework {
+                    download_dependencies: Vec::new(),
                     framework_references: BTreeMap::new(),
                 },
             );
             frameworks.insert(
                 "net6.0".to_string(),
                 RawProjectFramework {
+                    download_dependencies: Vec::new(),
                     framework_references: BTreeMap::new(),
                 },
             );
