@@ -382,6 +382,11 @@ fn the_documents_example_is_as_it_says() {
     assert_eq!(file.print(), printed);
 }
 
+/// The `ImplFile` of `contents`, as [`file_bytes`] takes one, with no `nowarn`.
+fn of_contents(contents: &str) -> String {
+    format!("{{[] {contents}}}")
+}
+
 /// A file of the grammar with `file` for its `ImplFile`, at `language`.
 fn file_bytes(language: &str, file: &str) -> Vec<u8> {
     let mut out = Vec::new();
@@ -394,21 +399,24 @@ fn file_bytes(language: &str, file: &str) -> Vec<u8> {
 /// alone.
 #[test]
 fn each_malformed_wire_is_refused_for_its_own_reason() {
-    let good = file_bytes("Preview", "(AnonModule [(Expr (Const (Byte 7)))])");
+    let good = file_bytes(
+        "Preview",
+        &of_contents("(AnonModule [(Expr (Const (Byte 7)))])"),
+    );
     assert!(read(&good).is_ok());
-    // The language, `AnonModule`, one declaration, `Expr`, `Const` and `Byte` are a
-    // byte each.
-    let value = 6;
+    // The language, no `nowarn`, `AnonModule`, one declaration, `Expr`, `Const` and
+    // `Byte` are a byte each.
+    let value = 7;
     assert_eq!(good[value..], [7]);
     let with = |tail: &[u8]| [&good[..value], tail].concat();
     let from = |start: usize, tail: &[u8]| [&good[..start], tail].concat();
     // A list's length, in place of the one declaration's.
-    let claims = |length: &[u8]| from(2, length);
+    let claims = |length: &[u8]| from(3, length);
     let most = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
     let table = [
         (Vec::new(), Malformed::Truncated),
         (from(0, &[10]), Malformed::UnknownTag(10)),
-        (from(1, &[3]), Malformed::UnknownTag(3)),
+        (from(2, &[3]), Malformed::UnknownTag(3)),
         (with(&[]), Malformed::Truncated),
         (with(&[7, 0]), Malformed::Trailing),
         // Seven in two bytes; sixty-five bits; and more bytes than sixty-four
@@ -424,13 +432,13 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         (claims(&[5, 1, 1, 1, 1]), Malformed::Truncated),
         // `Expr (Name (Plain []))`, `Expr (Name (Global ["A"]))`, `Expr (Tuple [Null])`,
         // and `Expr (Const (String …))` of a byte no UTF-8 text holds.
-        (from(3, &[1, 2, 0, 0]), Malformed::TooFew),
-        (from(3, &[1, 2, 1, 1, 1, b'A']), Malformed::TooFew),
-        (from(3, &[1, 8, 1, 1]), Malformed::TooFew),
-        (from(3, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
+        (from(4, &[1, 2, 0, 0]), Malformed::TooFew),
+        (from(4, &[1, 2, 1, 1, 1, b'A']), Malformed::TooFew),
+        (from(4, &[1, 8, 1, 1]), Malformed::TooFew),
+        (from(4, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
         // `Expr (Tuple [OpValue "\x1a"])`: too short a list, before what the
         // tree refuses in it.
-        (from(3, &[1, 8, 1, 3, 1, 0x1a]), Malformed::TooFew),
+        (from(4, &[1, 8, 1, 3, 1, 0x1a]), Malformed::TooFew),
     ];
     for (bytes, why) in table {
         let answer = check_bytes(&bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
@@ -446,7 +454,10 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
 /// follow: a `DotLambda` in an F# 7 file is refused with its path left out.
 #[test]
 fn a_refusal_says_nothing_of_the_bytes_after_it() {
-    let whole = file_bytes("V7_0", "(AnonModule [(Expr (DotLambda [\"A\"]))])");
+    let whole = file_bytes(
+        "V7_0",
+        &of_contents("(AnonModule [(Expr (DotLambda [\"A\"]))])"),
+    );
     // The path is a length, and a name of a length and a byte.
     let cut = &whole[..whole.len() - 3];
     assert!(decode_file(cut).is_none());
@@ -464,10 +475,11 @@ fn an_error_names_the_value() {
     let message = |bytes: &[u8]| read(bytes).expect_err("a wire refused").to_string();
     let named_twice =
         "(AnonModule [(Expr Null) (Types [{- [] - \"T\" [\"a\" \"a\"] (Slots [])}])])";
-    let bytes = file_bytes("Preview", named_twice);
+    let bytes = file_bytes("Preview", &of_contents(named_twice));
     assert_eq!(message(&bytes).split(" at ").count(), 2);
     assert!(
-        message(&bytes).contains("file.AnonModule.decls[1].Types.defs[0].repr.Slots.slots"),
+        message(&bytes)
+            .contains("file.contents.AnonModule.decls[1].Types.defs[0].repr.Slots.slots"),
         "{}",
         message(&bytes)
     );

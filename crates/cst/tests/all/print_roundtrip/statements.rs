@@ -27,10 +27,10 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs,
-    Context, Expr, Float64, ForDirection, ForSource, ImplFile, InBuilder, InCollection,
-    InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
-    MatchClause, MemberBody, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, NamedType, Pat,
-    Range, SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
+    Context, Expr, FileContents, Float64, ForDirection, ForSource, ImplFile, InBuilder,
+    InCollection, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody, ListComp,
+    LocalBindings, MatchClause, MemberBody, MemberDefn, MemberParams, ModuleBindings, ModuleDecl,
+    NamedType, Pat, Range, SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -355,19 +355,21 @@ fn nestings_before_a_sign<V: Version, K: Context>() -> Vec<Comp<V, K>> {
 /// `let x () = e`: a function, so a body that never yields, whose element
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
-    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
-            Vec::new(),
-            false,
-            BindingHead::Function {
-                access: None,
-                name: ValueName::Ident(ident("x")),
-                params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
-            },
-            e,
-        ))))
-        .expect("a module's group"),
-    )]))
+    ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+        ModuleDecl::Let(
+            ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
+                Vec::new(),
+                false,
+                BindingHead::Function {
+                    access: None,
+                    name: ValueName::Ident(ident("x")),
+                    params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
+                },
+                e,
+            ))))
+            .expect("a module's group"),
+        ),
+    ])))
 }
 
 /// The table's files at `V`: each nesting in `builder { }`, `[ ]` and

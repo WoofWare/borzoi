@@ -121,6 +121,13 @@ position, and a list of programs that declare, call and implement such types, to
 check-level comparison; every slot, and every parameter of one, one or two spellings
 away from a plain one, as a member's head is held (`print_roundtrip::head`, which both
 share); and what the tree refuses of the parameters to the checker at every version.
+A file can turn warnings off (`tree::NoWarn`), for the whole file only. The printer writes a
+`#nowarn "44"` for each at the top, as F# obeys a directive from its line on, and before F# 9 it
+rejects a number without quotes. `#warnon`, and a `#nowarn` further down, don't mean the same at
+every version, so the tree has neither. Neither F#'s syntax tree nor ours says what a directive
+turns off, so the tests read the text for it (`print_roundtrip::nowarn`). They check at every version
+that a warning is turned off whatever the file starts with. A file of the corpus whose directives
+the tree can't hold counts as one more thing dropped.
 A declaration can have a doc comment (`doc::DocComment`), which is plain text or XML. F# decides
 which one a comment is from how it starts, so each type refuses text that F# would read as the
 other. F# shows the one on a `let` inside an expression too, and on a field of a union case or an

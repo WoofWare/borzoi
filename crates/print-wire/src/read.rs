@@ -13,14 +13,15 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
-    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, Getter, GetterIndex,
-    ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
-    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace,
-    NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls,
-    RecordField, Sections, SelfId, Setter, SetterParams, SlotAccessors, SlotIndex, SlotParam,
-    SlotParams, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
-    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ExceptionDefn, Expr, ExprArg, FileContents, Float32, Float64, ForDirection, ForSource, Getter,
+    GetterIndex, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat,
+    ListBody, ListComp, LocalBindings, MatchClause, Member, MemberBody, MemberDefn, MemberParams,
+    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule,
+    NamedType, Namespace, NamespaceName, NestedModule, NoWarn, ParamGroup, ParamLabel, Params, Pat,
+    PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, Setter, SetterParams,
+    SlotAccessors, SlotIndex, SlotParam, SlotParams, SlotSignature, Stmt, StmtExpr, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName, WarningNumber,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -179,6 +180,7 @@ pub enum Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum Constructor {
+    WarningNumber,
     EntityName,
     UnionCaseName,
     ExceptionName,
@@ -632,16 +634,33 @@ impl<V: Version> Reader<'_, V> {
     }
 
     fn impl_file(&mut self) -> Read<ImplFile<V>> {
+        Ok(ImplFile {
+            nowarn: self.nowarn().at("nowarn")?,
+            contents: self.file_contents().at("contents")?,
+        })
+    }
+
+    fn nowarn(&mut self) -> Read<NoWarn> {
+        let numbers = self.list(Self::warning_number)?;
+        self.declaration_result(NoWarn::new(numbers))
+    }
+
+    fn warning_number(&mut self) -> Read<WarningNumber> {
+        let number = self.uint_as().at("number")?;
+        WarningNumber::new(number).ok_or_else(|| self.unexplained(Constructor::WarningNumber))
+    }
+
+    fn file_contents(&mut self) -> Read<FileContents<V>> {
         Ok(match self.uint()? {
-            0 => ImplFile::AnonModule(self.module_decls().at("AnonModule.decls")?),
-            1 => ImplFile::NamedModule(NamedModule {
+            0 => FileContents::AnonModule(self.module_decls().at("AnonModule.decls")?),
+            1 => FileContents::NamedModule(NamedModule {
                 doc: self.doc().at("NamedModule.doc")?,
                 attributes: self.attributes().at("NamedModule.attributes")?,
                 access: self.access().at("NamedModule.access")?,
                 name: self.entity_path().at("NamedModule.name")?,
                 body: self.module_body().at("NamedModule.body")?,
             }),
-            2 => ImplFile::Namespaces(self.sections().at("Namespaces.sections")?),
+            2 => FileContents::Namespaces(self.sections().at("Namespaces.sections")?),
             tag => return Err(self.unknown_tag(tag)),
         })
     }

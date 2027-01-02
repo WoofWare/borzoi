@@ -52,8 +52,8 @@ use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
 use borzoi_print::names::{Ident, LongIdent, PrefixOperator, PrefixOperatorError, ValueRef};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Comp, CompItem, Const, Expr, Float64, ImplFile, ListBody, ListComp, ModuleDecl, Stmt, StmtExpr,
-    Type, TypeAppHead,
+    Comp, CompItem, Const, Expr, FileContents, Float64, ImplFile, ListBody, ListComp, ModuleDecl,
+    Stmt, StmtExpr, Type, TypeAppHead,
 };
 use borzoi_print::version::{
     DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
@@ -803,21 +803,23 @@ fn contexts_at<V: Version>() {
             contexts::<V>(op).into_iter().map(move |(context, e)| {
                 (
                     format!("`{}` in {context}", op.as_str()),
-                    ImplFile::AnonModule(one_list(vec![ModuleDecl::Expr(e)])),
+                    ImplFile::from(FileContents::AnonModule(one_list(vec![ModuleDecl::Expr(
+                        e,
+                    )]))),
                 )
             })
         })
         .collect();
     files.push((
         "each operator nested in each".to_owned(),
-        ImplFile::AnonModule(one_list(
+        ImplFile::from(FileContents::AnonModule(one_list(
             ops.iter()
                 .flat_map(|outer| {
                     ops.iter()
                         .map(move |inner| ModuleDecl::Expr(prefix(outer, prefix(inner, name("p")))))
                 })
                 .collect(),
-        )),
+        ))),
     ));
     let failures: Vec<String> = par_map(files.len(), |i| {
         let (what, file) = &files[i];

@@ -12,8 +12,8 @@ use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{EntityName, EntityPath, Ident, UnionCaseName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    DeclRefusal, ImplFile, ModuleBody, ModuleDecl, ModuleDecls, Namespace, NamespaceName, Sections,
-    TypeDefn, TypeRepr, UnionCase,
+    DeclRefusal, FileContents, ImplFile, ModuleBody, ModuleDecl, ModuleDecls, Namespace,
+    NamespaceName, Sections, TypeDefn, TypeRepr, UnionCase,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::DefaultVersion;
@@ -75,7 +75,7 @@ fn probe_child() {
         let refused = Sections::new(clashing);
         assert_eq!(refused, Err(DeclRefusal::SectionsClash("X".to_owned())));
         let built = Sections::new(apart).expect("sections that declare X and Y");
-        print_impl_file(&ImplFile::Namespaces(built))
+        print_impl_file(&ImplFile::from(FileContents::Namespaces(built)))
     });
     assert_eq!(
         printed.matches("A.").count(),

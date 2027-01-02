@@ -14,9 +14,9 @@ use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName, 
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
-    ImplFile, InBuilder, InCollection, InstanceMember, LetBang, LetBindings, ListBody, ListComp,
-    MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat,
-    RecordField, SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
+    FileContents, ImplFile, InBuilder, InCollection, InstanceMember, LetBang, LetBindings,
+    ListBody, ListComp, MatchClause, Member, MemberBody, MemberDefn, MemberParams, ModuleBindings,
+    ModuleDecl, Pat, RecordField, SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -43,19 +43,21 @@ fn var<V: Version>(s: &str) -> Pat<V> {
 
 /// `let x () = e`.
 fn let_x<V: Version>(e: Expr<V>) -> ImplFile<V> {
-    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
-            Vec::new(),
-            false,
-            BindingHead::Function {
-                access: None,
-                name: ValueName::Ident(ident("x")),
-                params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
-            },
-            e,
-        ))))
-        .expect("a module's group"),
-    )]))
+    ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+        ModuleDecl::Let(
+            ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
+                Vec::new(),
+                false,
+                BindingHead::Function {
+                    access: None,
+                    name: ValueName::Ident(ident("x")),
+                    params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
+                },
+                e,
+            ))))
+            .expect("a module's group"),
+        ),
+    ])))
 }
 
 /// `builder { body }`.
@@ -347,11 +349,9 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                 fields: Vec1::new(field, Vec::new()),
                 members: vec![TypeMember::Member(member)],
             };
-            let file = ImplFile::AnonModule(super::one_list(vec![types(vec![(
-                "T",
-                Vec::new(),
-                record,
-            )])]));
+            let file = ImplFile::from(FileContents::AnonModule(super::one_list(vec![types(
+                vec![("T", Vec::new(), record)],
+            )])));
             gate_is_exact::<V4_7>(LanguageFeature::SingleUnderscorePattern, &file)
         }),
         (LanguageFeature::UseBangBindingValueDiscard, || {
