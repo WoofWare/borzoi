@@ -1,6 +1,7 @@
 //! Expression and pattern name resolution.
 
 use crate::FcsRange as _;
+use borzoi_assembly::{Member, ValFacts, ValMeasures};
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
     AppExpr, AstNode, Expr, InterpStringPart, LongIdentExpr, MatchClause, Pat, RecordExprItem,
@@ -1342,7 +1343,56 @@ impl<'a> Resolver<'a> {
         for ty in e.type_args() {
             self.resolve_type(&ty);
         }
+        if let SpineHead::Name(head) = &spine
+            && let Some(written) = type_argument_count(e)
+        {
+            self.withhold_by_type_arguments(head, written);
+        }
         spine
+    }
+
+    /// Take back the answer for `head` if it is a function of a library's module that has
+    /// type parameters, and not the `written` ones. F# reports FS0687 there and finds
+    /// nothing at the name.
+    ///
+    /// At a method, or at something without type parameters, F# reports another error and
+    /// finds the name all the same. So it does at FSharp.Core's `nameof`, which it treats by
+    /// itself.
+    fn withhold_by_type_arguments(&mut self, head: &Expr, written: usize) {
+        let Some(range) = name_range(head) else {
+            return;
+        };
+        let Some(&Resolution::Member { parent, idx }) = self.out.resolutions.get(&range) else {
+            return;
+        };
+        let Member::Method(function) = self.assemblies.member_at(parent, idx) else {
+            return;
+        };
+        // The metadata leaves out a type parameter that is a unit of measure. So F# may count
+        // more than there are, unless the signature says that there is no such one.
+        let compiled = function.generic_parameters.len();
+        let is_exact = matches!(&function.val_facts, ValFacts::Read(facts)
+            if !matches!(facts.measures, ValMeasures::Measured));
+        let is_nameof = self.assemblies.member_display_name(parent, idx) == "nameof"
+            && self.assemblies.entity(parent).assembly.name == "FSharp.Core";
+        if !self.assemblies.is_module(parent)
+            || is_nameof
+            || compiled == 0
+            || written == compiled
+            || written > compiled && !is_exact
+        {
+            return;
+        }
+        let reason = match head {
+            Expr::Ident(_) => DeferredReason::UnboundName,
+            _ => DeferredReason::QualifiedAccess,
+        };
+        self.out
+            .resolutions
+            .insert(range, Resolution::Deferred(reason));
+        self.index.withheld_functions.insert(range);
+        let site = DeclineSite::pre_walk(DeclineCause::TypeArgumentCount);
+        self.out.decline_sites.insert(range, site);
     }
 
     /// Resolve `f`, exactly as [`Self::resolve_expr`] does, and return its
@@ -1394,17 +1444,7 @@ impl<'a> Resolver<'a> {
         // dotted path records at its whole span (`List.contains`); in
         // `x.M (a = b)` nothing is recorded there — `x` is a value and `M` a
         // member of it — so it stays unproved.
-        let range = match head {
-            Expr::Ident(e) => e.ident().map(|t| t.fcs_range()),
-            Expr::LongIdent(e) => e.long_ident().and_then(|li| {
-                let mut idents = li.idents();
-                let first = idents.next()?;
-                let last = idents.last().unwrap_or_else(|| first.clone());
-                Some(first.fcs_range().cover(last.fcs_range()))
-            }),
-            _ => None,
-        };
-        let Some(range) = range else {
+        let Some(range) = name_range(head) else {
             return Callee::MaybeNamed;
         };
         let of_def = |id: DefId| match self.out.defs[id].kind {
@@ -1418,6 +1458,7 @@ impl<'a> Resolver<'a> {
             Some(Resolution::Member { parent, .. }) if self.assemblies.is_module(*parent) => {
                 Callee::Function
             }
+            _ if self.index.withheld_functions.contains(&range) => Callee::Function,
             Some(Resolution::Local(id)) => of_def(*id),
             // A module-level export: a value or function, or a constructor case.
             Some(Resolution::Item(item)) => {
@@ -1659,6 +1700,37 @@ pub(super) enum SpineHead {
     /// A bare name (an [`Expr::Ident`] or [`Expr::LongIdent`]), whose
     /// resolution decides.
     Name(Expr),
+}
+
+/// How many type arguments F# counts in `e`. In `f<int,>` it is two: F# puts one in each
+/// gap. `None` if there is a gap and no closing bracket either.
+fn type_argument_count(e: &TypeAppExpr) -> Option<usize> {
+    let written = e.type_args().len();
+    let tokens = || {
+        let all = e.syntax().children_with_tokens();
+        all.filter_map(|element| element.into_token())
+    };
+    let commas = tokens().filter(|t| t.text() == ",").count();
+    if written == 0 && commas == 0 || commas < written {
+        return Some(written);
+    }
+    let is_closed = tokens().any(|t| t.text().starts_with('>'));
+    is_closed.then_some(commas + 1)
+}
+
+/// Where a name or a dotted path that is an expression by itself is, from its first name
+/// to its last.
+fn name_range(head: &Expr) -> Option<TextRange> {
+    match head {
+        Expr::Ident(e) => e.ident().map(|t| t.fcs_range()),
+        Expr::LongIdent(e) => e.long_ident().and_then(|li| {
+            let mut idents = li.idents();
+            let first = idents.next()?;
+            let last = idents.last().unwrap_or_else(|| first.clone());
+            Some(first.fcs_range().cover(last.fcs_range()))
+        }),
+        _ => None,
+    }
 }
 
 /// The [`SpineHead`] of `e`, an expression a spine stops at: anything but an

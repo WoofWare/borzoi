@@ -182,6 +182,7 @@ mod silent_region_sweep;
 mod static_overload_grid;
 mod tier_order_diff;
 mod tier_order_replay;
+mod type_argument_count_diff;
 mod type_arity_route_grid;
 mod type_name_env_grid;
 mod type_qualified_prefix_grid;
