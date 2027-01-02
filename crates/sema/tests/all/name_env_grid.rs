@@ -29,7 +29,7 @@
 //! claims that nothing it could be is in scope. It is `denied:unread-assembly`
 //! where FCS binds a type of an assembly we were not given. An `ok` holds for
 //! every record FCS has at the name, and for its kind and arity as well as its
-//! full name ([`names_exactly`]), which a type and its companion module share.
+//! full name ([`agrees`]), which a type and its companion module share.
 //! The names a program lists and no probe writes ([`writable`]) are pinned too,
 //! on its `(unwritten)` line.
 //!
@@ -446,7 +446,7 @@ fn every_name_in_scope_is_graded_against_fcs() {
                     let names_every_use = !used.is_empty()
                         && used
                             .iter()
-                            .all(|u| names_exactly(&env, &proj, &paths_owned, r, &normalised(u)));
+                            .all(|u| agrees(&env, &proj, &paths_owned, 0, r, &normalised(u)));
                     if names_every_use {
                         "ok".to_string()
                     } else {
@@ -513,27 +513,6 @@ fn arity_of(u: &NormalisedProjectUse) -> Option<usize> {
     (u.kind.as_deref() == Some("type"))
         .then_some(u.generic_arity)
         .flatten()
-}
-
-/// Whether our answer `res` names exactly FCS's record `u`: the same
-/// declaration by place and full name ([`agrees`]), and, for one in an
-/// assembly, of the same kind and arity, which a full name does not say.
-pub(crate) fn names_exactly(
-    env: &AssemblyEnv,
-    proj: &ResolvedProject,
-    paths: &[std::path::PathBuf],
-    res: Resolution,
-    u: &NormalisedProjectUse,
-) -> bool {
-    let same_sort = match res {
-        Resolution::Entity(h) if env.is_module(h) => u.kind.as_deref() == Some("module"),
-        Resolution::Entity(h) => arity_of(u) == Some(env.entity(h).generic_parameters.len()),
-        Resolution::Member { .. } => {
-            !u.is_constructor && matches!(u.kind.as_deref(), Some("member" | "field"))
-        }
-        _ => true,
-    };
-    same_sort && agrees(env, proj, paths, 0, res, u)
 }
 
 /// `u` with a full name we can compare: FCS escapes a name such as `not` in

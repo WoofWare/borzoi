@@ -29,16 +29,19 @@
 //! stops honouring — moves a line.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    FileUses, NormalisedProjectUse, ensure_attribute_alias_fixture_built,
-    ensure_ce_extension_fixture_built, ensure_contributor_ext_fixture_built,
-    ensure_contributor_fixture_built, ensure_fsharp_core_dll, fixture_tree,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
+    FileUses, LibraryPlace, NormalisedProjectUse, ensure_assembly_fixture_built,
+    ensure_attribute_alias_fixture_built, ensure_ce_extension_fixture_built,
+    ensure_contributor_ext_fixture_built, ensure_contributor_fixture_built,
+    ensure_existence_fixture_built, ensure_fsharp_core_dll, ensure_system_runtime_dll,
+    fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
-use borzoi_assembly::Ecma335Assembly;
+use borzoi_assembly::{Ecma335Assembly, EcmaView, FsharpSourceRange};
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::test_support::missing::{Gap, lacking};
@@ -1245,7 +1248,8 @@ pub(crate) fn render_fcs(u: Option<&NormalisedProjectUse>) -> String {
     format!("{origin}:{}:{kind}", u.full_name.as_deref().unwrap_or("?"))
 }
 
-/// Whether our committed `res` names exactly FCS's record `u`.
+/// Whether our committed `res` names exactly FCS's record `u`: the same place in
+/// the project, or the same declaration of a library ([`same_library_declaration`]).
 pub(crate) fn agrees(
     env: &AssemblyEnv,
     proj: &ResolvedProject,
@@ -1298,7 +1302,7 @@ pub(crate) fn agrees(
                 env.union_case_name(union, case)
             );
             u.decl.is_none()
-                && u.kind.as_deref() == Some("unioncase")
+                && same_library_declaration(env, res, u)
                 && u.assembly.as_deref() == Some(entity.assembly.name.as_str())
                 && certified_expected(env, res, &structural).as_deref() == Some(ours.as_str())
         }
@@ -1322,10 +1326,250 @@ pub(crate) fn agrees(
             };
             u.decl.is_none()
                 && u.assembly.as_deref() == Some(ours.0.as_str())
-                && full_name.as_str() == ours.1
+                && without_numbers(full_name) == ours.1
+                && same_library_declaration(env, res, u)
         }
         Resolution::Deferred(_) | Resolution::Unresolved => false,
     }
+}
+
+/// F#'s `full_name` of a library's declaration without the numbers of type
+/// parameters in it. F# calls `B` in the C# class `A<T>` ``A`1.B``.
+fn without_numbers(full_name: &str) -> String {
+    let segments = full_name
+        .split('.')
+        .map(|name| match name.rsplit_once('`') {
+            Some((before, number)) if number.parse::<usize>().is_ok() => before,
+            _ => name,
+        });
+    segments.collect::<Vec<_>>().join(".")
+}
+
+/// Whether FCS's record `u` is of the very declaration that `res` names, given that
+/// the two have one full name.
+///
+/// A type and its companion module share their full name, and so do two types with
+/// different type parameters. So the two have to be of one kind, and a type has to
+/// have as many type parameters, and to be in the same place of the library's
+/// source if that's known. Whatever is declared inside something (a member, a union
+/// case, a constructor, a nested type or module) has to be inside the same: each
+/// type or module around it has the same name in the metadata and as many type
+/// parameters. No two declarations of one namespace share that name.
+///
+/// F# counts units of measure among the type parameters, and the metadata has
+/// nothing for them, so nothing agrees for a type with a unit.
+fn same_library_declaration(env: &AssemblyEnv, res: Resolution, u: &NormalisedProjectUse) -> bool {
+    let kind = u.kind.as_deref();
+    let (holder, same_kind) = match res {
+        Resolution::Entity(h) if env.is_module(h) => (None, kind == Some("module")),
+        Resolution::Entity(h) if u.is_constructor => (Some(h), !env.is_module(h)),
+        Resolution::Entity(_) => (None, kind == Some("type")),
+        Resolution::Member { parent, .. } => (
+            Some(parent),
+            !u.is_constructor && matches!(kind, Some("member" | "field")),
+        ),
+        Resolution::UnionCase { union, .. } => (Some(union), kind == Some("unioncase")),
+        _ => return false,
+    };
+    if !same_kind {
+        return false;
+    }
+    let parameters = |h| env.entity(h).generic_parameters.len();
+    // What it's declared in, from the outside in.
+    let ours = match (res, holder) {
+        (_, Some(holder)) => env.enclosing_chain(holder),
+        (Resolution::Entity(h), None) => {
+            let mut chain = env.enclosing_chain(h);
+            chain.pop();
+            chain
+        }
+        _ => return false,
+    };
+    let theirs = u.declaring_path.as_deref().unwrap_or_default();
+    let same_around = ours.len() == theirs.len()
+        && ours.iter().zip(theirs).all(|(&h, (name, count))| {
+            env.entity(h).compiled_name() == Some(name) && *count == parameters(h)
+        });
+    let (Resolution::Entity(h), None) = (res, holder) else {
+        return same_around;
+    };
+    // What F# says of a declaration directly in a namespace is the namespace, or
+    // nothing.
+    let in_namespace = || {
+        let outer = u.declaring_namespace.iter().flat_map(|ns| ns.split('.'));
+        let namespace = outer.chain(theirs.iter().map(|(name, _)| name.as_str()));
+        theirs.is_empty() || namespace.eq(env.entity(h).namespace.iter().map(String::as_str))
+    };
+    if !same_around && !(ours.is_empty() && in_namespace()) {
+        return false;
+    }
+    let same_place = match (&env.entity(h).definition_range, &u.library_place) {
+        (Some(ours), Some(theirs)) => {
+            ours.file == theirs.file
+                && (ours.start_line, ours.start_column) == theirs.start
+                && (ours.end_line, ours.end_column) == theirs.end
+        }
+        _ => true,
+    };
+    same_place && u.generic_arity == Some(parameters(h))
+}
+
+/// Several declarations can have one full name: a type, its companion module, and
+/// types with other type parameters. Of all those, [`agrees`] takes exactly one for
+/// what FCS names, whether we know where that is declared or not. It takes none if
+/// FCS doesn't say how many type parameters there are.
+#[test]
+fn a_record_agrees_with_one_declaration_of_its_name() {
+    let source = "module Probe\n\nopen System\nopen System.Threading.Tasks\n\n\
+        let a (x : List<int>) = x\n\
+        let b = List.length [ 1 ]\n\
+        let c (x : Event<int>) = x\n\
+        let d (x : Event<EventHandler, EventArgs>) = x\n\
+        let e = Event<int> ()\n\
+        let f = Event<EventHandler, EventArgs> ()\n\
+        let g (x : Choice<int, int>) = x\n\
+        let h (x : Choice<int, int, int>) = x\n\
+        let i (x : Task) = x\n\
+        let j (x : Task<int>) = x\n\
+        let k = Task.Factory\n\
+        let l = Task<int>.Factory\n\
+        let m (x : Existence.Kinds.Suffixed) = x\n\
+        let n (x : NestedPairs.A<int>.B) = x\n\
+        let o (x : NestedPairs.A.B<int>) = x\n\
+        let p (x : NestedPairs.A<int>.C<int>) = x\n\
+        let q (x : NestedPairs.A.C<int, int>) = x\n";
+    let fsharp_core = ensure_fsharp_core_dll();
+    let existence = ensure_existence_fixture_built();
+    let core_path = ensure_system_runtime_dll();
+    let csharp = ensure_assembly_fixture_built();
+    let dlls = [fsharp_core.as_path(), &core_path, existence, csharp];
+    let env = env_of(&dlls);
+    let rel = [("Probe.fs", source)];
+    let (_, written) = fixture_tree("one_declaration_of_a_name", &rel);
+    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let fcs = parse_fcs_uses_project(
+        &invoke_fcs_dump_project_with_refs(&refs, &[existence, csharp]),
+        &written,
+    );
+    assert_eq!(fcs[0].errors, Vec::<Arc<str>>::new());
+    let proj = resolve_project_files(&project(&rel), &env);
+
+    // Two files of one name can have a declaration at the same place. Here, all are.
+    let place = LibraryPlace {
+        file: "Library.fs".to_string(),
+        start: (3, 5),
+        end: (3, 9),
+    };
+    let mut at_one_place = Vec::new();
+    for dll in dlls {
+        let bytes = std::fs::read(dll).expect("read the assembly");
+        let assembly = Ecma335Assembly::parse(&bytes).expect("parse the assembly");
+        at_one_place.extend(assembly.enumerate_type_defs().expect("read the types"));
+    }
+    for entity in &mut at_one_place {
+        entity.definition_range = Some(FsharpSourceRange {
+            file: place.file.clone(),
+            start_line: place.start.0,
+            start_column: place.start.1,
+            end_line: place.end.0,
+            end_column: place.end.1,
+        });
+    }
+    let env_at_one_place = AssemblyEnv::from_entities(at_one_place);
+
+    let mut told_apart = Vec::new();
+    for u in &fcs[0].uses {
+        let in_a_type = ["B", "C"].contains(&u.name.as_str());
+        let probed = ["List", "Event", "Choice", "Task", "Factory", "Suffixed"];
+        if u.decl.is_some() || !(in_a_type || probed.contains(&u.name.as_str())) {
+            continue;
+        }
+        let line = source[..u.start].matches('\n').count() + 1;
+        let with_place = |library_place| NormalisedProjectUse {
+            library_place,
+            ..u.clone()
+        };
+        let uncounted = NormalisedProjectUse {
+            generic_arity: None,
+            declaring_path: None,
+            ..u.clone()
+        };
+        let mut asked = vec![
+            ("as it is", &env, u.clone(), 1),
+            ("without its place", &env, with_place(None), 1),
+            (
+                "at one place",
+                &env_at_one_place,
+                with_place(Some(place.clone())),
+                1,
+            ),
+            ("without its number of parameters", &env, uncounted, 0),
+        ];
+        // Each of these is of something else with the same full name.
+        if !in_a_type && matches!(u.kind.as_deref(), Some("type" | "module")) {
+            // We don't know where a .NET type is declared.
+            if u.assembly.as_deref() != Some("System.Runtime") {
+                asked.push(("at another place", &env, with_place(Some(place.clone())), 0));
+            }
+        } else {
+            let (name, count) = u.declaring_path.as_ref().unwrap().last().unwrap().clone();
+            let around = |name, count| NormalisedProjectUse {
+                declaring_path: Some(vec![(name, count)]),
+                ..u.clone()
+            };
+            let renamed = format!("{name}Renamed");
+            asked.push((
+                "in a type compiled to another name",
+                &env,
+                around(renamed, count),
+                0,
+            ));
+            asked.push((
+                "in a type with one more parameter",
+                &env,
+                around(name, count + 1),
+                0,
+            ));
+        }
+        for (what, env, u, expected) in asked {
+            let named = of_full_name(env, &without_numbers(u.full_name.as_deref().unwrap()));
+            assert!(named.len() > 1, "line {line} {what}: {u:?}");
+            let right = named
+                .iter()
+                .filter(|&&res| agrees(env, &proj, &paths, 0, res, &u));
+            assert_eq!(
+                right.count(),
+                expected,
+                "line {line} {what}: {u:?}\n{named:?}"
+            );
+        }
+        told_apart.push(line);
+    }
+    told_apart.dedup();
+    assert_eq!(told_apart, (6..=22).collect::<Vec<_>>());
+}
+
+/// Every type, module and member in `env` with this full name.
+fn of_full_name(env: &AssemblyEnv, full_name: &str) -> Vec<Resolution> {
+    let mut out = Vec::new();
+    for parent in env.all_handles() {
+        let name = env.entity_full_name(parent);
+        if name == full_name {
+            out.push(Resolution::Entity(parent));
+        }
+        let member = full_name
+            .strip_prefix(&name)
+            .and_then(|m| m.strip_prefix('.'));
+        let Some(member) = member else { continue };
+        let members = env.member_indices(parent);
+        out.extend(
+            members
+                .filter(|&idx| env.member_display_name(parent, idx) == member)
+                .map(|idx| Resolution::Member { parent, idx }),
+        );
+    }
+    out
 }
 
 pub(crate) fn env_of(dlls: &[&Path]) -> AssemblyEnv {
