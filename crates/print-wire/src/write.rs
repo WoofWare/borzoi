@@ -11,13 +11,13 @@ use borzoi_print::names::{
 };
 use borzoi_print::tree::{
     AbstractSlot, Access, Accessors, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
-    CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr, ForDirection,
-    ForSource, Getter, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody,
-    MatchClause, Member, MemberBody, MemberDefn, ModuleBody, ModuleDecl, NamedArg, NamedModule,
-    NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat, Range,
-    RecordField, SelfId, Setter, SlotAccessors, SlotParam, SlotSignature, Stmt, Type, TypeAppHead,
-    TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
-    UseName,
+    CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr, FileContents,
+    ForDirection, ForSource, Getter, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings,
+    ListBody, MatchClause, Member, MemberBody, MemberDefn, ModuleBody, ModuleDecl, NamedArg,
+    NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat,
+    Range, RecordField, SelfId, Setter, SlotAccessors, SlotParam, SlotSignature, Stmt, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -134,12 +134,17 @@ impl Writer {
 /// Files, modules and declarations.
 impl Writer {
     fn impl_file<V: Version>(&mut self, file: &ImplFile<V>) -> Written {
-        match file {
-            ImplFile::AnonModule(decls) => {
+        let ImplFile { nowarn, contents } = file;
+        self.list(nowarn.numbers(), |w, number| {
+            w.uint(u64::from(number.get()));
+            Ok(())
+        })?;
+        match contents {
+            FileContents::AnonModule(decls) => {
                 self.tag(0);
                 self.list(decls.decls(), Self::module_decl)
             }
-            ImplFile::NamedModule(NamedModule {
+            FileContents::NamedModule(NamedModule {
                 doc,
                 attributes,
                 access,
@@ -153,7 +158,7 @@ impl Writer {
                 self.entity_path(name);
                 self.module_body(body)
             }
-            ImplFile::Namespaces(sections) => {
+            FileContents::Namespaces(sections) => {
                 self.tag(2);
                 self.list(sections.as_slice(), Self::namespace)
             }

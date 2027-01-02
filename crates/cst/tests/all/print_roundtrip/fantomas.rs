@@ -21,6 +21,7 @@ use borzoi_print::version::DefaultVersion;
 
 use super::check_printed;
 use super::lower::lower_file_lossy;
+use super::nowarn;
 use crate::common::normalised_ast::{NormalisedConst, normalise_const_lit, normalise_parse};
 use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, par_map, read_corpus_source,
@@ -83,7 +84,8 @@ fn every_fantomas_test_source_round_trips() {
         let Ok(root) = catch_unwind_silent(|| normalise_parse(&parse)) else {
             return Outcome::NotNormalised;
         };
-        let Ok((tree, tally)) = lower_file_lossy::<DefaultVersion>(&root) else {
+        let Ok((tree, tally)) = lower_file_lossy::<DefaultVersion>(&root, nowarn::of_parse(&parse))
+        else {
             return Outcome::NotLowered;
         };
         let printed = print_impl_file(&tree);

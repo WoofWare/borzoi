@@ -33,8 +33,8 @@
 //! use borzoi_generator_author::{Given, Stop};
 //! use borzoi_print::names::{EntityName, EntityPath, Ident, ValueName};
 //! use borzoi_print::tree::{
-//!     Binding, BindingHead, Const, Expr, ImplFile, LetBindings, ModuleBindings,
-//!     ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
+//!     Binding, BindingHead, Const, Expr, FileContents, ImplFile, LetBindings,
+//!     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
 //! };
 //! use borzoi_print::vec::Vec1;
 //! use borzoi_print::version::V11_0;
@@ -56,12 +56,15 @@
 //!     let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).unwrap();
 //!     let declarations = ModuleDecls::new(vec![ModuleDecl::Let(group)]).unwrap();
 //!     let name = EntityName::new(Ident::new("Generated").unwrap()).unwrap();
-//!     Ok(ImplFile::NamedModule(NamedModule {
+//!     let contents = FileContents::NamedModule(NamedModule {
+//!         doc: None,
 //!         attributes: vec![],
 //!         access: None,
 //!         name: EntityPath(Vec1::new(name, vec![])),
 //!         body: ModuleBody::NonRec(declarations),
-//!     }))
+//!     });
+//!     // Or `ImplFile { nowarn, contents }`, to turn warnings off in the file.
+//!     Ok(contents.into())
 //! }
 //!
 //! pub fn step(input: &[u8]) -> Vec<u8> {

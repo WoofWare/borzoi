@@ -25,8 +25,92 @@ use crate::vec::{Vec1, Vec2};
 use crate::version::{Available, Gate, LanguageFeature, Unavailable, Version};
 
 /// An implementation file (`.fs`).
+///
+/// Most files don't need [`Self::nowarn`]. For those, convert the
+/// [`FileContents`] with `into()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImplFile<V: Version> {
+pub struct ImplFile<V: Version> {
+    pub nowarn: NoWarn,
+    pub contents: FileContents<V>,
+}
+
+impl<V: Version> From<FileContents<V>> for ImplFile<V> {
+    /// A file that doesn't turn any warning off.
+    fn from(contents: FileContents<V>) -> Self {
+        ImplFile {
+            nowarn: NoWarn::none(),
+            contents,
+        }
+    }
+}
+
+/// The warnings that are turned off in a whole file.
+///
+/// Suppose that a file refers to a type that is marked as `Obsolete`. F# reports
+/// warning 44 there, which fails a build that treats warnings as errors. Turn it off
+/// with `#nowarn "44"`:
+///
+/// ```
+/// use borzoi_print::print_impl_file;
+/// use borzoi_print::tree::{
+///     Const, Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls, NoWarn, WarningNumber,
+/// };
+/// use borzoi_print::version::V7_0;
+///
+/// let unit = ModuleDecl::Expr(Expr::Const(Const::Unit));
+/// let declarations = ModuleDecls::new(vec![unit]).unwrap();
+/// let file = ImplFile::<V7_0> {
+///     nowarn: NoWarn::new(vec![WarningNumber::new(44).unwrap()]).unwrap(),
+///     contents: FileContents::AnonModule(declarations),
+/// };
+/// assert_eq!(print_impl_file(&file), "#nowarn \"44\"\n()\n");
+/// ```
+///
+/// F# also has ways to turn a warning off in part of a file. The tree doesn't
+/// support them, as they don't mean the same in every version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoWarn(Vec<WarningNumber>);
+
+impl NoWarn {
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::DuplicateWarning`] if a number occurs twice. F# 10
+    /// reports that (FS3876).
+    pub fn new(numbers: Vec<WarningNumber>) -> Result<Self, DeclRefusal> {
+        match first_duplicate(numbers.iter()) {
+            Some(number) => Err(DeclRefusal::DuplicateWarning(*number)),
+            None => Ok(NoWarn(numbers)),
+        }
+    }
+
+    pub fn none() -> Self {
+        NoWarn(Vec::new())
+    }
+
+    pub fn numbers(&self) -> &[WarningNumber] {
+        &self.0
+    }
+}
+
+/// The number of a warning, such as 44 for FS0044.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WarningNumber(u32);
+
+impl WarningNumber {
+    /// Returns `None` if the number is greater than `i32::MAX`. F# rejects those
+    /// (FS0203).
+    pub fn new(number: u32) -> Option<Self> {
+        i32::try_from(number).ok().map(|_| WarningNumber(number))
+    }
+
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// What an [`ImplFile`] declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileContents<V: Version> {
     /// A file with no `module` or `namespace` header.
     AnonModule(ModuleDecls<V>),
     /// `module A.B` followed by its declarations.
@@ -1383,6 +1467,8 @@ pub struct TypeDefn<V: Version> {
 /// F# resolves a pattern or chooses a compiled name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclRefusal {
+    /// A file turns off a warning twice (FS3876).
+    DuplicateWarning(WarningNumber),
     /// A type parameter is declared twice (FS0037).
     DuplicateTypar(TyparName),
     /// An abbreviation does not use this type parameter (FS0035).
@@ -1768,7 +1854,7 @@ pub struct AbstractSlot<V: Version> {
 /// ```
 /// use borzoi_print::names::{EntityName, EntityRef, Ident};
 /// use borzoi_print::tree::{
-///     AbstractSlot, ImplFile, ModuleDecl, ModuleDecls, ParamLabel, SlotAccessors, SlotIndex,
+///     AbstractSlot, FileContents, ImplFile, ModuleDecl, ModuleDecls, ParamLabel, SlotAccessors, SlotIndex,
 ///     SlotParam, SlotSignature, Type, TypeDefn, TypeRepr,
 /// };
 /// use borzoi_print::print_impl_file;
@@ -1799,7 +1885,7 @@ pub struct AbstractSlot<V: Version> {
 /// let store = EntityName::new(id("IStore")).unwrap();
 /// let store = TypeDefn::new(vec![], None, store, vec![], TypeRepr::Slots(slots)).unwrap();
 /// let declarations = ModuleDecls::new(vec![ModuleDecl::Types(Vec1::new(store, vec![]))]);
-/// let file = ImplFile::<V7_0>::AnonModule(declarations.unwrap());
+/// let file: ImplFile<V7_0> = FileContents::AnonModule(declarations.unwrap()).into();
 /// assert_eq!(print_impl_file(&file), "\
 /// type IStore =
 ///   abstract Count : (int)
@@ -2013,7 +2099,7 @@ pub enum MemberBody<V: Version> {
 /// ```
 /// use borzoi_print::names::{Ident, EntityRef, ValueRef};
 /// use borzoi_print::tree::{
-///     Accessors, Expr, Getter, GetterIndex, ImplFile, InstanceMember, InterfaceImpl,
+///     Accessors, Expr, FileContents, Getter, GetterIndex, ImplFile, InstanceMember, InterfaceImpl,
 ///     MemberBody, MemberDefn, ModuleDecl, ModuleDecls, NamedType, Pat, SelfId, Setter,
 ///     SetterParams,
 /// };
@@ -2055,7 +2141,7 @@ pub enum MemberBody<V: Version> {
 ///     members: vec![item],
 /// }));
 /// let declarations = ModuleDecls::new(vec![ModuleDecl::Expr(store)]).unwrap();
-/// let file = ImplFile::<V7_0>::AnonModule(declarations);
+/// let file: ImplFile<V7_0> = FileContents::AnonModule(declarations).into();
 /// assert_eq!(print_impl_file(&file), "\
 /// ({ new IStore with
 ///      member this.Item

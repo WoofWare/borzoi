@@ -66,10 +66,10 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Accessors, AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile,
-    InBuilder, InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, MemberBody,
-    ModuleBindings, ModuleBody, ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls,
-    SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
+    CompItem, Const, ConstructorArgs, Context, Expr, ExprArg, FileContents, ForDirection,
+    ForSource, ImplFile, InBuilder, InstanceMember, LetBindings, ListBody, LocalBindings,
+    MatchClause, MemberBody, ModuleBindings, ModuleBody, ModuleDecl, NamedArgs, NestedModule, Pat,
+    Range, RecDecls, SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -197,13 +197,13 @@ type Visit<'a, 'f, V> = &'f mut dyn FnMut(Node<'a, V>);
 /// `let` group and expression clause of `file`, each before the nodes inside
 /// it.
 fn each_node<'a, V: Version>(file: &'a ImplFile<V>, f: Visit<'a, '_, V>) {
-    match file {
-        ImplFile::AnonModule(decls) => decls_nodes(decls.decls(), false, f),
-        ImplFile::NamedModule(m) => {
+    match &file.contents {
+        FileContents::AnonModule(decls) => decls_nodes(decls.decls(), false, f),
+        FileContents::NamedModule(m) => {
             attributes_nodes(&m.attributes, f);
             decls_nodes(m.body.decls(), m.body.is_rec(), f);
         }
-        ImplFile::Namespaces(namespaces) => {
+        FileContents::Namespaces(namespaces) => {
             for ns in namespaces.as_slice() {
                 decls_nodes(ns.body().decls(), ns.body().is_rec(), f);
             }
@@ -997,7 +997,9 @@ fn ignore<V: Version>(e: Expr<V>) -> Expr<V> {
 
 /// `e` as a file's one declaration.
 fn expr_file<V: Version>(e: Expr<V>) -> ImplFile<V> {
-    ImplFile::AnonModule(one_list(vec![ModuleDecl::Expr(e)]))
+    ImplFile::from(FileContents::AnonModule(one_list(vec![ModuleDecl::Expr(
+        e,
+    )])))
 }
 
 /// `match e with | pat when guard -> result | _ -> ()`, over the prelude's
@@ -1421,7 +1423,9 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         row(
             Site::RecursiveWildcard,
             Counted(&[3521]),
-            ImplFile::AnonModule(one_list(vec![recursive_module(module_let())])),
+            ImplFile::from(FileContents::AnonModule(one_list(vec![recursive_module(
+                module_let(),
+            )]))),
             "let _",
             "let (_)",
         ),
@@ -1429,20 +1433,19 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         row(
             Site::RecursiveWildcard,
             Counted(&[3521]),
-            ImplFile::AnonModule(one_list(vec![recursive_module(module(
-                "N",
-                ModuleBody::NonRec(one_list(vec![module_let()])),
-            ))])),
+            ImplFile::from(FileContents::AnonModule(one_list(vec![recursive_module(
+                module("N", ModuleBody::NonRec(one_list(vec![module_let()]))),
+            )]))),
             "let _",
             "let (_)",
         ),
         row(
             Site::RecursiveWildcard,
             Alike,
-            ImplFile::AnonModule(one_list(vec![module(
+            ImplFile::from(FileContents::AnonModule(one_list(vec![module(
                 "M",
                 ModuleBody::NonRec(one_list(vec![module_let()])),
-            )])),
+            )]))),
             "let _",
             "let (_)",
         ),

@@ -16,9 +16,10 @@ use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::doc::{DocComment, DocError, DocText, DocXml};
 use borzoi_print::names::ValueName;
 use borzoi_print::tree::{
-    BindingHead, ExceptionDefn, Expr, ImplFile, InstanceMember, InterfaceImpl, LetBindings, Member,
-    MemberDefn, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace, RecDecls, Sections,
-    TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    BindingHead, ExceptionDefn, Expr, FileContents, ImplFile, InstanceMember, InterfaceImpl,
+    LetBindings, Member, MemberDefn, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    Namespace, RecDecls, Sections, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase,
+    UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, LanguageVersion, Preview, V4_6, V8_0, V11_0, Version};
@@ -128,22 +129,26 @@ type Give<'a> = dyn FnMut(Vec<String>) -> Option<DocComment> + 'a;
 /// of an object expression if it is the whole value of a module's `let`, but no others. In a file
 /// that is nested very deeply, nothing in an expression gets a comment.
 fn documented<V: Version>(file: &ImplFile<V>, docs: &mut Give<'_>) -> ImplFile<V> {
-    let file = match file.clone() {
-        ImplFile::AnonModule(d) => ImplFile::AnonModule(decls(d, docs)),
-        ImplFile::NamedModule(mut m) => {
+    let contents = match file.contents.clone() {
+        FileContents::AnonModule(d) => FileContents::AnonModule(decls(d, docs)),
+        FileContents::NamedModule(mut m) => {
             let name = m.name.0.as_slice().last().unwrap().as_str().to_owned();
             m.doc = docs(vec![name]);
             m.body = body(m.body, docs);
-            ImplFile::NamedModule(m)
+            FileContents::NamedModule(m)
         }
-        ImplFile::Namespaces(sections) => {
+        FileContents::Namespaces(sections) => {
             let sections = sections.into_vec().into_iter().map(|section| {
                 let body = body(section.body().clone(), docs);
                 Namespace::new(section.name().clone(), body).expect("the same declarations")
             });
             let sections = Vec1::from_vec(sections.collect()).expect("as many sections");
-            ImplFile::Namespaces(Sections::new(sections).expect("the same sections"))
+            FileContents::Namespaces(Sections::new(sections).expect("the same sections"))
         }
+    };
+    let file = ImplFile {
+        nowarn: file.nowarn.clone(),
+        contents,
     };
     local_docs::documented(&file, docs).unwrap_or(file)
 }
@@ -1184,7 +1189,7 @@ fn every_allowed_character_is_read_back() {
     let source = "let x = 1\n";
     let record = super::fcs_record_at(source, DefaultVersion::LANGUAGE);
     let file = lower::lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&record));
-    let Ok(ImplFile::AnonModule(decls)) = file else {
+    let Ok(FileContents::AnonModule(decls)) = file.map(|file| file.contents) else {
         panic!("one declaration");
     };
     let Ok([ModuleDecl::Let(bindings)]) = <[_; 1]>::try_from(decls.into_decls()) else {
@@ -1195,7 +1200,9 @@ fn every_allowed_character_is_read_back() {
     };
     let b = LetBindings::NonRec(Box::new(b.with_doc(Some(comment))));
     let decl = ModuleDecl::Let(ModuleBindings::new(b).expect("a module's binding"));
-    let printed = print_impl_file(&ImplFile::AnonModule(super::one_list(vec![decl])));
+    let printed = print_impl_file(&ImplFile::from(FileContents::AnonModule(super::one_list(
+        vec![decl],
+    ))));
     let answer = checked(&printed);
     let found = answer.uses.iter().find(|u| u.name == "x").expect("a use");
     let wanted = expected_lines(&text);
