@@ -759,7 +759,13 @@ fn comp<V: Version, K: Context>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<C
                     1,
                     Some(
                         (use_name(), e.clone())
-                            .prop_map(|(name, value)| CompItem::Use(UseBinding { name, value }))
+                            .prop_map(|(name, value)| {
+                                CompItem::Use(UseBinding {
+                                    doc: None,
+                                    name,
+                                    value,
+                                })
+                            })
                             .boxed(),
                     ),
                 ),
@@ -955,7 +961,11 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
 
 fn union_fields() -> BoxedStrategy<Vec<UnionField>> {
     prop::collection::vec(
-        (prop::option::of(ident()), ty()).prop_map(|(name, ty)| UnionField { name, ty }),
+        (prop::option::of(ident()), ty()).prop_map(|(name, ty)| UnionField {
+            doc: None,
+            name,
+            ty,
+        }),
         0..=2,
     )
     .boxed()

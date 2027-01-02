@@ -512,29 +512,30 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         ),
         (
             "module M\n/// on f\nlet f () =\n  /// local\n  let y = 1\n  y\n",
-            " docs=1 docs lost: 1 on a `let` or `use` in an expression",
-            &[("f", &[" on f"])],
+            " docs=2",
+            &[("f", &[" on f"]), ("y", &[" local"])],
         ),
         (
             "module M\nlet f =\n  async {\n    /// local\n    use a = new System.IO.MemoryStream()\n    \
              return a.Length\n  }\n",
-            " docs=0 docs lost: 1 on a `let` or `use` in an expression",
+            // F# doesn't show this one.
+            " docs=1",
             &[],
         ),
         (
             "module M\nlet f =\n  fun a ->\n    fun b ->\n      /// local\n      let y = a + b\n      y\n",
-            " docs=0 docs lost: 1 on a `let` or `use` in an expression",
-            &[],
+            " docs=1",
+            &[("y", &[" local"])],
         ),
         (
             "module M\n/// on U\ntype U =\n  | A of\n      /// field\n      q : int\n",
-            " docs=1 docs lost: 1 on a field of a union case or exception",
-            &[("U", &[" on U"])],
+            " docs=2",
+            &[("U", &[" on U"]), ("q", &[" field"])],
         ),
         (
             "module M\n/// on E\nexception E of\n  /// field\n  q : int\n",
-            " docs=1 docs lost: 1 on a field of a union case or exception",
-            &[("E", &[" on E"])],
+            " docs=2",
+            &[("E", &[" on E"]), ("q", &[" field"])],
         ),
         (
             "module M\ntype T = { X : int }\n/// extends\ntype T with\n  /// on A\n  \
@@ -592,10 +593,24 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A function's statements are nested in the tree, so this one is nested too deeply for a comment on
+/// its `let` ([`super::local_docs`]). The rest of the file still goes through the round trip.
+#[test]
+fn a_comment_in_a_very_deep_expression_is_lost() {
+    let statements = "  ()\n".repeat(1_050);
+    let text = format!("/// on f\nlet f () =\n  /// local\n  let x = 1\n{statements}");
+    let outcome = crate::common::fcs_record::on_deep_stack(|| sweep_source(&text));
+    let Outcome::RoundTripped { kept, docs, .. } = outcome else {
+        panic!("it doesn't round-trip");
+    };
+    let lost = " docs=1 docs lost: 1 in an expression, in a file that is nested too deeply";
+    assert_eq!((kept, docs.to_string().as_str()), (1, lost));
+}
+
 /// A comment inside an attribute counts too. F# parses these attributes, though
 /// its type checker refuses them.
 #[test]
-fn a_doc_comment_in_an_attribute_is_counted() {
+fn a_doc_comment_in_an_attribute_is_kept() {
     let attribute = "[<System.Obsolete(\n  /// local\n  let y = \"a\"\n  y)>]";
     let indent = |text: &str| format!("  {}", text.replace('\n', "\n  "));
     let indented = indent(attribute);
@@ -609,10 +624,7 @@ fn a_doc_comment_in_an_attribute_is_counted() {
         match sweep_source(&text) {
             Outcome::RoundTripped { dropped, docs, .. } => assert_eq!(
                 (dropped, docs.to_string().as_str()),
-                (
-                    vec![],
-                    " docs=0 docs lost: 1 on a `let` or `use` in an expression"
-                ),
+                (vec![], " docs=1"),
                 "{text}"
             ),
             Outcome::Skipped(why) => panic!("{text}  skipped: {why}"),

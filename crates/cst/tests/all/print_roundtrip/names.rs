@@ -263,6 +263,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                         UnionCase::new(
                             case.clone(),
                             vec![UnionField {
+                                doc: None,
                                 name: Some(id.clone()),
                                 ty: ty.clone(),
                             }],
@@ -280,6 +281,7 @@ fn name_positions(id: &Ident) -> ImplFile {
             ExceptionDefn::new(
                 exn,
                 vec![UnionField {
+                    doc: None,
                     name: Some(id.clone()),
                     ty,
                 }],

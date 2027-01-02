@@ -1218,7 +1218,7 @@ impl<V: Version> ModuleBindings<V> {
 ///
 /// Local bindings must satisfy the rules for [`ModuleBindings`]. They also
 /// cannot have access modifiers such as `private` (FS0646) or attributes
-/// (FS0824), and we don't support doc comments on them.
+/// (FS0824).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalBindings<V: Version>(LetBindings<V>);
 
@@ -1231,7 +1231,7 @@ impl<V: Version> LocalBindings<V> {
                 BindingHead::Name { access, .. } | BindingHead::Function { access, .. } => *access,
                 BindingHead::Pattern(_) => None,
             };
-            b.doc.is_none() && b.attributes.is_empty() && access.is_none()
+            b.attributes.is_empty() && access.is_none()
         };
         if bindings.satisfies_common_rules() && bindings.as_slice().iter().all(local) {
             Ok(LocalBindings(bindings))
@@ -2399,6 +2399,7 @@ fn check_field_types_and_names(
 /// or supply a name for `x : int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionField {
+    pub doc: Option<DocComment>,
     pub name: Option<Ident>,
     pub ty: Type,
 }
@@ -2902,6 +2903,8 @@ pub enum CompItem<V: Version, K: Context> {
 /// All supported versions allow both `use x = e` and `use _ = e` here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseBinding<V: Version> {
+    /// F# accepts a comment here, but doesn't show it.
+    pub doc: Option<DocComment>,
     pub name: UseName<Available>,
     pub value: Expr<V>,
 }

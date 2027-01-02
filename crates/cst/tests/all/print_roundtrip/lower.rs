@@ -1261,6 +1261,7 @@ fn case_parts(c: &NormalisedUnionCase) -> L<(Ident, Vec<UnionField>)> {
                     return decline("union field attributes or modifiers");
                 }
                 Ok(UnionField {
+                    doc: None,
                     name: f.name.as_deref().map(ident).transpose()?,
                     ty: ty(&f.ty)?,
                 })
@@ -2090,6 +2091,7 @@ fn comp_binding<V: Version, Ctx: Context>(
     Ok(match first.leading_keyword {
         K::Let | K::LetRec => CompItem::Let(local_bindings(is_rec, bindings)?),
         K::Use if !is_rec && others.is_empty() => CompItem::Use(UseBinding {
+            doc: None,
             name: use_name(first)?,
             value: expr(&first.expr)?,
         }),
