@@ -128,8 +128,8 @@ pub(crate) const QUOTED_WORDS: &[&str] = &[
 /// Characters accepted in symbolic operators. The special case `:=` also uses a colon.
 const OPERATOR_CHARS: &str = "!$%&*+-./<=>@^|~";
 
-/// Operator spellings that include brackets, parentheses or a space.
-const IRREGULAR_OPERATORS: &[&str] = &[".[]", ".()", ".()<-", ".. .."];
+/// Operator spellings that include brackets or parentheses.
+const IRREGULAR_OPERATORS: &[&str] = &[".[]", ".()", ".()<-"];
 
 /// Returns true for names that could be mistaken for operators.
 /// This also covers punctuation such as `->` and the start of a comment, `//`.
@@ -137,6 +137,13 @@ fn is_operator_spelling(text: &str) -> bool {
     text.chars()
         .all(|c| OPERATOR_CHARS.contains(c) || matches!(c, ':' | '?'))
         || IRREGULAR_OPERATORS.contains(&text)
+        || is_range_step(text)
+}
+
+/// Whether `text` is `.. ..`, which F# takes with any number of spaces in it.
+fn is_range_step(text: &str) -> bool {
+    let between = text.strip_prefix("..").and_then(|t| t.strip_suffix(".."));
+    between.is_some_and(|spaces| spaces.chars().all(|c| c == ' '))
 }
 
 /// A single identifier, such as a variable or a field name.
@@ -173,7 +180,7 @@ impl Ident {
     /// Rejects the empty string, the wildcard `_`, and names containing
     /// backticks, tabs, line breaks or `@`. Also rejects names made entirely
     /// of operator characters and the special forms `.[]`, `.()`, `.()<-`
-    /// and `.. ..`. Use [`Operator`] for symbolic operators.
+    /// and `.. ..`, however many spaces it has. Use [`Operator`] for symbolic operators.
     pub fn new(text: &str) -> Result<Self, IdentError> {
         if text.is_empty() {
             return Err(IdentError::Empty);

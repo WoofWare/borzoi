@@ -375,6 +375,7 @@ fn names() -> Vec<Row> {
         ("a`b", IdentError::Unspellable('`')),
         ("a@", IdentError::CompilerGenerated),
         ("+", IdentError::OperatorLike),
+        ("..   ..", IdentError::OperatorLike),
     ]
     .into_iter()
     .map(|(text, why)| {
