@@ -127,6 +127,16 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+Find-references searches the cursor's project alone, and a list promises that no other
+project in the solution has a use (`crates/lsp/src/other_files.rs`, and `solution.rs`
+for which solution). Otherwise it answers with an error that carries what it found.
+The promise is on the files that those projects compile, and not on what reaches what,
+and it's closed by the kind of symbol: if a review finds another way to use some kind,
+refuse that kind, and don't model the way. `docs/cross-project-references-plan.md` has
+the table and the owner's decisions, and `references_other_files_diff` holds the
+promise to F#, MSBuild and `dotnet sln`. Known and out of scope: scripts, projects that
+no solution lists, what a package's targets or a source generator add, and a build
+that's made on purpose to hide what it compiles, as by a source file in `OtherFlags`.
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

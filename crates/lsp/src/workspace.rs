@@ -328,6 +328,8 @@ struct EvaluatedProject {
     /// (`select_target_framework` case 2). Distinguishes "TFM known" from
     /// "first-declared default" — `chosen_tfm` alone cannot.
     body_target_framework: Option<String>,
+    /// The builds that building the project consists of, by the first pass.
+    builds: tfm_policy::Builds,
     /// Whether the body-singular TFM's provenance is **untrusted**: the
     /// first pass's `TargetFramework` is unpinned or SDK-tainted, or its
     /// write was one the evaluator could not compute
@@ -2639,6 +2641,54 @@ impl Workspace {
         self.evaluated(project_path).map(|e| &e.parsed)
     }
 
+    /// Show `visit` each build that building `project` consists of, one for every
+    /// framework that it targets. Return `false` if we can't be sure of having them all.
+    /// The build that the server shows the project as is cached; one of any other
+    /// framework is evaluated each time.
+    pub(crate) fn every_build(
+        &mut self,
+        project: &Path,
+        visit: &mut dyn FnMut(&ParsedProject),
+    ) -> bool {
+        let Some(served) = self.evaluated(project) else {
+            return false;
+        };
+        let frameworks = match &served.builds {
+            tfm_policy::Builds::Itself => {
+                visit(&served.parsed);
+                return true;
+            }
+            tfm_policy::Builds::PerFramework(frameworks) => frameworks,
+            tfm_policy::Builds::Unknown => return false,
+        };
+        let mut others = Vec::new();
+        for framework in frameworks {
+            // Where the project writes a framework itself, the server shows the
+            // first pass, and that's no framework's build.
+            if served.body_target_framework.is_none()
+                && served.chosen_tfm.as_ref() == Some(framework)
+            {
+                visit(&served.parsed);
+            } else {
+                others.push(framework.clone());
+            }
+        }
+        others.iter().all(|framework| {
+            let mut properties = self.extra_build_properties.clone();
+            seed_target_framework_global(&mut properties, framework);
+            let evaluation = evaluate_project(
+                project,
+                &self.env,
+                &properties,
+                &self.evaluated,
+                &self.documents,
+                ReadsBegan::now(&self.checker),
+            );
+            let evaluated = evaluation.evaluated.as_ref();
+            evaluated.map(|build| visit(&build.parsed)).is_some()
+        })
+    }
+
     /// Return the evaluation together with any uncertainty that limits what the
     /// server can answer about this project.
     pub fn project_evaluation(&mut self, project_path: &Path) -> ProjectEvaluation<'_> {
@@ -3014,7 +3064,11 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
 /// diverge from MSBuild's (`items_uncertain`), and where MSBuild rejects the
 /// project, whose items keep the walk's values.
 fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
-    let parsed = &evaluated.parsed;
+    source_files(&evaluated.parsed)
+}
+
+/// [`evaluated_compiled`] of an evaluation.
+pub(crate) fn source_files(parsed: &ParsedProject) -> Option<Vec<PathBuf>> {
     if parsed.items_uncertain || parsed.rejection.is_some() {
         return None;
     }
@@ -3940,6 +3994,7 @@ fn evaluate_project(
     // which an outer-gated `<TargetFrameworks>` may no longer exist).
     let declared_tfms = target_frameworks(&parsed);
     let body_target_framework = tfm_policy::body_target_framework(&parsed);
+    let builds = tfm_policy::builds(&parsed);
     let pass1_untrusted = tfm_policy::tfm_untrusted(&parsed);
     let served = select_target_framework(
         parsed,
@@ -3992,6 +4047,7 @@ fn evaluate_project(
             chosen_tfm,
             declared_tfms,
             body_target_framework,
+            builds,
             tfm_untrusted,
             not_an_inner_build,
             inner_build_discarded,

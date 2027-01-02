@@ -47,12 +47,20 @@ pub fn workspace_with_build_properties(
     Workspace::with_env_and_extra_build_properties(super::hostfxr::checked(env), extra)
 }
 
+/// The options of a host that names a solution without projects, so that find-references
+/// needn't take account of any other.
+pub fn alone() -> serde_json::Value {
+    let solution = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/alone.slnx");
+    serde_json::json!({ "solution": solution })
+}
+
 /// The server's state as `State::default()` builds it, over the host's
 /// environment ([`SdkDiscoveryEnv::from_process_env`]), naming the `borzoi`
 /// binary as its hostfxr helper, as the server names itself
 /// ([`borzoi::sdk_discovery::HostfxrHelper`]).
 pub fn state() -> State {
     let mut state = State::default();
+    state.apply_initialization_options(Some(&alone()));
     state
         .workspace
         .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(

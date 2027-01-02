@@ -9,16 +9,23 @@
 //! Only count it as a reference to a value when we can rule out a label. If we can't
 //! identify the cursor's symbol, [`UsesUnknown`] explains why. The server reports
 //! `RequestFailed` so clients can distinguish a failed search from an empty result.
+//!
+//! Only the cursor's project is searched. Unless [`crate::other_files`] is sure that no
+//! other project in the solution has a use, the answer is an error too,
+//! [`UsesUnknown::MayHaveMore`], which carries the uses that we found.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{
+    AssemblyEnv, Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject,
+};
 use lsp_types::{Location, ReferenceParams, Uri};
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
@@ -28,6 +35,7 @@ use crate::handlers::{
     served_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
+use crate::other_files::{self, Gap, ListedBecause, Proof, Scope, Searched};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
 use crate::position::position_to_offset;
@@ -59,7 +67,24 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// We found these uses, but other files may have more.
+    MayHaveMore {
+        uses: Vec<FoundUse>,
+        /// At least one.
+        gaps: Vec<Gap>,
+    },
 }
+
+/// A use that we found, where the list may not be complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundUse {
+    pub location: Location,
+    /// The line that it starts on, for one of the first few uses.
+    pub line: Option<String>,
+}
+
+/// How many uses the message of [`UsesUnknown::MayHaveMore`] names.
+const QUOTED: usize = 50;
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
 pub const UNIDENTIFIED: &str = "Find-references can't tell which symbol this is, so it \
@@ -92,13 +117,87 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::MayHaveMore { uses, gaps } => may_have_more(uses, gaps),
         }
     }
+
+    /// What the message says, for a program to read, and in full: every use that we
+    /// found, and every place that may have more. `None` where the message is all there
+    /// is.
+    pub fn data(&self) -> Option<serde_json::Value> {
+        let UsesUnknown::MayHaveMore { uses, gaps } = self else {
+            return None;
+        };
+        let locations: Vec<&Location> = uses.iter().map(|found| &found.location).collect();
+        let gaps: Vec<serde_json::Value> = gaps
+            .iter()
+            .map(|gap| {
+                serde_json::json!({
+                    // A path needn't be text.
+                    "file": gap.place.to_string_lossy(),
+                    "reason": gap.reason.id(),
+                    "explanation": gap.explain(),
+                    "lines": gap.reason.lines(),
+                })
+            })
+            .collect();
+        Some(serde_json::json!({ "uses": locations, "gaps": gaps }))
+    }
+}
+
+/// The message of [`UsesUnknown::MayHaveMore`]. Some clients show nothing else, so it
+/// has the uses too.
+fn may_have_more(uses: &[FoundUse], gaps: &[Gap]) -> String {
+    /// The most gaps that it lists.
+    const GAPS: usize = 10;
+    /// The longest line of source that it quotes, in characters.
+    const QUOTE: usize = 120;
+    let rest = |all: usize, shown: usize| match all.checked_sub(shown) {
+        Some(rest @ 1..) => format!("\n- and {rest} more"),
+        _ => String::new(),
+    };
+    let found = match uses.len() {
+        0 => "Found no uses, but other projects may have some".to_owned(),
+        1 => "Found 1 use, but other projects may have more".to_owned(),
+        n => format!("Found {n} uses, but other projects may have more"),
+    };
+    let mut message = format!("{found}. I search one project.\n");
+    for gap in gaps.iter().take(GAPS) {
+        message.push_str(&format!("\n- {}", gap.explain()));
+    }
+    message.push_str(&rest(gaps.len(), GAPS));
+    if !uses.is_empty() {
+        message.push_str("\n\nThe uses that I found:\n");
+    }
+    for found in uses.iter().take(QUOTED) {
+        let Location { uri, range } = &found.location;
+        let file = match uri.to_file_path() {
+            Ok(path) => path.display().to_string(),
+            Err(_) => uri.as_str().to_owned(),
+        };
+        message.push_str(&format!("\n- {file}:{}", range.start.line + 1));
+        let text = found.line.as_deref().unwrap_or_default().trim();
+        if !text.is_empty() && text.chars().count() <= QUOTE {
+            message.push_str(&format!("  {text}"));
+        }
+    }
+    message.push_str(&rest(uses.len(), QUOTED));
+    message
 }
 
 /// Find uses of the symbol at the cursor, or explain why the search couldn't run.
 pub fn handle(state: &mut State, params: ReferenceParams) -> Result<Vec<Location>, UsesUnknown> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
+}
+
+/// [`handle`], and how we're sure that the list leaves out no other file's use.
+#[cfg(any(test, feature = "test-support"))]
+pub fn handle_with_proof(
+    state: &mut State,
+    params: ReferenceParams,
+) -> Result<(Vec<Location>, ListedBecause), UsesUnknown> {
+    let scan = never_superseded(scan_watched(state, params, &Watch::unwatched()))?;
+    Ok((scan.locations, scan.because))
 }
 
 /// [`handle`], stopping at a checkpoint once `watch` sees a notification
@@ -108,6 +207,15 @@ pub fn handle_watched(
     params: ReferenceParams,
     watch: &Watch,
 ) -> Result<Result<Vec<Location>, UsesUnknown>, Superseded> {
+    let scan = scan_watched(state, params, watch)?;
+    Ok(scan.map(|scan| scan.locations))
+}
+
+fn scan_watched(
+    state: &mut State,
+    params: ReferenceParams,
+    watch: &Watch,
+) -> Result<Result<ReferenceScan, UsesUnknown>, Superseded> {
     let span = tracing::info_span!(
         "find_references",
         include_declaration = params.context.include_declaration,
@@ -119,6 +227,7 @@ pub fn handle_watched(
         label_head_steps = tracing::field::Empty,
         label_export_entries = tracing::field::Empty,
         result_count = tracing::field::Empty,
+        listed_because = tracing::field::Empty,
     );
     let _guard = span.enter();
     let pos = params.text_document_position.position;
@@ -153,7 +262,8 @@ pub fn handle_watched(
             include_declaration,
             analysis,
             project_reason,
-        ),
+            watch,
+        )?,
     };
     let scan = answer.scan.as_ref().ok();
     span.record("mode", answer.mode);
@@ -165,12 +275,15 @@ pub fn handle_watched(
         scan.map_or(0, |s| s.resolutions_scanned) as i64,
     );
     span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
+    if let Some(scan) = scan {
+        span.record("listed_because", scan.because.id());
+    }
     span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    Ok(answer.scan)
 }
 
 struct ReferencesAnswer {
@@ -198,6 +311,10 @@ enum ProjectAnswer {
 
 struct ReferenceScan {
     locations: Vec<Location>,
+    /// Every place that is the symbol's, the declaration among them: a file's index
+    /// and a range.
+    places: Vec<(usize, TextRange)>,
+    because: ListedBecause,
     files_scanned: usize,
     resolutions_scanned: usize,
 }
@@ -280,6 +397,8 @@ fn project_references(
         return Ok(alone);
     };
     watch.check()?;
+    let folders = state.workspace_roots().to_vec();
+    let solution = state.solution();
     let State {
         semantic,
         workspace,
@@ -311,6 +430,7 @@ fn project_references(
     // The inference fold may have run over parses rebuilt since the first, so
     // the cursor's item is found again in its own. An answer that needs
     // inference and cannot have it is none.
+    let env = Arc::clone(prefix.env());
     let fold = if reads_inference {
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
@@ -392,13 +512,96 @@ fn project_references(
         docs,
         watch,
     )?;
+    let parses = &fold.parses;
+    let roots: Vec<_> = (parses.files().iter())
+        .map(|file| file.file.syntax())
+        .collect();
+    let declaration = decl_anchor.and_then(|(file, range)| {
+        let def = match fold.resolved.item_def(target_res) {
+            Some((_, def)) => def,
+            None => fold.resolved.file(file).resolved_def(target_res)?,
+        };
+        Some((file, range, def))
+    });
+    let scan = all_uses(
+        Scope {
+            docs,
+            workspace,
+            folders: &folders,
+            solution: solution.as_deref(),
+        },
+        Searched {
+            paths: parses.paths(),
+            texts: parses.texts(),
+            roots: &roots,
+            places: &scan.places,
+            project: Some(&project),
+        },
+        declaration,
+        &env,
+        &scan,
+        watch,
+    )?
+    .map(|because| ReferenceScan { because, ..scan });
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
+        scan,
         label_cost: labels.cost,
     }))
+}
+
+/// How we can be sure that `scan` has every use of a symbol, or else an error that
+/// carries the ones it has. `declaration` is the file that declares it, by its index in
+/// `searched`, and where.
+fn all_uses(
+    scope: Scope<'_>,
+    searched: Searched<'_>,
+    declaration: Option<(usize, TextRange, &Def)>,
+    env: &AssemblyEnv,
+    scan: &ReferenceScan,
+    watch: &Watch,
+) -> Result<Result<ListedBecause, UsesUnknown>, Superseded> {
+    let proof = match declaration {
+        Some((file, range, def)) => Proof::of((searched.roots[file], range, def), env),
+        None => Proof::NothingElse,
+    };
+    let declared_in = declaration.map(|(file, range, _)| (file, range));
+    let gaps = other_files::gaps(scope, &proof, &searched, declared_in, watch)?;
+    if gaps.is_empty() {
+        return Ok(Ok(proof.because()));
+    }
+    let uses = (scan.locations.iter().enumerate())
+        .map(|(index, location)| {
+            let line = || {
+                let path = location.uri.to_file_path().ok()?;
+                let file = searched.paths.iter().position(|file| *file == path)?;
+                let at = location.range.start.line as usize;
+                line_of(&searched.texts[file], at).map(str::to_owned)
+            };
+            FoundUse {
+                location: location.clone(),
+                line: (index < QUOTED).then(line).flatten(),
+            }
+        })
+        .collect();
+    Ok(Err(UsesUnknown::MayHaveMore { uses, gaps }))
+}
+
+/// Line `at` of `text`, from 0, as a client counts them: a lone `\r` ends one too.
+fn line_of(text: &str, at: usize) -> Option<&str> {
+    let mut rest = text;
+    for _ in 0..at {
+        let end = rest.find(['\r', '\n'])?;
+        let length = if rest[end..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        };
+        rest = &rest[end + length..];
+    }
+    rest.split(['\r', '\n']).next()
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -499,6 +702,7 @@ fn collect_locations(
     );
     let _guard = span.enter();
     let mut out = Vec::new();
+    let mut places = Vec::new();
     let mut resolutions_scanned = 0;
     let mut decl_emitted = false;
     for file_idx in file_range {
@@ -514,6 +718,7 @@ fn collect_locations(
             if ambiguous_labels.contains(&range) {
                 continue;
             }
+            places.push((file_idx, range));
             if matches!(decl_anchor, Some((f, r)) if f == file_idx && r == range) {
                 decl_emitted = true;
                 if !include_declaration {
@@ -542,6 +747,8 @@ fn collect_locations(
     span.record("result_count", out.len() as i64);
     Ok(ReferenceScan {
         locations: out,
+        places,
+        because: ListedBecause::NothingElseIsThere,
         files_scanned,
         resolutions_scanned,
     })
@@ -628,6 +835,7 @@ fn matching_in_file(
 /// cross-assembly is out of reach without project context, so this is
 /// strictly less powerful than `project_references` and never used when
 /// the project path succeeded.
+#[allow(clippy::too_many_arguments)]
 fn single_file_references(
     state: &mut State,
     uri: &Uri,
@@ -636,7 +844,8 @@ fn single_file_references(
     include_declaration: bool,
     analysis: Analysis,
     project_reason: Option<UsesUnknown>,
-) -> ReferencesAnswer {
+    watch: &Watch,
+) -> Result<ReferencesAnswer, Superseded> {
     let span = tracing::info_span!("find_references.single_file");
     let _guard = span.enter();
     // Where the folds serve the file, a cursor the single-file analysis
@@ -650,15 +859,16 @@ fn single_file_references(
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
-        return unknown("undecided_defines", UsesUnknown::UndecidedDefines);
+        return Ok(unknown("undecided_defines", UsesUnknown::UndecidedDefines));
     };
     let Some(parse) = source.parse() else {
-        return unknown("parse_error", UsesUnknown::NotAnalysed);
+        return Ok(unknown("parse_error", UsesUnknown::NotAnalysed));
     };
     let Some(file) = ImplFile::cast(parse.root.clone()) else {
-        return unknown("unsupported_file", UsesUnknown::NotAnalysed);
+        return Ok(unknown("unsupported_file", UsesUnknown::NotAnalysed));
     };
-    let resolved = super::resolve_alone(&file);
+    let env = super::single_file_env();
+    let resolved = super::resolve_alone_in(&file, &env);
     // What hover explains at the cursor, read on its own as hover reads it,
     // from this parse and resolution; not asked where the project's reason
     // answers.
@@ -675,14 +885,17 @@ fn single_file_references(
     // answer, else its deferral.
     let Some((target_range, target_res)) = served_resolution_with_range(&resolved, None, byte)
     else {
-        return unknown("none", reason());
+        return Ok(unknown("none", reason()));
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return unknown(resolution_kind(target_res), reason());
+        return Ok(unknown(resolution_kind(target_res), reason()));
     }
     let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), &mut 0, |_| false);
     if ambiguous_labels.contains(&target_range) {
-        return unknown(resolution_kind(target_res), UsesUnknown::PossibleLabel);
+        return Ok(unknown(
+            resolution_kind(target_res),
+            UsesUnknown::PossibleLabel,
+        ));
     }
     // The declaration anchor in the single-file case: a `Local` has its
     // binder in this file; an `Item` defined in this same file is also
@@ -702,6 +915,7 @@ fn single_file_references(
     let _scan_guard = scan_span.enter();
     let lines = LineIndex::new(text);
     let mut out = Vec::new();
+    let mut places = Vec::new();
     // Attribute-type occurrences live in their own map (EX-3 §2(d)) but are
     // ordinary references of the target type — `matching_in_file` chains them
     // in, exactly as for the project path.
@@ -709,6 +923,7 @@ fn single_file_references(
         if ambiguous_labels.contains(&range) {
             continue;
         }
+        places.push((0, range));
         if !include_declaration && decl_range == Some(range) {
             continue;
         }
@@ -718,17 +933,45 @@ fn single_file_references(
         });
     }
     scan_span.record("result_count", out.len() as i64);
-    ReferencesAnswer {
+    let scan = ReferenceScan {
+        locations: out,
+        places,
+        because: ListedBecause::NothingElseIsThere,
+        files_scanned,
+        resolutions_scanned,
+    };
+    // A project may compile the file all the same: one that isn't in its folder or
+    // above it. An untitled document has no path, so its name stands for one.
+    let path = (uri.to_file_path()).unwrap_or_else(|_| PathBuf::from(uri.as_str()));
+    let folders = state.workspace_roots().to_vec();
+    let solution = state.solution();
+    let scan = all_uses(
+        Scope {
+            docs: &state.docs,
+            workspace: &mut state.workspace,
+            folders: &folders,
+            solution: solution.as_deref(),
+        },
+        Searched {
+            paths: std::slice::from_ref(&path),
+            texts: std::slice::from_ref(text),
+            roots: &[file.syntax()],
+            places: &scan.places,
+            project: None,
+        },
+        decl_range.and_then(|range| Some((0, range, resolved.resolved_def(target_res)?))),
+        &env,
+        &scan,
+        watch,
+    )?
+    .map(|because| ReferenceScan { because, ..scan });
+    Ok(ReferencesAnswer {
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        scan,
         label_cost: LabelCost::default(),
-    }
+    })
 }
 
 /// Ranges which might be named-argument labels in a call.
@@ -1029,6 +1272,7 @@ fn ambiguous_argument_label(element: &Expr) -> Option<(TextRange, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::other_files::Reason;
     use crate::test_trace::capture;
     use lsp_types::{
         PartialResultParams, Position, ReferenceContext, TextDocumentIdentifier,
@@ -1054,10 +1298,19 @@ mod tests {
         }
     }
 
+    /// A server whose host names a solution without projects.
+    fn alone() -> State {
+        let mut state = State::default();
+        let solution = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/alone.slnx");
+        let options = serde_json::json!({ "solution": solution });
+        state.apply_initialization_options(Some(&options));
+        state
+    }
+
     #[test]
     fn telemetry_describes_the_single_file_scan_and_answer() {
         let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
-        let mut state = State::default();
+        let mut state = alone();
         state
             .docs
             .insert(uri.clone(), "let x = 1\nlet y = x + x\n".to_string());
@@ -1071,6 +1324,7 @@ mod tests {
         assert_eq!(request.field("project_files"), Some("1"));
         assert_eq!(request.field("files_scanned"), Some("1"));
         assert_eq!(request.field("result_count"), Some("3"));
+        assert_eq!(request.field("listed_because"), Some("name-is-nowhere"));
         assert_eq!(request.i64_field("project_files"), Some(1));
         assert_eq!(request.i64_field("files_scanned"), Some(1));
         let resolutions_scanned = request
@@ -1093,7 +1347,7 @@ mod tests {
     #[test]
     fn telemetry_uses_signed_zero_counts_for_a_missing_buffer() {
         let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
-        let mut state = State::default();
+        let mut state = alone();
 
         let (locations, trace) = capture(|| handle(&mut state, params(uri, true)));
         assert_eq!(locations, Err(UsesUnknown::NoText));
@@ -1118,7 +1372,7 @@ mod tests {
     fn telemetry_names_a_shadowed_buffer() {
         let first = Uri::parse("file:///w/A.fs").unwrap();
         let later = Uri::parse("file:///w/%41.fs").unwrap();
-        let mut state = State::default();
+        let mut state = alone();
         state.docs.insert(first, "let x = 1\n".to_string());
         state.docs.insert(later.clone(), "let y = 2\n".to_string());
 
@@ -1141,7 +1395,7 @@ mod tests {
             format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
         )
         .unwrap();
-        let mut state = State::default();
+        let mut state = alone();
         state
             .workspace
             .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
@@ -1322,7 +1576,7 @@ mod tests {
             Uri::from_file_path(&path).unwrap(),
             "untitled:Alone.fs".parse::<Uri>().unwrap(),
         ] {
-            let mut state = State::default().with_ownership_ceiling(tmp.path());
+            let mut state = alone().with_ownership_ceiling(tmp.path());
             state.docs.insert(uri.clone(), text.to_string());
             for (line, character, expect_list) in [(0, 3, false), (1, 13, false), (1, 8, true)] {
                 let mut params = params(uri.clone(), true);
@@ -1348,7 +1602,7 @@ mod tests {
         let path = tmp.path().join("Alone.fsi");
         fs::write(&path, text).unwrap();
         let uri = Uri::from_file_path(&path).unwrap();
-        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        let mut state = alone().with_ownership_ceiling(tmp.path());
         state.docs.insert(uri.clone(), text.to_string());
         let mut params = params(uri, true);
         params.text_document_position.position = Position {
@@ -1357,6 +1611,85 @@ mod tests {
         };
         assert!(handle(&mut state, params.clone()).is_err());
         assert_eq!(single_file_work(&mut state, params), (1, 2));
+    }
+
+    /// The message holds the uses and the reasons, up to a number of each, since
+    /// some clients show nothing else. The data holds them all.
+    #[test]
+    fn the_error_for_a_list_that_may_not_be_complete_carries_the_uses() {
+        let found = |line: u32, text: Option<&str>| FoundUse {
+            location: Location {
+                uri: Uri::parse("file:///w/A.fs").unwrap(),
+                range: lsp_types::Range {
+                    start: Position { line, character: 4 },
+                    end: Position { line, character: 9 },
+                },
+            },
+            line: text.map(str::to_owned),
+        };
+        let gap = |name: &str, reason| Gap {
+            place: PathBuf::from(name),
+            reason,
+        };
+        let few = UsesUnknown::MayHaveMore {
+            uses: vec![
+                found(11, Some("    let x = limit\r")),
+                found(12, Some(&"x".repeat(121))),
+            ],
+            gaps: vec![
+                gap("/w/B.fs", Reason::HasTheName(vec![1, 3])),
+                gap("/w/C.cs", Reason::MayUse),
+            ],
+        };
+        assert_eq!(
+            few.refusal(),
+            "Found 2 uses, but other projects may have more. \
+             I search one project.\n\
+             \n- /w/B.fs has the name, on lines 1, 3\
+             \n- /w/C.cs may use it without its name\
+             \n\nThe uses that I found:\n\
+             \n- /w/A.fs:12  let x = limit\
+             \n- /w/A.fs:13"
+        );
+        let many = UsesUnknown::MayHaveMore {
+            uses: (0..62).map(|line| found(line, None)).collect(),
+            gaps: vec![gap("/w/B.fs", Reason::HasTheName((1..=7).collect())); 12],
+        };
+        let message = many.refusal();
+        assert!(
+            message.contains("lines 1, 2, 3, 4, 5, and 2 more\n"),
+            "{message}"
+        );
+        assert!(message.contains("\n- and 2 more\n\nThe uses"), "{message}");
+        assert!(
+            message.ends_with("\n- /w/A.fs:50\n- and 12 more"),
+            "{message}"
+        );
+        let data = many.data().unwrap();
+        assert_eq!(data["uses"].as_array().unwrap().len(), 62);
+        let gaps = data["gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 12);
+        assert_eq!(gaps[0]["file"], "/w/B.fs");
+        assert_eq!(gaps[0]["reason"], "has-the-name");
+        assert_eq!(gaps[0]["lines"], serde_json::json!([1, 2, 3, 4, 5, 6, 7]));
+        let none = UsesUnknown::MayHaveMore {
+            uses: Vec::new(),
+            gaps: vec![gap("/w/C.cs", Reason::MayUse)],
+        };
+        assert!(
+            none.refusal()
+                .starts_with("Found no uses, but other projects may have some")
+        );
+        assert!(!none.refusal().contains("The uses"));
+        assert_eq!(UsesUnknown::NoName.data(), None);
+    }
+
+    #[test]
+    fn a_line_ends_where_a_client_ends_it() {
+        let text = "a\rb\r\nc\n\nd";
+        let lines: Vec<_> = (0..6).map(|at| line_of(text, at)).collect();
+        let expected = [Some("a"), Some("b"), Some("c"), Some(""), Some("d"), None];
+        assert_eq!(lines, expected);
     }
 
     #[test]
@@ -1381,7 +1714,7 @@ mod tests {
         fs::write(&b, b_text).unwrap();
         let a_uri = Uri::from_file_path(a).unwrap();
         let b_uri = Uri::from_file_path(b).unwrap();
-        let mut state = State::default();
+        let mut state = alone();
         // The project names no SDK, so the env's root is the host's, from a
         // probe whose pick hostfxr confirms, as the server names its helper.
         state

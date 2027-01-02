@@ -15,7 +15,7 @@ use borzoi::server::{
 };
 use borzoi::uri::UriExt as _;
 use borzoi::workspace::Workspace;
-use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
+use lsp_server::{Connection, Message, Notification, Request, RequestId, Response, ResponseError};
 use lsp_types::Uri;
 use serde_json::{Value, json};
 
@@ -47,6 +47,12 @@ impl std::fmt::Display for ServerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
     }
+}
+
+/// The uses in an error that find-references gives because other projects may have more.
+/// We check one project, so for us those are its answer.
+fn uses_in(error: &ResponseError) -> Option<Value> {
+    error.data.as_ref()?.get("uses").cloned()
 }
 
 impl LspClient {
@@ -134,9 +140,12 @@ impl LspClient {
                     id: rid,
                     response_result,
                 }) if rid == id => {
-                    return response_result.map_err(|error| ServerError {
-                        code: error.code,
-                        message: error.message,
+                    return response_result.or_else(|error| match uses_in(&error) {
+                        Some(uses) => Ok(uses),
+                        None => Err(ServerError {
+                            code: error.code,
+                            message: error.message,
+                        }),
                     });
                 }
                 Message::Response(_) | Message::Notification(_) | Message::Request(_) => {}

@@ -172,6 +172,8 @@ pub struct State {
     /// set. Empty until `initialize` (tests, or a client that opened no folder)
     /// — in which case a workspace pull simply reports nothing.
     workspace_roots: Vec<PathBuf>,
+    /// The solution that the client names ([`Self::solution`]).
+    solution: Option<PathBuf>,
     /// The last "declining project-wide features" `window/showMessage` sent for
     /// each project.
     ///
@@ -236,6 +238,10 @@ impl State {
     /// Enable this only for trusted projects. MSBuild can run arbitrary code during
     /// restore.
     ///
+    /// `solution` names the `.sln` or `.slnx` whose projects find-references answers
+    /// for. Without it, that's the nearest that lists the cursor's project. A relative
+    /// path is from the first folder that the client opened.
+    ///
     /// Borzoi warns if `enableCSharpProjectReferences` is true and ignores the
     /// option. The server can't reliably identify the same C# build as MSBuild, so it
     /// reports C# references as unread.
@@ -248,6 +254,8 @@ impl State {
         };
         self.semantic
             .set_on_demand_restore_enabled(flag("enableOnDemandRestore"));
+        let solution = options.and_then(|opts| opts.get("solution"));
+        self.solution = solution.and_then(|name| name.as_str()).map(PathBuf::from);
         if flag("enableCSharpProjectReferences") {
             crate::log_warn!(
                 "The `enableCSharpProjectReferences` initialization option is ignored. \
@@ -271,6 +279,7 @@ impl State {
             semantic: SemanticState::new(),
             client_capabilities: None,
             workspace_roots: Vec::new(),
+            solution: None,
             warned_uncertain_projects: HashMap::new(),
             deferral_inputs: HashMap::new(),
             deferral_computations: 0,
@@ -326,6 +335,13 @@ impl State {
     /// The directories searched for `workspace/diagnostic`.
     pub fn workspace_roots(&self) -> &[PathBuf] {
         &self.workspace_roots
+    }
+
+    /// The solution that the client names in its `solution` option.
+    pub(crate) fn solution(&self) -> Option<PathBuf> {
+        let solution = self.solution.as_ref()?;
+        let first = self.workspace_roots.first();
+        Some(first.map_or_else(|| solution.clone(), |folder| folder.join(solution)))
     }
 
     /// Does the client request diagnostics itself? Advertising
@@ -2670,9 +2686,16 @@ fn references_response(
         result_count = answer.as_ref().map_or(0, Vec::len) as i64,
     )
     .entered();
-    match references_result(answer) {
+    match answer {
         Ok(locations) => ok_response(id, &locations),
-        Err(message) => err_response(id, lsp_server::ErrorCode::RequestFailed, message),
+        Err(why) => Response {
+            id,
+            response_result: Err(lsp_server::ResponseError {
+                code: lsp_server::ErrorCode::RequestFailed as i32,
+                message: why.refusal(),
+                data: why.data(),
+            }),
+        },
     }
 }
 

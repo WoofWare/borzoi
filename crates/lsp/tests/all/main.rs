@@ -59,6 +59,7 @@ mod project_file_answers;
 mod project_load;
 mod reference_set_msbuild_diff;
 mod references_equality_argument_grid;
+mod references_other_files_diff;
 mod references_refusals;
 mod references_served_target_exhaustive;
 mod resolve_real_project_diff;

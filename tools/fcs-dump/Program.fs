@@ -847,15 +847,17 @@ type private ProjectRequest =
       /// The inputs may change during a run (see the module doc).
       InputsMayChange: bool
       /// Whether each record carries `SymbolNumbers` ([`numberedSymbolUse`]).
-      SymbolNumbers: bool }
+      SymbolNumbers: bool
+      /// Whether the records have the related uses too ([`relatedUses`]).
+      RelatedUses: bool }
 
-/// A project request. `symbolNumbers` is a field only where
-/// `takesSymbolNumbers` (`uses-project-batch`): every other op refuses it
-/// rather than ignore it.
-let private projectRequestOf (takesSymbolNumbers: bool) (line: string) : ProjectRequest =
+/// A project request. `symbolNumbers` and `relatedUses` are fields only where
+/// `isForUses` (`uses-project-batch`): every other op refuses them
+/// rather than ignore them.
+let private projectRequestOf (isForUses: bool) (line: string) : ProjectRequest =
     let known =
         [ "paths"; "refs"; "defines"; "langversion"; "assemblyName"; "exclusiveRefs"; "inputsMayChange" ]
-        @ (if takesSymbolNumbers then [ "symbolNumbers" ] else [])
+        @ (if isForUses then [ "symbolNumbers"; "relatedUses" ] else [])
     readRequest known line (fun fields ->
         { Paths = pathsField fields
           Refs = refsField fields
@@ -864,7 +866,8 @@ let private projectRequestOf (takesSymbolNumbers: bool) (line: string) : Project
           AssemblyName = assemblyNameField fields
           ExclusiveRefs = boolField fields "exclusiveRefs"
           InputsMayChange = boolField fields "inputsMayChange"
-          SymbolNumbers = boolField fields "symbolNumbers" })
+          SymbolNumbers = boolField fields "symbolNumbers"
+          RelatedUses = boolField fields "relatedUses" })
 
 /// What a `file-batch` request checks: one file, or (`types-project`) a
 /// project of several.
@@ -7738,7 +7741,8 @@ let private checkProjectNow
 ///
 /// A use in no file cannot happen, since every use the check reports is in
 /// one of its sources, so one fails the request.
-let private projectCheckRecords
+let private projectCheckRecordsWith
+    (more: FSharpSymbolUse[])
     (projectUse: FSharpSymbolUse[] -> FSharpSymbolUse -> 'U)
     (results: FSharpCheckProjectResults)
     (paths: string[])
@@ -7750,7 +7754,7 @@ let private projectCheckRecords
         match Map.tryFind file diagnosticsByFile with
         | Some diagnostics -> diagnostics |> Array.map projectDiagnostic
         | None -> [||]
-    let allUses = results.GetAllUsesOfAllSymbols()
+    let allUses = Array.append (results.GetAllUsesOfAllSymbols()) more
     let projectUse = projectUse allUses
     let usesByFile =
         allUses
@@ -7771,6 +7775,35 @@ let private projectCheckRecords
                Uses = usesIn path |})
        Diagnostics = diagnosticsIn None |}
 
+/// [`projectCheckRecordsWith`] and no more uses.
+let private projectCheckRecords projectUse results paths =
+    projectCheckRecordsWith [||] projectUse results paths
+
+/// The uses that find-all-references has and `GetAllUsesOfAllSymbols` hasn't
+/// (`RelatedSymbolUseKind`): a record type is used by `{ r with A = 1 }`, and a
+/// union case by `x.IsCase`. Of each symbol that the project declares or uses.
+let private relatedUses
+    (checker: FSharpChecker)
+    (projOpts: FSharpProjectOptions)
+    (userOpName: string)
+    (results: FSharpCheckProjectResults)
+    (paths: string[])
+    =
+    let symbols =
+        results.GetAllUsesOfAllSymbols()
+        |> Array.map (fun u -> u.Symbol)
+        |> Array.distinctBy (fun s -> s.DeclarationLocation, s.DisplayName, s.GetType())
+    [| for path in paths do
+           let _, file =
+               checker.GetBackgroundCheckResultsForFileInProject(path, projOpts, userOpName = userOpName)
+               |> Async.RunSynchronously
+           for symbol in symbols do
+               let plain = file.GetUsesOfSymbolInFile symbol |> Array.map (fun u -> u.Range)
+               let all: FSharpSymbolUse[] =
+                   file.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.All)
+
+               yield! all |> Array.filter (fun u -> not (Array.contains u.Range plain)) |]
+
 /// [`projectCheckRecords`] of the project check of `projOpts`
 /// ([`checkProjectNow`]), whose sources are `paths`.
 let private checkedProjectRecords
@@ -7780,10 +7813,12 @@ let private checkedProjectRecords
     (projectUse: FSharpSymbolUse[] -> FSharpSymbolUse -> 'U)
     (paths: string[])
     (inputsMayChange: bool)
+    (withRelated: bool)
     =
     let results, release = checkProjectNow checker projOpts userOpName inputsMayChange
     try
-        projectCheckRecords projectUse results paths
+        let more = if withRelated then relatedUses checker projOpts userOpName results paths else [||]
+        projectCheckRecordsWith more projectUse results paths
     finally
         release ()
 
@@ -7837,6 +7872,7 @@ let private usesProjectFilesAs
     (langVersionArgs: string[])
     (assemblyName: string option)
     (inputsMayChange: bool)
+    (withRelated: bool)
     =
     // Script resolution supplies the SDK's references and nothing else, so it
     // reads no source: a script's directives (`#r`, `#load`, `#I`) are read
@@ -7892,7 +7928,7 @@ let private usesProjectFilesAs
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectUse paths inputsMayChange withRelated
 
 /// [`usesProjectFilesAs`] with each record as `uses-project` gives it.
 let private usesProjectFiles =
@@ -7922,7 +7958,7 @@ let private dumpSymbolNumbersCheck () =
     if Array.isEmpty paths then
         failwith "fcs-dump symbol-numbers-check: no source files on stdin"
     let checker = projectChecker ()
-    let payload = usesProjectFilesAs symbolNumbersCheckUse checker paths [||] false [||] [||] None true
+    let payload = usesProjectFilesAs symbolNumbersCheckUse checker paths [||] false [||] [||] None true false
     Console.Out.Write(JsonSerializer.Serialize(payload, buildOptions ()))
 
 let private dumpUsesProject () =
@@ -7969,7 +8005,7 @@ let private dumpUsesProject () =
     let checker = projectChecker ()
     // One request in a fresh process: a request whose inputs may change.
     let payload =
-        usesProjectFiles checker paths (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs assemblyName true
+        usesProjectFiles checker paths (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs assemblyName true false
     let json = JsonSerializer.Serialize(payload, buildOptions ())
     Console.Out.Write(json)
     Console.Out.WriteLine()
@@ -8012,6 +8048,7 @@ let private usesProjectBatchCore () =
                     (pinnedLangVersionArgs request.LangVersion)
                     request.AssemblyName
                     request.InputsMayChange
+                    request.RelatedUses
             if request.SymbolNumbers then
                 JsonSerializer.Serialize(answer numberedSymbolUse, compact)
             else
@@ -11379,7 +11416,7 @@ let private xmlDocProjectFiles
                         switches
                 Array.concat [ switches; refArgs; defineArgs; langVersionArgs; assemblyNameArgs dir assemblyName ]
             UseScriptResolutionRules = false }
-    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" (fun _ -> projectXmlDocUse) paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" (fun _ -> projectXmlDocUse) paths inputsMayChange false
 
 /// Resident source-XML-doc oracle. One JSON request per stdin line —
 /// `{ "paths": [<abs .fs/.fsi>…], "defines": [<sym>…], "langversion": <token|null>,
@@ -11459,7 +11496,7 @@ let private usage () =
     eprintfn "  binder-types <source-path>  dump per-binder inferred types (Phase-3 binder-type oracle)"
     eprintfn "  overloads <source-path>  dump the chosen overload at each call node (overload-resolution oracle)"
     eprintfn "  file-batch               resident single-file oracle: one JSON request/line {kind,path,refs,langversion?}, one compact JSON response/line"
-    eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,assemblyName,inputsMayChange,symbolNumbers}, one compact {Files,Diagnostics} response/line, from the whole-project check; symbolNumbers adds each record's SymbolNumbers"
+    eprintfn "  uses-project-batch       resident project oracle: one JSON request/line {paths,refs,defines,langversion,assemblyName,inputsMayChange,symbolNumbers,relatedUses}, one compact {Files,Diagnostics} response/line, from the whole-project check; symbolNumbers adds each record's SymbolNumbers, and relatedUses the uses that only find-all-references has"
     eprintfn "  symbol-numbers-check     read paths from stdin, check them as one project, and print each use's SymbolNumbers beside a comparison of every pair"
     eprintfn "  uses-project-graph-batch resident project-graph oracle: one JSON request/line, {op:check,projects,check} (project refs as FSharpReference), {op:compile,project,outDir} or {op:referenced,projects,check,target}"
     eprintfn "  script-options-batch     test oracle: per path on stdin, the shared and the own-directory script resolution {ResolvedAs,Shared,Direct}"

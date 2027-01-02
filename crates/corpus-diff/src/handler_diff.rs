@@ -37,7 +37,8 @@
 //!   `A.b`, the server may highlight just `b`. The reference must end at the
 //!   same position and stay within the range FCS reported.
 //! * **Protocol.** Positions in project files must correspond to byte offsets.
-//!   The server can decline a references request with `RequestFailed`.
+//!   The server can decline a references request with `RequestFailed`. If that
+//!   carries uses, because other projects may have more, we check those as a list.
 //!   Every other protocol error fails the check.
 //!
 //! # What the manifest records
