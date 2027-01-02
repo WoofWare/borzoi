@@ -40,7 +40,9 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
+use crate::semantic::{
+    FileInference, LocatedFile, PerhapsOldBuild, ReferenceShortfall, SemanticState,
+};
 use crate::server::{State, path_extension};
 use crate::workspace::Workspace;
 use crate::xml_doc::inherit::Outcome;
@@ -221,8 +223,8 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         root,
         text,
         byte,
-        Analysis::Project,
         inference.resolution().reference_shortfall(),
+        inference.resolution().left_out(),
     ))
 }
 
@@ -302,17 +304,20 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
 /// `shortfall` is why the env `file` was resolved against is incomplete,
 /// where it is
-/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)),
+/// and `left_out` the builds that were found and not read into it.
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
     root: &SyntaxNode,
     text: &str,
     byte: usize,
-    analysis: Analysis,
     shortfall: Option<ReferenceShortfall>,
+    left_out: &[PerhapsOldBuild],
 ) -> Option<Hover> {
-    let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
+    let explanation = classify(file, inferred, root, byte, Analysis::Project)?
+        .in_env(shortfall)
+        .beside(left_out);
     let range = explanation_range(file, inferred, root, byte)?;
     Some(make_hover(explanation.explain(), text, range))
 }
@@ -672,7 +677,7 @@ fn file_name_of(path: &str) -> &str {
 /// later cannot skip the fencing and silently have its quotes eaten: that is a
 /// compile error rather than a rendering nobody looks at twice.
 #[derive(Debug, PartialEq, Eq)]
-struct Fenced(String);
+pub(super) struct Fenced(String);
 
 impl PartialEq<&str> for Fenced {
     fn eq(&self, other: &&str) -> bool {
@@ -686,23 +691,67 @@ impl std::fmt::Display for Fenced {
     }
 }
 
-/// Wrap `content` in a Markdown code span whose fence is long enough to hold it.
+/// Wrap `content` in a Markdown code span that shows it, whatever it holds.
+///
+/// A span is always one line: each control character and line separator is
+/// written as its escape (`\n` as a backslash and an `n`). Use [`code_block`] for
+/// text that is meant to have several lines.
 ///
 /// A code span may not contain a backtick run as long as its own fence, and F#'s
 /// quoted identifiers are made of backticks (`` ``Circle Case`` ``): the usual
 /// single-backtick wrapper would end the span in the middle of the name. The
-/// fence is therefore one longer than the longest run inside, and a content that
-/// starts or ends with a backtick is padded with a space on *both* sides —
-/// CommonMark strips one space from each end only when both are present.
-fn code_span(content: &str) -> Fenced {
-    let longest_run = content.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest_run + 1);
-    let pad = if content.starts_with('`') || content.ends_with('`') {
+/// fence is therefore longer than the longest run inside, and at least three if
+/// there's any: [`quotes_are_fenced`] takes a run of two for quotes that nothing
+/// fences. CommonMark strips one space from each end if there's one at both, so
+/// a content that starts or ends with a backtick, or that has a space at both
+/// ends, gets one more on *both* sides. Nothing at all is shown as a space.
+pub(super) fn code_span(content: &str) -> Fenced {
+    let content = escape_controls(content, |_| false);
+    if content.is_empty() {
+        return Fenced("` `".to_owned());
+    }
+    let fence = "`".repeat(match longest_backtick_run(&content) {
+        0 => 1,
+        run => (run + 1).max(3),
+    });
+    let only_spaces = content.chars().all(|c| c == ' ');
+    let spaces_at_both_ends = content.starts_with(' ') && content.ends_with(' ') && !only_spaces;
+    let backtick_at_an_end = content.starts_with('`') || content.ends_with('`');
+    let pad = if backtick_at_an_end || spaces_at_both_ends {
         " "
     } else {
         ""
     };
     Fenced(format!("{fence}{pad}{content}{pad}{fence}"))
+}
+
+/// Wrap F# source of several lines in a Markdown code block whose fence is long
+/// enough to hold it. Control characters other than line breaks and tabs are
+/// written as their escapes.
+fn code_block(content: &str) -> String {
+    let content = content.replace("\r\n", "\n");
+    let content = escape_controls(&content, |c| matches!(c, '\n' | '\t'));
+    let fence = "`".repeat((longest_backtick_run(&content) + 1).max(3));
+    format!("{fence}fsharp\n{content}\n{fence}")
+}
+
+/// The length of the longest run of backticks in `text`.
+fn longest_backtick_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// `text` with each control character, and each character that Unicode has to
+/// separate lines or paragraphs, written as its escape, unless `keep` holds.
+fn escape_controls(text: &str, keep: impl Fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if (c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) && !keep(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Format the declaration, containing namespace and assembly for a referenced type or
@@ -1218,10 +1267,9 @@ fn binder_hover_name(spelling: &str, kind: DefKind) -> Cow<'_, str> {
 /// mirroring [`format_def`]'s `` `name` — kind `` shape. A *literal* adds the
 /// `literal` descriptor (`` `42` — int literal ``); a compound expression (a
 /// tuple) shows just its type (`` `1, "hi"` — int * string ``), since "literal"
-/// would misdescribe it — see [`covers_literal`]. The source text is taken
-/// verbatim from `range`; a string literal carrying a backtick could nominally
-/// unbalance the code span, but that is a cosmetic rendering edge, never wrong
-/// information. `env` is the one `ty` was inferred against.
+/// would misdescribe it — see [`covers_literal`]. Source text of several lines
+/// (a string, or a tuple) is in a code block of its own, above its type. `env` is
+/// the one `ty` was inferred against.
 fn literal_hover_body(
     env: &AssemblyEnv,
     text: &str,
@@ -1236,12 +1284,16 @@ fn literal_hover_body(
     // misdescribe it. The kind is read off the covering syntax node rather than
     // guessed from the `Ty` (a `TyKind::Named` is produced by both a literal and a
     // future call).
-    let value = code_span(value);
+    let value = if value.contains(['\n', '\r']) {
+        format!("{}\n\n", code_block(value))
+    } else {
+        format!("{} — ", code_span(value))
+    };
     let ty = code_span(&ty.render_fsharp(env));
     if covers_literal(root, range) {
-        format!("{value} — {ty} literal")
+        format!("{value}{ty} literal")
     } else {
-        format!("{value} — {ty}")
+        format!("{value}{ty}")
     }
 }
 
@@ -1274,10 +1326,26 @@ fn covers_literal(root: &SyntaxNode, range: TextRange) -> bool {
 /// here, at the one place every hover passes through. A `debug_assert` because
 /// the test suite is where it must fire: shipping a mangled hover is bad,
 /// panicking in a user's editor over it is worse.
-fn quotes_are_fenced(body: &str) -> bool {
-    body.lines()
-        .filter(|line| line.contains("``"))
-        .all(|line| line.contains("```"))
+///
+/// The lines of a code block ([`code_block`]) are shown as they are, so those
+/// don't count.
+pub(super) fn quotes_are_fenced(body: &str) -> bool {
+    // The fence of the block that the line is in.
+    let mut block: Option<&str> = None;
+    body.lines().all(|line| {
+        if let Some(fence) = block {
+            if line == fence {
+                block = None;
+            }
+            return true;
+        }
+        let run = line.len() - line.trim_start_matches('`').len();
+        if run >= 3 && !line[run..].contains('`') {
+            block = Some(&line[..run]);
+            return true;
+        }
+        !line.contains("``") || line.contains("```")
+    })
 }
 
 /// The separator between a hover's signature and its documentation: a
@@ -1442,19 +1510,13 @@ mod tests {
         assert_eq!(member_qualifier(&property(false)), None);
     }
 
-    /// An F# quoted identifier is made of backticks, so the usual
-    /// single-backtick code span would end in the middle of the name. The fence
-    /// grows past the longest run inside, and content that starts or ends with a
-    /// backtick is padded (CommonMark strips the padding when rendering).
-    /// The three places a hover body carries text we did not generate: an
-    /// attribute message, an assembly's simple name, and a PDB document path.
-    /// Each is metadata, so each can carry a backtick run, and each sits in a
-    /// place Markdown would read it as markup. The first two are escaped; the
-    /// third is fenced (it is already shown as a code span). Nothing else in a
-    /// body is free-form — signatures and names are generated through
-    /// `format_fsharp_name`, and the availability explanations are our own
-    /// `&'static str` prose — which is what makes `quotes_are_fenced` a
-    /// meaningful whole-body invariant rather than a heuristic.
+    /// Three strings from metadata reach a hover body, and each can have a
+    /// backtick run where Markdown would read it as markup: an attribute
+    /// message, an assembly's simple name, and a PDB document path. The first two
+    /// are escaped and the third is fenced. The other text that we didn't
+    /// generate is fenced too: a project's and a DLL's path
+    /// ([`super::super::definition_availability`]), and source text
+    /// ([`literal_hover_body`]).
     #[test]
     fn every_untrusted_string_in_a_body_is_escaped_or_fenced() {
         let id = AssemblyIdentity {
@@ -1528,6 +1590,102 @@ mod tests {
             "``` union case ``Circle Case`` ```"
         );
         assert_eq!(code_span("``Odd``"), "``` ``Odd`` ```");
+        assert_eq!(
+            code_span("/w/a `quoted` folder"),
+            "```/w/a `quoted` folder```"
+        );
+        assert_eq!(code_span("/w/a`\n`b"), "```/w/a`\\n`b```");
+        assert_eq!(code_span(" a "), "`  a  `");
+    }
+
+    /// What CommonMark shows for `text` if it's one code span and nothing else:
+    /// a run of backticks, what follows up to the next run of that length, which
+    /// must be the end, and without one space at each end if there's one at both
+    /// and something else between.
+    fn shown_by_a_span(text: &str) -> Option<String> {
+        let fence = text.len() - text.trim_start_matches('`').len();
+        let rest = &text[fence..];
+        let inside = rest.strip_suffix(&text[..fence])?;
+        let runs = inside.split(|c| c != '`').map(str::len);
+        if fence == 0 || inside.is_empty() || runs.into_iter().any(|run| run == fence) {
+            return None;
+        }
+        // The closing run is no longer than the fence.
+        if inside.ends_with('`') || inside.starts_with('`') {
+            return None;
+        }
+        let stripped = (inside.strip_prefix(' ')).and_then(|inside| inside.strip_suffix(' '));
+        Some(match stripped {
+            Some(stripped) if inside.chars().any(|c| c != ' ') => stripped.to_owned(),
+            _ => inside.to_owned(),
+        })
+    }
+
+    /// A span shows any text on one line, with its control characters escaped.
+    /// The texts are F# sources that are broken in every way the hostile library
+    /// has, hostile file names, and random runs of what matters to Markdown.
+    #[test]
+    fn code_span_shows_any_text_on_one_line() {
+        use borzoi_oracle_harness::hostile::{coverage, name, source};
+        let check = |text: &str| -> Result<&'static str, String> {
+            let span = code_span(text).to_string();
+            let escaped: String = (text.chars())
+                .flat_map(|c| {
+                    let breaks = c.is_control() || c == '\u{2028}' || c == '\u{2029}';
+                    let plain = (!breaks).then_some(c).into_iter();
+                    let escape = breaks.then(|| c.escape_default()).into_iter().flatten();
+                    plain.chain(escape)
+                })
+                .collect();
+            let want = if escaped.is_empty() { " " } else { &escaped };
+            if span.contains(|c: char| c.is_control()) {
+                return Err(format!("{span:?} has a control character"));
+            }
+            if !quotes_are_fenced(&span) {
+                return Err(format!("{span:?} trips the assertion"));
+            }
+            if shown_by_a_span(&span).as_deref() != Some(want) {
+                return Err(format!("{span:?} doesn't show {want:?}"));
+            }
+            Ok(if escaped == text {
+                "as it is"
+            } else {
+                "escaped"
+            })
+        };
+        for entry in name::as_text("Lib", ".fsproj") {
+            check(&entry.value).unwrap_or_else(|why| panic!("{:?}: {why}", entry.value));
+        }
+        let census = coverage::open(file!(), "code_span_text", &[]);
+        source::sweep(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+             handlers::hover::tests::code_span_shows_any_text_on_one_line",
+            &["", " ", "  ", "let ``a b`` = 1\n", "/w/a`\n`b"],
+            proptest::string::string_regex("[`\n\r a]{0,12}").expect("a pattern"),
+            check,
+        );
+    }
+
+    /// A block shows text of several lines as it is, quoted names included, and
+    /// what follows it is held to the assertion again.
+    #[test]
+    fn code_block_shows_every_line() {
+        for (content, want) in [
+            ("a\nb", "```fsharp\na\nb\n```"),
+            ("``a b``,\r\n1", "```fsharp\n``a b``,\n1\n```"),
+            (
+                "\"\"\"\n```\n\"\"\"",
+                "````fsharp\n\"\"\"\n```\n\"\"\"\n````",
+            ),
+            ("a\u{7}\n\tb", "```fsharp\na\\u{7}\n\tb\n```"),
+        ] {
+            let block = code_block(content);
+            assert_eq!(block, want);
+            assert!(quotes_are_fenced(&block), "{block}");
+            assert!(quotes_are_fenced(&format!("{block}\n\n`string` literal")));
+            assert!(!quotes_are_fenced(&format!("{block}\n\n``a b``")));
+        }
     }
 
     #[test]

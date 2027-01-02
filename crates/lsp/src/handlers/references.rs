@@ -31,7 +31,7 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
 use crate::position::position_to_offset;
-use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
+use crate::semantic::{PerhapsOldBuild, PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
 
@@ -227,6 +227,8 @@ struct ProjectFold {
     parses: ProjectParses,
     /// Why the env the fold ran against is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// The builds that were found and not read into that env.
+    left_out: Arc<[PerhapsOldBuild]>,
 }
 
 impl ProjectFold {
@@ -322,6 +324,7 @@ fn project_references(
             inferred: Some(inferred.inference().clone()),
             parses: inferred.prefix().parses().clone(),
             shortfall: inferred.prefix().reference_shortfall(),
+            left_out: Arc::clone(inferred.prefix().left_out()),
         }
     } else {
         ProjectFold {
@@ -329,6 +332,7 @@ fn project_references(
             inferred: None,
             parses: prefix.parses().clone(),
             shortfall: prefix.reference_shortfall(),
+            left_out: Arc::clone(prefix.left_out()),
         }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
@@ -351,7 +355,8 @@ fn project_references(
             Analysis::Project,
         )
         .map_or(UsesUnknown::NoName, |unavailable| {
-            UsesUnknown::Symbol(unavailable.in_env(fold.shortfall))
+            let unavailable = unavailable.in_env(fold.shortfall);
+            UsesUnknown::Symbol(unavailable.beside(&fold.left_out))
         })
     };
     let Some((target_range, target_res)) =

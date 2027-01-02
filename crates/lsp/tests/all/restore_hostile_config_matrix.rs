@@ -670,7 +670,7 @@ fn the_sdk_fsharp_core_resolves_from_library_packs_into_a_cold_folder() {
 }
 
 /// The runtime identifier of the machine the tests run on.
-fn host_runtime_identifier() -> &'static str {
+pub(crate) fn host_runtime_identifier() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "osx-arm64",
         ("macos", "x86_64") => "osx-x64",

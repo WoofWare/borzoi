@@ -2779,6 +2779,7 @@ mod tests {
         };
         use crate::handlers::references::{UNIDENTIFIED, UsesUnknown};
         let unavailable = || DefinitionUnavailable {
+            left_out: Vec::new(),
             reason: UnavailableReason::UnboundName,
             analysis: Analysis::SingleFile,
         };

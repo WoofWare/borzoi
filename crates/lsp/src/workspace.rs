@@ -30,15 +30,15 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    BuildAddedSymbols, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
-    SdkResolution, SdkResolveError, SdkVersion, target_frameworks,
+    BuildAddedSymbols, ParsedProject, ProjectFile, ProjectReferencesUnknown, PropertyRead,
+    ResolvedItem, SdkResolution, SdkResolveError, SdkVersion, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown};
 use crate::project_graph::{
-    Edge, EdgeKind, NodeResult, NodeTfm, OtherBuilds, ProjectGraph, ProjectKind, build_graph,
-    classify,
+    BuildsElsewhere, Edge, EdgeKind, NodeResult, NodeTfm, OtherBuilds, ProjectGraph, ProjectKind,
+    build_graph, classify,
 };
 use crate::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use crate::sdk_language::LangVersionSelection;
@@ -308,6 +308,9 @@ struct EvaluatedProject {
     /// ([`crate::sdk_language::project_compiler`] under the evaluation's
     /// environment), or `None` when it cannot be said.
     compiler: Option<crate::sdk_language::ProjectCompiler>,
+    /// What says that a build may put the project's DLL somewhere else than
+    /// the server looks, if anything does ([`may_build_elsewhere`]).
+    builds_elsewhere: Option<BuildsElsewhere>,
     /// The target framework `parsed` was evaluated under (fsproj 3.3c,
     /// `docs/completed/fsproj-tfm-selection-plan.md` E1/E2): the caller-seeded or
     /// body-written `TargetFramework` when non-empty, else the first-declared
@@ -3143,6 +3146,7 @@ fn resolve_node_uncached(
             tfm: NodeTfm::Unresolved,
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3157,6 +3161,7 @@ fn resolve_node_uncached(
             },
             output_name: evaluated_output_name(path, outer),
             compiled: evaluated_compiled(outer),
+            builds_elsewhere: outer.builds_elsewhere,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3179,6 +3184,7 @@ fn resolve_node_uncached(
             tfm: NodeTfm::Unresolved,
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3192,6 +3198,7 @@ fn resolve_node_uncached(
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
             compiled: evaluated_compiled(outer),
+            builds_elsewhere: outer.builds_elsewhere,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3221,6 +3228,7 @@ fn resolve_node_uncached(
                 other_builds: outer_others,
                 output_name: evaluated_output_name(path, outer),
                 compiled: evaluated_compiled(outer),
+                builds_elsewhere: outer.builds_elsewhere,
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
@@ -3242,6 +3250,7 @@ fn resolve_node_uncached(
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
                     compiled: evaluated_compiled(outer),
+                    builds_elsewhere: outer.builds_elsewhere,
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
                 };
@@ -3260,6 +3269,7 @@ fn resolve_node_uncached(
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
                     compiled: None,
+                    builds_elsewhere: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
@@ -3271,6 +3281,7 @@ fn resolve_node_uncached(
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
                     output_name: evaluated_output_name(path, &inner),
                     compiled: evaluated_compiled(&inner),
+                    builds_elsewhere: inner.builds_elsewhere,
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
@@ -3361,6 +3372,7 @@ fn resolve_node_uncached(
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
                 // A branch we could not evaluate takes the whole
                 // intersection with it, so the emptied list is a
                 // suppression like any other — not a project that
@@ -3400,6 +3412,7 @@ fn resolve_node_uncached(
         tfm: NodeTfm::Unresolved,
         output_name: None,
         compiled: None,
+        builds_elsewhere: None,
         references_uncertain: any_suppressed,
         // Only the compile closure reads completeness ([`references_incomplete`]).
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
@@ -3873,6 +3886,51 @@ pub(crate) fn asset_list_covers_compile(v: &str, if_empty: bool) -> bool {
     tokens.any(|part| part.eq_ignore_ascii_case("compile") || part.eq_ignore_ascii_case("all"))
 }
 
+/// What says that `parsed` builds into another folder than
+/// `bin/<configuration>/<target framework>/`, where the server reads a
+/// project's DLL. A DLL there is then an old one, from before the project said
+/// so, and no later build replaces it.
+///
+/// We look for two signs, the ones that real F# libraries show:
+///
+/// - the project, or a file of its own that it imports, writes `OutputPath`,
+///   whatever the value and under whatever condition;
+/// - its `RuntimeIdentifier` isn't empty at the end of our evaluation, or we
+///   can't tell. The SDK adds that to the folder.
+///
+/// We don't work out where the build goes (`docs/output-dir-verdict-plan.md`).
+/// So a project for which this isn't `None` may still build where we look.
+///
+/// **Not claimed:** that a project for which this is `None` builds where we look.
+/// We don't look for:
+///
+/// - the other properties that can move the output, such as `OutDir`,
+///   `BaseOutputPath`, `ArtifactsPath`, `UseArtifactsOutput`,
+///   `AppendTargetFrameworkToOutputPath`, `Platform` or `Configuration`;
+/// - a `RuntimeIdentifier` that a target writes, or that's written and then
+///   emptied, or an `OutputPath` whose name is worked out or has escapes;
+/// - what depends on a condition that our evaluation finds false and an
+///   ordinary build finds true: a file that's imported, or the value of
+///   `RuntimeIdentifier`. We evaluate with a `Configuration` and a `Platform`,
+///   and an ordinary build starts without them;
+/// - the environment, the command line, `Directory.Build.rsp`, or what the
+///   referring project asks for;
+/// - a target that copies, moves or deletes the DLL.
+fn may_build_elsewhere(parsed: &ParsedProject) -> Option<BuildsElsewhere> {
+    if (parsed.foreign_definitions.properties).contains_key("outputpath") {
+        return Some(BuildsElsewhere::OutputPath);
+    }
+    match parsed.property("RuntimeIdentifier") {
+        PropertyRead::Unset => None,
+        PropertyRead::Value(value) => {
+            (!value.is_empty()).then_some(BuildsElsewhere::RuntimeIdentifier)
+        }
+        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => {
+            Some(BuildsElsewhere::RuntimeIdentifier)
+        }
+    }
+}
+
 /// Read and evaluate `project_path`, and say what that read. The evaluation
 /// is `None` on any failure (IO, XML, or evaluation) — the caller caches the
 /// `None` so we don't retry on every keystroke. Each MSBuild evaluation pass
@@ -3984,11 +4042,13 @@ fn evaluate_project(
     // reads there (a root SDK discovery names may reach it through a link).
     immutable.dotnet.extend(sdk_install_root.clone());
     let compiler = crate::sdk_language::project_compiler(&parsed, &env.build_environment, &extras);
+    let builds_elsewhere = may_build_elsewhere(&parsed);
     Evaluation {
         evaluated: Some(EvaluatedProject {
             parsed,
             sdk_install_root,
             compiler,
+            builds_elsewhere,
             chosen_tfm,
             declared_tfms,
             body_target_framework,
@@ -9188,6 +9248,45 @@ mod tests {
         );
         // Only the entry is a node; the missing target is not.
         assert_eq!(node_paths(&graph), vec![lexically_normalize(&a)]);
+    }
+
+    /// The two signs that a project builds into another folder, in each form that
+    /// counts, and what doesn't count. `outputs_elsewhere` builds such projects.
+    #[test]
+    fn a_project_may_build_elsewhere_by_two_signs() {
+        let group = |text: &str| format!("<PropertyGroup>{text}</PropertyGroup>");
+        let false_group =
+            |text: &str| format!("<PropertyGroup Condition=\"'a' == 'b'\">{text}</PropertyGroup>");
+        let out = "<outputPath>bin/Debug/</outputPath>";
+        let rid = "<runtimeidentifier>linux-x64</runtimeidentifier>";
+        use BuildsElsewhere::{OutputPath, RuntimeIdentifier};
+        for (body, sign) in [
+            (String::new(), None),
+            (group(out), Some(OutputPath)),
+            (false_group(out), Some(OutputPath)),
+            (
+                format!("<Target Name=\"T\">{}</Target>", group(out)),
+                Some(OutputPath),
+            ),
+            (group(rid), Some(RuntimeIdentifier)),
+            (group(&format!("{rid}{out}")), Some(OutputPath)),
+            (false_group(rid), None),
+            (group("<RuntimeIdentifier />"), None),
+            (group("<RuntimeIdentifiers>a;b</RuntimeIdentifiers>"), None),
+            (group("<OutDir>out/</OutDir>"), None),
+            // A file that we can't read may write either.
+            (
+                "<Import Project=\"missing.props\" />".to_owned(),
+                Some(RuntimeIdentifier),
+            ),
+        ] {
+            let text = format!("<Project>{body}</Project>");
+            let file = borzoi_msbuild::ProjectFile::buffer(Path::new("/w/Lib.fsproj"), &text)
+                .expect("a project path spelt as its full path");
+            let parsed = borzoi_msbuild::parse_fsproj(&file, &HashMap::new(), &HashMap::new())
+                .expect("the project parses");
+            assert_eq!(may_build_elsewhere(&parsed), sign, "{text}");
+        }
     }
 
     #[test]

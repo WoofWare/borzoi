@@ -49,6 +49,7 @@ mod incremental_state_machine;
 mod lsp_integration;
 mod lsp_msbuild_user_extensions_e2e;
 mod observed_counts;
+mod outputs_elsewhere;
 mod parse_cache;
 mod parser_corpus_sweep;
 mod path_equal_buffers;

@@ -395,6 +395,22 @@ fn missing_buffer_returns_none() {
 // Body format mirrors `format_def`: `` `<literal>` — <fsharp-type> literal ``.
 // ----------------------------------------------------------------------------
 
+/// A literal or a tuple of several lines is shown as it is, in a block.
+#[test]
+fn hovers_source_text_of_several_lines_in_a_block() {
+    for (value, ty) in [
+        ("\"\"\"one\n``two``\n\"\"\"", "`string` literal"),
+        ("1,\n        2", "`int * int`"),
+    ] {
+        let text = format!("let s = {value}\n");
+        let (mut state, uri) = orphan_state(&text);
+        // In the string, or after the comma.
+        let hover = run(&mut state, &uri, 0, 10);
+        let hover = hover.unwrap_or_else(|| panic!("hover for {value:?}"));
+        assert_eq!(body(&hover), format!("```fsharp\n{value}\n```\n\n{ty}"));
+    }
+}
+
 #[test]
 fn hovers_an_int_literal() {
     // `let x = 1`: cursor on the literal `1` (column 8). The binder `x` has a
