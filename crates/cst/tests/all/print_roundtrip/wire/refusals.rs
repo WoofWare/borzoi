@@ -19,13 +19,13 @@ use borzoi_print_wire::{Constructor, Refusal, Why};
 use super::{check_bytes, decode_file, file_bytes, of_contents};
 
 /// A wire refused for one reason.
-struct Row {
-    language: &'static str,
+pub struct Row {
+    pub language: &'static str,
     /// The file, in [`super::schema::value`]'s notation.
-    file: String,
+    pub file: String,
     /// The value refused, after `file.`, as [`super::schema`]'s grammar names it.
     at: String,
-    why: Refusal,
+    pub why: Refusal,
 }
 
 fn id(name: &str) -> Ident {
@@ -439,7 +439,7 @@ fn unexplained() -> Vec<Row> {
     let inline = "(NonRec {- [] true (Name false - (Ident \"x\")) Null})";
     let private = "(NonRec {- [] false (Name false +Private (Ident \"x\")) Null})";
     let function = |pat: &str| format!("(Function [{{{pat} - Null}}])");
-    vec![
+    let mut rows = vec![
         // The first number that is no `int`.
         Row {
             language: "Preview",
@@ -489,19 +489,6 @@ fn unexplained() -> Vec<Row> {
             "New.args.List.args.Named.named",
             of(NamedArgs),
         ),
-        Row {
-            language: "Preview",
-            file: of_contents(
-                "(NamedModule - [] - [\"A\"] (Rec [(Expr Null) (Open (Plain [\"x\"]))]))",
-            ),
-            at: "contents.NamedModule.body.Rec.decls".to_owned(),
-            why: of(RecDecls),
-        },
-        decls(
-            &format!("(Let {inline})"),
-            "[0].Let.bindings",
-            of(ModuleBindings),
-        ),
         expr(
             &format!("(LetIn {private} Null)"),
             "LetIn.bindings",
@@ -532,7 +519,65 @@ fn unexplained() -> Vec<Row> {
             "Function.clauses[0].pat.As.alias.Pat.pat",
             of(AliasPat),
         ),
-    ]
+        expr(
+            &function("(As Wildcard (Pat (List [(Name (Plain [\"|A|\"]))])))"),
+            "Function.clauses[0].pat.As.alias.Pat.pat",
+            of(AliasPat),
+        ),
+    ];
+    // In a module, a `let rec` and an expression.
+    let bindings = |bindings: &str, in_module: bool, in_expression: bool| {
+        let at_module = decls(
+            &format!("(Let {bindings})"),
+            "[0].Let.bindings",
+            of(ModuleBindings),
+        );
+        let at_expression = expr(
+            &format!("(LetIn {bindings} Null)"),
+            "LetIn.bindings",
+            of(LocalBindings),
+        );
+        let at_module = in_module.then_some(at_module);
+        let at_expression = in_expression.then_some(at_expression);
+        at_module.into_iter().chain(at_expression)
+    };
+    let x = "{- [] false (Name false - (Ident \"x\")) Null}";
+    let mutable = "{- [] false (Name true - (Ident \"x\")) Null}";
+    let pair = "(Tuple [(Name (Plain [\"x\"])) (Name (Plain [\"y\"]))])";
+    let pattern = format!("{{- [] false (Pattern {pair}) Null}}");
+    let attribute =
+        "(NonRec {- [{(Plain [\"A\"]) (List Empty)}] false (Name false - (Ident \"x\")) Null})";
+    let plus = "{- [] false (Name false - (Operator \"+\")) Null}";
+    let op_addition = "{- [] false (Name false - (Ident \"op_Addition\")) Null}";
+    rows.extend(bindings(inline, true, true));
+    rows.extend(bindings(&format!("(Rec [{mutable}])"), true, true));
+    rows.extend(bindings(&format!("(Rec [{pattern}])"), true, true));
+    rows.extend(bindings(&format!("(Rec [{x} {x}])"), true, true));
+    rows.extend(bindings(
+        &format!("(Rec [{plus} {op_addition}])"),
+        true,
+        true,
+    ));
+    rows.extend(bindings(attribute, false, true));
+    // A recursive module, and a module inside one.
+    let open = "(Open (Plain [\"x\"]))";
+    let abbreviation = "(ModuleAbbrev \"A\" (Plain [\"x\"]))";
+    for decls in [
+        format!("(Expr Null) {open}"),
+        format!("{abbreviation} {open}"),
+        format!("(Expr Null) {abbreviation}"),
+        format!("(Let (NonRec {mutable}))"),
+        format!("(Let (NonRec {pattern}))"),
+        format!("(NestedModule - [] - \"A\" (NonRec [(Expr Null) {open}]))"),
+    ] {
+        rows.push(Row {
+            language: "Preview",
+            file: of_contents(&format!("(NamedModule - [] - [\"A\"] (Rec [{decls}]))")),
+            at: "contents.NamedModule.body.Rec.decls".to_owned(),
+            why: of(RecDecls),
+        });
+    }
+    rows
 }
 
 /// What a version or a context does not have: at the version before the
@@ -616,7 +661,8 @@ fn gates() -> Vec<Row> {
     rows
 }
 
-fn rows() -> Vec<Row> {
+/// A refused file for each reason.
+pub fn rows() -> Vec<Row> {
     [
         declarations(),
         patterns(),
