@@ -26,6 +26,15 @@ the host turns on the `write` feature, which brings `borzoi-cst`.
   every node it refers to. So neither side recurses over the tree.
 - **The writer writes what the facade answers**, through its public accessors, of
   a parse with no error. It holds no opinion of its own about the tree.
+- **A schema's comments are for an author who doesn't read Rust.** Each node has the doc comment of
+  its first syntax kind in `crates/cst/src/syntax/kinds.rs`, and each field that of its accessor in
+  `union.rs` there. So write those in F#'s terms, and say when an optional field is missing. `tools/astgen/src/comments.rs` turns Rust's links into plain names, and
+  leaves out a sentence with a link to what the schema doesn't have. It also leaves out a paragraph
+  that starts with "If the file has an error,", since such a file has no wire. Comments aren't in the
+  digest.
+- **`always-seen.txt` is measured.** It lists the optional fields that no file lacks, of the corpus and
+  the fixtures of `syntax_wire::written`, and the schemas say so. The sweep of the corpus fails if the list is wrong, and prints the
+  difference.
 - **Any bytes are answered**: what is no wire of the facade is refused, and what is
   read is of the schema, so an accessor cannot fail. The memory a read holds is in
   proportion to the bytes.
