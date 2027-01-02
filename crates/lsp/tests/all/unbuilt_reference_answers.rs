@@ -757,6 +757,7 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
         (Some(ReferenceShortfall::NotBuilt), None)
     );
     let not_built = DefinitionUnavailable {
+        left_out: Vec::new(),
         reason: UnavailableReason::ReferencesNotBuilt,
         analysis: Analysis::Project,
     }
@@ -846,6 +847,7 @@ fn a_reference_built_to_a_redirected_output_is_explained_as_not_found_there() {
     let reading = read_workspace(&app);
     assert_eq!(reading.shortfall, Some(ReferenceShortfall::NotBuilt));
     let not_built = DefinitionUnavailable {
+        left_out: Vec::new(),
         reason: UnavailableReason::ReferencesNotBuilt,
         analysis: Analysis::Project,
     }
@@ -861,6 +863,7 @@ fn a_reference_built_to_a_redirected_output_is_explained_as_not_found_there() {
         .expect("the consumer reads a member")
         + "m.".len();
     let noted = DefinitionUnavailable {
+        left_out: Vec::new(),
         reason: UnavailableReason::QualifiedAccess,
         analysis: Analysis::Project,
     }

@@ -40,7 +40,7 @@ use crate::project_assets::{
     resolve_transitive_project_tfms,
 };
 use crate::project_deferral::{FoldOutcome, FoldRefusal};
-use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
+use crate::project_graph::{BuildsElsewhere, NodeTfm, ProjectGraph, ProjectKind};
 use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
@@ -405,6 +405,8 @@ struct PrevFold {
 struct FoldEnvGiven {
     env: Arc<AssemblyEnv>,
     shortfall: Option<ReferenceShortfall>,
+    /// The builds that were found and not read into `env`.
+    left_out: Arc<[PerhapsOldBuild]>,
     retryable: bool,
 }
 
@@ -1502,6 +1504,7 @@ impl SemanticState {
         let cached = CachedAssemblyEnv {
             env: Arc::new(env),
             shortfall,
+            left_out: refs.perhaps_old().into(),
             dlls: dlls.into(),
             unread_dlls: unread_dlls.into(),
             reads: Arc::new(reads),
@@ -1984,7 +1987,12 @@ impl SemanticState {
                 watch,
             )?,
         };
-        let CachedAssemblyEnv { env, shortfall, .. } = served;
+        let CachedAssemblyEnv {
+            env,
+            shortfall,
+            left_out,
+            ..
+        } = served;
         watch.check()?;
         Ok(Some(self.fold_over(
             &key,
@@ -1993,6 +2001,7 @@ impl SemanticState {
             FoldEnvGiven {
                 env,
                 shortfall,
+                left_out,
                 retryable,
             },
             &key,
@@ -2015,6 +2024,7 @@ impl SemanticState {
         let FoldEnvGiven {
             env,
             shortfall,
+            left_out,
             retryable,
         } = given;
         let project = key.as_path();
@@ -2136,6 +2146,7 @@ impl SemanticState {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
                     shortfall,
+                    left_out: Arc::clone(&left_out),
                     retryable,
                     parses: parses.clone(),
                 },
@@ -2175,6 +2186,7 @@ impl SemanticState {
             resolved,
             env,
             shortfall,
+            left_out,
             retryable,
             parses,
         }
@@ -3283,6 +3295,8 @@ pub struct ResolvedPrefix {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// The builds that were found and not read into `env`.
+    left_out: Arc<[PerhapsOldBuild]>,
     /// Whether a transient failure left `env` incomplete, so nothing caches it.
     retryable: bool,
     parses: ProjectParses,
@@ -3297,6 +3311,12 @@ impl ResolvedPrefix {
     /// The assembly index that the resolved names refer to.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
+    }
+
+    /// The builds of referenced projects that were found and not read into
+    /// [`Self::env`], because they may be old.
+    pub fn left_out(&self) -> &Arc<[PerhapsOldBuild]> {
+        &self.left_out
     }
 
     /// Why [`Self::env`]'s identity set is incomplete, or `None` where it is
@@ -3408,6 +3428,8 @@ struct CachedAssemblyEnv {
     /// `Some` exactly when `env`'s identity set is incomplete
     /// ([`build_env`]).
     shortfall: Option<ReferenceShortfall>,
+    /// The builds that were found and not read into `env`.
+    left_out: Arc<[PerhapsOldBuild]>,
     dlls: Arc<[PathBuf]>,
     /// The reference DLLs whose identity `env` could not read, with why
     /// ([`build_env`]): an env kept is built from the same DLLs, so these
@@ -3548,6 +3570,10 @@ enum EnvInputs {
         /// too. It is kept apart from `incomplete` because it decides the
         /// env's [`ReferenceShortfall`], which is cached with the env.
         not_built: bool,
+        /// The builds that were found and not read
+        /// ([`ReferenceSet::perhaps_old`]), which also makes it `incomplete`.
+        /// The user is told them by name.
+        perhaps_old: Vec<PerhapsOldBuild>,
     },
     /// The resolution declined for `why` ([`ReferenceSet::declined`]): the
     /// env holds no DLL, and every reference the build has is missing from
@@ -3562,7 +3588,8 @@ enum EnvInputs {
 
 impl EnvInputs {
     fn of(refs: &ReferenceSet) -> EnvInputs {
-        let incomplete = refs.unread().next().is_some();
+        let perhaps_old = refs.perhaps_old();
+        let incomplete = refs.unread().next().is_some() || !perhaps_old.is_empty();
         match refs.declined {
             Some(why) => {
                 assert!(
@@ -3575,6 +3602,7 @@ impl EnvInputs {
                 dlls: refs.dlls.clone(),
                 incomplete,
                 not_built: refs.not_built().next().is_some(),
+                perhaps_old,
             },
         }
     }
@@ -3618,7 +3646,8 @@ fn build_assembly_env(
 /// ([`report_reference_shortfall`]): the references graded
 /// [`ReferenceOutcome::Unread`], with why, those graded
 /// [`ReferenceOutcome::NotBuilt`] for want of a build, those graded so because
-/// a source changed since the build found ([`OutOfDate`]), and the reference
+/// a source changed since the build found ([`OutOfDate`]), the builds not read
+/// because they may be old ([`PerhapsOldBuild`]), and the reference
 /// DLLs whose identity the env could not read, with why, each in resolution
 /// order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3626,14 +3655,16 @@ struct ReportedShortfall {
     unread: Vec<(PathBuf, &'static str)>,
     not_built: Vec<PathBuf>,
     out_of_date: Vec<OutOfDate>,
+    perhaps_old: Vec<PerhapsOldBuild>,
     unread_dlls: Vec<(PathBuf, String)>,
 }
 
 /// Name on standard error, in every build (`log_warn!`), what leaves the env
 /// of `project` incomplete, and return it: the references `refs` resolved as
-/// unread, unbuilt or built before a source changed, and `unread_dlls`, the
+/// unread, unbuilt, built before a source changed or perhaps old, and
+/// `unread_dlls`, the
 /// DLLs of the env built from `refs` whose identity could not be read. Each of
-/// the four lists is written only
+/// the five lists is written only
 /// where it is not empty and `reported` (what the lines last said of the same
 /// env) did not already say exactly that list, so an unchanged one is named
 /// once, not on every request, edit or rebuild, and one that comes back after
@@ -3670,6 +3701,7 @@ fn report_reference_shortfall(
             .collect(),
         not_built: refs.no_build_found().map(Path::to_path_buf).collect(),
         out_of_date: refs.builds.out_of_date.clone(),
+        perhaps_old: refs.perhaps_old(),
         unread_dlls: unread_dlls.to_vec(),
     };
     let before = reported.cloned().unwrap_or_default();
@@ -3720,6 +3752,24 @@ fn report_reference_shortfall(
             ),
         );
     }
+    // Building again doesn't help here, so this isn't said of it.
+    if !now.perhaps_old.is_empty() && now.perhaps_old != before.perhaps_old {
+        crate::log_warn!(
+            "builds of referenced projects were found and not read, because they may be old: \
+             the property named beside each project may send its build to another folder; \
+             the env's identity set is incomplete, and building again doesn't help",
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            references = format_args!(
+                "{:?}",
+                now.perhaps_old
+                    .iter()
+                    .map(|old| (&old.project, old.sign.property(), &old.dll))
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
     if !now.unread_dlls.is_empty() && now.unread_dlls != before.unread_dlls {
         crate::log_warn!(
             "referenced assemblies whose identity and types could not be read; \
@@ -3753,6 +3803,19 @@ pub enum ReferenceShortfall {
     /// references ([`DeclinedReferences`]). A declined resolution reaches no
     /// project-reference output, so no reference is graded unbuilt beside it.
     Declined(DeclinedReferences),
+}
+
+/// The build of a project that's referenced, which was found and not read,
+/// because the project says that it builds into another folder. So this may be
+/// an old one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerhapsOldBuild {
+    /// The project file.
+    pub project: PathBuf,
+    /// What the project says.
+    pub sign: BuildsElsewhere,
+    /// The build that was found.
+    pub dll: PathBuf,
 }
 
 /// Why an env built from a declined reference resolution is incomplete: the
@@ -3945,6 +4008,14 @@ enum ReferenceOutcome {
     /// filesystem recovers and every assembly reading goes on deferring until
     /// some unrelated watched file happens to invalidate the entry.
     Unread { why: &'static str, transient: bool },
+    /// `dll` is where this project's output should be, and the project says that
+    /// it builds into another folder. So it may be an old build, from before
+    /// the project said so. We can't tell, and we don't read it.
+    ///
+    /// This marks the env incomplete as [`Self::Unread`] does, and is told as
+    /// one that couldn't be read. It's no [`Self::NotBuilt`]: there is a build,
+    /// and building again changes nothing here.
+    PerhapsOld { sign: BuildsElsewhere, dll: PathBuf },
 }
 
 /// One declared project-reference edge and what it contributed. See
@@ -4029,12 +4100,31 @@ impl ReferenceSet {
     }
 
     /// The references we tried to read and could not, with the cause — one
-    /// of the two grades that make the env's identity set incomplete.
+    /// of the three grades that make the env's identity set incomplete.
     fn unread(&self) -> impl Iterator<Item = (&Path, &'static str)> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::Unread { why, .. } => Some((e.project.as_path(), why)),
-            ReferenceOutcome::Resolved(_) | ReferenceOutcome::NotBuilt => None,
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::PerhapsOld { .. } => None,
         })
+    }
+
+    /// The builds that were found and not read, because they may be old
+    /// ([`ReferenceOutcome::PerhapsOld`]), which makes the env's identity set
+    /// incomplete too.
+    fn perhaps_old(&self) -> Vec<PerhapsOldBuild> {
+        let builds = self.edges.iter().filter_map(|e| match &e.outcome {
+            ReferenceOutcome::PerhapsOld { sign, dll } => Some(PerhapsOldBuild {
+                project: e.project.clone(),
+                sign: *sign,
+                dll: dll.clone(),
+            }),
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::Unread { .. } => None,
+        });
+        builds.collect()
     }
 
     /// Whether any edge failed for a reason that may clear on its own, so the
@@ -4058,7 +4148,9 @@ impl ReferenceSet {
     fn not_built(&self) -> impl Iterator<Item = &Path> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::NotBuilt => Some(e.project.as_path()),
-            ReferenceOutcome::Resolved(_) | ReferenceOutcome::Unread { .. } => None,
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::Unread { .. }
+            | ReferenceOutcome::PerhapsOld { .. } => None,
         })
     }
 
@@ -4083,7 +4175,9 @@ fn edge_dlls(edges: &[ReferenceEdge]) -> Vec<PathBuf> {
         .iter()
         .filter_map(|e| match &e.outcome {
             ReferenceOutcome::Resolved(paths) => Some(paths.iter().cloned()),
-            ReferenceOutcome::NotBuilt | ReferenceOutcome::Unread { .. } => None,
+            ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::Unread { .. }
+            | ReferenceOutcome::PerhapsOld { .. } => None,
         })
         .flatten()
         .collect();
@@ -4157,6 +4251,9 @@ struct FsharpRefTarget {
     /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
     /// output's debug file is held to ([`crate::built_from`]).
     compiled: Option<Vec<PathBuf>>,
+    /// What says that its build puts the output somewhere else, if anything
+    /// does ([`crate::project_graph::ProjectNode::builds_elsewhere`]).
+    builds_elsewhere: Option<BuildsElsewhere>,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -4197,6 +4294,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
                         compiled: node.compiled.clone(),
+                        builds_elsewhere: node.builds_elsewhere,
                     });
                 }
             }
@@ -4923,6 +5021,9 @@ fn fsharp_project_ref_outcome(
     // now ([`crate::built_from`]). What deciding that reads joins the
     // resolution's reads, so saving a source resolves again.
     match located {
+        OutputLocation::Found(dll) if let Some(sign) = t.builds_elsewhere => {
+            ReferenceOutcome::PerhapsOld { sign, dll }
+        }
         OutputLocation::Found(dll) => {
             match crate::built_from::changed_source(observer, &dll, t.compiled.as_deref()) {
                 Some(changed) => {
@@ -5062,7 +5163,8 @@ fn locate_fsharp_output_dll(
 ///
 /// [`Self::Absent`] grades as [`ReferenceOutcome::NotBuilt`], and so does a
 /// [`Self::Found`] output one of whose project's sources has changed since it
-/// was built ([`crate::built_from::changed_source`]). `Absent` means **the
+/// was built ([`crate::built_from::changed_source`]). One whose project says
+/// that it builds elsewhere grades as [`ReferenceOutcome::PerhapsOld`]. `Absent` means **the
 /// standard layout held no matching output** — not that no output exists. A project whose `OutDir` /
 /// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
 /// elsewhere is built and still lands here, because deciding otherwise needs
@@ -7986,6 +8088,7 @@ mod tests {
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -8022,6 +8125,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -8055,6 +8159,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -8464,6 +8569,7 @@ mod tests {
             tfm,
             output_name,
             compiled: None,
+            builds_elsewhere: None,
         }
     }
 
@@ -8605,6 +8711,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
             compiled: None,
+            builds_elsewhere: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8636,6 +8743,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8668,6 +8776,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
             compiled: None,
+            builds_elsewhere: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8696,6 +8805,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            builds_elsewhere: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8914,6 +9024,7 @@ mod tests {
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
                 compiled: None,
+                builds_elsewhere: None,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -9117,6 +9228,70 @@ mod tests {
         );
     }
 
+    /// A project that says that it builds into another folder, for each way to
+    /// say it. If there's a build where we look, it may be an old one: it isn't
+    /// read, the log names it in a list of its own, and nobody is told that
+    /// there's no build. Only if there's none is that what we say.
+    #[test]
+    fn a_build_that_may_be_old_is_not_told_as_a_missing_one() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let built = built_fsproj(&root.join("Built"), "Built", "Debug", "net10.0", b"x");
+        let dll = root.join("Built/bin/Debug/net10.0/Built.dll");
+        let unbuilt = root.join("Unbuilt").join("Unbuilt.fsproj");
+        write(&unbuilt, "<Project />");
+        for sign in [
+            BuildsElsewhere::OutputPath,
+            BuildsElsewhere::RuntimeIdentifier,
+        ] {
+            let target = |project: &Path| {
+                let mut target =
+                    ref_target(project.to_path_buf(), NodeTfm::Known("net10.0".to_string()));
+                target.builds_elsewhere = Some(sign);
+                target
+            };
+            let (edges, builds) = fsharp_project_ref_edges_judged(
+                &[target(&built), target(&unbuilt)],
+                &BTreeMap::new(),
+                &Unobserved::Harness.msbuild_observer(),
+            );
+            let set = ReferenceSet {
+                dlls: Vec::new(),
+                edges,
+                retryable: false,
+                unrecorded: Vec::new(),
+                package_folders: Vec::new(),
+                declined: None,
+                builds,
+            };
+            let old = PerhapsOldBuild {
+                project: built.clone(),
+                sign,
+                dll: dll.clone(),
+            };
+            let EnvInputs::Resolved {
+                incomplete,
+                not_built,
+                perhaps_old,
+                dlls,
+            } = EnvInputs::of(&set)
+            else {
+                panic!("a resolution that reached its edges");
+            };
+            assert!(incomplete && not_built && dlls.is_empty());
+            assert_eq!(perhaps_old, vec![old.clone()]);
+            let key = (
+                ProjectId::new(Path::new("App.fsproj")),
+                None,
+                ServedTfm::NoneDeclared,
+            );
+            let reported = report_reference_shortfall(&key, &set, &[], None);
+            assert_eq!(reported.not_built, vec![unbuilt.clone()]);
+            assert_eq!(reported.perhaps_old, vec![old]);
+            assert_eq!(reported.unread, Vec::new());
+        }
+    }
+
     /// The grades themselves: an unbuilt reference and an unreadable one each
     /// make the env incomplete, a resolved one does not, and which of the
     /// first two it is decides what the user is told ([`ReferenceShortfall`]).
@@ -9164,6 +9339,7 @@ mod tests {
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
                     compiled: None,
+                    builds_elsewhere: None,
                 }],
                 &BTreeMap::new()
             ),
@@ -9331,6 +9507,7 @@ mod tests {
                 dlls: Vec::new(),
                 incomplete,
                 not_built,
+                perhaps_old: Vec::new(),
             };
             let (env, got, kept, _, _) = build_env(
                 &inputs,
@@ -11267,6 +11444,31 @@ mod tests {
                 );
                 assert_eq!(reported.unread.len(), 1);
             }
+            "perhaps-old" => {
+                // The same build twice, then another one, twice.
+                let mut reported = None;
+                for configuration in ["Debug", "Debug", "Release", "Release"] {
+                    let dll = Path::new(path).join(configuration).join("Lib.dll");
+                    let refs = ReferenceSet {
+                        dlls: Vec::new(),
+                        edges: vec![ReferenceEdge {
+                            project: Path::new(path).join("Lib.fsproj"),
+                            outcome: ReferenceOutcome::PerhapsOld {
+                                sign: BuildsElsewhere::OutputPath,
+                                dll,
+                            },
+                        }],
+                        retryable: false,
+                        unrecorded: Vec::new(),
+                        package_folders: Vec::new(),
+                        declined: None,
+                        builds: JudgedBuilds::default(),
+                    };
+                    let key = consumer_key(Path::new("Consumer.fsproj"));
+                    let now = report_reference_shortfall(&key, &refs, &[], reported.as_ref());
+                    reported = Some(now);
+                }
+            }
             "session" => unread_reference_session(Path::new(path), false),
             "fold-session" => unread_reference_session(Path::new(path), true),
             other => panic!("unknown case kind {other}"),
@@ -11339,6 +11541,31 @@ mod tests {
                 "the {kind} case names {path} on standard error, in the line about the env, \
                  which it names by its project, target framework and SDK:\n{stderr}"
             );
+        }
+    }
+
+    /// A build that isn't read because it may be old is named once: the project,
+    /// the property and the DLL, in one line, which doesn't say that there's no
+    /// build. If another build is found there, that's named too.
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn each_build_that_may_be_old_is_named_once_on_standard_error() {
+        let stderr = unread_reference_log_child_stderr("perhaps-old /w/Lib");
+        let about_the_env = |line: &&str| line.contains("the env's identity set is incomplete");
+        let lines: Vec<&str> = stderr.lines().filter(about_the_env).collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        for (line, configuration) in lines.iter().zip(["Debug", "Release"]) {
+            for part in [
+                "Consumer.fsproj",
+                "\"/w/Lib/Lib.fsproj\"",
+                "\"OutputPath\"",
+                &format!("\"/w/Lib/{configuration}/Lib.dll\""),
+                "may be old",
+                "building again doesn't help",
+            ] {
+                assert!(line.contains(part), "{part} in {line}");
+            }
+            assert!(!line.contains("no built output"), "{line}");
         }
     }
 
