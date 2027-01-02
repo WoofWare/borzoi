@@ -739,6 +739,39 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// Whether a module that a project module that may open itself lends
+    /// under the written `head` may hold `next`, so that F# may read
+    /// `head.next…` through it: any name but a plain one (letters, digits,
+    /// `_` and `'`, not `op_…`), and a plain one it lists.
+    ///
+    /// F# tries every module of the name in scope, newest first, and takes the
+    /// first that has the rest of the path, before it tries types
+    /// (`ResolveExprLongIdentPrim`). A library's answer for such a path is
+    /// therefore not certain. Read from each file's syntax
+    /// ([`LentModules`](super::contributors::LentModules)), this file's table
+    /// and then the project's, so blind to position and scope, which can only
+    /// over-decline.
+    pub(super) fn auto_open_may_lend_module(&self, head: &str, next: &str) -> bool {
+        // The set is asked only about a plain name: any other spelling of a
+        // name (``T`1``, `op_Nil`, one in backticks) may be one of its names
+        // under another spelling, so a lent module may hold it.
+        let plain = next
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+            && next
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+            && !next.starts_with("op_");
+        [&self.prescan.lent_modules, &self.preceding.lent_modules]
+            .into_iter()
+            .filter_map(|table| {
+                super::contributors::count_lent_work(1, 1);
+                table.get(head)
+            })
+            .any(|lent| !plain || lent.may_hold(next))
+    }
+
     /// Apply one [`AssemblyFoldGroup`]: the Stage-1 signature screen, then the
     /// fold itself at `open_pos`.
     ///

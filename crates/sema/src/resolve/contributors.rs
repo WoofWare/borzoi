@@ -23,12 +23,13 @@
 //! member — so collecting the declarations cannot miss one, and a name it
 //! declares but does not in fact bring into bare scope costs a decline.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use borzoi_cst::syntax::{
-    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, LetDecl, MemberDefn,
+    MemberLeading, ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl,
+    NodeOrToken, Pat, SigFile, SyntaxElement, SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr,
+    TypeDefnsDecl, UnionCase,
 };
 
 use super::lexical::Lexical;
@@ -118,6 +119,293 @@ pub(super) struct FileContributions {
     /// ([`crate::assembly_env::SLOT_ATTRIBUTE_NAMES`]), after which any
     /// attribute may be one ([`Resolver::type_slot_class`]).
     pub(super) declares_slot_attribute_alias: bool,
+    /// The simple names of the file's modules that sit directly in a module
+    /// that may open itself ([`LentModules`]).
+    pub(super) lent_modules: LentModules,
+}
+
+/// The work lent modules cost, counted for a test that bounds it on every
+/// platform ([`crate::test_support::lent_module_work`]): building (each
+/// element a lent module's scan reads, and each name a merge takes in) and
+/// lookups (each table a dotted name asks).
+#[cfg(feature = "test-support")]
+pub(crate) static LENT_WORK: [std::sync::atomic::AtomicU64; 2] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Count `n` units of lent-module work of kind `kind` (0 building, 1
+/// lookups) under `test-support`; nothing otherwise.
+#[inline]
+pub(super) fn count_lent_work(kind: usize, n: usize) {
+    #[cfg(feature = "test-support")]
+    LENT_WORK[kind].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "test-support"))]
+    let _ = (kind, n);
+}
+
+/// What a module lent under a first name may hold ([`LentModules`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lent {
+    /// Any name: its file didn't parse.
+    Any,
+    /// The names declared directly in it.
+    Names(BTreeSet<String>),
+}
+
+impl Lent {
+    /// How many names it lists.
+    fn len(&self) -> usize {
+        match self {
+            Lent::Any => 0,
+            Lent::Names(names) => names.len(),
+        }
+    }
+
+    /// Whether a module lent so may hold `name`.
+    pub(super) fn may_hold(&self, name: &str) -> bool {
+        match self {
+            Lent::Any => true,
+            Lent::Names(names) => names.contains(name),
+        }
+    }
+
+    fn merge(&mut self, other: &Lent) {
+        match (&mut *self, other) {
+            (Lent::Any, _) => {}
+            (_, Lent::Any) => *self = Lent::Any,
+            (Lent::Names(names), Lent::Names(more)) => names.extend(more.iter().cloned()),
+        }
+    }
+}
+
+/// The modules a module that may open itself lends, by simple name: what
+/// the modules of that name declared directly in such a module may hold,
+/// merged. Each file decides which of its modules may open themselves once,
+/// in its own pass, with what it and the files before it know of the
+/// attributes' spellings; the project merges the files' tables into one. A
+/// file that doesn't parse lends [`Lent::Any`] under each name. From the
+/// syntax of the whole file, signature or implementation, so a `private`
+/// module, a file with no header and a declaration after its use all count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct LentModules {
+    pub(super) modules: BTreeMap<String, Lent>,
+}
+
+impl LentModules {
+    pub(super) fn merge(&mut self, other: &LentModules) {
+        for (name, lent) in &other.modules {
+            count_lent_work(0, 1 + lent.len());
+            match self.modules.get_mut(name) {
+                Some(mine) => mine.merge(lent),
+                None => {
+                    self.modules.insert(name.clone(), lent.clone());
+                }
+            }
+        }
+    }
+
+    /// What the modules lent under `head` may hold, or `None` where none is.
+    pub(super) fn get(&self, head: &str) -> Option<&Lent> {
+        self.modules.get(head)
+    }
+
+    /// Those of the modules declared in `file`'s syntax, where `may_open`
+    /// says whether a module's attributes, as spelled, may open it. A file
+    /// whose parse recovered anywhere (`broken`, from
+    /// [`SyntaxRecovery::parse_recovered`](crate::recovery::SyntaxRecovery::parse_recovered),
+    /// which every reading of the parse agrees on) lends any name.
+    pub(super) fn of(
+        file: &SyntaxNode,
+        broken: bool,
+        may_open: &impl Fn(&[String]) -> bool,
+    ) -> LentModules {
+        let mut out = LentModules::default();
+        // From module declaration to module declaration: a module is
+        // declared only in a namespace or another module, so nothing inside
+        // a declaration's body is visited.
+        let mut stack: Vec<SyntaxNode> = file.children().collect();
+        while let Some(node) = stack.pop() {
+            count_lent_work(0, 1);
+            // Each module that may lend, once: a nested module, or a file's
+            // `module` header. A namespace lends nothing.
+            let attributes: Vec<AttributeList> =
+                if let Some(m) = NestedModuleDecl::cast(node.clone()) {
+                    m.attributes().collect()
+                } else if let Some(m) = ModuleOrNamespace::cast(node.clone()) {
+                    match m.kind() {
+                        ModuleOrNamespaceKind::NamedModule => m.attributes().collect(),
+                        _ => Vec::new(),
+                    }
+                } else {
+                    continue;
+                };
+            stack.extend(node.children().filter(|c| {
+                NestedModuleDecl::can_cast(c.kind()) || ModuleOrNamespace::can_cast(c.kind())
+            }));
+            if attributes.is_empty() || !may_open(&attribute_spellings(attributes.into_iter())) {
+                continue;
+            }
+            for child in nested_modules_in(&node) {
+                let Some(name) = child.long_id().and_then(|li| li.idents().last()) else {
+                    continue;
+                };
+                // A broken file's names aren't read: it lends any.
+                let holds = match broken {
+                    false => spelled_names(child.syntax()).map_or(Lent::Any, Lent::Names),
+                    true => Lent::Any,
+                };
+                out.merge(&LentModules {
+                    modules: BTreeMap::from([(id_text(&name).to_string(), holds)]),
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The names a module-level `let` declares, as `decls_contribution` and the
+/// lent modules read them: its binders but no parameters, and its active
+/// patterns' cases. Where a binding has no head to read, anything it spells
+/// might be one.
+pub(super) fn let_decl_names(let_decl: &LetDecl, assemblies: &AssemblyEnv) -> LetNames {
+    let mut out = LetNames::default();
+    let names = assemblies.names();
+    for binding in let_decl.bindings() {
+        let Some(head) = binding.pat() else {
+            out.binders.extend(declared_identifiers(binding.syntax()));
+            continue;
+        };
+        for name in pattern_names(&head, BinderRole::Let, &HashSet::default(), assemblies) {
+            if let PatternName::Binder(def) = name
+                && def.kind != DefKind::Parameter
+            {
+                out.binders.insert(names.text(def.name()).to_string());
+            }
+        }
+        for ap in head.syntax().descendants_of::<ActivePatName>() {
+            out.active_pattern_cases
+                .extend(ap.case_tokens().map(|t| id_text(&t).to_string()));
+        }
+    }
+    out
+}
+
+/// [`let_decl_names`]'s answer.
+#[derive(Debug, Default)]
+pub(super) struct LetNames {
+    pub(super) binders: BTreeSet<String>,
+    pub(super) active_pattern_cases: Vec<String>,
+}
+
+/// The constructor names a type definition declares: its union cases, its
+/// operator-named cases, and the case of a `type T = Nn` that F# reads as a
+/// single-case union when `Nn` names no type in scope
+/// (`TyconCoreAbbrevThatIsReallyAUnion`), which the syntax can't decide.
+pub(super) fn type_case_names(defn: &TypeDefn) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = defn
+        .syntax()
+        .descendants_of::<UnionCase>()
+        .filter_map(|case| case.ident())
+        .map(|name| id_text(&name).to_string())
+        .collect();
+    out.extend(operator_case_names(defn.syntax()));
+    if let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr()
+        && let Some(case) = abbrev.ty().as_ref().and_then(abbrev_target_single_ident)
+    {
+        out.insert(id_text(&case).to_string());
+    }
+    out
+}
+
+/// The modules declared directly in the module `node`, in an implementation
+/// or a signature.
+fn nested_modules_in(node: &SyntaxNode) -> Vec<NestedModuleDecl> {
+    node.children().filter_map(NestedModuleDecl::cast).collect()
+}
+
+/// What `module` may hold, as spelled: every identifier in it outside an
+/// expression, types and attributes included (`type R = Now` may be a union
+/// whose one case is `Now`), but not inside a module nested in it, whose
+/// name alone counts: F# reads only what a module declares directly
+/// (`ResolveExprLongIdentInModuleOrNamespace`). An active pattern's name as a whole
+/// and each of its cases, an operator by its spelling and its compiled
+/// name, and a case `([])` or `(::)` by its compiled name. That takes in every name F# can read in it, and more. `None` where
+/// a name holds something it can't put into words: a token in a name that
+/// isn't an identifier, or an active pattern's name in double backticks,
+/// which F# splits by rules of its own (``` ``|A||B|`` ``` has the cases
+/// `A` and `|B`).
+fn spelled_names(module: &SyntaxNode) -> Option<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    let mut stack: Vec<SyntaxElement> = module.children_with_tokens().collect();
+    stack.reverse();
+    while let Some(element) = stack.pop() {
+        count_lent_work(0, 1);
+        let token = match element {
+            NodeOrToken::Node(node) => {
+                if Expr::can_cast(node.kind()) {
+                    continue;
+                }
+                // F# reads a module in it by its name, and nothing inside.
+                if let Some(m) = NestedModuleDecl::cast(node.clone()) {
+                    if let Some(name) = m.long_id().and_then(|li| li.idents().last()) {
+                        out.insert(id_text(&name).to_string());
+                    }
+                    continue;
+                }
+                if let Some(ap) = ActivePatName::cast(node.clone()) {
+                    let cases: Vec<String> =
+                        ap.case_tokens().map(|t| id_text(&t).to_string()).collect();
+                    let whole = format!("|{}|", cases.join("|"));
+                    out.insert(format!("({whole})"));
+                    out.insert(whole);
+                    out.extend(cases);
+                    continue;
+                }
+                // A case `([])` or `(::)`, by its compiled name.
+                if let Some((name, _)) =
+                    UnionCase::cast(node.clone()).and_then(|c| c.operator_name())
+                {
+                    out.insert(name.to_string());
+                }
+                let mut children: Vec<SyntaxElement> = node.children_with_tokens().collect();
+                children.reverse();
+                stack.extend(children);
+                continue;
+            }
+            NodeOrToken::Token(token) => token,
+        };
+        let text = token.text();
+        match token.kind() {
+            kind if kind.is_trivia() => {}
+            SyntaxKind::IDENT_TOK => {
+                let name = id_text(&token);
+                if name.starts_with('|') {
+                    return None;
+                }
+                out.insert(name.to_string());
+                // An operator reads as its compiled name; keep its spelling too.
+                let spelling = text.trim_start_matches('(').trim_end_matches(')').trim();
+                if !spelling.starts_with("``") && spelling != name {
+                    out.insert(spelling.to_string());
+                }
+            }
+            // Where a name stands, the parser writes it as one identifier,
+            // an operator's too (`( .. .. )`), between parentheses and dots.
+            // Anything else there is a name we can't read; punctuation
+            // anywhere else (a pattern's `(_, _)`, `[]`) names nothing.
+            SyntaxKind::LPAREN_TOK | SyntaxKind::RPAREN_TOK | SyntaxKind::DOT_TOK => {}
+            _ if text.is_empty() => {}
+            _ if token
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LONG_IDENT) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    Some(out)
 }
 
 /// The part of [`FileContributions`] the walk records as it passes each
@@ -334,7 +622,11 @@ impl Resolver<'_> {
         attrs: impl Iterator<Item = AttributeList>,
         core: &str,
     ) -> bool {
-        let spellings = attribute_spellings(attrs);
+        self.may_carry_core_attribute_spelled(&attribute_spellings(attrs), core)
+    }
+
+    /// [`Self::may_carry_core_attribute`] for attributes already spelled.
+    fn may_carry_core_attribute_spelled(&self, spellings: &[String], core: &str) -> bool {
         let long = format!("{core}Attribute");
         spellings.iter().any(|s| *s == core || *s == long)
             || (!spellings.is_empty()
@@ -499,38 +791,15 @@ impl Resolver<'_> {
                                 .take_while(|a| a != let_decl.syntax())
                                 .any(|a| Expr::can_cast(a.kind()))
                     });
-                    let mut ap_cases: Vec<String> = Vec::new();
+                    let declared = let_decl_names(&let_decl, self.assemblies);
                     let binders = if attributed {
                         &mut out.names
                     } else {
                         &mut out.values
                     };
-                    for binding in let_decl.bindings() {
-                        let Some(head) = binding.pat() else {
-                            // No head to read the binder from: anything the
-                            // binding spells might be one.
-                            binders.extend(declared_identifiers(binding.syntax()));
-                            continue;
-                        };
-                        let names = self.assemblies.names();
-                        for name in pattern_names(
-                            &head,
-                            BinderRole::Let,
-                            &HashSet::default(),
-                            self.assemblies,
-                        ) {
-                            if let PatternName::Binder(def) = name
-                                && def.kind != DefKind::Parameter
-                            {
-                                binders.insert(names.text(def.name()).to_string());
-                            }
-                        }
-                        // An active pattern's cases are pattern constructors.
-                        for ap in head.syntax().descendants_of::<ActivePatName>() {
-                            ap_cases.extend(ap.case_tokens().map(|t| id_text(&t).to_string()));
-                        }
-                    }
-                    out.names.extend(ap_cases);
+                    binders.extend(declared.binders);
+                    // An active pattern's cases are pattern constructors.
+                    out.names.extend(declared.active_pattern_cases);
                 }
                 ModuleDecl::Types(types) => {
                     for defn in types.defns() {
@@ -592,20 +861,7 @@ impl Resolver<'_> {
         {
             out.values.insert(id_text(&name).to_string());
         }
-        for case in defn.syntax().descendants_of::<UnionCase>() {
-            if let Some(name) = case.ident() {
-                out.names.insert(id_text(&name).to_string());
-            }
-        }
-        out.names.extend(operator_case_names(defn.syntax()));
-        // `type T = Nn` is a single-case union when `Nn` names no type in
-        // scope (`TyconCoreAbbrevThatIsReallyAUnion`), which the syntax
-        // cannot decide.
-        if let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr()
-            && let Some(case) = abbrev.ty().as_ref().and_then(abbrev_target_single_ident)
-        {
-            out.names.insert(id_text(&case).to_string());
-        }
+        out.names.extend(type_case_names(defn));
         out
     }
 

@@ -727,7 +727,7 @@ fn a_different_recovery_reading_of_one_tree_is_not_reused() {
     let prev_files = vec![ProjectFile::new(
         SourceFile::Impl(tree.clone()),
         qnof[0].clone(),
-        SyntaxRecovery::Unretained,
+        SyntaxRecovery::Unretained { recovered: false },
     )];
     let new_files = vec![ProjectFile::new(
         SourceFile::Impl(tree),

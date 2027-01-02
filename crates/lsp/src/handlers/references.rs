@@ -861,7 +861,7 @@ fn single_file_references(
     let Some(file) = ImplFile::cast(parse.root.clone()) else {
         return unknown("unsupported_file", UsesUnknown::NotAnalysed);
     };
-    let resolved = super::resolve_alone(&file);
+    let resolved = super::resolve_alone(&file, parse);
     // What hover explains at the cursor, read on its own as hover reads it,
     // from this parse and resolution; not asked where the project's reason
     // answers.
