@@ -31,12 +31,14 @@ a change needs a new version of the protocol, and how to add one.
 
 A new tree form needs a variant or a field in the grammar, in `src/write.rs` and
 in `src/read.rs`, at the end of its union (a tag is a position). A new reason to refuse needs a row in
-`print_roundtrip::wire::refusals`.
+`print_roundtrip::wire::refusals`, and a rule in the document's "What a reader refuses", which
+`print_roundtrip::refusal_rules` checks. An author who doesn't read Rust has only that to go by.
 
 ## Its tests
 
 They are in `borzoi-cst`'s test binary, `print_roundtrip::wire`, beside the
-generator over the whole tree that they need. None of them asks FCS anything.
+generator over the whole tree that they need. None of them asks FCS anything, but
+`print_roundtrip::refusal_rules`, which checks the document's rules, does.
 This crate has none of its own, and CI's job for `cst` runs them.
 `schema.rs` there reads the grammar out of the document and encodes, decodes and
 draws from it with no type of this crate, so the grammar cannot drift from the
