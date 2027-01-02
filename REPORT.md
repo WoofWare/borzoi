@@ -1,6 +1,6 @@
 # type-args: no answer for a function after a wrong number of type arguments
 
-Branch `claude/wrong-number-of-type-arguments`, one commit on `d6fdcd59b`: `f36bfb470f19eaa4c76830696ba23e4f25345959`. Part of #2589.
+Branch `claude/wrong-number-of-type-arguments`, one commit on `500201656`: `7e018ed0db86fb00138a5ead89b8d2a12abad930`. Part of #2589.
 
 ## It isn't "functions and methods alike"
 
@@ -28,6 +28,13 @@ So the change covers the first row only. Codex's `makeOne<int, string> 1` is in 
 function's type, it still has an answer after more type arguments than the metadata shows, or after just as
 many. The test pins those, five functions.
 
+## The findings of round 1
+
+1. **The metric manifest** has the 14 new paths, all of the new cause `type_argument_count`, and no other line moved. My checks
+   never ran `borzoi-corpus-diff`'s own tests. They do now.
+2. **Resolution doesn't read the census any more.** `withheld_functions` is a set of its own, filled where the answer is
+   taken back, and `callee_kind` reads that. Without it, the test of the arguments fails.
+
 ## What the fresh reviewer found
 
 It compared 12,600 uses, and found three faults. All are fixed, and each has a test:
@@ -47,9 +54,14 @@ No answer is lost, and 2,795 are withheld, each where F# finds nothing.
 
 ## Checks
 
-**On hold until 6 January, and not ready for review: the full checks haven't run.**
+On this commit (`main` has one more since, #2618, in the generator, and it merges cleanly):
 
-- The new tests, the reviewer's programs and its sweep passed on this change, on an earlier `main`. After that I changed one
-  expression for Clippy (`.len()` for a count) and rebased, and haven't compiled it since.
-- The project gate's `resolution` step passed just before that change, and its manifest didn't move.
-- Strict rustdoc was clean. Clippy had that one complaint. `borzoi-sema`'s whole suite hasn't run.
+- `cargo fmt --check` and Clippy on the workspace, strict rustdoc for the workspace, and Clippy and rustdoc for `sema`
+  without features: clean.
+- All of `borzoi-sema` (382 and 1,976), `borzoi-corpus-diff` (110 and 50) and `borzoi-oracle-harness`: pass.
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move. So none of its projects
+  loses an answer.
+
+**Not repeated after this round's fixes:** the fresh reviewer's programs and its sweep of FSharp.Core.
+
+**Left to CI:** `borzoi`, the sweeps, and the gate's other steps.
