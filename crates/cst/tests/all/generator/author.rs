@@ -8,7 +8,7 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{Input, Language, Output, Request, Table, Value};
 use borzoi_generator_author::{Given, Stop, step};
-use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V11_0;
 use borzoi_syntax_wire::v11;
 
@@ -117,7 +117,8 @@ fn what_is_no_input_or_too_deep_is_refused() {
         for _ in 2..depth {
             expr = Expr::Lazy(Box::new(expr));
         }
-        ModuleDecls::new(vec![ModuleDecl::Expr(expr)]).map(ImplFile::<V11_0>::AnonModule)
+        ModuleDecls::new(vec![ModuleDecl::Expr(expr)])
+            .map(|contents| ImplFile::<V11_0>::from(FileContents::AnonModule(contents)))
     };
     let given = move |input: &[u8], depth| {
         let output = step(input, |_| Ok(file(depth).expect("a file")));

@@ -46,6 +46,9 @@
 //! gives each comment to. It has no such fallback: the sweep fails if it can't
 //! read the comments of a file of the population.
 //!
+//! A file whose `#nowarn` and `#warnon` directives the tree can't hold counts as
+//! one more thing dropped ([`super::nowarn`]).
+//!
 //! The decline census the round trip prints ranks what to model next.
 //!
 //! A second corpus is the files WoofWare.Myriad's source generators write, at
@@ -70,6 +73,7 @@ use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
 use super::doc_comments::{Read, checked_documentation, read};
 use super::lower::{Decline, Tally, lower_file_lossy, lower_file_strict};
+use super::nowarn;
 use super::symbols::{hold_branches, read_as_checked};
 use super::{CheckFailure, FcsErrorRecord, check_printed, fcs_record_at, panic_message};
 use crate::common::corpus_manifest::{
@@ -159,7 +163,7 @@ fn parse_as_compiled(src: &str) -> Parse {
 
 /// [`lower_source`] of the text `parse` is the parse of.
 fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
-    lower_root(&normalised(parse)?)
+    lower_root(&normalised(parse)?, parse)
 }
 
 fn normalised(parse: &Parse) -> Result<NormalisedRoot, &'static str> {
@@ -169,8 +173,13 @@ fn normalised(parse: &Parse) -> Result<NormalisedRoot, &'static str> {
     catch_unwind_silent(|| normalise_parse(parse)).map_err(|_| "not normalisable")
 }
 
-fn lower_root(root: &NormalisedRoot) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
-    lower_file_lossy::<DefaultVersion>(root).map_err(|Decline(why)| why)
+/// [`lower_source`] of the text that `parse` is the parse of, and `root` what `parse` normalises to.
+fn lower_root(
+    root: &NormalisedRoot,
+    parse: &Parse,
+) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
+    let nowarn = nowarn::of_parse(parse);
+    lower_file_lossy::<DefaultVersion>(root, nowarn).map_err(|Decline(why)| why)
 }
 
 /// Whether the text `parse` is the parse of holds a conditional-compilation
@@ -211,7 +220,7 @@ struct Whole {
 /// declaration and keeps at least one.
 fn whole_tree(parse: &Parse) -> Option<Whole> {
     let root = normalised(parse).ok()?;
-    let (tree, tally) = lower_root(&root).ok()?;
+    let (tree, tally) = lower_root(&root, parse).ok()?;
     (tally.kept > 0 && tally.dropped.is_empty()).then_some(Whole { root, tree, tally })
 }
 
@@ -255,8 +264,8 @@ struct Source {
 /// Reads `src`, an implementation file's text; or gives the round trip's
 /// outcome, if that is already settled.
 fn read_source(src: &str) -> Result<Source, Outcome> {
-    let lowered =
-        normalised(&parse_as_compiled(src)).and_then(|root| Ok((lower_root(&root)?, root)));
+    let parse = parse_as_compiled(src);
+    let lowered = normalised(&parse).and_then(|root| Ok((lower_root(&root, &parse)?, root)));
     let ((tree, tally), root) = match lowered {
         Ok(lowered) => lowered,
         Err(why) => return Err(Outcome::Skipped(why)),

@@ -45,12 +45,12 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
-    ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat,
-    Range, RecDecls, RecordField, SlotAccessors, SlotIndex, SlotParam, SlotParams, SlotSignature,
-    Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    ExprArg, FileContents, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang,
+    LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedType, NestedModule, ParamLabel,
+    Params, Pat, Range, RecDecls, RecordField, SlotAccessors, SlotIndex, SlotParam, SlotParams,
+    SlotSignature, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -3970,7 +3970,9 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
     (1..=4u32)
         .prop_flat_map(move |n| decls::<V>(n, &sc, &Rc::new(Vec::new()), 1))
         .prop_filter_map("F# refuses the list", |(decls, _, _)| {
-            ModuleDecls::new(decls).ok().map(ImplFile::AnonModule)
+            ModuleDecls::new(decls)
+                .ok()
+                .map(|contents| ImplFile::from(FileContents::AnonModule(contents)))
         })
         .boxed()
 }
@@ -4125,7 +4127,9 @@ fn every_admitted_alias_checks() {
             body,
         );
         let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group");
-        ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(group)]))
+        ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+            ModuleDecl::Let(group),
+        ])))
     }
     let names: Vec<Ident> = CANDIDATES
         .iter()
@@ -4290,12 +4294,14 @@ fn namespace_values_are_refused_exactly() {
             let shown =
                 Namespace::<DefaultVersion>::new(name, ModuleBody::NonRec(ModuleDecls::default()))
                     .expect("an empty one");
-            let mut printed = print_impl_file(&ImplFile::Namespaces(Sections::one(shown)));
+            let mut printed = print_impl_file(&ImplFile::from(FileContents::Namespaces(
+                Sections::one(shown),
+            )));
             if is_rec {
                 printed = printed.replacen("namespace", "namespace rec", 1);
             }
-            printed.push_str(&print_impl_file(&ImplFile::AnonModule(super::one_list(
-                body.decls().to_vec(),
+            printed.push_str(&print_impl_file(&ImplFile::from(FileContents::AnonModule(
+                super::one_list(body.decls().to_vec()),
             ))));
             let errors = super::check::check_standalone_errors(&printed, DefaultVersion::LANGUAGE);
             if admitted.is_ok() != errors.is_empty() {
@@ -4334,20 +4340,20 @@ fn every_header_name_checks() {
         .flat_map(|n| {
             let path = EntityPath(Vec1::new(n.clone(), vec![n.clone()]));
             [
-                ImplFile::<DefaultVersion>::NamedModule(NamedModule {
+                ImplFile::<DefaultVersion>::from(FileContents::NamedModule(NamedModule {
                     doc: None,
                     attributes: Vec::new(),
                     access: None,
                     name: path.clone(),
                     body: ModuleBody::NonRec(ModuleDecls::default()),
-                }),
-                ImplFile::Namespaces(Sections::one(
+                })),
+                ImplFile::from(FileContents::Namespaces(Sections::one(
                     Namespace::new(
                         NamespaceName::Named(path),
                         ModuleBody::NonRec(ModuleDecls::default()),
                     )
                     .expect("a namespace"),
-                )),
+                ))),
             ]
         })
         .filter_map(|file| {
@@ -5050,16 +5056,18 @@ fn match_of<V: Version>(subject: &Ty, pat: Pat<V>) -> ImplFile<V> {
         guard: None,
         result: Expr::Const(Const::Unit),
     };
-    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Expr(Expr::Match {
-        scrutinee: bx(Expr::Typed {
-            expr: bx(Expr::App {
-                func: bx(name("failwith")),
-                arg: bx(Expr::Const(Const::String(String::new()))),
+    ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+        ModuleDecl::Expr(Expr::Match {
+            scrutinee: bx(Expr::Typed {
+                expr: bx(Expr::App {
+                    func: bx(name("failwith")),
+                    arg: bx(Expr::Const(Const::String(String::new()))),
+                }),
+                ty: type_of(subject),
             }),
-            ty: type_of(subject),
+            clauses: Vec1::new(clause(pat), vec![clause(Pat::Wildcard)]),
         }),
-        clauses: Vec1::new(clause(pat), vec![clause(Pat::Wildcard)]),
-    })]))
+    ])))
 }
 
 /// What the reference does not grade (#1688): a constant, `null` and a type
@@ -5575,10 +5583,12 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             params: super::parameters(Vec1::from_vec(pats.to_vec()).expect("non-empty")),
             body: bx(name("y")),
         };
-        ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Expr(Expr::App {
-            func: bx(name("ignore")),
-            arg: bx(lambda),
-        })]))
+        ImplFile::from(FileContents::AnonModule(super::one_list(vec![
+            ModuleDecl::Expr(Expr::App {
+                func: bx(name("ignore")),
+                arg: bx(lambda),
+            }),
+        ])))
     }
 
     fn failures<V: Version>() -> Vec<String> {

@@ -8,7 +8,7 @@
 //! bytes returned by each call.
 
 use borzoi_generator::{Input, Language, Output, Request, Table, Value};
-use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Const, Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 
 /// The requests a generator makes and how it uses the answers.
@@ -156,7 +156,9 @@ pub fn file_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>, nested: usize) -> 
         ModuleDecl::Expr((0..nested).fold(text, |inner, _| Expr::Lazy(Box::new(inner))))
     };
     let decls = parts.into_iter().map(decl).collect();
-    ImplFile::AnonModule(ModuleDecls::new(decls).expect("expressions bind no names"))
+    ImplFile::from(FileContents::AnonModule(
+        ModuleDecls::new(decls).expect("expressions bind no names"),
+    ))
 }
 
 borzoi_generator_author::export!();

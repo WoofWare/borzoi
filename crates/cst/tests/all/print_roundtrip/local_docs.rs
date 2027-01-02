@@ -6,7 +6,7 @@
 use std::any::Any;
 
 use borzoi_print::doc::DocComment;
-use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, Pat};
+use borzoi_print::tree::{Expr, FileContents, ImplFile, ModuleDecl, Pat};
 use borzoi_print::version::Version;
 use borzoi_print_wire::{File, read, write};
 
@@ -134,7 +134,7 @@ impl<V: Version> Locals<'_, V> {
     /// The tree of a pattern, from a file that has it in a `match`.
     fn pat(&self, pat: &Value) -> Pat<V> {
         let mut decls = value(
-            "ImplFile",
+            "FileContents",
             "(AnonModule [(Expr (Match Null [{Wildcard - Null}]))])",
         );
         let mut at = &mut decls;
@@ -147,8 +147,11 @@ impl<V: Version> Locals<'_, V> {
             at = &mut values[step];
         }
         *at = pat.clone();
-        let file = tree::<V>(&Value::Record(vec![self.language.clone(), decls]));
-        let ImplFile::AnonModule(decls) = file else {
+        let file = tree::<V>(&Value::Record(vec![
+            self.language.clone(),
+            Value::Record(vec![Value::List(Vec::new()), decls]),
+        ]));
+        let FileContents::AnonModule(decls) = file.contents else {
             unreachable!("the file above")
         };
         let [ModuleDecl::Expr(Expr::Match { clauses, .. })] = decls.decls() else {

@@ -109,6 +109,12 @@ pub struct Clean {
 }
 
 impl Clean {
+    /// The code of each warning, in order.
+    pub fn warning_codes(&self) -> Vec<i64> {
+        let times = |(&code, &n): (&i64, &usize)| std::iter::repeat_n(code, n);
+        self.warnings.iter().flat_map(times).collect()
+    }
+
     fn records(&self, currency: Currency) -> &Multiset<String> {
         match currency {
             Currency::Uses => &self.uses,
@@ -328,6 +334,18 @@ struct Pair {
 /// from it, or does not. Both texts of a pair that differs are fixed, so its
 /// verdict does not move when the printer stops writing the second.
 const PAIRS: &[Pair] = &[
+    Pair {
+        name: "a warning that the file turns off",
+        original: "#nowarn \"25\"\nlet f x = match x with 1 -> 2\n",
+        printing: Printing::Text("let f x = match x with 1 -> 2\n"),
+        verdict: "differ warnings(+FS0025)",
+    },
+    Pair {
+        name: "a warning that the file turns off, printed",
+        original: "#nowarn \"25\"\nlet f x = match x with 1 -> 2\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
     Pair {
         name: "an abstract property's setter",
         original: "type I =\n    abstract P : int with get, set\n",

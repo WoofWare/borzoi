@@ -22,11 +22,11 @@ use crate::names::{
 };
 use crate::tree::{
     AbstractSlot, Access, Accessors, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
-    CompClause, CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
-    InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberBody,
-    MemberDefn, ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId,
-    SlotAccessors, SlotParam, SlotSignature, Stmt, Type, TypeAppHead, TypeDefn, TypeMember,
-    TypeRepr, UnionField, UseName, needs_parentheses,
+    CompClause, CompItem, Const, ConstructorArgs, Context, Expr, FileContents, ForDirection,
+    ForSource, ImplFile, InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member,
+    MemberBody, MemberDefn, ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat,
+    Range, SelfId, SlotAccessors, SlotParam, SlotSignature, Stmt, Type, TypeAppHead, TypeDefn,
+    TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -63,9 +63,14 @@ fn print_file<V: Version>(file: &ImplFile<V>, one_line_nodes: usize) -> Printer 
         #[cfg(test)]
         scanned: 0,
     };
-    match file {
-        ImplFile::AnonModule(decls) => p.decls(decls.decls(), 0),
-        ImplFile::NamedModule(m) => {
+    for number in file.nowarn.numbers() {
+        // F# obeys a directive from its line on, and before F# 9 it rejects a
+        // number without quotes.
+        p.out.push_str(&format!("#nowarn \"{}\"\n", number.get()));
+    }
+    match &file.contents {
+        FileContents::AnonModule(decls) => p.decls(decls.decls(), 0),
+        FileContents::NamedModule(m) => {
             p.doc_lines(m.doc.as_ref());
             p.own_line_attributes(&m.attributes);
             p.out.push_str("module");
@@ -78,7 +83,7 @@ fn print_file<V: Version>(file: &ImplFile<V>, one_line_nodes: usize) -> Printer 
             p.out.push('\n');
             p.decls(m.body.decls(), 0);
         }
-        ImplFile::Namespaces(namespaces) => {
+        FileContents::Namespaces(namespaces) => {
             for ns in namespaces.as_slice() {
                 p.out.push_str("namespace");
                 if ns.body().is_rec() {
@@ -1920,10 +1925,10 @@ mod tests {
     use super::print_impl_file;
     use crate::names::{EntityRef, Ident, InfixOperator, LongIdent, Operator, ValueName, ValueRef};
     use crate::tree::{
-        AbstractSlot, Accessors, Attribute, Const, ConstructorArgs, Getter, GetterIndex, InBuilder,
-        InCollection, InstanceMember, InterfaceImpl, ListBody, MemberBody, MemberDefn,
-        MemberParams, NamedArgs, NamedType, ParamLabel, RecordField, SelfId, Setter, SetterParams,
-        SlotParam, SlotParams, SlotSignature, Type, TypeDefn, TypeRepr,
+        AbstractSlot, Accessors, Attribute, Const, ConstructorArgs, FileContents, Getter,
+        GetterIndex, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody, MemberBody,
+        MemberDefn, MemberParams, NamedArgs, NamedType, ParamLabel, RecordField, SelfId, Setter,
+        SetterParams, SlotParam, SlotParams, SlotSignature, Type, TypeDefn, TypeRepr,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -1945,7 +1950,6 @@ mod tests {
     type ListStmt = crate::tree::Stmt<DefaultVersion, InCollection>;
     type StmtExpr<K> = crate::tree::StmtExpr<DefaultVersion, K>;
     type Expr = crate::tree::Expr<DefaultVersion>;
-    type ImplFile = crate::tree::ImplFile<DefaultVersion>;
     type LetBindings = crate::tree::LetBindings<DefaultVersion>;
     type ModuleDecl = crate::tree::ModuleDecl<DefaultVersion>;
     type NestedModule = crate::tree::NestedModule<DefaultVersion>;
@@ -1977,9 +1981,8 @@ mod tests {
     }
 
     fn file(decls: Vec<ModuleDecl>) -> String {
-        print_impl_file(&ImplFile::AnonModule(
-            crate::tree::ModuleDecls::new(decls).expect("one list"),
-        ))
+        let decls = crate::tree::ModuleDecls::new(decls).expect("one list");
+        print_impl_file(&FileContents::AnonModule(decls).into())
     }
 
     /// Print `let x = body`. Check that it prints the same way after
@@ -3725,10 +3728,9 @@ mod tests {
         // Each expression asks for its column, on one ever longer line.
         let items: Vec<Expr> = (0..20_000).map(|_| computation(ret("a"))).collect();
         let tuple = Expr::Tuple(Vec2::from_vec(items).expect("two or more"));
-        let file = ImplFile::AnonModule(
-            crate::tree::ModuleDecls::new(vec![ModuleDecl::Expr(tuple)]).expect("one list"),
-        );
-        let p = super::print_file(&file, 64);
+        let decls = crate::tree::ModuleDecls::new(vec![ModuleDecl::Expr(tuple)]);
+        let file = FileContents::AnonModule(decls.expect("one list"));
+        let p = super::print_file(&file.into(), 64);
         assert_eq!(p.out.lines().count(), 1);
         assert!(p.scanned <= p.out.len(), "{} of {}", p.scanned, p.out.len());
     }

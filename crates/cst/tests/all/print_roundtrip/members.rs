@@ -31,7 +31,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, Member, MemberBody, ModuleDecl, ParamGroup, TypeMember};
+use borzoi_print::tree::{
+    FileContents, ImplFile, Member, MemberBody, ModuleDecl, ParamGroup, TypeMember,
+};
 use borzoi_print::version::{
     DefaultVersion, LanguageFeature, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0,
     V9_0, V10_0, V11_0, Version,
@@ -262,7 +264,7 @@ fn param_texts() -> Vec<(&'static Param, String)> {
 /// The groups of the one member in `tree`, of its one type or of an extension
 /// of that.
 fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
-    let ImplFile::AnonModule(decls) = tree else {
+    let FileContents::AnonModule(decls) = &tree.contents else {
         panic!("a header: {tree:?}")
     };
     let members = decls.decls().iter().flat_map(|decl| match decl {

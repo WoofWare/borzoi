@@ -20,7 +20,7 @@ use borzoi_generator::{
 };
 use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent, ValueRef};
-use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 use borzoi_print_wire::File;
 use proptest::prelude::*;
@@ -576,7 +576,8 @@ fn an_unknown_kind_ends_the_run() {
 fn a_tree_the_constructors_refuse_is_refused_naming_the_node() {
     let name = LongIdent::single(Ident::new("x").unwrap());
     let decls = vec![ModuleDecl::Expr(Expr::Name(ValueRef::Plain(name)))];
-    let file: ImplFile<V9_0> = ImplFile::AnonModule(ModuleDecls::new(decls).unwrap());
+    let file: ImplFile<V9_0> =
+        ImplFile::from(FileContents::AnonModule(ModuleDecls::new(decls).unwrap()));
     let mut bytes = borzoi_print_wire::write(&file).unwrap();
     assert_eq!(bytes.last(), Some(&b'x'));
     *bytes.last_mut().unwrap() = b'\n';
@@ -584,7 +585,7 @@ fn a_tree_the_constructors_refuse_is_refused_naming_the_node() {
     let said = refusal.to_string();
     assert!(matches!(refusal, Refusal::File(_)), "{said}");
     assert!(
-        said.contains("file.AnonModule.decls[0].Expr.expr.Name.name.Plain.path"),
+        said.contains("file.contents.AnonModule.decls[0].Expr.expr.Name.name.Plain.path"),
         "{said}"
     );
 }
@@ -688,7 +689,7 @@ fn a_deep_file_is_given_on_the_stack_the_loop_asks_for() {
     }
     let run_it = move || {
         let decls = ModuleDecls::new(vec![ModuleDecl::Expr(expr)]).unwrap();
-        let file: ImplFile<V9_0> = ImplFile::AnonModule(decls);
+        let file: ImplFile<V9_0> = ImplFile::from(FileContents::AnonModule(decls));
         let bytes = borzoi_print_wire::write(&file).unwrap();
         let given = run(
             |_| Ok(Output::Done(bytes.clone()).write()),

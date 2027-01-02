@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
-use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Const, Expr, FileContents, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::DefaultVersion;
 use borzoi_print_wire::{
     Constructor, File, MAX_DEPTH, Malformed, Refusal, STACK_BYTES, TooDeep, Why, read, write,
@@ -350,7 +350,9 @@ fn the_bound_is_the_writers_the_readers_and_the_documents() {
     // The declaration, the innermost constant and `lazy`s around it.
     let file = |depth: usize| -> ImplFile<DefaultVersion> {
         let e = (0..depth - 2).fold(Expr::Const(Const::Unit), |e, _| Expr::Lazy(Box::new(e)));
-        ImplFile::AnonModule(ModuleDecls::new(vec![ModuleDecl::Expr(e)]).expect("one expression"))
+        ImplFile::from(FileContents::AnonModule(
+            ModuleDecls::new(vec![ModuleDecl::Expr(e)]).expect("one expression"),
+        ))
     };
     crate::common::fcs_record::on_deep_stack(|| {
         let deepest = write(&file(MAX_DEPTH)).expect("a tree of the most levels");
